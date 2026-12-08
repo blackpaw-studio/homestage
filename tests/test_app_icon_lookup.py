@@ -308,3 +308,29 @@ async def test_the_real_fetch_never_follows_a_redirect(icon_server):
         with pytest.raises(FetchFailed, match="HTTP 302"):
             await http_fetch(session, "1.2.3")(str(server.make_url("/redirect")), 1000)
     assert seen == []
+
+
+async def test_decoding_and_cache_writes_run_off_the_event_loop(tmp_path, clock, monkeypatch):
+    import threading
+
+    import director.app_icons.lookup as lookup_module
+
+    threads: list[str] = []
+    real_png, real_write = lookup_module.to_square_png, lookup_module.atomic_write_bytes
+
+    def to_png(image):
+        threads.append("decode:" + threading.current_thread().name)
+        return real_png(image)
+
+    def write(path, data):
+        threads.append("write:" + threading.current_thread().name)
+        return real_write(path, data)
+
+    monkeypatch.setattr(lookup_module, "to_square_png", to_png)
+    monkeypatch.setattr(lookup_module, "atomic_write_bytes", write)
+    icons = lookup(tmp_path, FakeFetch({LOOKUP: found(), ART: jpeg()}), clock)
+    await icons.fetch(BUNDLE)
+    main = threading.main_thread().name
+    assert icons.icon(BUNDLE) is not None
+    assert [t.split(":")[0] for t in threads] == ["decode", "write", "write"]  # the PNG, then its record
+    assert not [t for t in threads if t.endswith(":" + main)]

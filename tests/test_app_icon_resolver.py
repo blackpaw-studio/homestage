@@ -53,6 +53,7 @@ class FakeLookup:
         return (self.country_code, bundle_id) in self.due
 
     async def fetch(self, bundle_id: str) -> None:
+        key = (self.country_code, bundle_id)  # as ItunesLookup: the storefront is read when the fetch starts
         self.active += 1
         self.max_active = max(self.max_active, self.active)
         try:
@@ -60,7 +61,6 @@ class FakeLookup:
                 await self.gate.wait()
             if bundle_id in self.fail:
                 raise RuntimeError("boom")
-            key = (self.country_code, bundle_id)
             self.fetched.append(key)
             self.due.discard(key)
             if bundle_id in self.remote:
@@ -93,7 +93,7 @@ async def test_an_upload_beats_the_lookup(parts):
     resolver, lookup, _, _, uploads, _ = parts
     lookup.icons[("us", A)] = Image.new("RGB", (512, 512), (0, 0, 255))
     assert resolver.icon_for(A).getpixel((5, 5)) == (0, 0, 255)
-    resolver.upload(A, png((255, 0, 0)))
+    await resolver.upload(A, png((255, 0, 0)))
     assert resolver.icon_for(A).getpixel((5, 5)) == (255, 0, 0)
     assert resolver.source(A) == "upload" and resolver.png(A) == uploads.png(A)
     assert resolver.remove(A) is True
@@ -129,7 +129,7 @@ async def test_prefetches_run_one_at_a_time_and_deduplicate(parts):
 
 async def test_nothing_due_fetches_nothing_and_an_upload_skips_the_lookup(parts):
     resolver, lookup, spawn, _, _, _ = parts
-    resolver.upload(B, png((1, 2, 3)))
+    await resolver.upload(B, png((1, 2, 3)))
     lookup.due.add(("us", B))
     resolver.prefetch([A, B, "../bad", None, ""])
     await spawn.drain()
@@ -203,3 +203,43 @@ async def test_icon_for_rejects_bad_bundle_ids_without_touching_anything(parts):
     for bad in (None, "", "../x", "a/b"):
         assert resolver.icon_for(bad) is None
     assert spawn.tasks == [] and resolver.memory_size() == 0
+
+
+async def test_a_storefront_change_during_a_lookup_still_fetches_the_new_storefront(parts):
+    resolver, lookup, spawn, _, _, known = parts
+    known.append(A)
+    lookup.due.add(("us", A))
+    lookup.gate = asyncio.Event()
+    resolver.prefetch([A])
+    await settle()  # the us lookup is in flight
+    lookup.country_code = "gb"
+    lookup.due.add(("gb", A))
+    resolver.settings_saved()
+    lookup.gate.set()
+    await spawn.drain()
+    assert ("gb", A) in lookup.fetched
+
+
+async def test_an_upload_is_decoded_and_written_off_the_event_loop(parts, monkeypatch):
+    import threading
+
+    import director.app_icons.resolver as resolver_module
+
+    resolver, _, _, _, uploads, _ = parts
+    threads: list[str] = []
+    real_process, real_store = resolver_module.process_upload, uploads.store
+
+    def process(data):
+        threads.append(threading.current_thread().name)
+        return real_process(data)
+
+    def store(bundle_id, icon):
+        threads.append(threading.current_thread().name)
+        return real_store(bundle_id, icon)
+
+    monkeypatch.setattr(resolver_module, "process_upload", process)
+    monkeypatch.setattr(uploads, "store", store)
+    await resolver.upload(A, png((5, 6, 7)))
+    main = threading.main_thread().name
+    assert len(threads) == 2 and main not in threads
+    assert resolver.icon_for(A).getpixel((5, 5)) == (5, 6, 7)

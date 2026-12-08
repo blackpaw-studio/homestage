@@ -8,13 +8,12 @@
 Uploads are accepted only for bundle ids an Apple TV has reported. The body is read from the
 stream with its own cap (the app-wide 64 KiB client_max_size still bounds every JSON route):
 a declared Content-Length over the cap is refused before reading. The type is what Pillow
-reads from the bytes; the Content-Type header is ignored. The decode runs off the event loop.
+reads from the bytes; the Content-Type header is ignored. Decoding and writing run off the event loop.
 Errors are codes; no log line carries the body.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
@@ -23,7 +22,7 @@ from aiohttp import web
 
 from director.app_icons import valid_bundle_id
 from director.app_icons.image import BadIcon
-from director.app_icons.uploads import MAX_UPLOAD_BYTES, process_upload
+from director.app_icons.uploads import MAX_UPLOAD_BYTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +37,7 @@ class IconsLike(Protocol):
 
     def png(self, bundle_id: str) -> bytes | None: ...
 
-    def upload(self, bundle_id: str, data: bytes) -> None: ...
+    async def upload(self, bundle_id: str, data: bytes) -> None: ...
 
     def remove(self, bundle_id: str) -> bool: ...
 
@@ -87,9 +86,7 @@ def install_app_icons(app: web.Application, icons: IconsLike, reported: Reported
         if bundle_id not in reported():
             return _error("unknown_app", 404)
         try:
-            body = await read_capped(request, MAX_UPLOAD_BYTES)
-            png = await asyncio.to_thread(process_upload, body)
-            icons.upload(bundle_id, png)
+            await icons.upload(bundle_id, await read_capped(request, MAX_UPLOAD_BYTES))
         except _TooLarge:
             return _error("too_large", 413)
         except BadIcon as exc:

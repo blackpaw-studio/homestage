@@ -9,7 +9,7 @@ import pytest
 from PIL import Image, PngImagePlugin
 
 from director.app_icons.image import BadIcon
-from director.app_icons.uploads import MAX_SIDE, MAX_UPLOAD_BYTES, MIN_SIDE, IconUploads
+from director.app_icons.uploads import MAX_SIDE, MAX_UPLOAD_BYTES, MIN_SIDE, IconUploads, process_upload
 
 BUNDLE = "com.example.player"
 
@@ -116,3 +116,10 @@ def test_the_listing_names_every_stored_bundle(uploads):
     uploads.save(BUNDLE, encode("PNG"))
     uploads.save("com.example.other", encode("JPEG"))
     assert uploads.bundles() == frozenset({BUNDLE, "com.example.other"})
+
+
+def test_store_takes_only_a_processed_icon(uploads):
+    with pytest.raises(TypeError):
+        uploads.store(BUNDLE, encode("PNG"))  # raw bytes never reach the disk unprocessed
+    uploads.store(BUNDLE, process_upload(encode("JPEG")))
+    assert uploads.load(BUNDLE).size == (512, 512)

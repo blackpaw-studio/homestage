@@ -105,7 +105,8 @@ class ItunesLookup:
     # ---- fetching -------------------------------------------------------------------------------
 
     async def fetch(self, bundle_id: str) -> None:
-        """Look the app up and record the outcome. Never raises for a network or data problem."""
+        """Look the app up and record the outcome. Never raises for a network or data problem.
+        Decoding and the cache writes run off the event loop."""
         paths = self._paths(bundle_id)
         if paths is None:
             return
@@ -115,24 +116,25 @@ class ItunesLookup:
                 png = await self._look_up(bundle_id, country)
         except (FetchFailed, BadIcon, TimeoutError, OSError, ValueError, RecursionError) as exc:
             _LOGGER.info("app icon lookup for %s failed: %s", bundle_id, _why(exc))
-            self._record(paths, "error")
+            await self._record(paths, "error")
             return
         if png is None:
-            self._record(paths, "miss")
+            await self._record(paths, "miss")
             return
         try:
-            atomic_write_bytes(paths[1], png)
+            await asyncio.to_thread(atomic_write_bytes, paths[1], png)
         except OSError as exc:
             _LOGGER.warning("could not cache the app icon for %s: %s", bundle_id, type(exc).__name__)
             return
-        self._record(paths, "hit")
+        await self._record(paths, "hit")
 
     async def _look_up(self, bundle_id: str, country: str) -> bytes | None:
         url = f"{LOOKUP_URL}?{urlencode({'bundleId': bundle_id, 'country': country})}"
         art = _artwork_url(json.loads(await self._fetch(url, MAX_JSON_BYTES)), bundle_id)
         if art is None:
             return None
-        return to_square_png(open_icon(await self._fetch(art, MAX_IMAGE_BYTES), MAX_IMAGE_BYTES))
+        body = await self._fetch(art, MAX_IMAGE_BYTES)
+        return await asyncio.to_thread(_decode, body)
 
     # ---- files ----------------------------------------------------------------------------------
 
@@ -144,13 +146,16 @@ class ItunesLookup:
         folder = self._root / country
         return folder / f"{bundle_id}.json", folder / f"{bundle_id}.png"
 
-    def _record(self, paths: tuple[Path, Path], status: Status) -> None:
+    async def _record(self, paths: tuple[Path, Path], status: Status) -> None:
         body = json.dumps({"status": status, "at": self._clock.now().timestamp()}).encode()
         try:
-            atomic_write_bytes(paths[0], body)
-            self._prune()
+            await asyncio.to_thread(self._write_record, paths[0], body)
         except OSError as exc:
             _LOGGER.warning("could not record an app icon lookup: %s", type(exc).__name__)
+
+    def _write_record(self, path: Path, body: bytes) -> None:
+        atomic_write_bytes(path, body)
+        self._prune()
 
     def _prune(self) -> None:
         records = []
@@ -163,6 +168,11 @@ class ItunesLookup:
         for _, path in records[: max(0, len(records) - self._max_entries)]:
             path.unlink(missing_ok=True)
             path.with_suffix(".png").unlink(missing_ok=True)
+
+
+def _decode(body: bytes) -> bytes:
+    """The fetched image to the cached PNG (CPU-bound: runs in a worker thread). Raises BadIcon."""
+    return to_square_png(open_icon(body, MAX_IMAGE_BYTES))
 
 
 def _read_record(path: Path) -> _Record | None:

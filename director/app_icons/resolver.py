@@ -19,7 +19,7 @@ from typing import Any, Literal, Protocol
 from PIL import Image
 
 from director.app_icons import valid_bundle_id
-from director.app_icons.uploads import IconUploads
+from director.app_icons.uploads import IconUploads, process_upload
 from director.clock import Clock
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class IconResolver:
         self._clock = clock
         self._known_apps = known_apps
         self._memory: OrderedDict[tuple[str, str], _Entry] = OrderedDict()  # (country, bundle id)
-        self._pending: dict[str, None] = {}  # insertion-ordered set
+        self._pending: dict[tuple[str, str], None] = {}  # (storefront, bundle id), insertion-ordered
         self._running = False
         self._country = lookup.country()
 
@@ -100,9 +100,12 @@ class IconResolver:
             return None
         return self._uploads.png(bundle_id) or self._lookup.png(bundle_id)
 
-    def upload(self, bundle_id: str, data: bytes) -> None:
-        """Store an upload (raises ValueError or BadIcon, as IconUploads.save does)."""
-        self._uploads.save(bundle_id, data)
+    async def upload(self, bundle_id: str, data: bytes) -> None:
+        """Decode and store an upload off the event loop (raises ValueError, BadIcon or OSError)."""
+        if not valid_bundle_id(bundle_id):
+            raise ValueError("bad_bundle_id")
+        icon = await asyncio.to_thread(process_upload, data)
+        await asyncio.to_thread(self._uploads.store, bundle_id, icon)
         self._forget(bundle_id)
 
     def remove(self, bundle_id: str) -> bool:
@@ -130,11 +133,13 @@ class IconResolver:
         self.prefetch(self._known_apps())
 
     def prefetch(self, bundle_ids: Iterable[str | None]) -> None:
+        """Queue lookups for the current storefront; one already queued or running for it is not repeated."""
+        country = self._lookup.country()
         for bundle_id in bundle_ids:
             if len(self._pending) >= MAX_PENDING:
                 break
             if valid_bundle_id(bundle_id):
-                self._pending.setdefault(bundle_id, None)
+                self._pending.setdefault((country, bundle_id), None)
         if self._pending and not self._running:
             self._running = True
             self._spawn(self._drain())
@@ -142,14 +147,17 @@ class IconResolver:
     async def _drain(self) -> None:
         try:
             while self._pending:
-                bundle_id = next(iter(self._pending))
+                key = next(iter(self._pending))
+                bundle_id = key[1]
                 try:
+                    # a storefront change since queueing is fine: the lookup reads the current one, and
+                    # the change queued its own (storefront, bundle id) entry
                     if not self._uploads.has(bundle_id) and self._lookup.needs_fetch(bundle_id):
                         await self._lookup.fetch(bundle_id)
                 except Exception as exc:  # noqa: BLE001 - one app's failure must not stop the queue
                     _LOGGER.warning("app icon prefetch for %s failed: %s", bundle_id, type(exc).__name__)
                 finally:
-                    self._pending.pop(bundle_id, None)
+                    self._pending.pop(key, None)
                     self._forget(bundle_id)
         finally:
             self._running = False

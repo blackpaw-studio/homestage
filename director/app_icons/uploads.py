@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
@@ -25,12 +26,19 @@ MIN_SIDE, MAX_SIDE = 64, 2048
 DIR_MODE = 0o700
 
 
-def process_upload(data: bytes) -> bytes:
-    """Untrusted upload bytes to the stored PNG. Raises BadIcon."""
+@dataclass(frozen=True)
+class ProcessedIcon:
+    """A 512 px PNG made by process_upload: the only thing store() writes."""
+
+    png: bytes
+
+
+def process_upload(data: bytes) -> ProcessedIcon:
+    """Untrusted upload bytes to the PNG to store. CPU-bound: run it off the event loop. Raises BadIcon."""
     image = open_icon(data, MAX_UPLOAD_BYTES, max_pixels=MAX_SIDE * MAX_SIDE)
     if not (MIN_SIDE <= image.width <= MAX_SIDE and MIN_SIDE <= image.height <= MAX_SIDE):
         raise BadIcon("bad_size")
-    return to_square_png(image)
+    return ProcessedIcon(to_square_png(image))
 
 
 class IconUploads:
@@ -38,14 +46,21 @@ class IconUploads:
         self._root = Path(root)
 
     def save(self, bundle_id: str, data: bytes) -> None:
-        """Store `data` as the app's icon. Raises ValueError for a bad bundle id, BadIcon for a bad image."""
+        """Process and store `data` as the app's icon. Raises ValueError for a bad bundle id, BadIcon for a bad image."""
+        if self._path(bundle_id) is None:
+            raise ValueError("bad_bundle_id")
+        self.store(bundle_id, process_upload(data))
+
+    def store(self, bundle_id: str, icon: ProcessedIcon) -> None:
+        """Write a processed icon atomically (blocking I/O: run it off the event loop). Raises ValueError."""
+        if not isinstance(icon, ProcessedIcon):
+            raise TypeError("store() takes a ProcessedIcon from process_upload()")
         path = self._path(bundle_id)
         if path is None:
             raise ValueError("bad_bundle_id")
-        png = process_upload(data)
         self._root.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
         os.chmod(self._root, DIR_MODE)
-        atomic_write_bytes(path, png)
+        atomic_write_bytes(path, icon.png)
 
     def has(self, bundle_id: str) -> bool:
         path = self._path(bundle_id)
