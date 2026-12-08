@@ -12,6 +12,8 @@ from director.card.np_layout import (
     MARGIN,
     Art,
     ArtInfo,
+    Bleed,
+    Scrim,
     NpIdle,
     NpMedia,
     content_for,
@@ -79,8 +81,8 @@ def test_every_run_stays_inside_the_margins_and_every_box_inside_the_frame(case:
             x0, x1 = extent(op)
             assert MARGIN - 1 <= x0 and x1 <= FRAME - MARGIN + 1, op  # 1 px: advance widths are fractional
             assert op.size <= op.base <= FRAME, op
-        elif isinstance(op, (Rect, Art)):
-            assert 0 <= op.x and op.x + op.w <= FRAME and 0 <= op.y and op.y + op.h <= FRAME, op
+        elif isinstance(op, (Rect, Art, Bleed)):
+            assert 0 <= op.x and op.x + op.w <= FRAME + 1e-9 and 0 <= op.y and op.y + op.h <= FRAME, op
 
 
 @pytest.mark.parametrize("case", [k for k, v in EDGE_CASES.items() if isinstance(v, NpMedia)])
@@ -252,3 +254,44 @@ def test_media_content_carries_the_metadata_and_falls_back_for_a_missing_app_nam
     content = content_for(playing(app_name=None, duration=None, media_type="tv"), NOW, "9:14", "Den", art)
     assert content == NpMedia(now="9:14", app="Apple TV", title="Woe’s Hollow", position=100.0, duration=None,
                               art=art, app_id="com.apple.TVWatchList", media_type="tv")
+
+
+# ---- artwork (v3) ---------------------------------------------------------------------------
+
+
+def static_of(content: NpMedia) -> tuple:
+    return layout_now_playing(content, MEASURE, CAP).static
+
+
+def hero_top(content: NpMedia) -> float:
+    hero = [op for op in texts(content) if op.weight == 700]
+    return min(op.base for op in hero) - CAP(hero[0].size, 700)
+
+
+def test_a_portrait_poster_bleeds_in_from_the_right_at_height_1000() -> None:
+    poster = NpMedia(**{**TV.__dict__, "art": ArtInfo(800, 1200, "#2c1b26")})
+    ops = static_of(poster)
+    assert not [op for op in ops if isinstance(op, Art)]
+    (bleed,) = [op for op in ops if isinstance(op, Bleed)]
+    w = 1000 * 800 / 1200
+    assert (bleed.x, bleed.y, bleed.w, bleed.h, bleed.side_fade) == (FRAME - w, 0, w, 1000, 300)
+    fade_end = min(1000, hero_top(poster) + 24)
+    assert bleed.fade == (fade_end - 340, fade_end)
+    assert Scrim(0, 200, 0.72, 0.0) in ops  # the top scrim keeps the clock legible over the poster
+
+
+@pytest.mark.parametrize(("w", "h"), [(1300, 1000), (4, 3), (16, 9), (21, 9)])
+def test_landscape_art_from_1_3_to_1_bleeds_across_the_top(w: int, h: int) -> None:
+    content = NpMedia(**{**TV.__dict__, "art": ArtInfo(w, h, "#192a2f")})
+    (art,) = [op for op in static_of(content) if isinstance(op, Art)]
+    assert (art.x, art.y, art.w, art.h, art.r, art.shadow) == (0, 0, FRAME, 660, 0, None)
+    assert art.fade[1] - art.fade[0] == 240 and art.fade[1] <= 660
+
+
+@pytest.mark.parametrize(("w", "h"), [(1290, 1000), (1, 1), (9, 10)])
+def test_near_square_art_is_a_centred_tile_from_176(w: int, h: int) -> None:
+    content = NpMedia(**{**TV.__dict__, "art": ArtInfo(w, h, "#192a2f")})
+    (art,) = [op for op in static_of(content) if isinstance(op, Art)]
+    assert art.y == 176 and art.r == 24 and art.shadow is not None and art.fade is None
+    assert abs(art.x + art.w / 2 - FRAME / 2) <= 0.5
+    assert not [op for op in static_of(content) if isinstance(op, Bleed)]

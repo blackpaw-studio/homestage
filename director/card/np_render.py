@@ -28,6 +28,7 @@ from director.card.np_layout import (
     FRAME,
     Art,
     ArtInfo,
+    Bleed,
     Cap,
     Measure,
     NpMedia,
@@ -46,6 +47,7 @@ WASH_SIDE, WASH_BLUR = 24, 6
 TINT_LIGHTNESS, TINT_SATURATION = 0.14, 0.45
 BAND_TOP = 936  # frame px: every moving op (the bar at 956, the times at 1032) lies below this
 BAND_MARGIN = 8  # output rows repainted above the band and dropped: LANCZOS at 2:1 reaches 3
+SIDE_STEPS, SIDE_EASE = 256, 1.4  # the poster's left fade: a 256-step ramp, eased, stretched across
 
 
 def metrics(k: float) -> tuple[Measure, Cap]:
@@ -104,6 +106,19 @@ def _art(canvas: Image.Image, op: Art, artwork: Image.Image, k: float) -> None:
     canvas.paste(cover(artwork.convert("RGB"), w, h), (x, y), mask)
 
 
+def _bleed(canvas: Image.Image, op: Bleed, artwork: Image.Image, k: float) -> None:
+    """The design's bleed_right: cover-fit, the left edge eased in, the foot faded out."""
+    x, y, w, h = (js_round(v * k) for v in (op.x, op.y, op.w, op.h))
+    side = Image.new("L", (SIDE_STEPS, 1))
+    side.putdata([round(255 * _ramp(i / (SIDE_STEPS - 1) * op.w, 0, op.side_fade, 0, 1) ** SIDE_EASE)
+                  for i in range(SIDE_STEPS)])
+    side = side.resize((w, h), Image.BICUBIC)
+    y0, y1 = op.fade
+    foot = row_mask(w, h, lambda r: _ramp(r, y0 - op.y, y1 - op.y, 1.0, 0.0), 1 / k)
+    mask = Image.composite(side, Image.new("L", side.size, 0), foot)
+    canvas.paste(cover(artwork.convert("RGB"), w, h), (x, y), mask)
+
+
 def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None, k: float) -> Image.Image:
     for op in ops:
         if isinstance(op, Wash):
@@ -113,6 +128,9 @@ def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None
         elif isinstance(op, Art):
             if artwork is not None:
                 _art(canvas, op, artwork, k)
+        elif isinstance(op, Bleed):
+            if artwork is not None:
+                _bleed(canvas, op, artwork, k)
         else:
             paint_op(canvas, op, k)
     return canvas

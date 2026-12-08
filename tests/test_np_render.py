@@ -13,7 +13,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 from director.card.np_layout import ART, FRAME, NpMedia, layout_now_playing
 from director.card.np_render import NowPlayingRenderer, metrics, paint, tint
@@ -77,10 +77,27 @@ def test_contained_artwork_sits_in_its_box_on_the_wash() -> None:
     result = rendered("np-music")
     art = scene.artwork()
     box = next(op for op in layout_now_playing(result.content, *metrics(2.0)).static if type(op).__name__ == "Art")
-    assert box.w == box.h and box.x == round((FRAME - box.w) / 2) and box.y == ART.top  # square art: centred
-    inner = result.image.crop((box.x + 40, box.y + 40, box.x + box.w - 40, box.y + box.h - 40))
-    source = art.resize((box.w, box.h), Image.LANCZOS).crop((40, 40, box.w - 40, box.h - 40))
-    assert max(hi for _, hi in ImageChops.difference(inner, source).getextrema()) < 24
+    assert box.w == box.h and box.x + box.w / 2 == FRAME / 2 and box.y == ART.top  # square art: centred
+    x, y, side = round(box.x), round(box.y), round(box.w)
+    inner = result.image.crop((x + 40, y + 40, x + side - 40, y + side - 40))
+    source = art.resize((side, side), Image.LANCZOS).crop((40, 40, side - 40, side - 40))
+    # the box sits on a half pixel (x 333.5, as the mockup draws it): blur away the sub-pixel shift
+    soft = ImageFilter.GaussianBlur(2)
+    assert max(hi for _, hi in ImageChops.difference(inner.filter(soft), source.filter(soft)).getextrema()) < 24
+
+
+def test_a_portrait_poster_shows_at_the_right_edge_and_fades_into_the_wash_on_its_left() -> None:
+    poster = Image.open(ASSETS / "art-movie.png").convert("RGB")
+    frame = NowPlayingRenderer(SIZE, TZ).render(TV, NOW, artwork=poster, device=DEVICE).image
+    k = poster.height / 1000  # the poster is drawn 1000 px tall from the top, against the right edge
+    w = poster.width / k
+    for y in (300, 500):
+        source = poster.getpixel((poster.width - 1 - round(20 * k), round(y * k)))
+        drawn = frame.getpixel((FRAME - 20, y))
+        assert max(abs(a - b) for a, b in zip(source, drawn)) < 24, (y, source, drawn)
+    left = frame.getpixel((round(FRAME - w) + 4, 300))  # its left edge has faded out entirely
+    wash = frame.getpixel((round(FRAME - w) - 40, 300))
+    assert max(abs(a - b) for a, b in zip(left, wash)) < 6
 
 
 def reference(result, artwork: Image.Image | None, size: int = SIZE) -> Image.Image:

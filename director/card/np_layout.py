@@ -51,19 +51,22 @@ APP_PX, APP_GAP = 44, 44
 
 @dataclass(frozen=True)
 class ArtSpec:
-    top: int = 136
+    top: int = 176  # the square tile's top, under the 84 px clock
     gap_to_text: int = 48
     radius: int = 24
-    bleed_h: int = 612
-    fade: int = 200
+    bleed_h: int = 660  # landscape art across the top
+    fade: int = 240
     fade_gap: int = 24
+    poster_h: int = 1000  # portrait art against the right edge
+    poster_side_fade: int = 300  # its left edge fades over this many px
+    poster_fade: int = 340  # and its foot, ending just under the hero's cap top
 
 
 ART = ArtSpec()
 WASH_MIX = 0.4
 SCRIM_ALPHA, SCRIM_RAMP = 0.6, 200
-TOP_SCRIM = (0, 180, 0.72, 0.0)  # lighter than delivery C's: it sits on artwork, not a map
-WIDE, WIDE_TOLERANCE = 16 / 9, 0.02
+TOP_SCRIM = (0, 200, 0.72, 0.0)  # keeps the clock legible over a bleed
+WIDE_MIN, PORTRAIT_MAX = 1.3, 0.9  # aspect: at least WIDE_MIN bleeds across the top, under PORTRAIT_MAX from the right
 
 
 @dataclass(frozen=True)
@@ -129,7 +132,19 @@ class Art:
     shadow: Shadow | None
 
 
-NpOp = Text | Rect | Dot | Wash | Scrim | Art
+@dataclass(frozen=True)
+class Bleed:
+    """Portrait art cover-fitted to the box against the right edge: its left `side_fade` px fade in
+    (eased) and it fades out downwards over `fade` (y0, y1), into the wash of its own colour."""
+    x: float
+    y: float
+    w: float
+    h: float
+    side_fade: float
+    fade: tuple[float, float]
+
+
+NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed
 
 
 # ---- content ----------------------------------------------------------------------------------------
@@ -352,8 +367,9 @@ def detail_ops(runs: list[Run], px: int, x: float, base: float, measure: Measure
     return ops
 
 
-def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], int]:
-    """Bottom-anchored: the detail on a fixed baseline, the hero and app line stacked above it."""
+def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], float, float]:
+    """Bottom-anchored: the detail on a fixed baseline, the hero and app line stacked above it.
+    Returns the ops, the hero's cap top and the block's top."""
     ops: list[NpOp] = []
     hero, detail = hero_and_detail(np)
     base = DETAIL_BASE
@@ -367,21 +383,26 @@ def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], int
     hero_top = base - (len(lines) - 1) * lead - cap(hpx, BOLD)
     app_base = hero_top - APP_GAP
     ops.append(text(ellipsize(np.app, APP_PX, SEMIBOLD, W, measure), APP_PX, SEMIBOLD, TEXT2, MARGIN, app_base))
-    return ops, app_base - cap(APP_PX, SEMIBOLD)
+    return ops, hero_top, app_base - cap(APP_PX, SEMIBOLD)
 
 
-def art_ops(art: ArtInfo, text_top: int) -> list[NpOp]:
+def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
     aspect = art.w / art.h
     wash = Wash(art.tint, WASH_MIX)
     scrim = Scrim(text_top - SCRIM_RAMP, text_top, 0.0, SCRIM_ALPHA)  # under the artwork, never on it
-    if abs(aspect - WIDE) / WIDE <= WIDE_TOLERANCE:
+    if aspect >= WIDE_MIN:
         fade_end = min(text_top - ART.fade_gap, ART.bleed_h)
         bleed = Art(0, 0, FRAME, ART.bleed_h, 0, (fade_end - ART.fade, fade_end), None)
         return [wash, scrim, bleed, Scrim(*TOP_SCRIM)]
+    if aspect < PORTRAIT_MAX:
+        w = ART.poster_h * aspect
+        fade_end = min(ART.poster_h, hero_top + ART.fade_gap)
+        poster = Bleed(FRAME - w, 0, w, ART.poster_h, ART.poster_side_fade, (fade_end - ART.poster_fade, fade_end))
+        return [wash, scrim, poster, Scrim(*TOP_SCRIM)]
     box_h = text_top - ART.gap_to_text - ART.top
     h = box_h if aspect <= W / box_h else W / aspect
     w = h * aspect
-    return [wash, scrim, Art(round((FRAME - w) / 2), ART.top, round(w), round(h), ART.radius, None, ART_SHADOW)]
+    return [wash, scrim, Art((FRAME - w) / 2, ART.top, w, h, ART.radius, None, ART_SHADOW)]
 
 
 def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
@@ -426,5 +447,5 @@ def layout_now_playing(np: NpContent, measure: Measure, cap: Cap) -> NpOps:
     moving = tuple(progress_ops(np, measure, cap))
     if np.art is None:
         return NpOps((*noart_ops(np, measure, cap), clock_op(np)), moving)
-    block, text_top = text_block(np, measure, cap)
-    return NpOps((*art_ops(np.art, text_top), *block, clock_op(np)), moving)
+    block, hero_top, text_top = text_block(np, measure, cap)
+    return NpOps((*art_ops(np.art, hero_top, text_top), *block, clock_op(np)), moving)
