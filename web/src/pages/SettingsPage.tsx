@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { HaLink, ReceiverInfo } from '../api';
 import { countChanges } from '../changes';
+import { storefrontError } from '../appIconsModel';
+import { AppIconsGroup } from '../components/AppIconsGroup';
 import { MapTilesGroup } from '../components/MapTilesGroup';
 import { isWholeIn } from '../formRules';
 import { fmtTime } from '../format';
@@ -18,6 +20,7 @@ interface Draft {
   readonly enabled: boolean;
   readonly retry_count: number;
   readonly tiles: TilesDraft;
+  readonly icon_storefront: string;
 }
 
 const formatCoord = (n: number): string => n.toFixed(4).replace('-', '−');
@@ -35,7 +38,10 @@ export interface SettingsPageProps extends EditorProps {
 }
 
 export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, receiver, appleTvs }: SettingsPageProps) {
-  const pick = (r: typeof loaded): Draft => ({ enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles) });
+  const pick = (r: typeof loaded): Draft => ({
+    enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles),
+    icon_storefront: r.settings.icon_storefront,
+  });
   const [original, setOriginal] = useState<Draft>(() => pick(loaded));
   const [draft, setDraft] = useState<Draft>(original);
   const [tried, setTried] = useState(false);
@@ -49,18 +55,21 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   const clientError = retryError(draft.retry_count);
+  const storefrontClient = storefrontError(draft.icon_storefront);
+  const storefront = (tried ? storefrontClient : null) ?? save.fields.icon_storefront ?? null;
   const tileErrors = validateTiles(draft.tiles);
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
   const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
-  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount;
+  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0);
 
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTried(true);
-    if (clientError || Object.keys(tileErrors).length) return;
+    if (clientError || storefrontClient || Object.keys(tileErrors).length) return;
     const res = await save.save((base) => ({
       ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
+      icon_storefront: draft.icon_storefront,
     }));
     if (!res) return;
     setOriginal(pick(res));
@@ -86,6 +95,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
         <div class="settings__form">
         <ReceiverGroup receiver={receiver} />
         <AppleTvsGroup api={api} list={appleTvs.list} reload={appleTvs.reload} />
+        <AppIconsGroup api={api} />
         <form class="settings__form" novalidate onSubmit={submit}>
           {save.conflict ? <ConflictNotice busy={save.saving} onKeepMine={() => void submit()} onDiscardMine={discardMine} /> : null}
           {save.problem ? <div class="notice notice--error" role="alert"><div><strong>That didn’t work</strong>{save.problem}</div></div> : null}
@@ -127,6 +137,23 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
 
           <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
             errors={tilesShown} onChange={(tiles) => setDraft({ ...draft, tiles })} />
+
+          <section class="group" aria-labelledby="g-icon-lookup">
+            <h2 class="group__label" id="g-icon-lookup">Icon lookup</h2>
+            <ul class="list surface">
+              <li class={draft.icon_storefront !== original.icon_storefront ? 'is-changed' : undefined}>
+                <label class="k" for="storefront">App Store country</label>
+                <span>
+                  <input id="storefront" type="text" maxLength={2} spellcheck={false} autocomplete="off" aria-describedby="storefront-msg"
+                    style={{ width: '4em' }} value={draft.icon_storefront} aria-invalid={storefront ? 'true' : undefined}
+                    onInput={(e) => setDraft({ ...draft, icon_storefront: e.currentTarget.value.trim().toLowerCase() })} />
+                </span>
+              </li>
+            </ul>
+            <GroupFoot id="storefront-msg" error={storefront}>
+              Two letters, like us or gb. App icons you haven’t uploaded are looked up in this App Store.
+            </GroupFoot>
+          </section>
 
           <SaveBar changes={changes} saving={save.saving} label="Save changes" savedAt={savedAt}
             onDiscard={() => {

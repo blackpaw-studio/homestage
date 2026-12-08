@@ -11,7 +11,7 @@ import {
 import { saveRulesSettings } from './saveFlow';
 
 const SETTINGS: RulesSettings = { enabled: true, retry_count: 3,
-  map_tiles: { url_template: 'https://t.example/{z}/{x}/{y}.png', attribution: '© Example', api_key_set: false }, sources: [], rules: [] };
+  map_tiles: { url_template: 'https://t.example/{z}/{x}/{y}.png', attribution: '© Example', api_key_set: false }, sources: [], rules: [], icon_storefront: 'us' };
 const LOADED = { settings_version: 4, settings: SETTINGS } as RulesSettingsResponse;
 const apiThat = (put: Api['putRulesSettings']) => ({ putRulesSettings: put }) as unknown as Api;
 

@@ -4,3 +4,4 @@ dist/
 .e2e-data-setup/
 test-results/
 .e2e-data-np/
+.e2e-data-icons/

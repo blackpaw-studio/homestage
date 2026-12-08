@@ -12,7 +12,11 @@ talks to a fake pyatv: it finds two HomeViews and an Apple TV, and pairs with PI
 Add Apple TV talks to a second fake pyatv on the same pairing gate: it finds Living Room Apple TV
 (PIN 1234 for both codes), which plays Severance in the TV app with artwork once it's paired and
 connected (the first connect fails, then the retry 1 s later succeeds). The Apple TV library starts
-empty on every boot.
+empty on every boot, unless `--seed-apple-tv` saves Living Room Apple TV as paired, playing in
+Example+ and having reported Example+ and Example Radio (the App icons spec's backend).
+
+App icons are looked up in a fake App Store: Example+ has a synthetic icon there, every other app
+is a miss. Uploads and the lookup cache start empty on every boot.
 """
 
 from __future__ import annotations
@@ -20,23 +24,28 @@ from __future__ import annotations
 import argparse
 import asyncio
 import io
+import json
 import shutil
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
 from PIL import Image, ImageDraw
 
 from director import machine as m
+from director.__main__ import build_icons, reported_apps
 from director.api import build_api_app
+from director.api_app_icons import install_app_icons
+from director.app_icons.fetch import FetchFailed
 from director.api_apple_tv import install_apple_tvs
 from director.api_receiver import install_receiver
 from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
-from director.apple_tv_store import CREDS_DIR, LIBRARY_FILE, AppleTvStore
+from director.apple_tv_store import CREDS_DIR, LIBRARY_FILE, AppleTv, AppleTvCreds, AppleTvStore, Paired
 from director.card.np_render import NowPlayingRenderer
 from director.card.test_card import TestCardInfo, test_card_feed
 from director.api_v2 import ApiV2, install_v2
@@ -113,6 +122,47 @@ def artwork_png(size: int = 600) -> bytes:
     out = io.BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()
+
+
+SEEDED_ID = "living-room-apple-tv"
+SEEDED_APPS = (("com.example.player", "Example+"), ("com.example.radio", "Example Radio"))
+LOOKUP_URL = "https://itunes.apple.com/lookup"
+STORE_ICONS = {"com.example.player": "https://is1-ssl.mzstatic.com/image/thumb/e2e/example-player/512x512bb.png"}
+
+
+def store_icon_png() -> bytes:
+    """Example+'s App Store icon: an indigo field with a white ring (synthetic)."""
+    image = Image.new("RGB", (512, 512), (59, 63, 158))
+    ImageDraw.Draw(image).ellipse((136, 136, 376, 376), outline=(255, 255, 255), width=44)
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def fake_app_store():
+    """A CappedFetch for the icon lookup: Example+ is found, every other app is a miss."""
+    icon = store_icon_png()
+
+    async def fetch(url: str, max_bytes: int) -> bytes:
+        if url.startswith(LOOKUP_URL + "?"):
+            bundle = parse_qs(urlsplit(url).query).get("bundleId", [""])[0]
+            art = STORE_ICONS.get(bundle)
+            results = [{"bundleId": bundle, "artworkUrl512": art}] if art else []
+            return json.dumps({"resultCount": len(results), "results": results}).encode()
+        if url in STORE_ICONS.values():
+            return icon
+        raise FetchFailed("e2e: no such URL")
+
+    return fetch
+
+
+def seed_apple_tv(store: AppleTvStore) -> None:
+    """Living Room Apple TV, paired for now playing, having reported the seeded apps."""
+    store.save_device(AppleTv(id=SEEDED_ID, name=LIVING_ROOM_ATV.name, identifiers=(LIVING_ROOM_ATV.identifier,),
+                              address=str(LIVING_ROOM_ATV.address), paired=Paired(airplay=True, companion=False)),
+                      AppleTvCreds(Credentials("E2E-FAKE-ATV-CREDS")))
+    for bundle_id, name in reversed(SEEDED_APPS):
+        store.note_app(SEEDED_ID, bundle_id, name)
 
 
 def fake_apple_tvs() -> FakePyatv:
@@ -286,16 +336,21 @@ def boot_receiver(cfg: Config, receiver: str, data_dir: Path) -> ReceiverBoot:
 
 
 async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | None = None,
-                    boot: ReceiverBoot | None = None) -> web.Application:
+                    boot: ReceiverBoot | None = None, seeded: bool = False) -> web.Application:
     clock = clock or SystemClock()
     boot = boot or ReceiverBoot(managed=False, runtime=None)
     store = SettingsStore(cfg.resolved_settings_path, cfg)
     ha = FakeHa()
     apple_tvs = AppleTvStore(Path(cfg.state_path).parent)
     atv_pyatv = fake_apple_tvs()
+    if seeded:
+        seed_apple_tv(apple_tvs)
+        atv_pyatv.app = SEEDED_APPS[0]
     boundary = PyatvAppleTvs(scan=atv_pyatv.scan, pair=atv_pyatv.pair, connect=atv_pyatv.connect, environ={}, timeout=1)
+    icons, icon_tasks = build_icons(cfg, store, apple_tvs, clock, fake_app_store())
     # The runner never runs here, so nothing needs waking when what's playing changes.
-    now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: None)
+    now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: None,
+                                    on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     runner = Runner(
         tz=cfg.location.zone, sender=Unused(), remuxer=Unused(),  # type: ignore[arg-type]
         store=StateStore(cfg.state_path), clock=clock, settings=store.current,
@@ -308,8 +363,8 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     await slot.apply(boot.runtime)
     renderer = CardRenderer(1088, cfg.location.zone)
     tz = cfg.location.zone
-    np_kit = NowPlayingKit(live=now_playing, renderer=lambda: NowPlayingRenderer(1088, tz),
-                           preview=NowPlayingRenderer(1088, tz))
+    np_kit = NowPlayingKit(live=now_playing, renderer=lambda: NowPlayingRenderer(1088, tz, icons.icon_for),
+                           preview=NowPlayingRenderer(1088, tz, icons.icon_for))
 
     def test_card_info() -> TestCardInfo | None:
         runtime = slot.current
@@ -334,11 +389,15 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     install_v2(app, control, ApiV2(cfg, store, snapshots, web_root, "e2e", ha, card_kit=kit,
                                    card_snapshots=CardSnapshots(kit, clock),
                                    card_replay=CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone),
-                                   receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids))
+                                   receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
+                                   after_save=icons.settings_saved))
+    install_app_icons(app, icons, lambda: reported_apps(apple_tvs))
 
     async def apple_tv_links(_app: web.Application):
         now_playing.start()
+        icons.start()
         yield
+        await icon_tasks.close()
         await apple_tv_setup.close()
         await now_playing.close()
         await gate.close()
@@ -355,9 +414,11 @@ async def serve(args: argparse.Namespace) -> None:
     for name in ("receiver.json", "airplay-creds", LIBRARY_FILE):
         (data_dir / name).unlink(missing_ok=True)
     shutil.rmtree(data_dir / CREDS_DIR, ignore_errors=True)
+    shutil.rmtree(data_dir / "app-icons", ignore_errors=True)
     cfg = make_config(data_dir, args.port, args.receiver)
     app = await build_app(cfg, Path(args.web_root), Path(args.frame).read_bytes(),
-                          FixedClock(datetime.fromisoformat(args.now)), boot_receiver(cfg, args.receiver, data_dir))
+                          FixedClock(datetime.fromisoformat(args.now)), boot_receiver(cfg, args.receiver, data_dir),
+                          seeded=args.seed_apple_tv)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", args.port).start()
@@ -374,6 +435,8 @@ def main() -> None:
     parser.add_argument("--now", default=FIXED_NOW, help="ISO instant the server's clock is frozen at")
     parser.add_argument("--receiver", choices=RECEIVER_MODES, default="configured",
                         help="how the receiver is set up at boot (default %(default)s)")
+    parser.add_argument("--seed-apple-tv", action="store_true",
+                        help="start with Living Room Apple TV paired, having reported two apps")
     try:
         asyncio.run(serve(parser.parse_args()))
     except KeyboardInterrupt:

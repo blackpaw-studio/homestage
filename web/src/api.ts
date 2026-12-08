@@ -159,6 +159,23 @@ export interface RulesSettings {
   readonly sources: readonly Source[];
   readonly rules: readonly Rule[];
   readonly map_tiles: MapTiles;
+  /** The App Store country app icons are looked up in: two lowercase letters. */
+  readonly icon_storefront: string;
+}
+
+/** Where an app's shown icon comes from: an upload wins over the App Store; null shows a monogram. */
+export type AppIconSource = 'upload' | 'itunes' | null;
+
+export interface AppIcon {
+  readonly bundle_id: string;
+  readonly name: string | null;
+  readonly source: AppIconSource;
+}
+
+export interface AppIconChange {
+  readonly bundle_id: string;
+  readonly source: AppIconSource;
+  readonly removed?: boolean;
 }
 
 export type HaLink = 'connected' | 'disconnected' | 'unconfigured';
@@ -412,6 +429,11 @@ export class AppleTvInUseError extends Error {
 }
 
 /** The current artwork as a small JPEG; `version` (the playing title or hash) busts the browser cache. */
+const appIconPath = (bundleId: string): string => `/api/app-icons/${encodeURIComponent(bundleId)}`;
+
+/** An app's shown icon as an <img> URL; a new `version` makes the browser fetch it again. */
+export const appIconUrl = (bundleId: string, version: number): string => `${appIconPath(bundleId)}?v=${version}`;
+
 export const appleTvArtworkUrl = (id: string, version: string): string =>
   `/api/apple-tvs/${encodeURIComponent(id)}/artwork?v=${encodeURIComponent(version)}`;
 
@@ -454,6 +476,13 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
   not_paired: 'The app list isn’t paired.',
   needs_repair: 'This Apple TV needs pairing again.',
   in_use: 'Sources or rules still use this Apple TV.',
+  bad_bundle_id: 'That app id isn’t valid.',
+  unknown_app: 'No Apple TV has reported playing that app.',
+  too_large: 'That file is over 1 MB. Use a smaller PNG or JPEG.',
+  unsupported_type: 'Use a PNG or JPEG file.',
+  bad_image: 'That image couldn’t be read.',
+  bad_size: 'Use an image 64 to 2048 pixels on each side.',
+  no_icon: 'That app has no icon yet.',
 };
 
 const errorOf = async (res: Response): Promise<ApiError> => {
@@ -523,6 +552,13 @@ export interface Api {
   removeAppleTv(id: string): Promise<void>;
   appleTvApps(id: string): Promise<readonly AtvApp[]>;
   refreshAppleTvApps(id: string): Promise<readonly AtvApp[]>;
+
+  /** Every app an Apple TV has reported, and every app with an upload. */
+  appIcons(): Promise<readonly AppIcon[]>;
+  /** The file's bytes as they are; the director decides the type from them (PNG or JPEG). */
+  uploadAppIcon(bundleId: string, file: Blob): Promise<AppIconChange>;
+  /** Removes the upload; the App Store icon or the monogram shows again. */
+  deleteAppIcon(bundleId: string): Promise<AppIconChange>;
 }
 
 export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
@@ -655,5 +691,10 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
       (await readJson<{ apps: AtvApp[] }>(await fetchFn(`/api/apple-tvs/${encodeURIComponent(id)}/apps`, { cache: 'no-store' }))).apps,
     refreshAppleTvApps: async (id) =>
       (await postJson<{ apps: AtvApp[] }>(`/api/apple-tvs/${encodeURIComponent(id)}/apps/refresh`, {})).apps,
+    appIcons: async () => (await readJson<{ apps: AppIcon[] }>(await fetchFn('/api/app-icons', { cache: 'no-store' }))).apps,
+    uploadAppIcon: async (bundleId, file) => readJson<AppIconChange>(await fetchFn(appIconPath(bundleId), {
+      method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
+    })),
+    deleteAppIcon: async (bundleId) => readJson<AppIconChange>(await fetchFn(appIconPath(bundleId), { method: 'DELETE' })),
   };
 }

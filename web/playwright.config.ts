@@ -10,9 +10,12 @@ const REPO = path.resolve(import.meta.dirname, '..');
 export const E2E_DATA_DIR = path.join(import.meta.dirname, '.e2e-data');
 const SETUP_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-setup');
 export const NP_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-np');
+/** A fourth with Living Room Apple TV already paired and two apps reported, for the App icons spec. */
+export const ICONS_PORT = 8799;
+export const ICONS_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-icons');
 
-const backend = (port: number, dataDir: string, receiver: string) => ({
-  command: `uv run --frozen python -m tests.e2e_server --web-root web/dist --data-dir ${dataDir} --port ${port} --receiver ${receiver}`,
+const backend = (port: number, dataDir: string, receiver: string, extra = '') => ({
+  command: `uv run --frozen python -m tests.e2e_server --web-root web/dist --data-dir ${dataDir} --port ${port} --receiver ${receiver}${extra}`,
   cwd: REPO,
   url: `http://localhost:${port}/healthz`,
   reuseExistingServer: false,
@@ -33,5 +36,6 @@ export default defineConfig({
     backend(PORT, E2E_DATA_DIR, 'configured'),
     backend(SETUP_PORT, SETUP_DATA_DIR, 'unconfigured'),
     backend(NP_PORT, NP_DATA_DIR, 'configured'),
+    backend(ICONS_PORT, ICONS_DATA_DIR, 'configured', ' --seed-apple-tv'),
   ],
 });

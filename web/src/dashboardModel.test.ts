@@ -21,7 +21,7 @@ const WEEKEND: Rule = {
 };
 const SETTINGS: RulesSettings = {
   enabled: true, retry_count: 3,
-  map_tiles: { url_template: 'https://t.example/{z}/{x}/{y}.png', attribution: '© Example', api_key_set: false },
+  map_tiles: { url_template: 'https://t.example/{z}/{x}/{y}.png', attribution: '© Example', api_key_set: false }, icon_storefront: 'us',
   sources: [
     { id: 'camera', name: 'Camera', kind: 'stream', url: 'https://cam.example/x.m3u8', crop: null },
     { id: 'nursery-cam', name: 'Nursery cam', kind: 'stream', url: 'rtsps://192.168.1.40:7441/x', crop: null },

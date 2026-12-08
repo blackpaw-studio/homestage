@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ApiError,
   AppleTvInUseError,
+  appIconUrl,
   appleTvArtworkUrl,
   snapshotUrl,
   InvalidSettingsError,
@@ -20,6 +21,7 @@ const SETTINGS: RulesSettings = {
   sources: [{ id: 'camera', name: 'Camera', kind: 'stream', url: 'rtsp://cam/stream', crop: null }],
   rules: [],
   map_tiles: { url_template: 'https://t.example/{z}/{x}/{y}.png', attribution: '© Example', api_key_set: false },
+  icon_storefront: 'us',
 };
 
 describe('putRulesSettings', () => {
@@ -311,5 +313,51 @@ describe('Apple TV client', () => {
 describe('snapshotUrl', () => {
   it('names the source, and a version that makes the browser fetch a new frame', () => {
     expect(snapshotUrl('tv time', 7)).toBe('/api/snapshot?source_id=tv%20time&v=7');
+  });
+});
+
+describe('app icons', () => {
+  it('lists the apps with their icon source', async () => {
+    const apps = [{ bundle_id: 'com.example.player', name: 'Example+', source: 'itunes' }];
+    const api = createApi(async (url) => {
+      expect(url).toBe('/api/app-icons');
+      return json(200, { apps });
+    });
+    expect(await api.appIcons()).toEqual(apps);
+  });
+
+  it('uploads the file as the raw body of a PUT to the encoded bundle id', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined;
+    const api = createApi(async (url, init) => {
+      seen = { url: String(url), init };
+      return json(200, { bundle_id: 'com.example.a b', source: 'upload' });
+    });
+    const file = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+    expect(await api.uploadAppIcon('com.example.a b', file)).toEqual({ bundle_id: 'com.example.a b', source: 'upload' });
+    expect(seen?.url).toBe('/api/app-icons/com.example.a%20b');
+    expect(seen?.init?.method).toBe('PUT');
+    expect(seen?.init?.body).toBe(file);
+  });
+
+  it('explains a refused upload', async () => {
+    const api = createApi(async () => json(415, { error: 'unsupported_type' }));
+    const err = await api.uploadAppIcon('com.example.player', new Blob(['<svg/>'])).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).message).toBe('Use a PNG or JPEG file.');
+    expect((err as ApiError).status).toBe(415);
+  });
+
+  it('removes an upload with DELETE and returns the source shown now', async () => {
+    let method: string | undefined;
+    const api = createApi(async (_url, init) => {
+      method = init?.method;
+      return json(200, { bundle_id: 'com.example.player', source: 'itunes', removed: true });
+    });
+    expect(await api.deleteAppIcon('com.example.player')).toEqual({ bundle_id: 'com.example.player', source: 'itunes', removed: true });
+    expect(method).toBe('DELETE');
+  });
+
+  it('builds a preview URL that changes with its version', () => {
+    expect(appIconUrl('com.example.a b', 3)).toBe('/api/app-icons/com.example.a%20b?v=3');
   });
 });

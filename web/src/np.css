@@ -150,3 +150,18 @@
 .list .v .np-line { display: flex; justify-content: flex-end; font-size: var(--t-subhead); }
 .list .v .np-line + .np-line { margin-top: 2px; }
 .list .v .np-line small { color: var(--text-3); font-size: var(--t-footnote); }
+
+/* ---------- Settings → App icons ---------- */
+/* The icon at the card's corner ratio (22.37 % of the side), in the Apple TV row's grid. */
+.app-icon-row > .app-icon { border-radius: 10px; object-fit: cover; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15); }
+.app-icon-row > .app-icon--mono { font-size: 20px; font-weight: 600; color: var(--text-2); }
+.app-icon-row .app-icon-row__source { grid-area: status; justify-self: end; color: var(--text-2); font-size: var(--t-footnote); text-align: right; }
+.app-icon-row label.btn { position: relative; cursor: pointer; }
+.app-icon-row label.btn:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.app-icon-row label.btn:has(input:disabled) { opacity: 0.5; cursor: default; }
+/* One line on wide screens: there is no now-playing line to sit beside the buttons. */
+.list li.app-icon-row { grid-template-columns: 44px minmax(0, 1fr) auto auto; grid-template-areas: "tile body status actions"; }
+@media (max-width: 640px) {
+  .list li.app-icon-row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "tile body" "tile status" "actions actions"; }
+  .app-icon-row .app-icon-row__source { justify-self: start; text-align: left; }
+}
