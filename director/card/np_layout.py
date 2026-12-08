@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from director.card.delivery_layout import CLOCK, FRAME, MARGIN, STAGE, Run
-from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, TILE, Dot, Rect, Text
+from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, Dot, Rect, Text
 from director.card.layout import BASE as BASELINE
 from director.now_playing_state import NpState
 
@@ -46,7 +46,8 @@ HERO_TWO = (104, 92)
 HERO_LEAD = 1.08
 GAP_HERO_DETAIL = 40  # hero baseline to detail cap top
 SEP = "  "  # between S2 · E5 and the episode title
-APP_PX, APP_GAP = 44, 44
+APP_ICON, APP_NAME, APP_ICON_GAP = 52, 44, 18  # with art: icon side, name px, icon to name
+GAP_APP_HERO = 36  # app row bottom to hero cap top
 
 
 @dataclass(frozen=True)
@@ -71,16 +72,14 @@ WIDE_MIN, PORTRAIT_MAX = 1.3, 0.9  # aspect: at least WIDE_MIN bleeds across the
 
 @dataclass(frozen=True)
 class NoArtSpec:
-    tile: int = 120
-    tile_radius: int = 28
-    letter_px: int = 64
-    app_px: int = 64
-    app_gap: int = 32
-    gap_to_title: int = 72
-    one: tuple[int, ...] = (168, 148, 128)
-    two: tuple[int, ...] = (128, 112)
+    icon: int = 136
+    name_px: int = 56
+    icon_gap: int = 32  # icon to name
+    gap_to_hero: int = 64  # icon bottom to hero cap top
+    one: tuple[int, ...] = (152, 136, 120)
+    two: tuple[int, ...] = (120, 108, 96)
     detail: tuple[int, ...] = (64, 56, 48)
-    top: int = 148
+    clock_gap: int = 40  # the block is centred between the clock baseline + this and the detail baseline
 
 
 NOART = NoArtSpec()
@@ -144,7 +143,22 @@ class Bleed:
     fade: tuple[float, float]
 
 
-NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed
+@dataclass(frozen=True)
+class Icon:
+    """The app's icon (or its monogram) in a rounded square, with a hairline."""
+    x: float
+    y: float
+    side: float
+
+
+@dataclass(frozen=True)
+class Glow:
+    """No artwork: `color` as a soft radial light from behind the icon (np_icon.paint_glow)."""
+    color: str
+
+
+NEUTRAL_GLOW = "#3d3d3d"  # a grey icon's glow (np_icon.glow_color)
+NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed | Icon | Glow
 
 
 # ---- content ----------------------------------------------------------------------------------------
@@ -207,7 +221,8 @@ def idle_line(state: NpState, device: str) -> str:
     return f"Nothing playing on {device}"
 
 
-def content_for(state: NpState, now: datetime, clock: str, device: str, art: ArtInfo | None) -> NpContent:
+def content_for(state: NpState, now: datetime, clock: str, device: str, art: ArtInfo | None,
+                icon: IconInfo | None = None) -> NpContent:
     """What the card shows for one Apple TV at `now`. Seeking and loading keep the item on screen."""
     paused = SHOWN.get(state.play_state)
     if state.status != "connected" or paused is None:
@@ -221,7 +236,7 @@ def content_for(state: NpState, now: datetime, clock: str, device: str, art: Art
     return NpMedia(now=clock, app=state.app_name or APP_FALLBACK, paused=paused, title=state.title,
                    series=state.series, season=state.season, episode=state.episode, artist=state.artist,
                    album=state.album, position=max(0.0, position), duration=duration, art=art,
-                   app_id=state.app_id, media_type=state.media_type)
+                   app_id=state.app_id, media_type=state.media_type, icon=icon)
 
 
 # ---- fitting (v2 layout.py) -----------------------------------------------------------------------
@@ -367,6 +382,15 @@ def detail_ops(runs: list[Run], px: int, x: float, base: float, measure: Measure
     return ops
 
 
+def app_row(np: NpMedia, x: float, bottom: float, side: float, name_px: float, gap: float, max_w: float,
+            measure: Measure, cap: Cap) -> list[NpOp]:
+    """The icon with its bottom on `bottom`, the name in text2 centred on it."""
+    nx = x + side + gap
+    name = ellipsize(np.app, name_px, SEMIBOLD, max_w - (nx - x), measure)
+    return [Icon(x, bottom - side, side),
+            text(name, name_px, SEMIBOLD, TEXT2, nx, bottom - side / 2 + cap(name_px, SEMIBOLD) / 2)]
+
+
 def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], float, float]:
     """Bottom-anchored: the detail on a fixed baseline, the hero and app line stacked above it.
     Returns the ops, the hero's cap top and the block's top."""
@@ -381,9 +405,9 @@ def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], flo
     lead = round(hpx * HERO_LEAD)
     ops += [text(line, hpx, BOLD, TEXT, MARGIN, base - i * lead) for i, line in enumerate(reversed(lines))]
     hero_top = base - (len(lines) - 1) * lead - cap(hpx, BOLD)
-    app_base = hero_top - APP_GAP
-    ops.append(text(ellipsize(np.app, APP_PX, SEMIBOLD, W, measure), APP_PX, SEMIBOLD, TEXT2, MARGIN, app_base))
-    return ops, hero_top, app_base - cap(APP_PX, SEMIBOLD)
+    app_bottom = hero_top - GAP_APP_HERO
+    ops += app_row(np, MARGIN, app_bottom, APP_ICON, APP_NAME, APP_ICON_GAP, W, measure, cap)
+    return ops, hero_top, app_bottom - APP_ICON
 
 
 def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
@@ -406,24 +430,19 @@ def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
 
 
 def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
+    """The icon's glow, then the icon row, hero and detail as one block centred under the clock."""
     n = NOART
     hero, detail = hero_and_detail(np)
     hpx, lines = fit_title(hero, n.one, n.two, measure)
     lead = round(hpx * HERO_LEAD)
     dpx, runs = fit_detail(detail, n.detail, measure) if detail else (0, [])
-    # the block runs from the tile top to the detail baseline, centred between the clock and the bar
     hero_h = cap(hpx, BOLD) + (len(lines) - 1) * lead
-    block_h = n.tile + n.gap_to_title + hero_h + (GAP_HERO_DETAIL + cap(dpx, SEMIBOLD) if detail else 0)
-    tile_y = n.top + (DETAIL_BASE - n.top - block_h) / 2
-    app_x = MARGIN + n.tile + n.app_gap
-    ops: list[NpOp] = [
-        rect(MARGIN, tile_y, n.tile, n.tile, n.tile_radius, TILE),
-        text(np.app[:1].upper(), n.letter_px, BOLD, TEXT2, MARGIN + n.tile / 2,
-             tile_y + (n.tile + cap(n.letter_px, BOLD)) / 2, "center"),
-        text(ellipsize(np.app, n.app_px, SEMIBOLD, FRAME - MARGIN - app_x, measure), n.app_px, SEMIBOLD, TEXT2, app_x,
-             tile_y + (n.tile + cap(n.app_px, SEMIBOLD)) / 2),
-    ]
-    base = tile_y + n.tile + n.gap_to_title + cap(hpx, BOLD)
+    block = n.icon + n.gap_to_hero + hero_h + (GAP_HERO_DETAIL + cap(dpx, SEMIBOLD) if detail else 0)
+    top_limit = CLOCK.base + n.clock_gap
+    top = top_limit + (DETAIL_BASE - top_limit - block) / 2
+    ops: list[NpOp] = [Glow(np.icon.glow if np.icon is not None else NEUTRAL_GLOW),
+                       *app_row(np, MARGIN, top + n.icon, n.icon, n.name_px, n.icon_gap, W, measure, cap)]
+    base = top + n.icon + n.gap_to_hero + cap(hpx, BOLD)
     ops += [text(line, hpx, BOLD, TEXT, MARGIN, base + i * lead) for i, line in enumerate(lines)]
     if detail:
         ops += detail_ops(runs, dpx, MARGIN, base + (len(lines) - 1) * lead + GAP_HERO_DETAIL + cap(dpx, SEMIBOLD),

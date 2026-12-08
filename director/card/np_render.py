@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import colorsys
 import math
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 
 from PIL import Image, ImageChops, ImageFilter
@@ -24,12 +24,16 @@ from director.card.delivery_render import row_mask
 from director.card.fonts import load_font
 from director.card.format import wall_clock
 from director.card.layout import BG, js_round
+from director.card.np_icon import glow_color, monogram, paint_glow, paint_icon
 from director.card.np_layout import (
     FRAME,
     Art,
     ArtInfo,
     Bleed,
     Cap,
+    Glow,
+    Icon,
+    IconInfo,
     Measure,
     NpMedia,
     NpOp,
@@ -48,6 +52,14 @@ TINT_LIGHTNESS, TINT_SATURATION = 0.14, 0.45
 BAND_TOP = 936  # frame px: every moving op (the bar at 956, the times at 1032) lies below this
 BAND_MARGIN = 8  # output rows repainted above the band and dropped: LANCZOS at 2:1 reaches 3
 SIDE_STEPS, SIDE_EASE = 256, 1.4  # the poster's left fade: a 256-step ramp, eased, stretched across
+
+IconSource = Callable[[str | None], Image.Image | None]  # bundle id -> its icon, from memory or disk only
+
+
+def icon_image(icons: IconSource | None, np: NpMedia) -> Image.Image:
+    """The app's icon, else its monogram (from the name shown, else the bundle id)."""
+    image = icons(np.app_id) if icons is not None and np.app_id else None
+    return image if image is not None else monogram(np.app, np.app_id)
 
 
 def metrics(k: float) -> tuple[Measure, Cap]:
@@ -119,9 +131,15 @@ def _bleed(canvas: Image.Image, op: Bleed, artwork: Image.Image, k: float) -> No
     canvas.paste(cover(artwork.convert("RGB"), w, h), (x, y), mask)
 
 
-def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None, k: float) -> Image.Image:
+def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None, k: float,
+           icon: Image.Image | None = None) -> Image.Image:
     for op in ops:
-        if isinstance(op, Wash):
+        if isinstance(op, Glow):
+            paint_glow(canvas, op.color)
+        elif isinstance(op, Icon):
+            if icon is not None:
+                paint_icon(canvas, icon, op.x, op.y, op.side, k)
+        elif isinstance(op, Wash):
             canvas = _wash(op, artwork, canvas.size) if artwork is not None else canvas
         elif isinstance(op, Scrim):
             _scrim(canvas, op, k)
@@ -136,10 +154,10 @@ def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None
     return canvas
 
 
-def paint(ops: NpOps, artwork: Image.Image | None, size: int) -> Image.Image:
+def paint(ops: NpOps, artwork: Image.Image | None, size: int, icon: Image.Image | None = None) -> Image.Image:
     """The whole frame in one pass: static then moving ops at 2×, downsampled to `size`."""
     big = _paint(Image.new("RGB", (SS * size, SS * size), _rgb(BG)), (*ops.static, *ops.moving), artwork,
-                 SS * size / FRAME)
+                 SS * size / FRAME, icon)
     return big.resize((size, size), Image.LANCZOS)
 
 
@@ -147,14 +165,17 @@ def paint(ops: NpOps, artwork: Image.Image | None, size: int) -> Image.Image:
 class _Layer:
     key: tuple
     artwork: Image.Image | None  # held so its identity in the key stays unique
+    icon: Image.Image | None  # likewise
     big: Image.Image  # the static ops at 2×; never modified
     small: Image.Image  # downsampled; never modified
 
 
 class NowPlayingRenderer:
-    def __init__(self, size: int, tz: tzinfo) -> None:
+    def __init__(self, size: int, tz: tzinfo, icons: IconSource | None = None) -> None:
         self._size = size
         self._tz = tz
+        self._icons = icons
+        self._glow: tuple[Image.Image, str] | None = None
         self._k = SS * size / FRAME
         self._measure, self._cap = metrics(self._k)
         self._keep = math.floor(BAND_TOP * size / FRAME)  # the first output row taken from the band
@@ -166,8 +187,12 @@ class NowPlayingRenderer:
         """One frame for one Apple TV. `artwork` is the current item's (None: the no-artwork layout)."""
         art = None if artwork is None else ArtInfo(artwork.width, artwork.height, self._tint_of(artwork))
         content = content_for(state, now, wall_clock(now, self._tz), device, art)
+        icon = None
+        if isinstance(content, NpMedia):
+            icon = icon_image(self._icons, content)
+            content = replace(content, icon=IconInfo(self._glow_of(icon)))
         ops = layout_now_playing(content, self._measure, self._cap)
-        layer = self._static(ops.static, artwork)
+        layer = self._static(ops.static, artwork, icon)
         image = self._with_moving(layer, ops.moving) if ops.moving else layer.small.copy()
         animating = isinstance(content, NpMedia) and not content.paused and content.duration is not None
         return RenderResult(image, content, (), None, animating)
@@ -177,12 +202,17 @@ class NowPlayingRenderer:
             self._tint = (artwork, tint(artwork))
         return self._tint[1]
 
-    def _static(self, ops: tuple[NpOp, ...], artwork: Image.Image | None) -> _Layer:
-        key = (ops, id(artwork))
+    def _glow_of(self, icon: Image.Image) -> str:
+        if self._glow is None or self._glow[0] is not icon:
+            self._glow = (icon, glow_color(icon))
+        return self._glow[1]
+
+    def _static(self, ops: tuple[NpOp, ...], artwork: Image.Image | None, icon: Image.Image | None) -> _Layer:
+        key = (ops, id(artwork), id(icon))
         if self._layer is None or self._layer.key != key:
             side = SS * self._size
-            big = _paint(Image.new("RGB", (side, side), _rgb(BG)), ops, artwork, self._k)
-            self._layer = _Layer(key, artwork, big, big.resize((self._size, self._size), Image.LANCZOS))
+            big = _paint(Image.new("RGB", (side, side), _rgb(BG)), ops, artwork, self._k, icon)
+            self._layer = _Layer(key, artwork, icon, big, big.resize((self._size, self._size), Image.LANCZOS))
         return self._layer
 
     def _with_moving(self, layer: _Layer, ops: tuple[NpOp, ...]) -> Image.Image:

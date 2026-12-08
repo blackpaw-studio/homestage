@@ -446,4 +446,17 @@ async def test_the_wired_icon_api_accepts_uploads_only_for_reported_apps(aiohttp
     assert (await client.put("/api/app-icons/com.example.other", data=out.getvalue())).status == 404
     assert (data / "app-icons/uploads/com.example.player.png").is_file()
     assert services.icons.icon_for("com.example.player").size == (512, 512)
+    # the card draws it: the no-art icon's middle shows the upload
+    from dataclasses import replace
+
+    from director.card.np_layout import Icon, layout_now_playing
+    from director.card.np_render import metrics
+    from tests.np_scenes import DEVICE, NOW, NP_SCENES
+
+    state = replace(NP_SCENES["np-noart"].state, app_id="com.example.player")
+    frame = services.card_kit.now_playing.preview.render(state, NOW, artwork=None, device=DEVICE)
+    k = frame.image.width / 1088
+    icon = next(op for op in layout_now_playing(frame.content, *metrics(2 * k)).static if isinstance(op, Icon))
+    middle = (round((icon.x + icon.side / 2) * k), round((icon.y + icon.side / 2) * k))
+    assert frame.image.getpixel(middle) == (10, 20, 30)
     await services.close()

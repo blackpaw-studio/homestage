@@ -13,6 +13,9 @@ from director.card.np_layout import (
     Art,
     ArtInfo,
     Bleed,
+    Glow,
+    Icon,
+    IconInfo,
     Scrim,
     NpIdle,
     NpMedia,
@@ -295,3 +298,59 @@ def test_near_square_art_is_a_centred_tile_from_176(w: int, h: int) -> None:
     assert art.y == 176 and art.r == 24 and art.shadow is not None and art.fade is None
     assert abs(art.x + art.w / 2 - FRAME / 2) <= 0.5
     assert not [op for op in static_of(content) if isinstance(op, Bleed)]
+
+
+# ---- app row, glow (v3) ---------------------------------------------------------------------
+
+BLUE = IconInfo(glow="#1e2b5c")
+
+
+def icon_and_name(content: NpMedia) -> tuple[Icon, Text]:
+    ops = static_of(content)
+    (icon,) = [op for op in ops if isinstance(op, Icon)]
+    name = next(op for op in ops if isinstance(op, Text) and op.s == content.app)
+    return icon, name
+
+
+def test_with_art_the_app_row_is_a_52_px_icon_then_the_name_at_44_above_the_hero() -> None:
+    content = NpMedia(**{**TV.__dict__, "icon": BLUE})
+    icon, name = icon_and_name(content)
+    assert (icon.x, icon.side) == (MARGIN, 52) and icon.y + 52 == hero_top(content) - 36
+    assert (name.x, name.size, name.weight, name.color) == (MARGIN + 52 + 18, 44, 600, TEXT2)
+    assert name.base == round(icon.y + 26 + CAP(44, 600) / 2)  # centred on the icon
+
+
+def test_without_art_the_app_row_is_a_136_px_icon_then_the_name_at_56_and_a_glow() -> None:
+    content = NpMedia(**{**STATES["noart"].__dict__, "icon": BLUE})
+    ops = static_of(content)
+    assert ops[0] == Glow("#1e2b5c")  # painted first, under everything
+    icon, name = icon_and_name(content)
+    assert (icon.x, icon.side) == (MARGIN, 136)
+    assert (name.x, name.size, name.weight, name.color) == (MARGIN + 136 + 32, 56, 600, TEXT2)
+    hero = next(op for op in texts(content) if op.s == "Harbor Lights")
+    assert hero.size == 152 and hero.base == round(icon.y + 136 + 64 + CAP(152, 700))  # text bases are whole px
+    detail = [op for op in static_of(content) if isinstance(op, Text) and hero.base < op.base < 956]  # above the bar
+    assert {op.size for op in detail} == {64}
+    # the block (icon top to detail baseline) is centred between the clock's foot and the bar's air
+    top_limit, bottom_limit = 121 + 40, 956 - 56
+    assert abs((icon.y - top_limit) - (bottom_limit - max(op.base for op in detail))) <= 1
+
+
+def test_no_art_hero_ladders_are_152_136_120_then_two_lines_of_120_108_96() -> None:
+    long = NpMedia(**{**STATES["long"].__dict__, "art": None, "icon": BLUE})
+    sizes = {op.size for op in texts(long) if op.weight == 700}
+    assert sizes <= {152, 136, 120, 108, 96}
+    hero_lines = [op for op in texts(long) if op.weight == 700]
+    assert len(hero_lines) == 2 and sizes <= {120, 108, 96}
+
+
+def test_a_missing_icon_still_gets_an_icon_slot_and_a_neutral_glow() -> None:
+    content = NpMedia(**{**STATES["noart"].__dict__, "icon": None})
+    ops = static_of(content)
+    assert isinstance(ops[0], Glow) and len({ops[0].color[1:3], ops[0].color[3:5], ops[0].color[5:7]}) == 1
+    assert len([op for op in ops if isinstance(op, Icon)]) == 1
+    assert not [op for op in ops if isinstance(op, Rect)]  # v2's grey tile is gone
+
+
+def test_with_art_there_is_no_glow() -> None:
+    assert not [op for op in static_of(NpMedia(**{**TV.__dict__, "icon": BLUE})) if isinstance(op, Glow)]

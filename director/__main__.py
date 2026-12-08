@@ -28,7 +28,7 @@ from director.card.render import CardRenderer
 from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
-from director.card.np_render import NowPlayingRenderer
+from director.card.np_render import IconSource, NowPlayingRenderer
 from director.card.service import CardKit, NowPlayingKit
 from director.card.snapshots import CardSnapshots
 from director.card.tiles import TileCache, http_fetch
@@ -193,7 +193,8 @@ def card_size(cfg: Config) -> SizeConfig:
 
 def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsStore,
                    environ: Mapping[str, str], http: LazyHttp, version: str,
-                   slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None) -> CardKit:
+                   slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
+                   icons: IconSource | None = None) -> CardKit:
     """The card renderer and its sources. The HA token reaches HaImages here and nowhere else."""
     token = ha_token(cfg, environ)
     images = HaImages(http, cfg.ha.url, token, clock) if cfg.ha is not None and token else None
@@ -206,7 +207,8 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     size, tz = card_size(cfg).w, cfg.location.zone
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: NowPlayingRenderer(size, tz), preview=NowPlayingRenderer(size, tz))
+        live=now_playing, renderer=lambda: NowPlayingRenderer(size, tz, icons),
+        preview=NowPlayingRenderer(size, tz, icons))
     return CardKit(renderer=renderer, ha=ha, images=images, tiles=tiles,
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
@@ -287,7 +289,7 @@ def build_services(
     icons, icon_tasks = build_icons(cfg, settings, apple_tvs, clock, icon_fetch or icon_http_fetch(http, version))
     now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: runner and runner.now_playing_changed(),
                                     on_app=lambda bundle_id: icons.prefetch([bundle_id]))
-    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, now_playing)
+    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, now_playing, icons.icon_for)
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
                       output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                       card_feeds=kit.feed, card_size=card_size(cfg))

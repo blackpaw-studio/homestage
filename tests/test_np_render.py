@@ -16,7 +16,7 @@ import pytest
 from PIL import Image, ImageChops, ImageFilter
 
 from director.card.np_layout import ART, FRAME, NpMedia, layout_now_playing
-from director.card.np_render import NowPlayingRenderer, metrics, paint, tint
+from director.card.np_render import NowPlayingRenderer, icon_image, metrics, paint, tint
 from tests.card_scenes import baseline_path
 from tests.np_scenes import ASSETS, DEVICE, NOW, NP_SCENES, SIZE, TV, TZ, render_np_scene
 
@@ -100,9 +100,28 @@ def test_a_portrait_poster_shows_at_the_right_edge_and_fades_into_the_wash_on_it
     assert max(abs(a - b) for a, b in zip(left, wash)) < 6
 
 
-def reference(result, artwork: Image.Image | None, size: int = SIZE) -> Image.Image:
-    """The whole frame painted in one pass (v2 paint.py), with no cache."""
-    return paint(layout_now_playing(result.content, *metrics(2 * size / FRAME)), artwork, size)
+def test_the_resolved_icon_is_drawn_and_a_missing_one_falls_back_to_the_monogram() -> None:
+    red = Image.new("RGB", (512, 512), (220, 30, 30))
+    icons: dict[str, Image.Image] = {}
+    renderer = NowPlayingRenderer(SIZE, TZ, icons=icons.get)
+    bare = replace(NP_SCENES["np-noart"].state, app_id="com.example.player", app_name="Example+")
+    first = renderer.render(bare, NOW, artwork=None, device=DEVICE)
+    icon = next(op for op in layout_now_playing(first.content, *metrics(2.0)).static if type(op).__name__ == "Icon")
+    middle = (round(icon.x + icon.side / 2), round(icon.y + icon.side * 0.15))  # above the glyph
+    assert first.image.getpixel(middle) != (220, 30, 30)  # the monogram
+    assert ImageChops.difference(first.image, reference(first, None, icons=icons.get)).getbbox() is None
+    icons["com.example.player"] = red  # the lookup finished: the next frame shows the icon
+    second = renderer.render(bare, NOW, artwork=None, device=DEVICE)
+    assert second.image.getpixel(middle) == (220, 30, 30)
+    assert ImageChops.difference(second.image, reference(second, None, icons=icons.get)).getbbox() is None
+    r, g, b = second.image.getpixel((150, 300))  # the glow behind the icon takes its hue
+    assert r > g + 8 and r > b + 8
+
+
+def reference(result, artwork: Image.Image | None, size: int = SIZE, icons=None) -> Image.Image:
+    """The whole frame painted in one pass, with no cache."""
+    icon = icon_image(icons, result.content) if isinstance(result.content, NpMedia) else None
+    return paint(layout_now_playing(result.content, *metrics(2 * size / FRAME)), artwork, size, icon=icon)
 
 
 @pytest.mark.parametrize("name", ["np-tv", "np-paused", "np-live", "np-noart"])
