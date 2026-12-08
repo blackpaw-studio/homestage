@@ -1,43 +1,112 @@
 # HomeStage
 
-An ambient director for Apple HomeView. HomeStage plays a camera stream (HLS or RTSP) on an Apple
-HomeView display on a schedule, for example from before sunset until just after, then stops so the
-HomeView's own face comes back. A small web UI shows what it is doing and edits everyday settings.
-Optional cards (a delivery tracker with a live map, Home Assistant entities, Apple TV Now Playing)
-are rendered full-screen in place of a stream.
+**An ambient director for Apple HomeView.** Rules you set decide what the HomeView shows over
+AirPlay: a camera stream at sunset, a delivery tracker while dinner is on its way, what the Apple TV
+is playing. When no rule matches, HomeStage stops, and the HomeView's own face comes back.
 
-> HomeStage is an independent project. It is not affiliated with, endorsed by, or sponsored by
-> Apple Inc. "Apple", "HomeView" and "Apple TV" are trademarks of Apple Inc., used here only to
-> say which device HomeStage works with.
+![Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a Home Assistant info card](docs/images/hero.png)
+
+## What it does
+
+- **Plays camera streams.** It plays HLS or RTSP, either copied as-is or re-encoded to a square
+  crop of your choice for the HomeView's 1088 × 1088 screen.
+- **Draws info cards from Home Assistant.** An info card shows entity states and attributes, with
+  an optional picture and an optional map of anything that has a location. The delivery layout was
+  built for Seamless orders. It follows the order through its phases, shows the courier on a live
+  map, counts down the ETA and puts the door PIN up large.
+- **Shows Now Playing for an Apple TV**, with artwork, title and progress.
+- **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state or what the
+  Apple TV is playing. They run in priority order, and the top rule that matches plays.
+- **Comes with a web UI.** It has a setup wizard that pairs the HomeView, a dashboard with Play now
+  and Skip today, editors for rules and sources, and a card preview that can replay a past
+  activation from Home Assistant history.
 
 **Tested device:** Apple HomeView `HomeAccessory17,1`, OS 27.2. Other AirPlay receivers are
-untested and the sender is tuned to the HomeView's behavior.
+untested, and the sender is tuned to the HomeView's behaviour.
+
+## Screenshots
+
+The delivery card moves through four phases: preparing, on the way, nearby and at the door. The
+PIN shows up once the courier is close.
+
+![The delivery card in its four phases](docs/images/cards-delivery.png)
+
+![Now Playing for a TV episode, an info card with a map and a PIN, and Now Playing without artwork](docs/images/cards-more.png)
+
+The dashboard shows the camera preview, the next show and the rules coming up:
+
+![Web UI dashboard: camera preview, next show, and the rules up next](docs/images/ui-dashboard.png)
+
+<details>
+<summary>More of the web UI: rules, a card source and the setup wizard</summary>
+
+Rules run in priority order:
+
+![Rules list in priority order](docs/images/ui-rules.png)
+
+A card source previews the card exactly as the HomeView will show it:
+
+![Card source editor with the rendered card preview](docs/images/ui-card-source.png)
+
+The setup wizard finds and pairs the HomeView:
+
+<img src="docs/images/ui-setup.png" width="480" alt="Setup wizard, step 1: find your HomeView">
+
+</details>
+
+Every image is synthetic: the cards are the test suite's render baselines, drawn on procedural map
+tiles, and the UI shots come from the e2e test server's fake devices.
 
 ## Requirements
 
 - An Apple HomeView on the same LAN as the machine that runs HomeStage.
-- Docker (images are `linux/amd64` and `linux/arm64`), **or** Python 3.12 with
-  [uv](https://docs.astral.sh/uv/) and `ffmpeg`, plus Node 22 to build the web UI.
-- A camera stream URL (HLS or RTSP).
-- Optional: Home Assistant (for rules triggered by entities, and entity cards).
-- Optional: a map-tile API key for cards with a map (see Map tiles; Mapbox works).
+- Docker on Linux. The images are `linux/amd64` and `linux/arm64`. The compose file uses host
+  networking, because the HomeView fetches the stream from HomeStage's own LAN address. Running
+  from source instead needs Python 3.12 with [uv](https://docs.astral.sh/uv/), `ffmpeg`, and
+  Node 22 to build the web UI.
+- Optional:
+  - a camera stream URL (HLS or RTSP);
+  - Home Assistant, for state rules and cards;
+  - an Apple TV, for Now Playing;
+  - a map-tile API key, for cards with a map.
 
-## Run with Docker Compose
+## Quick start
 
 ```sh
 git clone https://github.com/blackpaw-studio/homestage && cd homestage
-cp config/director.example.yaml config/director.yaml   # edit: hls.bind_ip, api.bind_ip, source_url, location
+cp config/director.example.yaml config/director.yaml
+```
+
+Edit `config/director.yaml`. Only three keys need your values:
+
+```yaml
+api:
+  bind_ip: 192.168.1.10   # this host's LAN address; the web UI listens here
+source_url: https://example.com/camera/index.m3u8          # your HLS or RTSP stream
+location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sun times
+```
+
+Then start it:
+
+```sh
 docker compose up -d
 ```
 
-Then open `http://<api.bind_ip>:<api.port>/` (default port 8780) and pair (see Pairing).
+Open `http://<api.bind_ip>:8780/`. With no receiver configured, the setup wizard opens:
 
-`docker-compose.yml` uses host networking: the HomeView fetches the HLS stream from HomeStage's own
-LAN address (`hls.bind_ip`). State and settings persist in the `director-data` volume (`/data`);
-HLS segments go to `director-hls` (`/hls`). The container runs as UID 10001, so a bind mount in
-place of a named volume needs `chown 10001:10001 <dir>` first.
+1. **Find.** The wizard scans for HomeViews. Pick yours, or enter its IP.
+2. **Pair.** The HomeView shows a 4-digit code. Type it into the wizard.
+3. **Network.** Pick the address the HomeView should stream from. The one on the HomeView's subnet
+   is preselected.
+4. **Test.** HomeStage plays a test picture on the HomeView. Confirm you see it.
 
-## Run with `docker run`
+On first start, HomeStage turns `source_url` and `window` into a **Camera** source and a
+**Golden hour** rule. With the example values, it plays from 45 minutes before sunset to 15 minutes
+after. Add more sources and rules in the web UI. To check the config before you start, run
+`docker compose run --rm director --config /config/director.yaml --check-config`.
+
+<details>
+<summary>Running with <code>docker run</code>, or from source</summary>
 
 ```sh
 docker run -d --name homestage --restart unless-stopped --network host \
@@ -46,84 +115,73 @@ docker run -d --name homestage --restart unless-stopped --network host \
   ghcr.io/blackpaw-studio/homestage:latest --config /config/director.yaml
 ```
 
-## Run from source
-
 ```sh
-./setup.sh                          # builds .venv with the patched pyatv (see Third-party notices)
+./setup.sh                                   # .venv with the patched pyatv (see Development)
 (cd web && npm ci && npm run build)
 .venv/bin/python -m director --config config/director.yaml --web-root web/dist
 ```
 
-`--check-config` validates a config file and exits.
+</details>
 
-## Config
+State, settings and pairing credentials persist in the `director-data` volume (`/data`). HLS
+segments go to `director-hls` (`/hls`) and can be thrown away. The container runs as UID 10001,
+so if you use a bind mount instead of a named volume, `chown 10001:10001` it first.
 
-A minimal `config/director.yaml` (every key is documented in `config/director.example.yaml`):
+## Configuration
+
+`config/director.yaml` holds what HomeStage needs to start, and every key is documented in
+[`config/director.example.yaml`](config/director.example.yaml). Everyday settings live in the web
+UI: sources, rules, crop, retries and map tiles. The UI saves them to `settings.json` next to
+`state_path`, and they override the file's values.
+
+### Sources
+
+A source is what plays. There are three kinds:
+
+| Kind | What it shows |
+| --- | --- |
+| Stream | An HLS or RTSP URL. Without a crop, the video is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. |
+| Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. |
+| Now Playing | What a paired Apple TV is playing. Add the Apple TV under Settings → Apple TVs, which pairs it with two on-screen codes. |
+
+### Rules
+
+A rule plays one source while its trigger matches. There are four triggers:
+
+| Trigger | Matches |
+| --- | --- |
+| Sun | Around sunrise, sunset or either golden hour, with start and end offsets. |
+| Schedule | Chosen weekdays, between two times. |
+| Home Assistant state | While an entity equals a value, or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
+| Now Playing | While an Apple TV plays, in any app or in the apps you pick. |
+
+Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
+the next rule that still matches takes over. If someone stops the show on the HomeView, or another
+AirPlay sender takes over, HomeStage leaves that activation alone until it would have ended. For
+a state or Now Playing rule, that is midnight at the latest. A dropped connection is retried,
+as `retry` (or Settings) sets.
+
+### Home Assistant
+
+Home Assistant is optional. Set `ha.url` and put a long-lived access token in `HOMEVIEW_HA_TOKEN`
+(or in the variable that `ha.token_env` names):
 
 ```yaml
-hls:
-  bind_ip: 192.168.1.10        # this host's LAN address, where the HomeView fetches the playlist
-  port: 8765
-  out_dir: /hls
-api:
-  bind_ip: 192.168.1.10        # unauthenticated: LAN or loopback only
-  port: 8780
-source_url: https://example.com/camera/index.m3u8   # your HLS or RTSP source
-location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sunset
-window: {before_min: 45, after_min: 15}              # minutes around sunset
-retry: {count: 3, delays_s: [15, 60, 180]}
-state_path: /data/state.json
+ha:
+  url: http://192.168.1.20:8123   # your Home Assistant
 ```
 
-`device` is left out so the setup wizard can pair the HomeView. Settings saved in the web UI
-(sources, rules, crop, window, retries) overlay these values and live next to `state_path`.
+This turns on state rules, cards and card replay. Without it, state rules never match.
 
-- `device.client_name` (default `HomeStage`): the name the HomeView shows for the pairing. If you
-  paired under another name, set it to that name.
-- `allowed_hosts`: Host headers the API answers to (DNS-rebinding guard). The default is the API
-  address and localhost; add a reverse-proxy name if you use one.
-- Environment: `HOMEVIEW_CREDS_FILE` or `HOMEVIEW_CREDS` (pairing credentials, only when the
-  receiver is managed from the config file), `HOMEVIEW_HA_TOKEN` (Home Assistant), `HOMEVIEW_TILE_KEY`
-  (map tiles).
+### Map tiles
 
-## Pairing
+Cards with a map fetch XYZ raster tiles from a provider you choose, under that provider's terms.
+The default is CARTO Dark Matter in its keyed form, so you supply a key. Set it under Settings in
+the web UI or in `map_tiles` in the config. The key is write-only: it never appears in API
+responses or logs. Without a usable key, map cards draw without the map.
 
-With no `device` in the config, the web UI opens a setup wizard:
-
-1. Open the web UI. The wizard scans the network for HomeViews; pick yours (or enter its IP).
-2. The HomeView shows a 4-digit code. Look for the code on your HomeView and type it into the wizard.
-3. Pick the streaming address: the host address on the same network as the HomeView.
-4. HomeStage plays a test picture on the HomeView. Confirm you see it, and you are done.
-
-The pairing credentials are stored in the data volume and never leave the machine. A HomeView on
-another subnet ignores mDNS; the wizard's IP entry covers that, or set `device.airplay_service`
-(see `docs/homeview-airplay-service.yaml` for the shape).
-
-To manage the receiver from the config file instead, pair by hand with pyatv's `atvremote` from the
-patched `.venv` (stock pyatv omits a header the HomeView needs):
-
-```sh
-AIRPLAY_CLIENT_NAME="HomeStage" .venv/bin/atvremote --scan-hosts <homeview-ip> --protocol airplay pair
-```
-
-Store the printed credentials as a secret and expose them as `HOMEVIEW_CREDS_FILE` or
-`HOMEVIEW_CREDS`, and set `device` and `hls.bind_ip` in the config. Never commit credentials. Use the
-same `AIRPLAY_CLIENT_NAME` as `device.client_name`.
-
-## Home Assistant
-
-Optional. Set `ha.url` and provide a long-lived access token in `HOMEVIEW_HA_TOKEN` (or the env var
-named by `ha.token_env`). It enables `ha_state` rules and entity cards. Without it those rules
-never match.
-
-## Map tiles
-
-Cards with a map fetch XYZ raster tiles from a provider you choose; tiles are governed by that
-provider's terms. The default is CARTO Dark Matter in its keyed form, so supply a key. Set
-`map_tiles` in the config or use Settings in the web UI (`url_template` with `{z}`, `{x}`, `{y}` and
-optional `{key}`, plus `attribution` and `key_env`). The key is write-only: it never appears in
-API responses or logs. For example, with a [Mapbox](https://docs.mapbox.com/api/maps/static-tiles/)
-token in `HOMEVIEW_TILE_KEY`:
+A [Mapbox](https://docs.mapbox.com/api/maps/static-tiles/) token is a good fit. Put it in
+`HOMEVIEW_TILE_KEY`, then add:
 
 ```yaml
 map_tiles:
@@ -132,24 +190,96 @@ map_tiles:
   key_env: HOMEVIEW_TILE_KEY
 ```
 
-Without a usable key, map cards draw without a map.
+### Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `HOMEVIEW_HA_TOKEN` | Home Assistant long-lived access token. |
+| `HOMEVIEW_TILE_KEY` | Map tile API key. |
+| `HOMEVIEW_CREDS_FILE` / `HOMEVIEW_CREDS` | Pairing credentials, only when `device` is set in the config (see below). |
+
+Compose passes these through from your shell or a `.env` file.
+
+### Managing the receiver from the config file
+
+The wizard is the easy path. To pin the receiver in the config instead, set `device` and
+`hls.bind_ip`, and pair by hand with the patched `atvremote`. Stock pyatv omits a header that the
+HomeView needs before it shows a code.
+
+```sh
+AIRPLAY_CLIENT_NAME="HomeStage" .venv/bin/atvremote --scan-hosts <homeview-ip> --protocol airplay pair
+```
+
+Store the printed credentials as a secret, and expose them as `HOMEVIEW_CREDS_FILE` or
+`HOMEVIEW_CREDS`. Use the same name for `device.client_name`. A HomeView on another subnet ignores
+mDNS, so in that case set `device.airplay_service`; see
+[`docs/homeview-airplay-service.yaml`](docs/homeview-airplay-service.yaml) for the shape.
+
+## How it works
+
+```mermaid
+flowchart LR
+  HA[Home Assistant] -->|states, history| R
+  ATV[Apple TV] -->|now playing| R
+  Sun[sun, schedule] --> R
+  R[Runner: rules → source] --> F[ffmpeg → HLS]
+  Cam[camera HLS / RTSP] --> F
+  Cards[card renderer] -->|frames| F
+  F --> H[HLS server on hls.bind_ip]
+  R -->|AirPlay play URL| HV[HomeView]
+  H -->|fetches playlist| HV
+```
+
+One Python process (aiohttp) does the work. The runner works out which rule should play from the
+sun, the schedule, Home Assistant and the Apple TV. It then starts or stops a session to match,
+using a small state machine that owns retries and dismissals. For a stream, ffmpeg remuxes or
+re-encodes the source into fMP4 HLS. A card or Now Playing source is rendered with Pillow and fed
+to ffmpeg as frames. HomeStage serves the HLS on its LAN address and tells the HomeView to play it
+over AirPlay 2, through a patched pyatv. The same process serves the API and the Preact web UI.
 
 ## Security
 
-The web UI and API have no authentication. Keep them on a trusted LAN or loopback: bind to a
-LAN address, never expose the port to the internet. Pairing credentials grant control of the
-HomeView; treat them as secrets.
+- The web UI and API have **no authentication**. Keep them on a trusted LAN. `api.bind_ip` and
+  `hls.bind_ip` must be private or loopback addresses, and wildcards such as `0.0.0.0` are refused.
+  Never expose the port to the internet.
+- The API answers only to the Host headers in `allowed_hosts`, as a guard against DNS rebinding.
+  The default is the API address and localhost. Add your reverse-proxy name if you use one.
+- Pairing credentials control the HomeView. They stay in the data volume. Treat them as secrets,
+  and never commit them.
+- The map key and the Home Assistant token come from the environment, or from Settings for the map
+  key. They are never returned by the API.
 
 ## Development
 
 ```sh
-./setup.sh                                   # patched venv
+./setup.sh                                   # .venv: stock pyatv 0.18.0 plus the local patch
 uv run --frozen pytest -q
-cd web && npm ci && npm run typecheck && npx vitest run && npm run build
+(cd web && npm ci && npm run typecheck && npx vitest run && npm run build)
+(cd web && npx playwright install chromium && npx playwright test)   # browser e2e against tests/e2e_server.py
 ```
 
-Browser tests: `cd web && npx playwright install chromium && npx playwright test`.
+**Why the pyatv patch.** Stock pyatv 0.18.0 can't drive a HomeView. Its PIN pairing omits the
+`X-Apple-Client-Name` header the HomeView needs. Its URL playback lacks the AirPlay 2 play-queue
+flow. It doesn't answer the receiver's `unhandledURL` requests. And it doesn't do the MediaRemote
+registration the HomeView expects before playback. `patches/pyatv-0.18.0-local.patch` backports or
+works around the open upstream pull requests, which are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The patch is applied to the installed package,
+so uv must copy rather than hardlink (`UV_LINK_MODE=copy`, which `setup.sh` and the Dockerfile
+set).
 
-## License
+The card render baselines in `tests/fixtures/cards/` are pinned. After an intentional visual
+change, regenerate them with `scripts/card-baselines.py`.
 
-MIT, see `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+## Credits and licence
+
+MIT. See [LICENSE](LICENSE).
+
+- [pyatv](https://github.com/postlund/pyatv) (MIT), with a local patch under the same terms.
+- [Inter](https://github.com/rsms/inter) (SIL OFL 1.1), bundled for card rendering.
+- Map tiles come from the provider you configure. HomeStage ships no tile data.
+
+Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+Not affiliated with or endorsed by Apple. HomeView and Apple TV are trademarks of Apple Inc.
