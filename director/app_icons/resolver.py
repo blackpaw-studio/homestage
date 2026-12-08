@@ -108,7 +108,12 @@ class IconResolver:
     def remove(self, bundle_id: str) -> bool:
         removed = self._uploads.delete(bundle_id)
         self._forget(bundle_id)
+        if removed:
+            self.prefetch([bundle_id])  # the lookup shows again; fetch it if it is due
         return removed
+
+    def uploaded(self) -> frozenset[str]:
+        return self._uploads.bundles()
 
     # ---- prefetching ------------------------------------------------------------------------------
 

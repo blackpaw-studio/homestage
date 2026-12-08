@@ -17,6 +17,7 @@ import aiohttp
 from aiohttp import web
 
 from director.api import build_api_app
+from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
 from director.app_icons.lookup import ItunesLookup
@@ -218,6 +219,15 @@ def data_dir(cfg: Config) -> Path:
     return Path(cfg.state_path).parent
 
 
+def reported_apps(apple_tvs: AppleTvStore) -> dict[str, str | None]:
+    """Every app an Apple TV has reported playing, by bundle id (the first name seen wins)."""
+    apps: dict[str, str | None] = {}
+    for device in apple_tvs.library.devices:
+        for app in device.recent_apps:
+            apps.setdefault(app.bundle_id, app.name)
+    return apps
+
+
 def build_icons(cfg: Config, settings: SettingsStore, apple_tvs: AppleTvStore, clock: Clock,
                 fetch: CappedFetch) -> tuple[IconResolver, TaskSpawner]:
     """App icons under <data>/app-icons: uploads, then the iTunes cache for the settings' storefront."""
@@ -225,10 +235,9 @@ def build_icons(cfg: Config, settings: SettingsStore, apple_tvs: AppleTvStore, c
     tasks = TaskSpawner()
     lookup = ItunesLookup(fetch, clock, root / "itunes", lambda: settings.current().icon_storefront)
 
-    def known_apps() -> list[str]:
-        return [app.bundle_id for device in apple_tvs.library.devices for app in device.recent_apps]
-
-    return IconResolver(IconUploads(root / "uploads"), lookup, tasks.spawn, clock, known_apps), tasks
+    resolver = IconResolver(IconUploads(root / "uploads"), lookup, tasks.spawn, clock,
+                            known_apps=lambda: list(reported_apps(apple_tvs)))
+    return resolver, tasks
 
 
 def build_setup(cfg: Config, boot: ReceiverBoot, runner: Runner, slot: ReceiverSlot, remuxer: Remuxer,
@@ -301,6 +310,7 @@ def build_services(
     api_app = build_api_app(runner, cfg.resolved_allowed_hosts)
     install_receiver(api_app, setup)
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
+    install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs))
     replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,

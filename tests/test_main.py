@@ -418,3 +418,32 @@ async def test_the_wired_api_lists_apple_tvs_and_refuses_now_playing_on_an_unkno
                             headers={"Content-Type": "application/json"})
     assert resp.status == 422
     await services.close()
+
+
+async def test_the_wired_icon_api_accepts_uploads_only_for_reported_apps(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import io
+    from pathlib import Path
+
+    from PIL import Image
+
+    from director.apple_tv_store import AppleTv, AppleTvCreds, AppleTvStore, Paired
+    from director.config import Credentials
+
+    cfg = _cfg(tmp_path)
+    data = Path(cfg.state_path).parent
+    store = AppleTvStore(data)
+    store.save_device(AppleTv(id="den", name="Den", address="192.0.2.7", paired=Paired(airplay=True, companion=False)),
+                      AppleTvCreds(Credentials("AIR")))
+    store.note_app("den", "com.example.player", "Example+")
+    services = _build(cfg)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    listing = await (await client.get("/api/app-icons")).json()
+    assert listing == {"apps": [{"bundle_id": "com.example.player", "name": "Example+", "source": None}]}
+    out = io.BytesIO()
+    Image.new("RGB", (128, 128), (10, 20, 30)).save(out, "PNG")
+    assert (await client.put("/api/app-icons/com.example.player", data=out.getvalue())).status == 200
+    assert (await client.put("/api/app-icons/com.example.other", data=out.getvalue())).status == 404
+    assert (data / "app-icons/uploads/com.example.player.png").is_file()
+    assert services.icons.icon_for("com.example.player").size == (512, 512)
+    await services.close()
