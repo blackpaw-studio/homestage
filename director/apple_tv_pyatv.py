@@ -254,7 +254,7 @@ class PyatvAppleTvs:
         if not wanted:
             configs = [c for c in configs if str(c.address) == address]
         if configs:
-            _LOGGER.warning("Apple TV at %s did not answer a unicast scan; found it by multicast", address)
+            _LOGGER.info("Apple TV at %s did not answer a unicast scan; found it by multicast", address)
         else:
             _LOGGER.warning("Apple TV at %s was not found by unicast or multicast scan", address)
         return configs

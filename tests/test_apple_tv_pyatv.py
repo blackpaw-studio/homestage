@@ -169,11 +169,11 @@ async def test_poll_errors_map_to_kinds():
 
 async def test_pairing_falls_back_to_multicast_when_unicast_finds_nothing(caplog):
     fake = FakePyatv([LIVING], credentials=SENTINEL_AIR, unicast_blind=True)
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.INFO):
         handle = await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.AirPlay)
     await handle.begin()
     assert fake.scans[-1]["hosts"] is None and fake.handlers[-1].config.identifier == "ATV-LIVING"
-    assert any("multicast" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+    assert any("multicast" in r.message and r.levelno == logging.INFO for r in caplog.records)
     assert SENTINEL_AIR not in caplog.text
 
 
