@@ -7,7 +7,7 @@
   bundle id, playback state) from a registration dry run. Nothing played.
 - `np/`: placeholder artwork and a placeholder app icon (generated gradients and shapes,
   no real art or brand icon; `art-still.png` and `icon-example.png` come from
-  `docs/design/np-v3/mock.py`) and the Now Playing layout type-spec.
+  `docs/design/np-v3/mock.py`).
 - `cards/`: pinned render baselines (regenerate with `scripts/card-baselines.py`).
   Their map tiles are drawn procedurally by `tests/card_scenes.py`; no provider imagery.
 - `frame_320x180.jpg`: a generated test pattern.

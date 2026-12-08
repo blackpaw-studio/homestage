@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops
 
-from director.card.np_layout import FRAME, NpMedia, layout_now_playing
+from director.card.np_layout import ART, FRAME, NpMedia, layout_now_playing
 from director.card.np_render import NowPlayingRenderer, metrics, paint, tint
 from tests.card_scenes import baseline_path
 from tests.np_scenes import ASSETS, DEVICE, NOW, NP_SCENES, SIZE, TV, TZ, render_np_scene
@@ -77,7 +77,7 @@ def test_contained_artwork_sits_in_its_box_on_the_wash() -> None:
     result = rendered("np-music")
     art = scene.artwork()
     box = next(op for op in layout_now_playing(result.content, *metrics(2.0)).static if type(op).__name__ == "Art")
-    assert (box.w, box.h) == (445, 445) and box.x == round((FRAME - 445) / 2) and box.y == 136
+    assert box.w == box.h and box.x == round((FRAME - box.w) / 2) and box.y == ART.top  # square art: centred
     inner = result.image.crop((box.x + 40, box.y + 40, box.x + box.w - 40, box.y + box.h - 40))
     source = art.resize((box.w, box.h), Image.LANCZOS).crop((40, 40, box.w - 40, box.h - 40))
     assert max(hi for _, hi in ImageChops.difference(inner, source).getextrema()) < 24

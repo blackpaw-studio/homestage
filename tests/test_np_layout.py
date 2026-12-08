@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
-from director.card.layout import Dot, Rect, Text
+from director.card.layout import TEXT, TEXT2, Dot, Rect, Text
 from director.card.np_layout import (
     FRAME,
     MARGIN,
@@ -16,23 +14,20 @@ from director.card.np_layout import (
     ArtInfo,
     NpIdle,
     NpMedia,
-    Scrim,
-    Wash,
     content_for,
+    hero_and_detail,
     idle_line,
     layout_now_playing,
 )
 from director.card.np_render import metrics
 from director.now_playing_state import NpState
 
-SPEC = Path(__file__).parent / "fixtures/np/type-spec.json"
 MEASURE, CAP = metrics(2.0)  # the design's paint scale: 2x at 1088
-ANCHOR = {"left": "ls", "center": "ms", "right": "rs"}
 ART = {"tv": ArtInfo(1920, 1080, "#192a2f"), "music": ArtInfo(1200, 1200, "#341b14"),
        "long": ArtInfo(1920, 1080, "#262b1c")}
 TV = NpMedia(now="9:14", app="Apple TV+", title="Woe’s Hollow", series="Severance", season=2, episode=4,
              position=23 * 60 + 14, duration=41 * 60 + 2, art=ART["tv"])
-# The design's five states, as card content.
+# v2's five states, as card content (still the layout's edge cases).
 STATES = {
     "tv": TV,
     "music": NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
@@ -54,45 +49,6 @@ def ops(content: NpMedia | NpIdle) -> list:
 
 def texts(content: NpMedia | NpIdle) -> list[Text]:
     return [op for op in ops(content) if isinstance(op, Text)]
-
-
-def rgba(op: Rect) -> str:
-    if op.alpha == 1:
-        return op.fill
-    r, g, b = (int(op.fill[i:i + 2], 16) for i in (1, 3, 5))
-    return f"rgba({r},{g},{b},{op.alpha})"
-
-
-def as_spec(op) -> dict:
-    """An op in type-spec.json's shape, minus what the spec adds for people (role, width, src)."""
-    if isinstance(op, Text):
-        return {"op": "text", "text": op.s, "px": op.size, "weight": op.weight, "color": op.color, "x": op.x,
-                "baseline": op.base, "anchor": ANCHOR[op.align]}
-    if isinstance(op, Rect):
-        return {"op": "rect", "x": op.x, "y": op.y, "w": op.w, "h": op.h, "r": op.r, "fill": rgba(op)}
-    if isinstance(op, Wash):
-        return {"op": "wash", "tint": op.tint, "mix": op.mix}
-    if isinstance(op, Scrim):
-        return {"op": "scrim", "y0": op.y0, "y1": op.y1, "a0": op.a0, "a1": op.a1, "color": op.color}
-    if isinstance(op, Art):
-        shadow = None if op.shadow is None else {"dy": op.shadow.dy, "blur": op.shadow.blur,
-                                                  "alpha": op.shadow.alpha}
-        return {"op": "art", "x": op.x, "y": op.y, "w": op.w, "h": op.h, "r": op.r,
-                "fade": list(op.fade) if op.fade else None, "shadow": shadow}
-    raise AssertionError(f"unexpected op {op!r}")
-
-
-def canonical(entries: list[dict]) -> list[str]:
-    drop = {"role", "width", "src"}
-    return sorted(json.dumps({k: v for k, v in e.items() if k not in drop}, sort_keys=True) for e in entries)
-
-
-@pytest.mark.parametrize("state", list(STATES))
-def test_layout_matches_the_v2_type_spec_exactly(state: str) -> None:
-    spec = [e for e in json.loads(SPEC.read_text())["states"][state] if e["op"] != "fill"]
-    v3_clock = {"px": 84, "baseline": 121}  # the shared clock grew in v3; the rest of v2 holds until step 8
-    spec = [{**e, **v3_clock} if e.get("text") == "9:14" and e.get("baseline") == 107 else e for e in spec]
-    assert canonical([as_spec(op) for op in ops(STATES[state])]) == canonical(spec)
 
 
 def extent(op: Text) -> tuple[float, float]:
@@ -133,12 +89,26 @@ def test_the_clock_is_drawn_whole_centred_at_the_top(case: str) -> None:
     assert [(op.s, op.x, op.align, op.size, op.weight) for op in clocks] == [("9:14", FRAME / 2, "center", 84, 600)]
 
 
-def test_a_long_series_is_cut_but_keeps_its_season_and_episode() -> None:
-    subtitle = next(op for op in texts(STATES["long"]) if op.base == 900)
-    assert subtitle.s.endswith("… · S3, E11")
-    assert subtitle.s.startswith("Harbor Lights")
+def test_a_long_episode_title_is_cut_but_the_season_and_episode_stay() -> None:
+    detail = [op for op in texts(STATES["long"]) if op.base == 900]
+    assert [op.s for op in detail[:2]] == ["S3 · E11", "  "]
+    assert detail[2].s.startswith("The Night") and detail[2].s.endswith("…") and detail[2].color == TEXT
+    assert detail[0].color == TEXT2 and detail[0].size == detail[2].size == 44
 
 
+def test_detail_runs_sit_end_to_end_on_one_baseline() -> None:
+    for content in (TV, NpMedia(**{**TV.__dict__, "art": None})):
+        runs = [op for op in texts(content) if op.s in ("S2 · E4", "  ", "Woe’s Hollow")]
+        assert len(runs) == 3 and len({op.base for op in runs}) == 1
+        for a, b in zip(runs, runs[1:]):
+            assert abs(a.x + MEASURE(a.s, a.size, a.weight) - b.x) <= 1  # 1 px: each run's x is rounded
+
+
+def test_the_hero_sits_forty_px_above_the_detail_cap_with_art() -> None:
+    ops = texts(TV)
+    detail = next(op for op in ops if op.s == "S2 · E4")
+    hero = next(op for op in ops if op.s == "Severance")
+    assert detail.base == 900 and hero.base == 900 - CAP(detail.size, 600) - 40
 def test_items_of_an_hour_or_longer_show_hours_in_both_times() -> None:
     times = {op.s for op in texts(EDGE_CASES["hour"]) if op.base == 1032}
     assert times == {"3:59:00", "−0:01:00"}
@@ -171,13 +141,50 @@ def test_the_text_block_keeps_its_place_without_a_bar() -> None:
     assert layout_now_playing(EDGE_CASES["live"], MEASURE, CAP).static == layout_now_playing(TV, MEASURE, CAP).static
 
 
-def test_an_episode_without_its_own_title_takes_the_series_as_title() -> None:
+def test_an_episode_without_its_own_title_spells_out_season_and_episode() -> None:
     for art in (ART["tv"], None):
         for title in (None, "Severance"):
             content = NpMedia(**{**TV.__dict__, "title": title, "art": art})
-            runs = {op.s for op in texts(content)}
-            assert "Severance" in runs and "S2, E4" in runs, (art, title)
-            assert "Severance · S2, E4" not in runs
+            runs = [op.s for op in texts(content)]
+            assert "Severance" in runs and "Season 2 · Episode 4" in runs, (art, title)
+
+
+DS9 = "Star Trek: Deep Space Nine"
+HERO_STATES = {
+    "title-only": NpMedia(now="9:14", app="Example+", title=DS9, media_type="video"),
+    "partial": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, media_type="video"),
+    "season": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, season=2, media_type="video"),
+    "full": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, season=2, episode=5,
+                    media_type="video"),
+}
+
+
+@pytest.mark.parametrize("art", [ART["tv"], None])
+def test_the_hero_never_changes_as_metadata_arrives(art) -> None:
+    heroes = set()
+    for content in HERO_STATES.values():
+        ops = texts(NpMedia(**{**content.__dict__, "art": art, "duration": 2731, "position": 760}))
+        heroes.add(tuple((op.s, op.size) for op in ops if op.weight == 700))
+    assert len(heroes) == 1 and any(text.startswith("Star Trek") for text, _ in heroes.pop())
+
+
+@pytest.mark.parametrize(("content", "hero", "detail"), [
+    (HERO_STATES["full"], DS9, [("S2 · E5", TEXT2), ("  ", TEXT2), ("Cardassians", TEXT)]),
+    (HERO_STATES["season"], DS9, [("Season 2", TEXT2), ("  ", TEXT2), ("Cardassians", TEXT)]),
+    (HERO_STATES["partial"], DS9, [("Cardassians", TEXT)]),
+    (HERO_STATES["title-only"], DS9, []),
+    (NpMedia(now="9:14", app="Example+", series=DS9, season=2, episode=5), DS9, [("Season 2 · Episode 5", TEXT2)]),
+    (NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, episode=5), DS9,
+     [("E5", TEXT2), ("  ", TEXT2), ("Cardassians", TEXT)]),
+    (NpMedia(now="9:14", app="Example+", title="Metropolis", album="Restored", media_type="video"), "Metropolis", []),
+    (NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
+             media_type="music"), "Glass Horizon", [("The Quiet Hours · Low Tide", TEXT2)]),
+    (NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours"), "Glass Horizon",
+     [("The Quiet Hours", TEXT2)]),
+    (NpMedia(now="9:14", app="Example+"), "Example+", []),
+])
+def test_hero_and_detail(content: NpMedia, hero: str, detail: list) -> None:
+    assert hero_and_detail(content) == (hero, detail)
 
 
 def test_the_bar_fills_to_the_position_and_turns_grey_when_paused() -> None:
@@ -242,6 +249,6 @@ def test_the_position_holds_while_paused_or_seeking() -> None:
 
 def test_media_content_carries_the_metadata_and_falls_back_for_a_missing_app_name() -> None:
     art = ArtInfo(1920, 1080, "#192a2f")
-    content = content_for(playing(app_name=None, duration=None), NOW, "9:14", "Den", art)
+    content = content_for(playing(app_name=None, duration=None, media_type="tv"), NOW, "9:14", "Den", art)
     assert content == NpMedia(now="9:14", app="Apple TV", title="Woe’s Hollow", position=100.0, duration=None,
-                              art=art)
+                              art=art, app_id="com.apple.TVWatchList", media_type="tv")

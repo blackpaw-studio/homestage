@@ -1,10 +1,13 @@
-"""The Now Playing card's layout, v2.
+"""The Now Playing card's layout, v3.
 
 Pure: `NpMedia` or `NpIdle` in, draw ops out, in output px on the 1088 frame (the renderer scales
-by size / 1088 at paint time). A port of the v2 reference, which is normative: the same constants,
-fitting and positions, rounded with Python's round() as it does, so the ops match
-`v2/type-spec.json` exactly. It shares the delivery card's clock run, stage-bar geometry and
-colours. Live and idle, which v2 leaves on v1's design, take v2's type scale.
+by size / 1088 at paint time). The v3 mockup (docs/design/np-v3/mock.py) is normative: its
+constants, fitting and positions, rounded with Python's round() as it does. It shares the
+delivery card's clock run, stage-bar geometry and colours.
+
+TV puts the series in the hero and `S2 · E5  Episode` in the detail line, so the hero never
+changes as metadata arrives; film shows its title alone; music keeps v2's title over
+artist · album. Live and idle keep v2's type scale.
 
 The ops come in two lists: `static` (wash, scrims, artwork, text block, clock) changes with the
 item and the minute, and `moving` (the bar and times, or Live / Paused) changes every second, so
@@ -36,12 +39,13 @@ APP_FALLBACK = "Apple TV"
 
 BAR_Y = 956  # the delivery stage bar's x, width, height and radius, raised for the times under it
 TIMES = Run(48, SEMIBOLD, 1032)  # 56 above the bottom edge
-SUB_LADDER = (56, 50, 44)
-SUB_BASE = BAR_Y - 56  # 900
-TITLE_ONE = (136, 120, 104)
-TITLE_TWO = (104, 92)
-TITLE_LEAD = 1.08
-GAP_TO_SUB = 40
+DETAIL = (56, 50, 44)  # the detail line's ladder with art
+DETAIL_BASE = BAR_Y - 56  # 900: with art, the last text line always sits here
+HERO_ONE = (136, 120, 104)
+HERO_TWO = (104, 92)
+HERO_LEAD = 1.08
+GAP_HERO_DETAIL = 40  # hero baseline to detail cap top
+SEP = "  "  # between S2 · E5 and the episode title
 APP_PX, APP_GAP = 44, 44
 
 
@@ -72,7 +76,7 @@ class NoArtSpec:
     gap_to_title: int = 72
     one: tuple[int, ...] = (168, 148, 128)
     two: tuple[int, ...] = (128, 112)
-    sub: tuple[int, ...] = (64, 56, 48)
+    detail: tuple[int, ...] = (64, 56, 48)
     top: int = 148
 
 
@@ -81,6 +85,7 @@ PAUSE_W, PAUSE_GAP, PAUSE_R, PAUSE_AFTER = 11, 10, 3, 18
 LIVE_DOT = 20  # v1's 22-unit dot, at v2's times scale
 IDLE_CLOCK = (322, 282, 242)  # v1's 640 → 560 → 480 units, at 1088
 IDLE_GAP = 24  # v1's 48 units
+VIDEO = frozenset({"video", "tv"})
 
 
 # ---- ops beyond the shared Text, Rect and Dot -----------------------------------------------------
@@ -137,6 +142,11 @@ class ArtInfo:
 
 
 @dataclass(frozen=True)
+class IconInfo:
+    glow: str  # the no-art glow's colour, taken from the icon shown (np_icon.glow_color)
+
+
+@dataclass(frozen=True)
 class NpMedia:
     now: str  # "9:14"
     app: str
@@ -150,6 +160,9 @@ class NpMedia:
     position: float = 0.0  # seconds
     duration: float | None = None  # seconds; None: live
     art: ArtInfo | None = None
+    app_id: str | None = None
+    media_type: str | None = None  # "music", "video", "tv" or None
+    icon: IconInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -192,7 +205,8 @@ def content_for(state: NpState, now: datetime, clock: str, device: str, art: Art
         position = min(position, duration)
     return NpMedia(now=clock, app=state.app_name or APP_FALLBACK, paused=paused, title=state.title,
                    series=state.series, season=state.season, episode=state.episode, artist=state.artist,
-                   album=state.album, position=max(0.0, position), duration=duration, art=art)
+                   album=state.album, position=max(0.0, position), duration=duration, art=art,
+                   app_id=state.app_id, media_type=state.media_type)
 
 
 # ---- fitting (v2 layout.py) -----------------------------------------------------------------------
@@ -237,34 +251,47 @@ def fit_title(s: str, one: tuple[int, ...], two: tuple[int, ...], measure: Measu
         [ellipsize(a, px, BOLD, W, measure)]
 
 
-def subtitle(np: NpMedia) -> tuple[str, str] | None:
-    """(lead, tail): only the lead is cut. TV: series · S2, E4. Music: artist · album."""
+Run = tuple[str, str]  # (text, colour)
+
+
+def hero_and_detail(np: NpMedia) -> tuple[str, list[Run]]:
+    """TV: the series is the hero and the episode the detail, so the hero never changes as metadata
+    arrives. Film: the title alone. Music and the rest: v2's title over artist · album."""
     if np.series:
-        se = f"S{np.season}, E{np.episode}" if np.season is not None and np.episode is not None else ""
-        if not np.title or np.title == np.series:
-            return ("", se) if se else None
-        return np.series, f" · {se}" if se else ""
+        s, e = np.season, np.episode
+        se = (f"S{s} · E{e}" if s is not None and e is not None else f"Season {s}" if s is not None
+              else f"E{e}" if e is not None else "")
+        ep = np.title if np.title and np.title != np.series else ""
+        if se and ep:
+            return np.series, [(se, TEXT2), (SEP, TEXT2), (ep, TEXT)]
+        if se:
+            return np.series, [(f"Season {s} · Episode {e}" if s is not None and e is not None else se, TEXT2)]
+        return np.series, [(ep, TEXT)] if ep else []
+    hero = np.title or np.app
+    if np.media_type in VIDEO:
+        return hero, []
     parts = [p for p in (np.artist, np.album) if p]
-    return (" · ".join(parts), "") if parts else None
+    return hero, [(" · ".join(parts), TEXT2)] if parts else []
 
 
-def fit_subtitle(sub: tuple[str, str], ladder: tuple[int, ...], measure: Measure) -> tuple[int, str]:
-    lead, tail = sub
+def fit_detail(runs: list[Run], ladder: tuple[int, ...], measure: Measure) -> tuple[int, list[Run]]:
+    """The largest size that fits; at the smallest, only the last run (the episode title) is cut."""
+    def total(px: int) -> float:
+        return sum(measure(t, px, SEMIBOLD) for t, _ in runs)
+
     for px in ladder:
-        if measure(lead + tail, px, SEMIBOLD) <= W:
-            return px, lead + tail
+        if total(px) <= W:
+            return px, runs
     px = ladder[-1]
-    return px, ellipsize(lead, px, SEMIBOLD, W - measure(tail, px, SEMIBOLD), measure) + tail
+    head = sum(measure(t, px, SEMIBOLD) for t, _ in runs[:-1])
+    last, color = runs[-1]
+    return px, [*runs[:-1], (ellipsize(last, px, SEMIBOLD, W - head, measure), color)]
 
 
 def clock_str(sec: float, dur: float) -> str:
     sec = max(0, int(sec))
     h, m, s = sec // 3600, sec // 60 % 60, sec % 60
     return f"{h}:{m:02d}:{s:02d}" if dur >= 3600 else f"{sec // 60}:{s:02d}"
-
-
-def title_of(np: NpMedia) -> str:
-    return np.title or np.series or np.app
 
 
 # ---- ops ----------------------------------------------------------------------------------------
@@ -317,19 +344,28 @@ def progress_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
             text(f" · {elapsed}", px, MEDIUM, TEXT2, x + measure("Paused", px, wt), base)]
 
 
-def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], int]:
-    """Bottom-anchored: subtitle on a fixed baseline, title and app line stacked above it."""
+def detail_ops(runs: list[Run], px: int, x: float, base: float, measure: Measure) -> list[NpOp]:
     ops: list[NpOp] = []
-    sub, base = subtitle(np), SUB_BASE
-    if sub:
-        spx, s = fit_subtitle(sub, SUB_LADDER, measure)
-        ops.append(text(s, spx, SEMIBOLD, TEXT2, MARGIN, base))
-        base -= spx + GAP_TO_SUB
-    tpx, lines = fit_title(title_of(np), TITLE_ONE, TITLE_TWO, measure)
-    lead = round(tpx * TITLE_LEAD)
-    ops += [text(line, tpx, BOLD, TEXT, MARGIN, base - i * lead) for i, line in enumerate(reversed(lines))]
-    title_cap_top = base - (len(lines) - 1) * lead - cap(tpx, BOLD)
-    app_base = title_cap_top - APP_GAP
+    for t, color in runs:
+        ops.append(text(t, px, SEMIBOLD, color, x, base))
+        x += measure(t, px, SEMIBOLD)
+    return ops
+
+
+def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], int]:
+    """Bottom-anchored: the detail on a fixed baseline, the hero and app line stacked above it."""
+    ops: list[NpOp] = []
+    hero, detail = hero_and_detail(np)
+    base = DETAIL_BASE
+    if detail:
+        dpx, runs = fit_detail(detail, DETAIL, measure)
+        ops += detail_ops(runs, dpx, MARGIN, base, measure)
+        base -= cap(dpx, SEMIBOLD) + GAP_HERO_DETAIL
+    hpx, lines = fit_title(hero, HERO_ONE, HERO_TWO, measure)
+    lead = round(hpx * HERO_LEAD)
+    ops += [text(line, hpx, BOLD, TEXT, MARGIN, base - i * lead) for i, line in enumerate(reversed(lines))]
+    hero_top = base - (len(lines) - 1) * lead - cap(hpx, BOLD)
+    app_base = hero_top - APP_GAP
     ops.append(text(ellipsize(np.app, APP_PX, SEMIBOLD, W, measure), APP_PX, SEMIBOLD, TEXT2, MARGIN, app_base))
     return ops, app_base - cap(APP_PX, SEMIBOLD)
 
@@ -349,14 +385,15 @@ def art_ops(art: ArtInfo, text_top: int) -> list[NpOp]:
 
 
 def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
-    n, sub = NOART, subtitle(np)
-    tpx, lines = fit_title(title_of(np), n.one, n.two, measure)
-    lead = round(tpx * TITLE_LEAD)
-    spx, s = fit_subtitle(sub, n.sub, measure) if sub else (0, "")
-    # the block runs from the tile top to the subtitle baseline, centred between the clock and the bar
-    title_h = cap(tpx, BOLD) + (len(lines) - 1) * lead
-    block_h = n.tile + n.gap_to_title + title_h + (spx + GAP_TO_SUB if sub else 0)
-    tile_y = n.top + (SUB_BASE - n.top - block_h) / 2
+    n = NOART
+    hero, detail = hero_and_detail(np)
+    hpx, lines = fit_title(hero, n.one, n.two, measure)
+    lead = round(hpx * HERO_LEAD)
+    dpx, runs = fit_detail(detail, n.detail, measure) if detail else (0, [])
+    # the block runs from the tile top to the detail baseline, centred between the clock and the bar
+    hero_h = cap(hpx, BOLD) + (len(lines) - 1) * lead
+    block_h = n.tile + n.gap_to_title + hero_h + (GAP_HERO_DETAIL + cap(dpx, SEMIBOLD) if detail else 0)
+    tile_y = n.top + (DETAIL_BASE - n.top - block_h) / 2
     app_x = MARGIN + n.tile + n.app_gap
     ops: list[NpOp] = [
         rect(MARGIN, tile_y, n.tile, n.tile, n.tile_radius, TILE),
@@ -365,17 +402,18 @@ def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
         text(ellipsize(np.app, n.app_px, SEMIBOLD, FRAME - MARGIN - app_x, measure), n.app_px, SEMIBOLD, TEXT2, app_x,
              tile_y + (n.tile + cap(n.app_px, SEMIBOLD)) / 2),
     ]
-    base = tile_y + n.tile + n.gap_to_title + cap(tpx, BOLD)
-    ops += [text(line, tpx, BOLD, TEXT, MARGIN, base + i * lead) for i, line in enumerate(lines)]
-    if sub:
-        ops.append(text(s, spx, SEMIBOLD, TEXT2, MARGIN, base + (len(lines) - 1) * lead + spx + GAP_TO_SUB))
+    base = tile_y + n.tile + n.gap_to_title + cap(hpx, BOLD)
+    ops += [text(line, hpx, BOLD, TEXT, MARGIN, base + i * lead) for i, line in enumerate(lines)]
+    if detail:
+        ops += detail_ops(runs, dpx, MARGIN, base + (len(lines) - 1) * lead + GAP_HERO_DETAIL + cap(dpx, SEMIBOLD),
+                          measure)
     return ops
 
 
 def idle_ops(np: NpIdle, measure: Measure) -> list[NpOp]:
     """v1's clock face at v2's scale: the time centred and large, the quiet line under it."""
     size = next((z for z in IDLE_CLOCK if measure(np.now, z, BOLD) <= W), IDLE_CLOCK[-1])
-    ls = next((z for z in SUB_LADDER if measure(np.line, z, SEMIBOLD) <= W), SUB_LADDER[-1])
+    ls = next((z for z in DETAIL if measure(np.line, z, SEMIBOLD) <= W), DETAIL[-1])
     top = (FRAME - (size * LINE + IDLE_GAP + ls * LINE)) / 2
     return [text(np.now, size, BOLD, TEXT, FRAME / 2, top + size * BASELINE, "center"),
             text(ellipsize(np.line, ls, SEMIBOLD, W, measure), ls, SEMIBOLD, TEXT2, FRAME / 2,
