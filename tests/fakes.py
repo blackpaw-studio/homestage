@@ -388,8 +388,10 @@ class FakePyatv:
     scan (hosts=[ip]) returns the device at that address. Pairing accepts `pin`."""
 
     def __init__(self, devices: list | None = None, pin: str = "1234",
-                 credentials: str = "FAKE-CREDS", environ: dict | None = None) -> None:
+                 credentials: str = "FAKE-CREDS", environ: dict | None = None,
+                 unicast_blind: bool = False) -> None:
         self.devices = list(devices or [])
+        self.unicast_blind = unicast_blind  # off-subnet devices: only multicast (a reflector) finds them
         self.pin = pin
         self.credentials = credentials
         self.environ = {} if environ is None else environ
@@ -414,6 +416,8 @@ class FakePyatv:
     async def scan(self, loop, timeout=5, hosts=None, protocol=None, identifier=None, **kw):
         self.scans.append({"hosts": hosts, "timeout": timeout, "protocol": protocol, "identifier": identifier})
         found = list(self.devices) if hosts is None else [d for d in self.devices if str(d.address) in hosts]
+        if hosts is not None and self.unicast_blind:
+            found = []
         if identifier is not None:
             wanted = {identifier} if isinstance(identifier, str) else set(identifier)
             found = [d for d in found if wanted & set(getattr(d, "all_identifiers", ()))]

@@ -165,3 +165,33 @@ async def test_poll_errors_map_to_kinds():
     fake.poll_error = pyatv_exc.ConnectionLostError("gone")
     with pytest.raises(Unreachable):
         await link.poll()
+
+
+async def test_pairing_falls_back_to_multicast_when_unicast_finds_nothing(caplog):
+    fake = FakePyatv([LIVING], credentials=SENTINEL_AIR, unicast_blind=True)
+    with caplog.at_level(logging.WARNING):
+        handle = await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.AirPlay)
+    await handle.begin()
+    assert fake.scans[-1]["hosts"] is None and fake.handlers[-1].config.identifier == "ATV-LIVING"
+    assert any("multicast" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+    assert SENTINEL_AIR not in caplog.text
+
+
+async def test_connect_falls_back_to_multicast_by_identifier():
+    fake = FakePyatv([LIVING, BEDROOM], unicast_blind=True)
+    link = await boundary(fake).connect(library_entry(), creds())
+    assert link is not None and fake.connects[-1]["config"].identifier == "ATV-LIVING"
+
+
+async def test_scan_ip_falls_back_to_multicast_filtered_by_address():
+    fake = FakePyatv([LIVING, BEDROOM], unicast_blind=True)
+    found = await boundary(fake).scan_ip("192.0.2.40")
+    assert found.name == "Living Room"
+    assert await boundary(fake).scan_ip("192.0.2.99") is None
+
+
+async def test_unreachable_when_unicast_and_multicast_both_find_nothing(caplog):
+    fake = FakePyatv([], unicast_blind=True)
+    with caplog.at_level(logging.WARNING), pytest.raises(Unreachable):
+        await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.AirPlay)
+    assert any("192.0.2.40" in r.message and r.levelno == logging.WARNING for r in caplog.records)

@@ -1,9 +1,9 @@
 """The Apple TV pyatv boundary: find Apple TVs, pair AirPlay or Companion, and read what's playing.
 
 pyatv's `scan`, `pair` and `connect` are injected so tests fake them. Pairing and connecting
-rescan the device's stored address by unicast (plan N3), which finds an Apple TV across
-subnets and gives fresh AirPlay and Companion service records. Errors become `NeedsRepair`
-(credentials rejected), `Unreachable` or `Refused`, carrying no pyatv text. Nothing here
+rescan the device's stored address by unicast (plan N3), falling back to a multicast scan when
+unicast finds nothing (an Apple TV on another subnet), for fresh AirPlay and Companion service
+records. Errors become `NeedsRepair` (credentials rejected), `Unreachable` or `Refused`, carrying no pyatv text. Nothing here
 writes AIRPLAY_CLIENT_NAME (plan W3): pairing reads the name the receiver set.
 """
 
@@ -238,17 +238,38 @@ class PyatvAppleTvs:
         found = [f for f in map(_found, await self._scan_fn()) if f is not None]
         return sorted(found, key=lambda f: (f.name.lower(), f.ip))
 
+    async def _locate(self, address: str, identifiers: Iterable[str] | None = None) -> list[Any]:
+        """tvOS scan records for one Apple TV: by unicast to `address`, else by multicast.
+
+        Unicast mDNS gets no answer from an Apple TV on another subnet, but a multicast scan
+        reaches it through the LAN's mDNS reflector, so an empty unicast result falls back to
+        multicast, narrowed by identifier (or by address when there is none).
+        """
+        wanted = set(identifiers or ())
+        extra = {"identifier": wanted} if wanted else {}
+        configs = [c for c in await self._scan_fn(hosts=[address], **extra) if _is_tvos(c)]
+        if configs:
+            return configs
+        configs = [c for c in await self._scan_fn(**extra) if _is_tvos(c)]
+        if not wanted:
+            configs = [c for c in configs if str(c.address) == address]
+        if configs:
+            _LOGGER.warning("Apple TV at %s did not answer a unicast scan; found it by multicast", address)
+        else:
+            _LOGGER.warning("Apple TV at %s was not found by unicast or multicast scan", address)
+        return configs
+
     async def scan_ip(self, ip: str) -> FoundAppleTv | None:
-        """The Apple TV at one address (unicast mDNS works across subnets), or None."""
-        found = [f for f in map(_found, await self._scan_fn(hosts=[ip])) if f is not None and f.ip == ip]
+        """The Apple TV at one address (unicast mDNS, else multicast across subnets), or None."""
+        found = [f for f in map(_found, await self._locate(ip)) if f is not None and f.ip == ip]
         return found[0] if found else None
 
     async def _config(self, address: str, identifiers: Iterable[str]) -> Any:
         try:
-            configs = await self._scan_fn(hosts=[address], identifier=set(identifiers))
+            configs = await self._locate(address, identifiers)
         except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("Apple TV scan at %s failed: %s", address, type(exc).__name__)
             raise link_error(exc) from None
-        configs = [c for c in configs if _is_tvos(c)]
         if not configs:
             raise Unreachable()
         return configs[0]
