@@ -1,0 +1,158 @@
+"""Why a playback session ended: signal parsing and classification. Pure.
+
+Mapping per spec "Detecting dismissal vs drop (revised 2026-12-05)": any
+receiver-side connection close counts as receiver_stopped unless our source
+failed within SOURCE_GRACE_S of it; only our-side failures are connection_lost.
+"""
+
+from __future__ import annotations
+
+import plistlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Union
+
+
+class EndReason(str, Enum):
+    RECEIVER_STOPPED = "receiver_stopped"
+    TAKEN_OVER = "taken_over"
+    CONNECTION_LOST = "connection_lost"
+    ERROR = "error"
+    # Not classified from receiver signals: the director ended the show itself.
+    WINDOW_CLOSED = "window_closed"
+    STOPPED = "stopped"
+
+
+OUR_BUNDLE_ID = "studio.blackpaw.leo"
+# Clients the receiver reports when nothing else is playing (seen in mr-dryrun.log).
+IDLE_BUNDLE_IDS = frozenset({"com.apple.TVAirPlay", "com.apple.airplayd"})
+# A foreign client seen this long before a socket loss/stop still means takeover.
+TAKEOVER_GRACE_S = 3.0
+# A source failure this close to a receiver-side close means the failure was ours.
+SOURCE_GRACE_S = 3.0
+_STOPPED_STATES = frozenset({"stopped"})
+
+
+@dataclass(frozen=True)
+class ReceiverState:
+    """playbackState command on the event channel."""
+
+    rate: float | None
+    state: str | None
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class MrNowPlaying:
+    """A now-playing client/state report on the MediaRemote data channel."""
+
+    bundle_id: str | None
+    state: str | None
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class TransportLost:
+    channel: str  # "event", "mr" or "control"
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class SourceFailed:
+    detail: str = ""
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class Notification:
+    """A benign event-channel message (buffering, metadata, timing peers...)."""
+
+    name: str
+    at: float = 0.0
+
+
+@dataclass(frozen=True)
+class Unknown:
+    detail: str
+    at: float = 0.0
+
+
+Signal = Union[ReceiverState, MrNowPlaying, TransportLost, SourceFailed, Notification, Unknown]
+
+
+def parse_event_body(body: bytes, at: float = 0.0) -> Signal:
+    """Decode one event-channel request body (bplist with nested params.data bplist)."""
+    try:
+        outer = plistlib.loads(body)
+        if not isinstance(outer, dict):
+            return Unknown("event body is not a dict", at)
+        if "params" not in outer:
+            return Notification(str(outer.get("type", "unknown")), at)
+        inner = plistlib.loads(outer["params"]["data"])
+    except Exception as exc:  # noqa: BLE001 - any malformed body is just Unknown
+        return Unknown(f"undecodable event body: {type(exc).__name__}", at)
+    if not isinstance(inner, dict):
+        return Unknown("event data is not a dict", at)
+    if inner.get("type") == "playbackState":
+        params = inner.get("params") if isinstance(inner.get("params"), dict) else {}
+        rate = params.get("rate")
+        return ReceiverState(float(rate) if isinstance(rate, (int, float)) else None, inner.get("name"), at)
+    return Notification(str(inner.get("name") or inner.get("type") or "unknown"), at)
+
+
+def _is_foreign(signal: Signal) -> bool:
+    return (
+        isinstance(signal, MrNowPlaying)
+        and signal.bundle_id is not None
+        and signal.bundle_id != OUR_BUNDLE_ID
+        and signal.bundle_id not in IDLE_BUNDLE_IDS
+    )
+
+
+def _receiver_stopped(signal: Signal) -> bool:
+    return isinstance(signal, ReceiverState) and (signal.rate == 0 or signal.state in _STOPPED_STATES)
+
+
+def is_terminal(signal: Signal) -> bool:
+    """Does this signal end our session?"""
+    return (
+        _receiver_stopped(signal)
+        or _is_foreign(signal)
+        or isinstance(signal, (TransportLost, SourceFailed))
+    )
+
+
+def classify(signals: Sequence[Signal]) -> EndReason:
+    """Classify a session end; the last signal is the one that ended it."""
+    if not signals:
+        return EndReason.ERROR
+    trigger = signals[-1]
+    if _is_foreign(trigger):
+        return EndReason.TAKEN_OVER
+    recent_takeover = any(_is_foreign(s) and trigger.at - s.at <= TAKEOVER_GRACE_S for s in signals[:-1])
+    if _receiver_stopped(trigger):
+        return EndReason.TAKEN_OVER if recent_takeover else EndReason.RECEIVER_STOPPED
+    if isinstance(trigger, TransportLost):
+        # Revised after device checks: dismissal and phone takeover both just close
+        # our connections. A receiver-side close is receiver_stopped unless our
+        # source failed around the same time.
+        if recent_takeover:
+            return EndReason.TAKEN_OVER
+        recent_source_failure = any(
+            isinstance(s, SourceFailed) and trigger.at - s.at <= SOURCE_GRACE_S for s in signals[:-1]
+        )
+        return EndReason.CONNECTION_LOST if recent_source_failure else EndReason.RECEIVER_STOPPED
+    if isinstance(trigger, SourceFailed):
+        return EndReason.CONNECTION_LOST
+    return EndReason.ERROR
+
+
+def is_play_confirmation(signal: Signal) -> bool:
+    """The receiver reports our session's player (not another sender) as Playing."""
+    return isinstance(signal, MrNowPlaying) and signal.state == "Playing" and not _is_foreign(signal)
+
+
+def is_busy(signals: Sequence[Signal]) -> bool:
+    """Busy check: another sender's client is reported in state Playing."""
+    return any(_is_foreign(s) and s.state == "Playing" for s in signals)

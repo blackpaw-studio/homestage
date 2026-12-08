@@ -1,0 +1,26 @@
+{
+  "tv": {
+    "src": "assets/art-tv.png",
+    "w": 1920,
+    "h": 1080,
+    "tint": "#192a2f"
+  },
+  "music": {
+    "src": "assets/art-music.png",
+    "w": 1200,
+    "h": 1200,
+    "tint": "#341b14"
+  },
+  "movie": {
+    "src": "assets/art-movie.png",
+    "w": 800,
+    "h": 1200,
+    "tint": "#2c1b26"
+  },
+  "long": {
+    "src": "assets/art-long.png",
+    "w": 1920,
+    "h": 1080,
+    "tint": "#262b1c"
+  }
+}

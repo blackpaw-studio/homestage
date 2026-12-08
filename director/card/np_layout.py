@@ -1,0 +1,392 @@
+"""The Now Playing card's layout, v2.
+
+Pure: `NpMedia` or `NpIdle` in, draw ops out, in output px on the 1088 frame (the renderer scales
+by size / 1088 at paint time). A port of the v2 reference, which is normative: the same constants,
+fitting and positions, rounded with Python's round() as it does, so the ops match
+`v2/type-spec.json` exactly. It shares the delivery card's clock run, stage-bar geometry and
+colours. Live and idle, which v2 leaves on v1's design, take v2's type scale.
+
+The ops come in two lists: `static` (wash, scrims, artwork, text block, clock) changes with the
+item and the minute, and `moving` (the bar and times, or Live / Paused) changes every second, so
+the renderer can cache the static layer and redraw only the bottom band while something plays.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from director.card.delivery_layout import CLOCK, FRAME, MARGIN, STAGE, Run
+from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, TILE, Dot, Rect, Text
+from director.card.layout import BASE as BASELINE
+from director.now_playing_state import NpState
+
+Measure = Callable[[str, float, int], float]  # (text, px, weight) -> advance width, output px
+Cap = Callable[[float, int], int]  # (px, weight) -> cap height, output px
+
+W = FRAME - 2 * MARGIN  # 960
+MEDIUM, SEMIBOLD, BOLD = 500, 600, 700
+WHITE = "#ffffff"
+TRACK_ALPHA = 0.16
+PAUSED_ALPHA = 0.42
+ELLIPSIS = "…"
+MINUS = "−"
+APP_FALLBACK = "Apple TV"
+
+BAR_Y = 956  # the delivery stage bar's x, width, height and radius, raised for the times under it
+TIMES = Run(48, SEMIBOLD, 1032)  # 56 above the bottom edge
+SUB_LADDER = (56, 50, 44)
+SUB_BASE = BAR_Y - 56  # 900
+TITLE_ONE = (136, 120, 104)
+TITLE_TWO = (104, 92)
+TITLE_LEAD = 1.08
+GAP_TO_SUB = 40
+APP_PX, APP_GAP = 44, 44
+
+
+@dataclass(frozen=True)
+class ArtSpec:
+    top: int = 136
+    gap_to_text: int = 48
+    radius: int = 24
+    bleed_h: int = 612
+    fade: int = 200
+    fade_gap: int = 24
+
+
+ART = ArtSpec()
+WASH_MIX = 0.4
+SCRIM_ALPHA, SCRIM_RAMP = 0.6, 200
+TOP_SCRIM = (0, 180, 0.72, 0.0)  # lighter than delivery C's: it sits on artwork, not a map
+WIDE, WIDE_TOLERANCE = 16 / 9, 0.02
+
+
+@dataclass(frozen=True)
+class NoArtSpec:
+    tile: int = 120
+    tile_radius: int = 28
+    letter_px: int = 64
+    app_px: int = 64
+    app_gap: int = 32
+    gap_to_title: int = 72
+    one: tuple[int, ...] = (168, 148, 128)
+    two: tuple[int, ...] = (128, 112)
+    sub: tuple[int, ...] = (64, 56, 48)
+    top: int = 148
+
+
+NOART = NoArtSpec()
+PAUSE_W, PAUSE_GAP, PAUSE_R, PAUSE_AFTER = 11, 10, 3, 18
+LIVE_DOT = 20  # v1's 22-unit dot, at v2's times scale
+IDLE_CLOCK = (322, 282, 242)  # v1's 640 → 560 → 480 units, at 1088
+IDLE_GAP = 24  # v1's 48 units
+
+
+# ---- ops beyond the shared Text, Rect and Dot -----------------------------------------------------
+
+@dataclass(frozen=True)
+class Wash:
+    """The artwork's colour over the whole frame: blurred to 24 px, blended toward `tint` by 1 − mix."""
+    tint: str
+    mix: float
+
+
+@dataclass(frozen=True)
+class Scrim:
+    """`color` at alpha a0 above y0, linear to a1 at y1, a1 below."""
+    y0: float
+    y1: float
+    a0: float
+    a1: float
+    color: str = BG
+
+
+@dataclass(frozen=True)
+class Shadow:
+    dy: float
+    blur: float
+    alpha: float
+
+
+ART_SHADOW = Shadow(16, 28, 0.5)
+
+
+@dataclass(frozen=True)
+class Art:
+    """The artwork, cover-fitted to the box; `fade` (y0, y1) fades it out downwards."""
+    x: float
+    y: float
+    w: float
+    h: float
+    r: float
+    fade: tuple[float, float] | None
+    shadow: Shadow | None
+
+
+NpOp = Text | Rect | Dot | Wash | Scrim | Art
+
+
+# ---- content ----------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ArtInfo:
+    w: int
+    h: int
+    tint: str  # make_art.py tint(): the mean colour at lightness 0.14, saturation ≤ 0.45
+
+
+@dataclass(frozen=True)
+class NpMedia:
+    now: str  # "9:14"
+    app: str
+    paused: bool = False
+    title: str | None = None
+    series: str | None = None
+    season: int | None = None
+    episode: int | None = None
+    artist: str | None = None
+    album: str | None = None
+    position: float = 0.0  # seconds
+    duration: float | None = None  # seconds; None: live
+    art: ArtInfo | None = None
+
+
+@dataclass(frozen=True)
+class NpIdle:
+    """Nothing to show: the card is a clock face with one quiet line."""
+    now: str
+    line: str
+
+
+NpContent = NpMedia | NpIdle
+
+
+@dataclass(frozen=True)
+class NpOps:
+    static: tuple[NpOp, ...]
+    moving: tuple[NpOp, ...]
+
+
+SHOWN = {"playing": False, "seeking": False, "loading": False, "paused": True}  # play state -> paused
+
+
+def idle_line(state: NpState, device: str) -> str:
+    if state.status == "needs_repair":
+        return f"{device} needs re-pair"
+    if state.status == "connecting":
+        return f"Waiting for {device}"
+    return f"Nothing playing on {device}"
+
+
+def content_for(state: NpState, now: datetime, clock: str, device: str, art: ArtInfo | None) -> NpContent:
+    """What the card shows for one Apple TV at `now`. Seeking and loading keep the item on screen."""
+    paused = SHOWN.get(state.play_state)
+    if state.status != "connected" or paused is None:
+        return NpIdle(now=clock, line=idle_line(state, device))
+    duration = state.duration if state.duration is not None and state.duration > 0 else None
+    position = state.position or 0.0
+    if state.play_state == "playing" and state.updated_at is not None:
+        position += max(0.0, (now - state.updated_at).total_seconds())
+    if duration is not None:
+        position = min(position, duration)
+    return NpMedia(now=clock, app=state.app_name or APP_FALLBACK, paused=paused, title=state.title,
+                   series=state.series, season=state.season, episode=state.episode, artist=state.artist,
+                   album=state.album, position=max(0.0, position), duration=duration, art=art)
+
+
+# ---- fitting (v2 layout.py) -----------------------------------------------------------------------
+
+def ellipsize(s: str, px: float, weight: int, w: float, measure: Measure) -> str:
+    """Drop whole words first (and the punctuation they leave), then characters."""
+    if measure(s, px, weight) <= w:
+        return s
+    words = s.split(" ")
+    while len(words) > 1:
+        words = words[:-1]
+        cand = " ".join(words).rstrip(",:;·-") + ELLIPSIS
+        if measure(cand, px, weight) <= w:
+            return cand
+    chars = s
+    while chars and measure(chars + ELLIPSIS, px, weight) > w:
+        chars = chars[:-1]
+    return chars + ELLIPSIS
+
+
+def wrap2(s: str, px: float, weight: int, w: float, measure: Measure) -> tuple[str, str]:
+    words = s.split(" ")
+    i = 0
+    while i < len(words) and measure(" ".join(words[: i + 1]), px, weight) <= w:
+        i += 1
+    i = max(i, 1)
+    return " ".join(words[:i]), " ".join(words[i:])
+
+
+def fit_title(s: str, one: tuple[int, ...], two: tuple[int, ...], measure: Measure) -> tuple[int, list[str]]:
+    for px in one:
+        if measure(s, px, BOLD) <= W:
+            return px, [s]
+    for px in two:
+        a, b = wrap2(s, px, BOLD, W, measure)
+        if b and measure(b, px, BOLD) <= W and measure(a, px, BOLD) <= W:
+            return px, [a, b]
+    px = two[-1]
+    a, b = wrap2(s, px, BOLD, W, measure)
+    # a first word wider than the frame is cut too (v2 leaves it whole)
+    return px, [ellipsize(a, px, BOLD, W, measure), ellipsize(b, px, BOLD, W, measure)] if b else \
+        [ellipsize(a, px, BOLD, W, measure)]
+
+
+def subtitle(np: NpMedia) -> tuple[str, str] | None:
+    """(lead, tail): only the lead is cut. TV: series · S2, E4. Music: artist · album."""
+    if np.series:
+        se = f"S{np.season}, E{np.episode}" if np.season is not None and np.episode is not None else ""
+        if not np.title or np.title == np.series:
+            return ("", se) if se else None
+        return np.series, f" · {se}" if se else ""
+    parts = [p for p in (np.artist, np.album) if p]
+    return (" · ".join(parts), "") if parts else None
+
+
+def fit_subtitle(sub: tuple[str, str], ladder: tuple[int, ...], measure: Measure) -> tuple[int, str]:
+    lead, tail = sub
+    for px in ladder:
+        if measure(lead + tail, px, SEMIBOLD) <= W:
+            return px, lead + tail
+    px = ladder[-1]
+    return px, ellipsize(lead, px, SEMIBOLD, W - measure(tail, px, SEMIBOLD), measure) + tail
+
+
+def clock_str(sec: float, dur: float) -> str:
+    sec = max(0, int(sec))
+    h, m, s = sec // 3600, sec // 60 % 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if dur >= 3600 else f"{sec // 60}:{s:02d}"
+
+
+def title_of(np: NpMedia) -> str:
+    return np.title or np.series or np.app
+
+
+# ---- ops ----------------------------------------------------------------------------------------
+
+def text(s: str, px: float, weight: int, color: str, x: float, base: float, align: str = "left") -> Text:
+    return Text(round(x), round(base), px, weight, color, s, align)  # type: ignore[arg-type]
+
+
+def rect(x: float, y: float, w: float, h: float, r: float, fill: str, alpha: float = 1.0) -> Rect:
+    return Rect(round(x), round(y), round(w), round(h), r, fill, alpha)
+
+
+def clock_op(np: NpMedia) -> Text:
+    return text(np.now, CLOCK.size, CLOCK.weight, TEXT, FRAME / 2, CLOCK.base, "center")
+
+
+def pause_glyph(base: float, cap: Cap) -> list[NpOp]:
+    ch = cap(TIMES.size, TIMES.weight)
+    return [rect(MARGIN, base - ch, PAUSE_W, ch, PAUSE_R, TEXT),
+            rect(MARGIN + PAUSE_W + PAUSE_GAP, base - ch, PAUSE_W, ch, PAUSE_R, TEXT)]
+
+
+def live_ops(np: NpMedia, cap: Cap) -> list[NpOp]:
+    """No duration: no bar, and the elapsed slot says Live (or Paused, with no time)."""
+    px, wt, base = TIMES
+    if np.paused:
+        return [*pause_glyph(base, cap), text("Paused", px, wt, TEXT, MARGIN + 2 * PAUSE_W + PAUSE_GAP + PAUSE_AFTER,
+                                              base)]
+    y = base - cap(px, wt) / 2 - LIVE_DOT / 2
+    return [Dot(MARGIN, y, LIVE_DOT, GOLD), text("Live", px, wt, GOLD, MARGIN + LIVE_DOT + PAUSE_AFTER, base)]
+
+
+def progress_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
+    if np.duration is None:
+        return live_ops(np, cap)
+    f = max(0.0, min(1.0, np.position / np.duration))
+    fill_w = max(STAGE.h, W * f) if np.position > 0 else 0
+    ops: list[NpOp] = [rect(STAGE.x, BAR_Y, STAGE.w, STAGE.h, STAGE.h / 2, WHITE, TRACK_ALPHA)]
+    if fill_w:
+        fill, alpha = (WHITE, PAUSED_ALPHA) if np.paused else (GOLD, 1.0)
+        ops.append(rect(STAGE.x, BAR_Y, fill_w, STAGE.h, STAGE.h / 2, fill, alpha))
+    px, wt, base = TIMES
+    elapsed = clock_str(np.position, np.duration)
+    ops.append(text(MINUS + clock_str(np.duration - np.position, np.duration), px, wt, TEXT2, FRAME - MARGIN, base,
+                    "right"))
+    if not np.paused:
+        return [*ops, text(elapsed, px, wt, TEXT, MARGIN, base)]
+    x = MARGIN + 2 * PAUSE_W + PAUSE_GAP + PAUSE_AFTER
+    return [*ops, *pause_glyph(base, cap), text("Paused", px, wt, TEXT, x, base),
+            text(f" · {elapsed}", px, MEDIUM, TEXT2, x + measure("Paused", px, wt), base)]
+
+
+def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], int]:
+    """Bottom-anchored: subtitle on a fixed baseline, title and app line stacked above it."""
+    ops: list[NpOp] = []
+    sub, base = subtitle(np), SUB_BASE
+    if sub:
+        spx, s = fit_subtitle(sub, SUB_LADDER, measure)
+        ops.append(text(s, spx, SEMIBOLD, TEXT2, MARGIN, base))
+        base -= spx + GAP_TO_SUB
+    tpx, lines = fit_title(title_of(np), TITLE_ONE, TITLE_TWO, measure)
+    lead = round(tpx * TITLE_LEAD)
+    ops += [text(line, tpx, BOLD, TEXT, MARGIN, base - i * lead) for i, line in enumerate(reversed(lines))]
+    title_cap_top = base - (len(lines) - 1) * lead - cap(tpx, BOLD)
+    app_base = title_cap_top - APP_GAP
+    ops.append(text(ellipsize(np.app, APP_PX, SEMIBOLD, W, measure), APP_PX, SEMIBOLD, TEXT2, MARGIN, app_base))
+    return ops, app_base - cap(APP_PX, SEMIBOLD)
+
+
+def art_ops(art: ArtInfo, text_top: int) -> list[NpOp]:
+    aspect = art.w / art.h
+    wash = Wash(art.tint, WASH_MIX)
+    scrim = Scrim(text_top - SCRIM_RAMP, text_top, 0.0, SCRIM_ALPHA)  # under the artwork, never on it
+    if abs(aspect - WIDE) / WIDE <= WIDE_TOLERANCE:
+        fade_end = min(text_top - ART.fade_gap, ART.bleed_h)
+        bleed = Art(0, 0, FRAME, ART.bleed_h, 0, (fade_end - ART.fade, fade_end), None)
+        return [wash, scrim, bleed, Scrim(*TOP_SCRIM)]
+    box_h = text_top - ART.gap_to_text - ART.top
+    h = box_h if aspect <= W / box_h else W / aspect
+    w = h * aspect
+    return [wash, scrim, Art(round((FRAME - w) / 2), ART.top, round(w), round(h), ART.radius, None, ART_SHADOW)]
+
+
+def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
+    n, sub = NOART, subtitle(np)
+    tpx, lines = fit_title(title_of(np), n.one, n.two, measure)
+    lead = round(tpx * TITLE_LEAD)
+    spx, s = fit_subtitle(sub, n.sub, measure) if sub else (0, "")
+    # the block runs from the tile top to the subtitle baseline, centred between the clock and the bar
+    title_h = cap(tpx, BOLD) + (len(lines) - 1) * lead
+    block_h = n.tile + n.gap_to_title + title_h + (spx + GAP_TO_SUB if sub else 0)
+    tile_y = n.top + (SUB_BASE - n.top - block_h) / 2
+    app_x = MARGIN + n.tile + n.app_gap
+    ops: list[NpOp] = [
+        rect(MARGIN, tile_y, n.tile, n.tile, n.tile_radius, TILE),
+        text(np.app[:1].upper(), n.letter_px, BOLD, TEXT2, MARGIN + n.tile / 2,
+             tile_y + (n.tile + cap(n.letter_px, BOLD)) / 2, "center"),
+        text(ellipsize(np.app, n.app_px, SEMIBOLD, FRAME - MARGIN - app_x, measure), n.app_px, SEMIBOLD, TEXT2, app_x,
+             tile_y + (n.tile + cap(n.app_px, SEMIBOLD)) / 2),
+    ]
+    base = tile_y + n.tile + n.gap_to_title + cap(tpx, BOLD)
+    ops += [text(line, tpx, BOLD, TEXT, MARGIN, base + i * lead) for i, line in enumerate(lines)]
+    if sub:
+        ops.append(text(s, spx, SEMIBOLD, TEXT2, MARGIN, base + (len(lines) - 1) * lead + spx + GAP_TO_SUB))
+    return ops
+
+
+def idle_ops(np: NpIdle, measure: Measure) -> list[NpOp]:
+    """v1's clock face at v2's scale: the time centred and large, the quiet line under it."""
+    size = next((z for z in IDLE_CLOCK if measure(np.now, z, BOLD) <= W), IDLE_CLOCK[-1])
+    ls = next((z for z in SUB_LADDER if measure(np.line, z, SEMIBOLD) <= W), SUB_LADDER[-1])
+    top = (FRAME - (size * LINE + IDLE_GAP + ls * LINE)) / 2
+    return [text(np.now, size, BOLD, TEXT, FRAME / 2, top + size * BASELINE, "center"),
+            text(ellipsize(np.line, ls, SEMIBOLD, W, measure), ls, SEMIBOLD, TEXT2, FRAME / 2,
+                 top + size * LINE + IDLE_GAP + ls * BASELINE, "center")]
+
+
+def layout_now_playing(np: NpContent, measure: Measure, cap: Cap) -> NpOps:
+    if isinstance(np, NpIdle):
+        return NpOps(tuple(idle_ops(np, measure)), ())
+    moving = tuple(progress_ops(np, measure, cap))
+    if np.art is None:
+        return NpOps((*noart_ops(np, measure, cap), clock_op(np)), moving)
+    block, text_top = text_block(np, measure, cap)
+    return NpOps((*art_ops(np.art, text_top), *block, clock_op(np)), moving)

@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest';
+import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger } from './api';
+import {
+  DEFAULT_HOLD_MIN,
+  MAX_RULES,
+  MAX_TRIGGER_APPS,
+  appChips,
+  appOptions,
+  appsHint,
+  appsOffText,
+  emptyRule,
+  matchKind,
+  ruleErrorsFromServer,
+  setMatch,
+  switchTrigger,
+  toRulePayload,
+  toggleApp,
+  validateRule,
+  validateRuleList,
+} from './ruleForm';
+
+const SOURCES = ['camera', 'sky'];
+const SUN: SunTrigger = { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 };
+const SCHEDULE: ScheduleTrigger = { type: 'schedule', days: ['mon', 'fri'], start: '18:00', end: '19:00' };
+const HA: HaStateTrigger = {
+  type: 'ha_state', entity_id: 'binary_sensor.door', match: { equals: 'on' }, hold_after_min: 5, max_min: null,
+};
+const RULE: Rule = {
+  id: 'golden-hour', name: 'Golden hour', enabled: true, source_id: 'camera', trigger: SUN, active_hours: null,
+};
+const withTrigger = (trigger: Trigger, over: Partial<Rule> = {}): Rule => ({ ...RULE, trigger, ...over });
+const errors = (rule: Rule) => validateRule(rule, SOURCES);
+
+describe('defaults', () => {
+  it('starts a new rule enabled, on the given source, with a valid sunset trigger', () => {
+    const draft = emptyRule('sky');
+    expect(draft).toMatchObject({ id: null, enabled: true, source_id: 'sky', active_hours: null });
+    expect(draft.trigger.type).toBe('sun');
+    expect(Object.keys(validateRule({ ...draft, name: 'x' }, SOURCES))).toEqual([]);
+  });
+
+  it('defaults an HA trigger’s hold to 5 minutes with no cap', () => {
+    const rule = switchTrigger(RULE, 'ha_state');
+    expect(rule.trigger).toMatchObject({ type: 'ha_state', hold_after_min: DEFAULT_HOLD_MIN, max_min: null });
+    expect(DEFAULT_HOLD_MIN).toBe(5);
+  });
+});
+
+describe('switchTrigger', () => {
+  it('keeps the name, source, enabled flag and active hours', () => {
+    const rule: Rule = { ...RULE, enabled: false, source_id: 'sky', active_hours: { start: '08:00', end: '22:00' } };
+    for (const type of ['schedule', 'ha_state', 'sun'] as const) {
+      const out = switchTrigger(rule, type);
+      expect(out.trigger.type).toBe(type);
+      expect(out).toMatchObject({ id: rule.id, name: rule.name, enabled: false, source_id: 'sky', active_hours: rule.active_hours });
+    }
+  });
+
+  it('leaves the trigger alone when the type doesn’t change', () => {
+    expect(switchTrigger(RULE, 'sun')).toBe(RULE);
+  });
+});
+
+describe('validateRule mirrors the server’s 422 boundaries', () => {
+  it('name: 1–60 characters after trimming', () => {
+    expect(errors({ ...RULE, name: ' ' })).toHaveProperty('name');
+    expect(errors({ ...RULE, name: 'a'.repeat(61) })).toHaveProperty('name');
+    expect(errors({ ...RULE, name: 'a'.repeat(60) })).toEqual({});
+  });
+
+  it('source: must be one of the saved sources', () => {
+    expect(errors({ ...RULE, source_id: 'gone' })).toHaveProperty('source_id');
+  });
+
+  it('sun offsets: whole minutes within ±240', () => {
+    expect(errors(withTrigger({ ...SUN, start_offset_min: -240, end_offset_min: 240 }))).toEqual({});
+    expect(errors(withTrigger({ ...SUN, start_offset_min: -241 }))).toHaveProperty('trigger.start_offset_min');
+    expect(errors(withTrigger({ ...SUN, end_offset_min: 241 }))).toHaveProperty('trigger.end_offset_min');
+    expect(errors(withTrigger({ ...SUN, end_offset_min: 1.5 }))).toHaveProperty('trigger.end_offset_min');
+  });
+
+  it('sun: sunrise and sunset need start before end; golden hour does not', () => {
+    expect(errors(withTrigger({ ...SUN, start_offset_min: 10, end_offset_min: 10 }))).toHaveProperty('trigger');
+    expect(errors(withTrigger({ ...SUN, event: 'sunrise', start_offset_min: 5, end_offset_min: 0 }))).toHaveProperty('trigger');
+    expect(errors(withTrigger({ ...SUN, event: 'golden_hour_evening', start_offset_min: 10, end_offset_min: 0 }))).toEqual({});
+  });
+
+  it('schedule: at least one day, no repeats', () => {
+    expect(errors(withTrigger(SCHEDULE))).toEqual({});
+    expect(errors(withTrigger({ ...SCHEDULE, days: [] }))).toHaveProperty('trigger.days');
+    expect(errors(withTrigger({ ...SCHEDULE, days: ['mon', 'mon'] }))).toHaveProperty('trigger.days');
+  });
+
+  it('schedule: 24-hour HH:MM times that differ (an overnight span is fine)', () => {
+    expect(errors(withTrigger({ ...SCHEDULE, start: '23:59', end: '00:00' }))).toEqual({});
+    expect(errors(withTrigger({ ...SCHEDULE, start: '24:00' }))).toHaveProperty('trigger.start');
+    expect(errors(withTrigger({ ...SCHEDULE, end: '9:00' }))).toHaveProperty('trigger.end');
+    expect(errors(withTrigger({ ...SCHEDULE, start: '18:00', end: '18:00' }))).toHaveProperty('trigger');
+  });
+
+  it('ha_state: a domain.object entity id', () => {
+    expect(errors(withTrigger(HA))).toEqual({});
+    expect(errors(withTrigger({ ...HA, entity_id: '' }))).toHaveProperty('trigger.entity_id');
+    expect(errors(withTrigger({ ...HA, entity_id: 'Sensor.Door' }))).toHaveProperty('trigger.entity_id');
+    expect(errors(withTrigger({ ...HA, entity_id: 'door' }))).toHaveProperty('trigger.entity_id');
+  });
+
+  it('ha_state: equals is a non-empty state, above/below a finite number', () => {
+    expect(errors(withTrigger({ ...HA, match: { equals: '' } }))).toHaveProperty('trigger.match');
+    expect(errors(withTrigger({ ...HA, match: { equals: 'x'.repeat(256) } }))).toHaveProperty('trigger.match');
+    expect(errors(withTrigger({ ...HA, match: { above: -3.5 } }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, match: { below: Number.NaN } }))).toHaveProperty('trigger.match');
+  });
+
+  it('ha_state: hold 0–120 and cap 1–720 or none', () => {
+    expect(errors(withTrigger({ ...HA, hold_after_min: 0, max_min: 1 }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, hold_after_min: 120, max_min: 720 }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, hold_after_min: 121 }))).toHaveProperty('trigger.hold_after_min');
+    expect(errors(withTrigger({ ...HA, hold_after_min: -1 }))).toHaveProperty('trigger.hold_after_min');
+    expect(errors(withTrigger({ ...HA, max_min: 0 }))).toHaveProperty('trigger.max_min');
+    expect(errors(withTrigger({ ...HA, max_min: 721 }))).toHaveProperty('trigger.max_min');
+  });
+
+  it('active hours: valid, differing times', () => {
+    expect(errors({ ...RULE, active_hours: { start: '22:00', end: '06:00' } })).toEqual({});
+    expect(errors({ ...RULE, active_hours: { start: '25:00', end: '06:00' } })).toHaveProperty('active_hours.start');
+    expect(errors({ ...RULE, active_hours: { start: '06:00', end: '06:00' } })).toHaveProperty('active_hours');
+  });
+});
+
+describe('match editing', () => {
+  it('reads and sets the one comparison', () => {
+    expect(matchKind({ equals: 'on' })).toBe('equals');
+    expect(matchKind({ below: 3 })).toBe('below');
+    expect(setMatch('above', '42.5')).toEqual({ above: 42.5 });
+    expect(setMatch('equals', 'on')).toEqual({ equals: 'on' });
+    expect(Number.isNaN((setMatch('below', 'abc') as { below: number }).below)).toBe(true);
+    expect(Number.isNaN((setMatch('below', '  ') as { below: number }).below)).toBe(true);
+  });
+});
+
+describe('list and server errors', () => {
+  it('caps the list at the server’s limit', () => {
+    expect(validateRuleList(Array.from({ length: MAX_RULES }, () => RULE))).toEqual({});
+    expect(validateRuleList(Array.from({ length: MAX_RULES + 1 }, () => RULE))).toHaveProperty('rules');
+  });
+
+  it('keeps only this rule’s fields, relative to it', () => {
+    const fields = { 'rules.2.trigger.days': 'bad', 'rules.2.trigger': 'empty', 'rules.20.name': 'x', 'sources.2.url': 'y' };
+    expect(ruleErrorsFromServer(fields, 2)).toEqual({ 'trigger.days': 'bad', trigger: 'empty' });
+  });
+
+  it('trims the name and entity id in the payload without mutating the draft', () => {
+    const draft = withTrigger({ ...HA, entity_id: ' binary_sensor.door ' }, { name: ' Door ' });
+    const out = toRulePayload(draft);
+    expect(out.name).toBe('Door');
+    expect((out.trigger as HaStateTrigger).entity_id).toBe('binary_sensor.door');
+    expect(draft.name).toBe(' Door ');
+  });
+});
+
+const NP: NowPlayingTrigger = {
+  type: 'now_playing', device_id: 'living-room', apps: [], hold_after_min: 5, max_min: null,
+};
+const app = (bundle_id: string, name = bundle_id): AtvApp => ({ bundle_id, name });
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `com.example.app${i}`);
+
+describe('the Now Playing trigger', () => {
+  it('defaults to any app, a 5 minute hold and no cap, with no Apple TV picked', () => {
+    expect(switchTrigger(RULE, 'now_playing').trigger).toEqual({ ...NP, device_id: '' });
+    expect(errors(switchTrigger(RULE, 'now_playing'))).toEqual({ 'trigger.device_id': 'Pick an Apple TV.' });
+    expect(errors(withTrigger(NP))).toEqual({});
+  });
+
+  it('mirrors the server: up to 50 distinct bundle ids, hold 0–120, cap 1–720 or none', () => {
+    expect(MAX_TRIGGER_APPS).toBe(50);
+    expect(errors(withTrigger({ ...NP, apps: ids(50) }))).toEqual({});
+    expect(errors(withTrigger({ ...NP, apps: ids(51) }))).toHaveProperty('trigger.apps');
+    expect(errors(withTrigger({ ...NP, apps: ['com.a', 'com.a'] }))).toHaveProperty('trigger.apps');
+    expect(errors(withTrigger({ ...NP, apps: ['-bad'] }))).toHaveProperty('trigger.apps');
+    expect(errors(withTrigger({ ...NP, hold_after_min: 121, max_min: 0 }))).toEqual({
+      'trigger.hold_after_min': expect.any(String), 'trigger.max_min': expect.any(String),
+    });
+  });
+
+  it('toggles an app on and off without mutating, and stops adding at the cap', () => {
+    const one = toggleApp(NP, 'com.apple.TVWatchList');
+    expect(one.apps).toEqual(['com.apple.TVWatchList']);
+    expect(NP.apps).toEqual([]);
+    expect(toggleApp(one, 'com.apple.TVWatchList').apps).toEqual([]);
+    const full = { ...NP, apps: ids(50) };
+    expect(toggleApp(full, 'com.example.more')).toBe(full);
+    expect(toggleApp(full, 'com.example.app3').apps).toHaveLength(49);
+  });
+
+  it('keeps a chosen app that is no longer installed, named from what played when it can be', () => {
+    const chips = appChips(['com.a', 'com.gone', 'com.seen'], [app('com.a', 'Apple TV+')], [app('com.seen', 'Orpheus+')]);
+    expect(chips).toEqual([
+      { bundle_id: 'com.a', name: 'Apple TV+', missing: false, unseen: true },
+      { bundle_id: 'com.gone', name: 'com.gone', missing: true, unseen: true },
+      { bundle_id: 'com.seen', name: 'Orpheus+', missing: false, unseen: false },
+    ]);
+  });
+
+  it('marks nothing missing while the installed list is unknown', () => {
+    expect(appChips(['com.a'], null, [])).toEqual([{ bundle_id: 'com.a', name: 'com.a', missing: false, unseen: true }]);
+  });
+
+  it('lists recently playing apps first, then the rest, filtered by name or bundle id', () => {
+    const installed = [app('com.disney', 'Disney+'), app('com.plex', 'Plex'), app('com.orpheus-prime', 'Orpheus')];
+    const recent = [app('com.orpheus', 'Orpheus+'), app('com.plex', 'Plex')];
+    expect(appOptions(installed, recent, '')).toEqual({ recent, installed: [installed[0], installed[2]] });
+    expect(appOptions(installed, recent, 'ORPH')).toEqual({ recent: [recent[0]], installed: [installed[2]] });
+    expect(appOptions(installed, recent, 'com.dis')).toEqual({ recent: [], installed: [installed[0]] });
+    expect(appOptions(null, recent, ' plex ')).toEqual({ recent: [recent[1]], installed: [] });
+  });
+});
+
+describe('the apps row without the app list', () => {
+  it('counts chosen apps whether or not the app list is paired, since they filter either way', () => {
+    expect(appsHint(true, 2)).toEqual({ count: 2, text: 'chosen' });
+    expect(appsHint(false, 2)).toEqual({ count: 2, text: 'chosen' });
+    expect(appsHint(true, 0)).toEqual({ count: null, text: 'None chosen: any app counts' });
+    expect(appsHint(false, 0)).toEqual({ count: null, text: 'Any app counts' });
+  });
+
+  it('says chosen apps already filter, and that pairing is for adding more', () => {
+    expect(appsOffText(0)).toBe('Pair the app list to filter by app.');
+    expect(appsOffText(2)).toBe('Only the chosen apps start this rule. Pair the app list to add others.');
+  });
+});

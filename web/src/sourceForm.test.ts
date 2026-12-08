@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest';
+import type { CardSource, NowPlayingSource, StreamSource } from './api';
+import { emptyCard } from './cardForm';
+import {
+  MAX_SOURCES,
+  emptySource,
+  setKind,
+  sourceErrorsFromServer,
+  streamKind,
+  toDraft,
+  toSourcePayload,
+  validateSource,
+  validateSourceList,
+} from './sourceForm';
+
+const STREAM: StreamSource = { id: 'camera', name: 'Camera', kind: 'stream', url: 'rtsp://cam.lan:554/stream', crop: null };
+const SOURCE = toDraft(STREAM);
+const CARD: CardSource = {
+  id: 'delivery', name: 'Delivery', kind: 'card',
+  card: { title: 'Dinner', fields: [{ label: 'PIN', entity_id: 'sensor.pin', attribute: null }], highlight_field: 0, image_entity: null, map: null },
+};
+const NP: NowPlayingSource = { id: 'tv-time', name: 'TV time', kind: 'now_playing', now_playing: { device_id: 'living-room' } };
+
+describe('validateSource', () => {
+  it('accepts every scheme the server accepts', () => {
+    for (const url of ['http://cam/x', 'https://cam/x', 'rtsp://cam/x', 'rtsps://cam:322/x']) {
+      expect(validateSource({ ...SOURCE, url })).toEqual({});
+    }
+  });
+
+  it.each([
+    ['ftp://cam/x', 'scheme'],
+    ['rtsp://', 'no host'],
+    ['rtsp://cam/a b', 'inner whitespace'],
+    ['', 'empty'],
+    [`http://cam/${'a'.repeat(2048)}`, 'over 2048 characters'],
+  ])('rejects %s (%s)', (url) => {
+    expect(validateSource({ ...SOURCE, url })).toHaveProperty('url');
+  });
+
+  it('requires a name of 1–60 characters after trimming', () => {
+    expect(validateSource({ ...SOURCE, name: '   ' })).toHaveProperty('name');
+    expect(validateSource({ ...SOURCE, name: 'a'.repeat(61) })).toHaveProperty('name');
+    expect(validateSource({ ...SOURCE, name: ` ${'a'.repeat(60)} ` })).toEqual({});
+  });
+
+  it('allows a null crop and checks a crop’s fields like the server (even, non-negative, positive size)', () => {
+    expect(validateSource({ ...SOURCE, crop: null })).toEqual({});
+    expect(validateSource({ ...SOURCE, crop: { x: 0, y: 2, size: 720 } })).toEqual({});
+    expect(validateSource({ ...SOURCE, crop: { x: -2, y: 1, size: 0 } })).toEqual({
+      'crop.x': expect.any(String),
+      'crop.y': expect.any(String),
+      'crop.size': expect.any(String),
+    });
+    expect(validateSource({ ...SOURCE, crop: { x: 0, y: 0, size: 3 } })).toHaveProperty('crop.size');
+  });
+
+  it('starts a new source empty and invalid', () => {
+    const draft = emptySource();
+    expect(draft.id).toBeNull();
+    expect(Object.keys(validateSource(draft)).sort()).toEqual(['name', 'url']);
+  });
+
+  it('checks a card’s name and card, never a URL or crop', () => {
+    const draft = setKind(emptySource(), 'card');
+    expect(Object.keys(validateSource(draft)).sort()).toEqual(['card.title', 'name']);
+    expect(validateSource(toDraft(CARD))).toEqual({});
+  });
+});
+
+describe('kinds', () => {
+  it('fills the parts a kind lacks so switching never loses input', () => {
+    expect(toDraft(STREAM).card).toEqual(emptyCard());
+    expect(toDraft(CARD)).toMatchObject({ url: '', crop: null, card: CARD.card });
+  });
+
+  it('keeps the URL and crop in the draft while it is a card, and back', () => {
+    const draft = { ...SOURCE, crop: { x: 0, y: 0, size: 720 } };
+    const back = setKind(setKind(draft, 'card'), 'stream');
+    expect(back).toEqual(draft);
+  });
+});
+
+describe('validateSourceList', () => {
+  it('caps the list at the server’s limit', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...SOURCE, id: `s${i}` }));
+    expect(validateSourceList(many(MAX_SOURCES))).toEqual({});
+    expect(validateSourceList(many(MAX_SOURCES + 1))).toHaveProperty('sources');
+  });
+});
+
+describe('sourceErrorsFromServer', () => {
+  it('keeps only this source’s fields, relative to it', () => {
+    const fields = { 'sources.1.url': 'bad', 'sources.1.crop': 'too big', 'sources.10.name': 'other', 'rules.1.name': 'x' };
+    expect(sourceErrorsFromServer(fields, 1)).toEqual({ url: 'bad', crop: 'too big' });
+  });
+});
+
+describe('toSourcePayload', () => {
+  it('trims the name and URL and returns a new object', () => {
+    const draft = { ...SOURCE, name: '  Camera ', url: ' rtsp://cam/x ' };
+    const out = toSourcePayload(draft);
+    expect(out).toEqual({ ...STREAM, url: 'rtsp://cam/x' });
+    expect(draft.name).toBe('  Camera ');
+  });
+
+  it('sends a card without the URL or crop kept in its draft', () => {
+    const draft = { ...toDraft(CARD), url: 'rtsp://cam/x', crop: { x: 0, y: 0, size: 720 } };
+    expect(toSourcePayload(draft)).toEqual(CARD);
+  });
+});
+
+describe('streamKind', () => {
+  it('names the kind and host, never the path, query or credentials', () => {
+    expect(streamKind('rtsps://user:pw@192.168.1.40:7441/kX9pQ?token=t')).toEqual({ kind: 'RTSP', host: '192.168.1.40:7441' });
+    expect(streamKind('https://cam.example.com/camera/index.m3u8')).toEqual({ kind: 'HLS', host: 'cam.example.com' });
+    expect(streamKind('ftp://x/y')).toBeNull();
+    expect(streamKind('not a url')).toBeNull();
+  });
+});
+
+describe('the Now Playing kind', () => {
+  it('round-trips a Now Playing source and sends only its device', () => {
+    const draft = toDraft(NP);
+    expect(draft).toMatchObject({ kind: 'now_playing', deviceId: 'living-room', url: '', crop: null, card: emptyCard() });
+    expect(toSourcePayload(draft)).toEqual(NP);
+  });
+
+  it('needs a name and an Apple TV, never a URL, crop or card', () => {
+    const draft = setKind(emptySource(), 'now_playing');
+    expect(Object.keys(validateSource(draft)).sort()).toEqual(['name', 'now_playing.device_id']);
+    expect(validateSource(toDraft(NP))).toEqual({});
+  });
+
+  it('keeps the stream and card parts while it is Now Playing, and the device while it is not', () => {
+    const draft = { ...SOURCE, crop: { x: 0, y: 0, size: 720 } };
+    const np = { ...setKind(draft, 'now_playing'), deviceId: 'den' };
+    expect(setKind(np, 'stream')).toEqual({ ...draft, deviceId: 'den' });
+    expect(setKind(setKind(np, 'card'), 'now_playing').deviceId).toBe('den');
+  });
+
+  it('fills an empty device for the other kinds', () => {
+    expect(toDraft(STREAM).deviceId).toBe('');
+    expect(emptySource().deviceId).toBe('');
+  });
+});

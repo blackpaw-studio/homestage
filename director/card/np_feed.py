@@ -1,0 +1,141 @@
+"""NowPlayingFeed: the latest frame of one Apple TV's Now Playing card, kept current while it plays.
+
+It renders at once on start, so the remuxer has a frame before ffmpeg starts: the idle or
+waiting card at worst, never an error for a down or missing device. Then it renders again when
+the service says that device's card changed (a new item, a pause, artwork arriving), just after
+each displayed second while something plays (the bar and times move), and just after each minute
+turns in every state (the clock). Changes coalesce to at most one render per encoded frame.
+A render failure is kept and raised to the consumer from `frame_bytes()`, as CardFeed does.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+from PIL import Image
+
+from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S, to_next_minute, wait_dirty
+from director.card.np_layout import APP_FALLBACK
+from director.card.render import RenderResult
+from director.clock import Clock
+from director.now_playing_state import NpState
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class NpRenderer(Protocol):
+    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None,
+               device: str) -> RenderResult: ...
+
+
+class NowPlayingLive(Protocol):
+    """The Now Playing service, as a card sees it."""
+
+    def state(self, device_id: str) -> NpState | None: ...
+
+    def artwork(self, device_id: str) -> Image.Image | None: ...
+
+    def name(self, device_id: str) -> str | None: ...
+
+    def add_listener(self, listener: Callable[[str], None]) -> Callable[[], None]: ...
+
+
+@dataclass(frozen=True)
+class NpFeedDeps:
+    renderer: NpRenderer
+    live: NowPlayingLive
+    clock: Clock
+
+
+def to_next_second(state: NpState, now: datetime) -> float:
+    """Seconds until just after the playing position next shows a new whole second."""
+    if state.position is None or state.updated_at is None:
+        return 1 + MINUTE_MARGIN_S
+    position = state.position + max(0.0, (now - state.updated_at).total_seconds())
+    return math.floor(position) + 1 - position + MINUTE_MARGIN_S
+
+
+def render_now_playing(deps: NpFeedDeps, device_id: str) -> RenderResult:
+    """One frame for `device_id` from the service's current state; a missing device waits."""
+    live, clock = deps.live, deps.clock
+    state = live.state(device_id) or NpState()
+    return deps.renderer.render(state, clock.now(), artwork=live.artwork(device_id),
+                                device=live.name(device_id) or APP_FALLBACK)
+
+
+class NowPlayingFeed:
+    def __init__(self, device_id: str, deps: NpFeedDeps) -> None:
+        self._device_id = device_id
+        self._deps = deps
+        self._dirty = asyncio.Event()
+        self._frame: bytes | None = None
+        self._error: BaseException | None = None
+        self._animating = False
+        self._rendered_at = 0.0
+        self._loop_task: asyncio.Task | None = None
+        self._remove_listener: Callable[[], None] | None = None
+
+    def frame_bytes(self) -> bytes:
+        """The latest frame as raw RGB bytes; raises the render error if the last render failed."""
+        if self._error is not None:
+            raise self._error
+        if self._frame is None:
+            raise RuntimeError("the Now Playing feed has not started")
+        return self._frame
+
+    async def start(self) -> None:
+        """Render the first frame now (raising if that fails), then keep it current."""
+        self._render()
+        if self._error is not None:
+            raise self._error
+        self._remove_listener = self._deps.live.add_listener(self._on_change)
+        self._loop_task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._remove_listener is not None:
+            self._remove_listener()
+            self._remove_listener = None
+        task, self._loop_task = self._loop_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def _on_change(self, device_id: str) -> None:
+        if device_id == self._device_id:
+            self._dirty.set()
+
+    async def _loop(self) -> None:
+        clock = self._deps.clock
+        while True:
+            await wait_dirty(self._dirty, clock, self._next_tick())
+            wait = self._rendered_at + MIN_RENDER_INTERVAL_S - clock.monotonic()
+            if wait > 0:
+                await clock.sleep(wait)  # changes in the meantime fold into this one render
+            self._dirty.clear()
+            self._render()
+
+    def _next_tick(self) -> float:
+        now = self._deps.clock.now()
+        minute = to_next_minute(now)
+        if not self._animating:
+            return minute
+        state = self._deps.live.state(self._device_id) or NpState()
+        return min(minute, to_next_second(state, now))
+
+    def _render(self) -> None:
+        self._rendered_at = self._deps.clock.monotonic()
+        try:
+            result = render_now_playing(self._deps, self._device_id)
+        except Exception as exc:  # the feeder turns this into the session's failure
+            _LOGGER.error("now playing render failed: %s", type(exc).__name__)
+            self._error = exc
+            return
+        self._frame = result.image.tobytes()
+        self._error = None
+        self._animating = result.animating

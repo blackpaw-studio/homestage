@@ -1,0 +1,329 @@
+"""The Now Playing service: one link per paired Apple TV, reconnect backoff, polls, artwork and apps."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from datetime import datetime, timezone
+
+import pytest
+from PIL import Image
+from pyatv import exceptions as pyatv_exc
+
+from director.apple_tv_pyatv import PyatvAppleTvs, Unreachable
+from director.apple_tv_store import AppleTv, AppleTvCreds, AppleTvStore
+from director.config import Credentials
+from director.now_playing import MAX_ARTWORK_BYTES, NotPaired, NowPlayingService
+from tests.fakes import FakeAtvConfig, FakeClock, FakePlaying, FakePyatv, settle
+
+START = datetime(2026, 12, 7, 21, tzinfo=timezone.utc)
+LIVING = FakeAtvConfig("Living Room", "192.0.2.40", identifier="ATV-LIVING")
+BEDROOM = FakeAtvConfig("Bedroom", "192.0.2.41", identifier="ATV-BEDROOM")
+TV = FakePlaying("Playing", title="Woe’s Hollow", series="Severance", season=2, episode=4, position=1394,
+                 total_time=2462, hash="art-1")
+
+
+def png(size=(64, 36), color=(200, 40, 40)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, format="PNG")
+    return out.getvalue()
+
+
+def entry(id="living-room", name="Living Room", ip="192.0.2.40", ident="ATV-LIVING", companion=True) -> AppleTv:
+    return AppleTv.model_validate({"id": id, "name": name, "model": "Apple TV 4K", "identifiers": [ident],
+                                   "address": ip, "paired": {"airplay": True, "companion": companion}})
+
+
+class Rig:
+    def __init__(self, tmp_path, devices=(LIVING,), entries=None) -> None:
+        self.clock = FakeClock(START)
+        self.fake = FakePyatv(list(devices))
+        self.store = AppleTvStore(tmp_path)
+        for e in entries if entries is not None else [entry()]:
+            self.store.save_device(e, AppleTvCreds(Credentials("AIR"), Credentials("COMP")))
+        self.connect_times: list[float] = []
+        real = self.fake.connect
+
+        async def timed(config, loop, **kw):
+            self.connect_times.append(self.clock.monotonic())
+            return await real(config, loop, **kw)
+
+        boundary = PyatvAppleTvs(scan=self.fake.scan, pair=self.fake.pair, connect=timed, environ={}, timeout=1)
+        self.wakes = 0
+        self.renders: list[str] = []
+        self.service = NowPlayingService(self.store, boundary, self.clock, self._wake)
+        self.service.add_listener(self.renders.append)
+
+    def _wake(self) -> None:
+        self.wakes += 1
+
+    async def __aenter__(self) -> "Rig":
+        self.service.start()
+        await settle()
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.service.close()
+
+    def state(self, device_id="living-room"):
+        return self.service.snapshot()[device_id]
+
+
+async def test_connects_each_device_and_reads_what_is_playing(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.playing = TV
+        await rig.clock.advance(15)
+        state = rig.state()
+        assert (state.status, state.play_state, state.title, state.app_name) == (
+            "connected", "playing", "Woe’s Hollow", "TV")
+
+
+async def test_backoff_doubles_to_sixty_and_resets_after_a_successful_connect(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.connect_script = [OSError(113, "No route")] * 8
+    async with rig:
+        await rig.clock.advance(200)
+        assert rig.connect_times == [0, 1, 3, 7, 15, 31, 63, 123, 183]
+        assert rig.state().status == "connected"
+        rig.fake.connect_script = [OSError(113, "No route")] * 2
+        rig.fake.link.lose()
+        await settle()
+        assert rig.state().status == "connecting" and rig.state().play_state == "unknown"
+        await rig.clock.advance(10)
+        assert rig.connect_times[9:] == [201, 203, 207]  # lost at 200: 1 s, then doubling again
+
+
+async def test_retry_in_counts_down_to_the_next_attempt(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.connect_script = [OSError(113, "No route")] * 6
+    async with rig:
+        await rig.clock.advance(16)  # attempts at 0, 1, 3, 7, 15; the next is at 31
+        assert rig.service.retry_in("living-room") == 15
+        assert rig.service.retry_in("nobody") is None
+
+
+async def test_polls_every_fifteen_seconds(tmp_path):
+    async with Rig(tmp_path) as rig:
+        polls = []
+        original = rig.fake.link.metadata.playing
+
+        async def counted():
+            polls.append(rig.clock.monotonic())
+            return await original()
+
+        rig.fake.link.metadata.playing = counted
+        await rig.clock.advance(46)
+        assert polls == [15, 30, 45]
+
+
+async def test_push_updates_apply_between_polls(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.link.push(FakePlaying("Paused", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
+                                       position=102, total_time=231))
+        assert rig.state().play_state == "paused" and rig.state().artist == "The Quiet Hours"
+
+
+async def test_on_change_fires_only_on_play_state_app_or_status_changes(tmp_path):
+    async with Rig(tmp_path) as rig:
+        connected = rig.wakes
+        link = rig.fake.link
+        link.push(TV)
+        assert rig.wakes == connected + 1
+        link.push(FakePlaying("Playing", title="Woe’s Hollow", series="Severance", season=2, episode=4,
+                              position=1400, total_time=2462, hash="art-1"))
+        link.push(FakePlaying("Playing", title="Another title", series="Severance", season=2, episode=5,
+                              position=10, total_time=2462, hash="art-2"))
+        assert rig.wakes == connected + 1
+        assert rig.renders.count("living-room") >= 3
+        rig.fake.app = ("com.netflix.Netflix", "Netflix")
+        link.push()
+        assert rig.wakes == connected + 2
+
+
+async def test_artwork_is_fetched_once_per_hash_and_kept(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.artwork_bytes = png()
+        rig.fake.link.push(TV)
+        await settle()
+        assert rig.fake.artwork_calls == 1
+        art = rig.service.artwork("living-room")
+        assert art is not None and art.size == (64, 36)
+        for _ in range(3):
+            rig.fake.link.push(TV)
+            await rig.clock.advance(15)
+        assert rig.fake.artwork_calls == 1
+        rig.fake.link.push(FakePlaying("Playing", title="Next", position=1, total_time=10, hash="art-2"))
+        await settle()
+        assert rig.fake.artwork_calls == 2
+
+
+async def test_no_artwork_for_a_hash_is_not_asked_again(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.artwork_bytes = None
+        rig.fake.link.push(TV)
+        await rig.clock.advance(45)
+        assert rig.fake.artwork_calls == 1 and rig.service.artwork("living-room") is None
+
+
+@pytest.mark.parametrize("body", [b"not an image", b"\x00" * (MAX_ARTWORK_BYTES + 1)], ids=["garbage", "oversized"])
+async def test_oversized_or_undecodable_artwork_is_dropped(tmp_path, body):
+    async with Rig(tmp_path) as rig:
+        rig.fake.artwork_bytes = body
+        rig.fake.link.push(TV)
+        await settle()
+        assert rig.service.artwork("living-room") is None
+        assert rig.state().status == "connected"
+
+
+async def test_huge_artwork_is_shrunk_to_the_card(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.artwork_bytes = png((3000, 3000))
+        rig.fake.link.push(TV)
+        await settle()
+        assert max(rig.service.artwork("living-room").size) <= 1088
+
+
+async def test_auth_failure_stops_retrying_until_reconcile(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.connect_script = [pyatv_exc.AuthenticationError("bad")]
+    async with rig:
+        assert rig.state().status == "needs_repair"
+        await rig.clock.advance(600)
+        assert len(rig.connect_times) == 1 and rig.service.retry_in("living-room") is None
+        rig.service.reconcile()
+        await settle()
+        assert len(rig.connect_times) == 2 and rig.state().status == "connected"
+
+
+async def test_missing_credentials_need_a_repair(tmp_path):
+    rig = Rig(tmp_path)
+    (tmp_path / "apple-tv-creds" / "living-room.json").unlink()
+    async with rig:
+        assert rig.state().status == "needs_repair" and rig.connect_times == []
+
+
+async def test_a_poll_rejected_for_credentials_needs_a_repair(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.poll_error = pyatv_exc.AuthenticationError("expired")
+        await rig.clock.advance(15)
+        assert rig.state().status == "needs_repair" and rig.fake.link.closed
+
+
+async def test_a_poll_that_fails_reconnects(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.poll_error = pyatv_exc.ConnectionLostError("gone")
+        await rig.clock.advance(15)
+        assert rig.fake.links[0].closed
+        rig.fake.poll_error = None
+        await rig.clock.advance(1)
+        assert len(rig.connect_times) == 2 and rig.state().status == "connected"
+
+
+async def test_a_hung_poll_counts_as_a_lost_link(tmp_path):
+    async with Rig(tmp_path) as rig:
+        hang = asyncio.get_running_loop().create_future()
+        rig.fake.link.metadata.playing = lambda: hang
+        await rig.clock.advance(15 + 10)
+        assert rig.fake.links[0].closed and rig.state().status in ("connecting", "connected")
+        await rig.clock.advance(1)
+        assert len(rig.connect_times) == 2
+
+
+async def test_removing_a_device_closes_its_link_and_drops_its_state(tmp_path):
+    entries = [entry(), entry("bedroom", "Bedroom", "192.0.2.41", "ATV-BEDROOM")]
+    async with Rig(tmp_path, devices=(LIVING, BEDROOM), entries=entries) as rig:
+        assert set(rig.service.snapshot()) == {"living-room", "bedroom"}
+        living = rig.fake.links[0]
+        rig.store.remove("living-room")
+        rig.service.reconcile()
+        await settle()
+        assert living.closed and set(rig.service.snapshot()) == {"bedroom"}
+        assert not rig.fake.links[1].closed
+
+
+async def test_adding_a_device_starts_its_link(tmp_path):
+    async with Rig(tmp_path, devices=(LIVING, BEDROOM)) as rig:
+        rig.store.save_device(entry("bedroom", "Bedroom", "192.0.2.41", "ATV-BEDROOM"),
+                              AppleTvCreds(Credentials("AIR")))
+        rig.service.reconcile()
+        await settle()
+        assert rig.service.snapshot()["bedroom"].status == "connected"
+
+
+async def test_reconcile_with_restart_reconnects_with_new_credentials(tmp_path):
+    async with Rig(tmp_path) as rig:
+        first = rig.fake.links[0]
+        rig.service.reconcile(restart=frozenset({"living-room"}))
+        await settle()
+        assert first.closed and len(rig.fake.links) == 2
+
+
+async def test_the_app_list_loads_once_after_connect_and_refresh_is_single_flight(tmp_path):
+    async with Rig(tmp_path) as rig:
+        assert rig.service.apps("living-room") == [("com.apple.TVWatchList", "TV"), ("com.netflix.Netflix", "Netflix")]
+        assert rig.fake.app_list_calls == 1
+        rig.fake.app_list = [("com.disney.disneyplus", "Disney+")]
+        first, second = await asyncio.gather(rig.service.refresh_apps("living-room"),
+                                             rig.service.refresh_apps("living-room"))
+        assert first == second == [("com.disney.disneyplus", "Disney+")] and rig.fake.app_list_calls == 2
+
+
+async def test_the_app_list_names_the_current_app(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.app_list = [("com.apple.TVWatchList", "Apple TV")]
+        await rig.service.refresh_apps("living-room")
+        rig.fake.link.push(TV)
+        assert rig.state().app_name == "Apple TV"
+
+
+async def test_apps_without_companion_are_not_paired(tmp_path):
+    async with Rig(tmp_path, entries=[entry(companion=False)]) as rig:
+        assert rig.service.apps("living-room") is None and rig.fake.app_list_calls == 0
+        with pytest.raises(NotPaired):
+            await rig.service.refresh_apps("living-room")
+
+
+async def test_refreshing_apps_while_disconnected_is_unreachable(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.connect_script = [OSError(113, "No route")] * 3
+    async with rig:
+        with pytest.raises(Unreachable):
+            await rig.service.refresh_apps("living-room")
+
+
+async def test_apps_seen_playing_are_remembered_most_recent_first(tmp_path):
+    async with Rig(tmp_path) as rig:
+        rig.fake.link.push(TV)
+        rig.fake.app = ("com.example.player", "Example Player")
+        rig.fake.link.push()
+        recent = AppleTvStore(tmp_path).library.get("living-room").recent_apps
+        assert [a.bundle_id for a in recent] == ["com.example.player", "com.apple.TVWatchList"]
+
+
+async def test_close_leaves_no_pending_tasks_and_closes_every_link(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.connect_script = [OSError(113, "No route")]
+    async with rig:
+        await rig.clock.advance(1)
+        rig.fake.link.push(TV)
+    await settle()
+    assert all(link.closed for link in rig.fake.links)
+    assert [t for t in asyncio.all_tasks() if t is not asyncio.current_task()] == []
+
+
+async def test_a_stale_links_late_push_is_ignored(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = rig.fake.links[0]
+        rig.service.reconcile(restart=frozenset({"living-room"}))
+        await settle()
+        rig.fake.playing = TV
+        old.push_updater.listener.playstatus_update(None, FakePlaying("Paused", title="Stale"))
+        assert rig.state().title != "Stale"
+
+
+async def test_name_is_the_library_name_and_none_once_removed(tmp_path):
+    async with Rig(tmp_path) as rig:
+        living = rig.store.library.get("living-room")
+        assert rig.service.name("living-room") == living.name
+        rig.store.remove("living-room")
+        assert rig.service.name("living-room") is None

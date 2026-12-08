@@ -1,0 +1,197 @@
+// Pure rule-form logic: per-trigger defaults, switching trigger type, and validation mirrored
+// from director/rules.py (each boundary matches the server's 422 boundary).
+import type {
+  ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, TriggerType,
+} from './api';
+import { isWholeIn, nameError, scopedErrors, type FieldErrors } from './formRules';
+
+export const MAX_RULES = 20;
+export const MAX_OFFSET_MIN = 240;
+export const MAX_HOLD_MIN = 120;
+export const MAX_CAP_MIN = 720;
+export const DEFAULT_HOLD_MIN = 5;
+export const MAX_TRIGGER_APPS = 50;
+const MAX_STATE_LENGTH = 255;
+const MAX_ENTITY_LENGTH = 255;
+
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+const SLUG_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
+const INSTANT_EVENTS: ReadonlySet<string> = new Set(['sunrise', 'sunset']);
+
+const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
+  sun: { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 },
+  schedule: { type: 'schedule', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], start: '18:00', end: '19:00' },
+  ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+  now_playing: { type: 'now_playing', device_id: '', apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+};
+
+export const emptyRule = (sourceId: string): Rule => ({
+  id: null, name: '', enabled: true, source_id: sourceId, trigger: DEFAULT_TRIGGERS.sun, active_hours: null,
+});
+
+/** A new trigger of `type` with its defaults; name, source, enabled and active hours carry over. */
+export const switchTrigger = (rule: Rule, type: TriggerType): Rule =>
+  rule.trigger.type === type ? rule : { ...rule, trigger: DEFAULT_TRIGGERS[type] };
+
+export type MatchKind = 'equals' | 'above' | 'below';
+
+export const matchKind = (m: Match): MatchKind => ('equals' in m ? 'equals' : 'above' in m ? 'above' : 'below');
+
+/** Build a match from form text; a blank or non-numeric threshold becomes NaN, which validation rejects. */
+export function setMatch(kind: MatchKind, value: string): Match {
+  if (kind === 'equals') return { equals: value };
+  const n = value.trim() === '' ? Number.NaN : Number(value);
+  return kind === 'above' ? { above: n } : { below: n };
+}
+
+type Errors = Record<string, string>;
+
+function timeSpanErrors(span: { start: string; end: string }, prefix: string): Errors {
+  const errors: Errors = {};
+  if (!HHMM.test(span.start)) errors[`${prefix}.start`] = 'Use a 24-hour time like 18:30.';
+  if (!HHMM.test(span.end)) errors[`${prefix}.end`] = 'Use a 24-hour time like 18:30.';
+  if (!Object.keys(errors).length && span.start === span.end) errors[prefix] = 'Start and end must differ.';
+  return errors;
+}
+
+function sunErrors(t: SunTrigger): Errors {
+  const errors: Errors = {};
+  const offsetOk = (n: number) => isWholeIn(n, -MAX_OFFSET_MIN, MAX_OFFSET_MIN);
+  const msg = `Whole minutes between −${MAX_OFFSET_MIN} and ${MAX_OFFSET_MIN}.`;
+  if (!offsetOk(t.start_offset_min)) errors['trigger.start_offset_min'] = msg;
+  if (!offsetOk(t.end_offset_min)) errors['trigger.end_offset_min'] = msg;
+  if (!Object.keys(errors).length && INSTANT_EVENTS.has(t.event) && t.start_offset_min >= t.end_offset_min) {
+    errors.trigger = 'The start offset must be before the end offset.';
+  }
+  return errors;
+}
+
+function scheduleErrors(t: ScheduleTrigger): Errors {
+  const errors: Errors = {};
+  if (t.days.length === 0) errors['trigger.days'] = 'Pick at least one day.';
+  else if (new Set(t.days).size !== t.days.length) errors['trigger.days'] = 'Each day only once.';
+  return { ...errors, ...timeSpanErrors(t, 'trigger') };
+}
+
+function matchError(m: Match): string | null {
+  if ('equals' in m) {
+    return m.equals.length < 1 || m.equals.length > MAX_STATE_LENGTH ? 'Enter the state to match.' : null;
+  }
+  const n = 'above' in m ? m.above : m.below;
+  return Number.isFinite(n) ? null : 'Enter a number.';
+}
+
+/** Hold and cap, shared by the triggers that keep playing after they stop matching. */
+function heldErrors(t: HaStateTrigger | NowPlayingTrigger): Errors {
+  const errors: Errors = {};
+  if (!isWholeIn(t.hold_after_min, 0, MAX_HOLD_MIN)) errors['trigger.hold_after_min'] = `0 to ${MAX_HOLD_MIN} minutes.`;
+  if (t.max_min !== null && !isWholeIn(t.max_min, 1, MAX_CAP_MIN)) errors['trigger.max_min'] = `1 to ${MAX_CAP_MIN} minutes, or no limit.`;
+  return errors;
+}
+
+function haErrors(t: HaStateTrigger): Errors {
+  const errors: Errors = {};
+  const entity = t.entity_id.trim();
+  if (!ENTITY_ID.test(entity) || entity.length > MAX_ENTITY_LENGTH) errors['trigger.entity_id'] = 'Pick a Home Assistant entity.';
+  const match = matchError(t.match);
+  if (match) errors['trigger.match'] = match;
+  return { ...errors, ...heldErrors(t) };
+}
+
+function appsError(apps: readonly string[]): string | null {
+  if (apps.length > MAX_TRIGGER_APPS) return `Up to ${MAX_TRIGGER_APPS} apps.`;
+  if (new Set(apps).size !== apps.length) return 'Each app only once.';
+  return apps.every((id) => BUNDLE_ID.test(id)) ? null : 'An app id isn’t valid.';
+}
+
+function nowPlayingErrors(t: NowPlayingTrigger): Errors {
+  const errors: Errors = {};
+  if (!SLUG_ID.test(t.device_id)) errors['trigger.device_id'] = 'Pick an Apple TV.';
+  const apps = appsError(t.apps);
+  if (apps) errors['trigger.apps'] = apps;
+  return { ...errors, ...heldErrors(t) };
+}
+
+const TRIGGER_ERRORS: { readonly [K in TriggerType]: (t: Extract<Trigger, { type: K }>) => Errors } = {
+  sun: sunErrors,
+  schedule: scheduleErrors,
+  ha_state: haErrors,
+  now_playing: nowPlayingErrors,
+};
+
+const triggerErrors = <T extends Trigger>(t: T): Errors =>
+  (TRIGGER_ERRORS[t.type] as (t: T) => Errors)(t);
+
+/** Keys are field paths relative to the rule, as the server reports them. Empty means valid. */
+export function validateRule(rule: Rule, sourceIds: readonly string[]): FieldErrors {
+  const errors: Errors = {};
+  const name = nameError(rule.name);
+  if (name) errors.name = name;
+  if (!sourceIds.includes(rule.source_id)) errors.source_id = 'Pick a source.';
+  const hours: ActiveHours | null = rule.active_hours;
+  return { ...errors, ...triggerErrors(rule.trigger), ...(hours ? timeSpanErrors(hours, 'active_hours') : {}) };
+}
+
+export const validateRuleList = (rules: readonly Rule[]): FieldErrors =>
+  rules.length > MAX_RULES ? { rules: `Up to ${MAX_RULES} rules.` } : {};
+
+export const ruleErrorsFromServer = (fields: FieldErrors, index: number): FieldErrors =>
+  scopedErrors(fields, 'rules', index);
+
+export const toRulePayload = (rule: Rule): Rule => ({
+  ...rule,
+  name: rule.name.trim(),
+  trigger: rule.trigger.type === 'ha_state' ? { ...rule.trigger, entity_id: rule.trigger.entity_id.trim() } : rule.trigger,
+});
+
+/** Chooses or unchooses one app; at the cap, adding returns the trigger unchanged. */
+export function toggleApp(t: NowPlayingTrigger, bundleId: string): NowPlayingTrigger {
+  if (t.apps.includes(bundleId)) return { ...t, apps: t.apps.filter((id) => id !== bundleId) };
+  return t.apps.length >= MAX_TRIGGER_APPS ? t : { ...t, apps: [...t.apps, bundleId] };
+}
+
+export interface AppChip {
+  readonly bundle_id: string;
+  readonly name: string;
+  /** Not in the installed list (and not seen playing): "Not on this Apple TV now". */
+  readonly missing: boolean;
+  /** Never seen playing, so it may not be the id the Apple TV reports (the orpheus vs orpheus-prime case). */
+  readonly unseen: boolean;
+}
+
+/** One chip per chosen app, in order. `installed` is null while the list is unknown or unpaired. */
+export function appChips(chosen: readonly string[], installed: readonly AtvApp[] | null,
+  recent: readonly AtvApp[]): AppChip[] {
+  const named = new Map([...(installed ?? []), ...recent].map((a) => [a.bundle_id, a.name]));
+  const seen = new Set(recent.map((a) => a.bundle_id));
+  const present = new Set(installed?.map((a) => a.bundle_id));
+  return chosen.map((id) => ({
+    bundle_id: id,
+    name: named.get(id) ?? id,
+    missing: installed !== null && !present.has(id) && !seen.has(id),
+    unseen: !seen.has(id),
+  }));
+}
+
+/** The picker's sections: apps seen playing first, then the other installed apps; each filtered by
+ * name or bundle id, case-insensitively. */
+export function appOptions(installed: readonly AtvApp[] | null, recent: readonly AtvApp[], query: string):
+  { readonly recent: readonly AtvApp[]; readonly installed: readonly AtvApp[] } {
+  const q = query.trim().toLowerCase();
+  const hit = (a: AtvApp) => !q || a.name.toLowerCase().includes(q) || a.bundle_id.toLowerCase().includes(q);
+  const seen = new Set(recent.map((a) => a.bundle_id));
+  return { recent: recent.filter(hit), installed: (installed ?? []).filter((a) => !seen.has(a.bundle_id) && hit(a)) };
+}
+
+/** The Apps label line: chosen apps filter whether or not the app list is paired (the MRP app id
+ * needs no Companion pairing), so the count shows either way. */
+export function appsHint(paired: boolean, chosen: number): { readonly count: number | null; readonly text: string } {
+  if (chosen > 0) return { count: chosen, text: 'chosen' };
+  return { count: null, text: paired ? 'None chosen: any app counts' : 'Any app counts' };
+}
+
+/** The note under the apps row when the app list isn't paired. */
+export const appsOffText = (chosen: number): string =>
+  (chosen > 0 ? 'Only the chosen apps start this rule. Pair the app list to add others.' : 'Pair the app list to filter by app.');

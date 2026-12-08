@@ -1,0 +1,32 @@
+# Example AirPlay mDNS service record for an Apple HomeView (all values fake).
+# Capture your own with pyatv.scan(hosts=["<homeview-ip>"]) and paste it under
+# `device:` in the config so the director connects without an mDNS scan; the
+# HomeView ignores unicast mDNS queries from other subnets.
+# gid, btaddr and osvers drift between captures. pyatv picks the AirPlay version
+# from the feature flags and pairs with the stored credentials, so those fields
+# should not matter. Re-capture after a reset, an OS update that changes
+# features, or a new deviceid/pk.
+airplay_service:
+  name: Living Room
+  identifier: 00:00:5E:00:53:01
+  port: 7000
+  properties:
+    acl: '0'
+    at: '7'
+    btaddr: 00:00:5E:00:53:02
+    c: '2'
+    deviceid: 00:00:5E:00:53:01
+    features: 0x4A7FDE55,0x3C177BDE
+    fex: Vd5/St57Fzw4oY7YDA
+    flags: '0x18604'
+    gcgl: '1'
+    gid: 00000000-0000-4000-8000-000000000000
+    igl: '1'
+    model: HomeAccessory17,1
+    osvers: 27.2.2
+    pi: 00000000-0000-4000-8000-000000000001
+    pk: '0000000000000000000000000000000000000000000000000000000000000000'
+    protovers: '1.1'
+    psi: 00000000-0000-4000-8000-000000000002
+    srcvers: 1010.13.1
+    vv: '1'

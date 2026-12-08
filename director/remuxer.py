@@ -1,0 +1,336 @@
+"""Remuxer: supervises ffmpeg turning the cam into plain fmp4 HLS.
+
+Default: the copy remux proven on the HomeView:
+video copied as-is, tagged hvc1, audio dropped, 2 s fmp4 segments in a rolling
+list. With a crop, the square crop is re-encoded with libx264
+for the 1088x1088 screen. ffmpeg follows the source's cookie 302 itself.
+
+An info card has no URL: the director renders it (director.card.feed) and a feeder task
+writes raw RGB frames to ffmpeg's stdin at CARD_FPS, re-encoded like the crop path. The
+feeder keeps frames flowing even when the card is unchanged, so the stall detector holds.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from director.card import CARD_FPS, CARD_SIZE_DEFAULT
+from director.clock import Clock, SystemClock
+from director.config import CropConfig, SizeConfig
+from director.ffmpeg_args import ffmpeg_input_args
+from director.redact import redact_urls
+
+_LOGGER = logging.getLogger(__name__)
+
+PLAYLIST = "index.m3u8"
+READY_SEGMENTS = 2
+READY_TIMEOUT_S = 30.0
+STALL_TIMEOUT_S = 20.0
+POLL_S = 0.5
+KILL_GRACE_S = 5.0
+
+Spawn = Callable[..., Awaitable[Any]]
+
+
+class RemuxStartFailed(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class StreamParams:
+    """A stream source to play, passed to every start (the evaluator picks it per activation)."""
+
+    source_url: str
+    crop: CropConfig | None
+
+
+@dataclass(frozen=True)
+class CardParams:
+    """An info card to render and play; the remuxer gets its feed from `card_feeds`."""
+
+    source_id: str
+
+
+RemuxParams = StreamParams | CardParams
+
+
+class CardFeedLike(Protocol):
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+    def frame_bytes(self) -> bytes: ...
+
+
+CardFeeds = Callable[[str], CardFeedLike]
+
+
+_HLS_OUT = [
+    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
+    "-hls_flags", "delete_segments", PLAYLIST,
+]
+
+
+def ffmpeg_argv(
+    source_url: str,
+    crop: CropConfig | None = None,
+    output_size: SizeConfig | None = None,
+    threads: int | None = None,
+) -> list[str]:
+    """Copy remux by default; with a crop, the spec's square re-encode. A null crop copies the
+    full frame and ignores output_size.
+
+    `threads` caps decoder, filter and encoder threads on the re-encode path only
+    (uncapped, x264 and the HEVC decoder scale RAM with host cores).
+    """
+    in_threads = [] if threads is None or crop is None else ["-threads", str(threads)]
+    head = ["ffmpeg", "-nostdin", "-loglevel", "warning", *ffmpeg_input_args(source_url),
+            *in_threads, "-i", source_url, "-map", "0:v:0"]
+    if crop is None:
+        return [*head, "-an", "-c:v", "copy", "-tag:v", "hvc1", *_HLS_OUT]
+    if output_size is None:
+        raise ValueError("output_size is required with crop")
+    video_filter = f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={output_size.w}:{output_size.h}"
+    out_threads = [] if threads is None else ["-threads", str(threads), "-filter_threads", str(threads)]
+    return [
+        *head, "-vf", video_filter,
+        "-c:v", "libx264", "-preset", "veryfast", *out_threads, "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M",
+        "-g", "60", "-pix_fmt", "yuv420p", "-an",
+        *_HLS_OUT,
+    ]
+
+
+def card_argv(size: SizeConfig, fps: int, threads: int | None = None) -> list[str]:
+    """Raw RGB frames on stdin to the crop path's h264 HLS, at a low rate.
+
+    `-g` is two seconds of frames, so every 2 s segment starts on a keyframe. `zerolatency`
+    drops x264's frame threads and lookahead, which at 2 fps would hold back ~19 s of
+    output before the first segment. `-fpsprobesize 0` skips frame-rate estimation (the
+    rate is given), which otherwise logs a warning at every start. The only protocol
+    ffmpeg may open is the pipe.
+    """
+    out_threads = [] if threads is None else ["-threads", str(threads)]
+    return [
+        "ffmpeg", "-nostdin", "-loglevel", "warning", "-protocol_whitelist", "pipe", "-fpsprobesize", "0",
+        "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{size.w}x{size.h}", "-framerate", str(fps),
+        "-i", "pipe:0", "-map", "0:v:0", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage,zerolatency", *out_threads,
+        "-b:v", "2M", "-maxrate", "3M", "-bufsize", "4M", "-g", str(2 * fps), "-pix_fmt", "yuv420p",
+        *_HLS_OUT,
+    ]
+
+
+def listed_segments(out_dir: Path) -> tuple[str, ...]:
+    """Media segment URIs in the current playlist (empty if none yet)."""
+    try:
+        text = (out_dir / PLAYLIST).read_text()
+    except (OSError, UnicodeDecodeError):
+        return ()
+    return tuple(line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
+def empty_dir(out_dir: Path) -> None:
+    """Remove the dir's contents but keep the dir (it may be a tmpfs mount)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for entry in out_dir.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+
+
+class Remuxer:
+    def __init__(
+        self,
+        out_dir: str,
+        base_url: str | Callable[[], str],
+        spawn: Spawn = asyncio.create_subprocess_exec,
+        clock: Clock | None = None,
+        ready_segments: int = READY_SEGMENTS,
+        ready_timeout_s: float = READY_TIMEOUT_S,
+        stall_timeout_s: float = STALL_TIMEOUT_S,
+        poll_s: float = POLL_S,
+        kill_grace_s: float = KILL_GRACE_S,
+        output_size: SizeConfig | None = None,
+        threads: int | None = None,
+        card_feeds: CardFeeds | None = None,
+        card_size: SizeConfig = CARD_SIZE_DEFAULT,
+        card_fps: int = CARD_FPS,
+    ) -> None:
+        self._output_size = output_size
+        self._threads = threads
+        self._card_feeds = card_feeds
+        self._card_size = card_size
+        self._card_fps = card_fps
+        self._feed: CardFeedLike | None = None
+        self._out_dir = Path(out_dir)
+        # A callable is read at every start: the HLS address follows the receiver slot.
+        self._base_url = base_url if callable(base_url) else (lambda: base_url)
+        self._spawn = spawn
+        self._clock = clock or SystemClock()
+        self._ready_segments = ready_segments
+        self._ready_timeout_s = ready_timeout_s
+        self._stall_timeout_s = stall_timeout_s
+        self._poll_s = poll_s
+        self._kill_grace_s = kill_grace_s
+        self._proc: Any = None
+        self._tasks: list[asyncio.Task] = []
+        self.failed: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.returncode is None
+
+    async def start(self, params: RemuxParams) -> str:
+        """Start ffmpeg on `params`' source; return the playlist URL once enough segments exist."""
+        await self.stop()
+        if isinstance(params, CardParams):
+            self._feed = await self._start_feed(params.source_id)
+            argv, stdin = card_argv(self._card_size, self._card_fps, self._threads), asyncio.subprocess.PIPE
+        else:
+            argv = ffmpeg_argv(params.source_url, params.crop, self._output_size, self._threads)
+            stdin = asyncio.subprocess.DEVNULL
+        empty_dir(self._out_dir)
+        self.failed = asyncio.get_running_loop().create_future()
+        try:
+            self._proc = await self._spawn(
+                *argv,
+                cwd=str(self._out_dir),
+                stdin=stdin,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except BaseException:
+            await self.stop()
+            raise
+        if getattr(self._proc, "stderr", None) is not None:
+            self._tasks.append(asyncio.create_task(self._log_stderr(self._proc.stderr)))
+        if self._feed is not None:
+            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._proc.stdin)))
+        try:
+            await self._wait_ready()
+        except BaseException:
+            await self.stop()
+            raise
+        self._tasks.append(asyncio.create_task(self._monitor()))
+        _LOGGER.info("remux ready: %d segments", len(listed_segments(self._out_dir)))
+        return f"{self._base_url().rstrip('/')}/{PLAYLIST}"
+
+    async def _start_feed(self, source_id: str) -> CardFeedLike:
+        if self._card_feeds is None:
+            raise RemuxStartFailed("card sources need a card renderer, and none is configured")
+        feed: CardFeedLike | None = None
+        try:
+            feed = self._card_feeds(source_id)
+            await feed.start()
+        except Exception as exc:
+            if feed is not None:
+                await feed.stop()
+            raise RemuxStartFailed(f"card feed failed to start: {type(exc).__name__}") from exc
+        return feed
+
+    async def _feed_frames(self, feed: CardFeedLike, stdin: Any) -> None:
+        """Write the feed's latest frame every 1/fps on the clock, on a drift-free schedule."""
+        interval = 1.0 / self._card_fps
+        expected = self._card_size.w * self._card_size.h * 3
+        next_at = self._clock.monotonic()
+        try:
+            while True:
+                frame = feed.frame_bytes()
+                if len(frame) != expected:
+                    self._fail_card(f"card frame is {len(frame)} bytes, expected {expected}")
+                    return
+                stdin.write(frame)
+                await stdin.drain()
+                now = self._clock.monotonic()
+                next_at = max(next_at + interval, now - interval)  # never burst to catch up after a stall
+                await self._clock.sleep(max(0.0, next_at - now))
+        except (BrokenPipeError, ConnectionResetError):
+            self._fail_card("ffmpeg closed its input pipe")
+        except Exception as exc:
+            self._fail_card(f"card feed failed: {type(exc).__name__}")
+
+    def _fail_card(self, reason: str) -> None:
+        self._fail(reason)
+        if self.running:
+            self._proc.kill()
+
+    async def _wait_ready(self) -> None:
+        deadline = self._clock.monotonic() + self._ready_timeout_s
+        while True:
+            if self._proc.returncode is not None:
+                raise RemuxStartFailed(f"ffmpeg exited {self._proc.returncode} before the stream was ready")
+            if len(listed_segments(self._out_dir)) >= self._ready_segments:
+                return
+            if self._clock.monotonic() >= deadline:
+                raise RemuxStartFailed(f"timed out after {self._ready_timeout_s:.0f} s waiting for segments")
+            await self._clock.sleep(self._poll_s)
+
+    async def _monitor(self) -> None:
+        last = listed_segments(self._out_dir)
+        last_change = self._clock.monotonic()
+        while not self.failed.done():
+            await self._clock.sleep(self._poll_s)
+            if self._proc.returncode is not None:
+                self._fail(f"ffmpeg exited {self._proc.returncode}")
+                return
+            current = listed_segments(self._out_dir)
+            now = self._clock.monotonic()
+            if current != last:
+                last, last_change = current, now
+            elif now - last_change >= self._stall_timeout_s:
+                self._fail(f"no new segment for {self._stall_timeout_s:.0f} s")
+                self._proc.kill()
+                return
+
+    def _fail(self, reason: str) -> None:
+        if not self.failed.done():
+            _LOGGER.warning("remux failed: %s", redact_urls(reason))
+            self.failed.set_result(reason)
+
+    @staticmethod
+    async def _log_stderr(stream: asyncio.StreamReader) -> None:
+        while line := await stream.readline():
+            _LOGGER.warning("ffmpeg: %s", redact_urls(line.decode(errors="replace").rstrip())[:500])
+
+    async def _wait_exit(self, timeout_s: float) -> bool:
+        waiter = asyncio.create_task(self._proc.wait())
+        timer = asyncio.create_task(self._clock.sleep(timeout_s))
+        try:
+            await asyncio.wait({waiter, timer}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            timer.cancel()
+            waiter.cancel()
+        return self._proc.returncode is not None
+
+    async def stop(self) -> None:
+        """TERM ffmpeg, KILL after a grace period, and empty the output dir."""
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        current = asyncio.current_task()
+        await asyncio.gather(*(t for t in tasks if t is not current), return_exceptions=True)
+        proc = self._proc
+        stdin = getattr(proc, "stdin", None)
+        if stdin is not None and not stdin.is_closing():
+            stdin.close()
+        feed, self._feed = self._feed, None
+        if feed is not None:
+            await feed.stop()
+        if proc is not None:
+            if proc.returncode is None:
+                proc.terminate()
+                if not await self._wait_exit(self._kill_grace_s):
+                    _LOGGER.warning("ffmpeg ignored TERM; killing")
+                    proc.kill()
+                    await proc.wait()
+            self._proc = None
+            empty_dir(self._out_dir)
+        if not self.failed.done():
+            self.failed.cancel()

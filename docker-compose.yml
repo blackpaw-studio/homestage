@@ -1,0 +1,24 @@
+services:
+  director:
+    image: ghcr.io/blackpaw-studio/homestage:latest
+    restart: unless-stopped
+    # Host networking: the HomeView fetches the HLS stream from the director's own LAN
+    # address (hls.bind_ip), so the container must listen on the host's interfaces.
+    network_mode: host
+    volumes:
+      - ./config/director.yaml:/config/director.yaml:ro
+      - director-data:/data
+      - director-hls:/hls
+    command: ["--config", "/config/director.yaml"]
+    # Variables are passed through from your shell or a .env file, and only when set.
+    environment:
+      # Pairing credentials (README "Pairing"): a file path inside the container, or the value.
+      - HOMEVIEW_CREDS_FILE
+      - HOMEVIEW_CREDS
+      # Optional: Home Assistant long-lived token and map tile API key.
+      - HOMEVIEW_HA_TOKEN
+      - HOMEVIEW_TILE_KEY
+
+volumes:
+  director-data:
+  director-hls:   # HLS segments written while playing; disposable

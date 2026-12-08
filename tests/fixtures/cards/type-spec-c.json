@@ -1,0 +1,271 @@
+{
+ "c-lockscreen/prep": [
+  {
+   "text": "7:10",
+   "px": 64,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 487,
+   "baseline": 107,
+   "width": 115
+  },
+  {
+   "text": "© Mapbox © OpenStreetMap",
+   "px": 15,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 857,
+   "baseline": 561,
+   "width": 199
+  },
+  {
+   "text": "Preparing",
+   "px": 44,
+   "weight": "600",
+   "color": "rgb(255, 181, 71)",
+   "x": 64,
+   "baseline": 628,
+   "width": 194
+  },
+  {
+   "text": " · Court Square Diner",
+   "px": 44,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 258,
+   "baseline": 628,
+   "width": 406
+  },
+  {
+   "text": "36",
+   "px": 300,
+   "weight": "700",
+   "color": "rgb(243, 243, 243)",
+   "x": 52,
+   "baseline": 889,
+   "width": 371
+  },
+  {
+   "text": "min",
+   "px": 104,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 443,
+   "baseline": 889,
+   "width": 174
+  },
+  {
+   "text": "Arrives 7:46 PM",
+   "px": 48,
+   "weight": "600",
+   "color": "rgb(158, 158, 166)",
+   "x": 64,
+   "baseline": 967,
+   "width": 347
+  }
+ ],
+ "c-lockscreen/otw": [
+  {
+   "text": "7:30",
+   "px": 64,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 479,
+   "baseline": 107,
+   "width": 130
+  },
+  {
+   "text": "© Mapbox © OpenStreetMap",
+   "px": 15,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 857,
+   "baseline": 561,
+   "width": 199
+  },
+  {
+   "text": "On the way",
+   "px": 44,
+   "weight": "600",
+   "color": "rgb(255, 181, 71)",
+   "x": 64,
+   "baseline": 628,
+   "width": 226
+  },
+  {
+   "text": " · From Court Square Diner",
+   "px": 44,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 290,
+   "baseline": 628,
+   "width": 518
+  },
+  {
+   "text": "16",
+   "px": 300,
+   "weight": "700",
+   "color": "rgb(243, 243, 243)",
+   "x": 52,
+   "baseline": 889,
+   "width": 302
+  },
+  {
+   "text": "min",
+   "px": 104,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 374,
+   "baseline": 889,
+   "width": 174
+  },
+  {
+   "text": "Arrives 7:46 PM",
+   "px": 48,
+   "weight": "600",
+   "color": "rgb(158, 158, 166)",
+   "x": 64,
+   "baseline": 967,
+   "width": 347
+  }
+ ],
+ "c-lockscreen/near": [
+  {
+   "text": "7:42",
+   "px": 64,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 480,
+   "baseline": 107,
+   "width": 128
+  },
+  {
+   "text": "© Mapbox © OpenStreetMap",
+   "px": 15,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 857,
+   "baseline": 561,
+   "width": 199
+  },
+  {
+   "text": "Nearby",
+   "px": 44,
+   "weight": "600",
+   "color": "rgb(255, 181, 71)",
+   "x": 64,
+   "baseline": 628,
+   "width": 145
+  },
+  {
+   "text": " · 0.9 km away",
+   "px": 44,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 209,
+   "baseline": 628,
+   "width": 280
+  },
+  {
+   "text": "4",
+   "px": 300,
+   "weight": "700",
+   "color": "rgb(243, 243, 243)",
+   "x": 52,
+   "baseline": 889,
+   "width": 197
+  },
+  {
+   "text": "min",
+   "px": 104,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 269,
+   "baseline": 889,
+   "width": 174
+  },
+  {
+   "text": "Arrives 7:46 PM",
+   "px": 48,
+   "weight": "600",
+   "color": "rgb(158, 158, 166)",
+   "x": 64,
+   "baseline": 967,
+   "width": 347
+  },
+  {
+   "text": "PIN",
+   "px": 44,
+   "weight": "600",
+   "color": "rgb(255, 181, 71)",
+   "x": 954,
+   "baseline": 628,
+   "width": 70
+  },
+  {
+   "text": "31",
+   "px": 300,
+   "weight": "700",
+   "color": "rgb(255, 181, 71)",
+   "x": 727,
+   "baseline": 889,
+   "width": 303
+  }
+ ],
+ "c-lockscreen/door": [
+  {
+   "text": "7:46",
+   "px": 64,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 479,
+   "baseline": 107,
+   "width": 130
+  },
+  {
+   "text": "© Mapbox © OpenStreetMap",
+   "px": 15,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 857,
+   "baseline": 313,
+   "width": 199
+  },
+  {
+   "text": "PIN",
+   "px": 64,
+   "weight": "600",
+   "color": "rgb(255, 181, 71)",
+   "x": 493,
+   "baseline": 455,
+   "width": 102
+  },
+  {
+   "text": "31",
+   "px": 460,
+   "weight": "700",
+   "color": "rgb(243, 243, 243)",
+   "x": 312,
+   "baseline": 859,
+   "width": 464
+  },
+  {
+   "text": "Your courier is here",
+   "px": 48,
+   "weight": "600",
+   "color": "rgb(243, 243, 243)",
+   "x": 227,
+   "baseline": 971,
+   "width": 423
+  },
+  {
+   "text": " · 7:46 PM",
+   "px": 48,
+   "weight": "500",
+   "color": "rgb(158, 158, 166)",
+   "x": 650,
+   "baseline": 971,
+   "width": 212
+  }
+ ]
+}

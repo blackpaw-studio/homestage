@@ -1,0 +1,168 @@
+"""SettingsStore: schema-2 settings.json overlaid on the YAML, v1 migration, versioned atomic saves."""
+
+import json
+import logging
+from dataclasses import replace
+from datetime import date, timedelta
+
+import pytest
+
+from director.rules import SunTrigger
+from director.scheduler import Scheduler
+from director.settings import from_config, to_dict, to_file_dict
+from director.settings_store import SettingsStore, StaleVersion
+from tests.test_settings import CROP, CAM_URL, make_cfg, raw, rule, source
+
+CFG = make_cfg()
+DEFAULTS = from_config(CFG)
+
+
+def edited(**changes):
+    return replace(DEFAULTS, **changes)
+
+
+def store_at(tmp_path, **kw) -> SettingsStore:
+    return SettingsStore(tmp_path / "settings.json", CFG, **kw)
+
+
+def v1_file(tmp_path, version=4, **settings) -> str:
+    body = {"enabled": True, "source_url": "http://x/y.m3u8", "crop": {"x": 2, "y": 4, "size": 6},
+            "window": {"before_min": -5, "after_min": 20}, "retry_count": 7, **settings}
+    text = json.dumps({"version": version, "settings": body})
+    (tmp_path / "settings.json").write_text(text)
+    return text
+
+
+def test_missing_file_gives_the_migrated_yaml_at_version_zero(tmp_path):
+    store = store_at(tmp_path)
+    assert store.current() == DEFAULTS
+    assert store.version == 0
+    assert [s.id for s in store.current().sources] == ["camera"]
+
+
+def test_v1_file_loads_as_v2_and_the_file_is_untouched(tmp_path):
+    before = v1_file(tmp_path)
+    store = store_at(tmp_path)
+    s = store.current()
+    assert store.version == 4
+    (src,) = s.sources
+    assert (src.id, src.name, src.url, src.crop.x, src.crop.w) == ("camera", "Camera", "http://x/y.m3u8", 2, 6)
+    (r,) = s.rules
+    assert (r.id, r.name, r.source_id) == ("golden-hour", "Golden hour", "camera")
+    assert r.trigger == SunTrigger(type="sun", event="sunset", start_offset_min=5, end_offset_min=20)
+    assert s.retry.count == 7 and s.retry.delays_s == CFG.retry.delays_s
+    assert (tmp_path / "settings.json").read_text() == before
+
+
+def test_v1_disabled_flag_survives_migration(tmp_path):
+    v1_file(tmp_path, enabled=False)
+    assert store_at(tmp_path).current().enabled is False
+
+
+@pytest.mark.parametrize("day", [date(2026, 3, 8), date(2026, 6, 21), date(2026, 12, 21)])
+def test_migrated_v1_rule_reproduces_the_v1_window_exactly(tmp_path, day):
+    from director.config import WindowConfig
+
+    v1_file(tmp_path, window={"before_min": 180, "after_min": 180})
+    trigger = store_at(tmp_path).current().rules[0].trigger
+    scheduler = Scheduler(CFG.location, WindowConfig(before_min=180, after_min=180))
+    sunset, v1 = scheduler.sunset_for(day), scheduler.window_for(day)
+    assert trigger.event == "sunset"
+    assert sunset + timedelta(minutes=trigger.start_offset_min) == v1.start
+    assert sunset + timedelta(minutes=trigger.end_offset_min) == v1.end
+
+
+def test_first_save_writes_schema_2_and_a_reload_round_trips(tmp_path):
+    v1_file(tmp_path)
+    store = store_at(tmp_path)
+    migrated = store.current()
+    assert store.save(4, edited(enabled=False, sources=migrated.sources, rules=migrated.rules)) == 5
+    data = json.loads((tmp_path / "settings.json").read_text())
+    assert data["version"] == 5 and data["schema"] == 2
+    assert data["settings"]["rules"][0]["trigger"] == {
+        "type": "sun", "event": "sunset", "start_offset_min": 5, "end_offset_min": 20}
+    reloaded = store_at(tmp_path)
+    assert reloaded.version == 5 and reloaded.current() == store.current()
+
+
+def test_saved_file_has_the_documented_shape(tmp_path):
+    store_at(tmp_path).save(0, edited(enabled=False))
+    data = json.loads((tmp_path / "settings.json").read_text())
+    assert data == {"version": 1, "schema": 2, "settings": to_file_dict(edited(enabled=False))}
+    assert data["settings"]["sources"][0] == {
+        "id": "camera", "name": "Camera", "kind": "stream", "url": CAM_URL,
+        "crop": {"x": 200, "y": 0, "size": 1440}}
+
+
+def test_v2_file_with_unknown_ids_loads_as_saved(tmp_path):
+    body = raw(sources=[source("my-cam", crop=dict(CROP))], rules=[rule("r1", source_id="my-cam")])
+    (tmp_path / "settings.json").write_text(json.dumps({"version": 9, "schema": 2, "settings": body}))
+    store = store_at(tmp_path)
+    assert store.version == 9
+    assert store.current().rules[0].id == "r1" and store.current().sources[0].id == "my-cam"
+
+
+def test_stale_save_is_rejected_and_changes_nothing(tmp_path):
+    store = store_at(tmp_path)
+    store.save(0, edited(enabled=False))
+    with pytest.raises(StaleVersion) as exc:
+        store.save(0, edited(enabled=True))
+    assert exc.value.current_version == 1
+    assert store.current().enabled is False
+    assert store_at(tmp_path).current().enabled is False
+
+
+def test_failing_writer_leaves_the_old_file_and_state_intact(tmp_path):
+    ok = store_at(tmp_path)
+    ok.save(0, edited(enabled=False))
+    before = (tmp_path / "settings.json").read_text()
+
+    def failing_writer(fh, text):
+        fh.write(text[:5])
+        raise OSError("disk full")
+
+    broken = store_at(tmp_path, writer=failing_writer)
+    with pytest.raises(OSError):
+        broken.save(1, edited(enabled=True))
+    assert (tmp_path / "settings.json").read_text() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json"]
+    assert broken.current().enabled is False and broken.version == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{not json",
+        "[]",
+        json.dumps({"version": 2}),
+        json.dumps({"version": "2", "settings": {}}),
+        json.dumps({"version": 2, "settings": {"enabled": True}}),
+        json.dumps({"version": 2, "schema": 3, "settings": raw()}),
+        json.dumps({"version": 2, "settings": {  # v1 with an ftp url
+            "enabled": True, "source_url": "ftp://x/y", "crop": {"x": 0, "y": 0, "size": 100},
+            "window": {"before_min": 45, "after_min": 15}, "retry_count": 3}}),
+        json.dumps({"version": 2, "settings": {  # v1 with an odd crop
+            "enabled": True, "source_url": "http://x/y", "crop": {"x": 1, "y": 0, "size": 100},
+            "window": {"before_min": 45, "after_min": 15}, "retry_count": 3}}),
+        json.dumps({"version": 2, "schema": 2, "settings": raw(rules=[rule("r", source_id="gone")])}),
+        json.dumps({"version": 2, "schema": 2, "settings": raw(sources=[source("camera", url="ftp://x")])}),
+    ],
+)
+def test_unusable_file_falls_back_to_the_migrated_yaml_with_a_warning(tmp_path, caplog, content):
+    (tmp_path / "settings.json").write_text(content)
+    with caplog.at_level(logging.WARNING):
+        store = store_at(tmp_path)
+    assert store.current() == DEFAULTS and store.version == 0
+    assert "settings" in caplog.text
+
+
+def test_unreadable_file_falls_back(tmp_path):
+    (tmp_path / "settings.json").mkdir()  # reading a directory raises OSError
+    assert store_at(tmp_path).current() == DEFAULTS
+
+
+def test_after_fallback_the_next_save_starts_from_version_zero(tmp_path):
+    (tmp_path / "settings.json").write_text("garbage")
+    store = store_at(tmp_path)
+    assert store.save(0, edited(enabled=False)) == 1
+    assert store_at(tmp_path).current().enabled is False

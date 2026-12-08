@@ -1,0 +1,53 @@
+# HomeStage example config. Copy to director.yaml and edit; validate with
+#   python -m director --config director.yaml --check-config
+# Run it on the same LAN as the HomeView: the receiver fetches HLS from hls.bind_ip.
+# The receiver: set it up in the web UI (the setup wizard), or uncomment `device` and
+# hls.bind_ip below to manage it from this file instead (then the env credentials are required).
+# device:
+#   ip: 192.168.1.50                    # the HomeView's address
+#   identifier: AA:BB:CC:DD:EE:FF       # its AirPlay device id (MAC-style)
+#   # Name the receiver shows while pairing. Pairings made under another name keep
+#   # working; set this to the name you paired with.
+#   # client_name: HomeStage
+#   # Optional: the receiver's AirPlay service record, to connect without an mDNS scan
+#   # (a HomeView ignores unicast mDNS from other subnets). See
+#   # docs/homeview-airplay-service.yaml for the shape. Remove to scan instead.
+#   # airplay_service:
+#   #   name: HomeView
+#   #   identifier: AA:BB:CC:DD:EE:FF
+#   #   port: 7000
+#   #   properties: {model: HomeAccessory17,1, ...}   # the TXT record from a scan
+hls:
+  # bind_ip: 192.168.1.10             # this host's LAN address, where the HomeView fetches the playlist
+  port: 8765
+  out_dir: /hls
+api:
+  bind_ip: 192.168.1.10               # unauthenticated: LAN or loopback only
+  port: 8780
+# Replace with your own HLS or RTSP source.
+source_url: https://example.com/camera/index.m3u8
+location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sunset
+window: {before_min: 45, after_min: 15}   # minutes around the trigger
+retry: {count: 3, delays_s: [15, 60, 180]}
+state_path: /data/state.json
+# Web UI settings (settings.json) live next to state_path unless settings_path is set. They
+# overlay source_url, crop, window, retry.count; the values here are the fallback if it is lost.
+# settings_path: /data/settings.json
+# The HomeView screen is square (1088x1088) and ignores the HEVC conformance crop, so
+# re-encode a square crop of the source. Remove both keys to fall back to the copy remux.
+# crop: {x: 1680, y: 0, w: 2160, h: 2160}
+# output_size: {w: 1088, h: 1088}
+# Cap ffmpeg decoder/filter/encoder threads (re-encode only). ~255 MiB peak RSS at 2.
+ffmpeg_threads: 2
+# Host headers the web API answers to (DNS-rebinding guard). Default: <api bind_ip>:<port>,
+# localhost:<port>, 127.0.0.1:<port>. Add a reverse-proxy name if you use one.
+# allowed_hosts: [192.168.1.10:8780, homeview.local]
+# Home Assistant (for ha_state rules and entity cards). The token comes from the env var.
+# ha:
+#   url: http://homeassistant.local:8123
+#   token_env: HOMEVIEW_HA_TOKEN
+# Map tiles for info cards: default CARTO Dark Matter. Choose your own provider; check its terms.
+# map_tiles:
+#   url_template: https://tiles.example.com/{z}/{x}/{y}.png?key={key}
+#   attribution: "© Example Maps"
+#   key_env: HOMEVIEW_TILE_KEY

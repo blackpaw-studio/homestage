@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import type { Card } from './api';
+import { fieldShows, fmtInstant, humanizeCode, momentLabel, previewReadout } from './cardText';
+
+const TZ = 'America/New_York';
+const NOW = new Date('2026-12-07T00:30:00Z'); // 7:30 PM in New York
+const ent = (state: string, entity_id = 'sensor.eta') => ({ entity_id, name: 'ETA', state });
+
+describe('fmtInstant', () => {
+  it('reads like the card: clock time · relative, as the renderer words it', () => {
+    expect(fmtInstant(new Date('2026-12-07T00:42:00Z'), NOW, TZ)).toBe('7:42 PM · in 12 min');
+    expect(fmtInstant(new Date('2026-12-07T00:27:00Z'), NOW, TZ)).toBe('7:27 PM · 3 min ago');
+    expect(fmtInstant(new Date('2026-12-07T00:30:30Z'), NOW, TZ)).toBe('7:30 PM · now');
+    expect(fmtInstant(new Date('2026-12-07T02:05:00Z'), NOW, TZ)).toBe('9:05 PM · in 1 h 35 min');
+  });
+});
+
+describe('fieldShows', () => {
+  it('asks for an entity until one is picked', () => {
+    expect(fieldShows(null, '', null, NOW, TZ)).toEqual({ kind: 'empty' });
+  });
+
+  it('shows the state, and formats an ISO instant with an offset as a time', () => {
+    expect(fieldShows(ent('On the way'), 'sensor.eta', null, NOW, TZ)).toEqual({ kind: 'value', text: 'On the way' });
+    expect(fieldShows(ent('2026-12-07T00:42:00+00:00'), 'sensor.eta', null, NOW, TZ))
+      .toEqual({ kind: 'value', text: '7:42 PM · in 12 min', note: 'timestamp' });
+  });
+
+  it('says the field is hidden while the state is unknown, unavailable or empty', () => {
+    for (const state of ['unknown', 'unavailable', '']) {
+      expect(fieldShows(ent(state), 'sensor.eta', null, NOW, TZ)).toEqual({ kind: 'hidden', state: state || 'empty' });
+    }
+  });
+
+  it('names the attribute it reads (values stay on the director)', () => {
+    expect(fieldShows(ent('not_home'), 'device_tracker.c', 'courier_name', NOW, TZ)).toEqual({ kind: 'attribute', name: 'courier_name' });
+  });
+
+  it('waits for Home Assistant on an entity it hasn’t looked up', () => {
+    expect(fieldShows(null, 'sensor.typed_by_hand', null, NOW, TZ)).toEqual({ kind: 'pending' });
+  });
+});
+
+describe('previewReadout', () => {
+  const card: Card = {
+    title: 'Dinner',
+    fields: [{ label: 'Status', entity_id: 's.a', attribute: null }, { label: 'ETA', entity_id: 's.b', attribute: null },
+      { label: 'PIN', entity_id: 's.c', attribute: null }],
+    highlight_field: 2,
+    image_entity: null,
+    map: { tracker_entity: 'device_tracker.c' },
+  };
+
+  it('says when it was drawn and what the layout holds', () => {
+    expect(previewReadout(card, { at: NOW, tz: TZ, mapKeyMissing: false }))
+      .toBe('Live from Home Assistant at 7:30 PM. Follows device_tracker.c on the map, PIN large, 2 more fields.');
+  });
+
+  it('says a map needs a key when the tiles have none', () => {
+    expect(previewReadout(card, { at: NOW, tz: TZ, mapKeyMissing: true })).toContain('Add a map key in Settings to show maps.');
+  });
+
+  it('handles a card with no extras', () => {
+    expect(previewReadout({ ...card, fields: [card.fields[0]!], highlight_field: null, map: null }, { at: NOW, tz: TZ, mapKeyMissing: true }))
+      .toBe('Live from Home Assistant at 7:30 PM. 1 field.');
+  });
+});
+
+describe('momentLabel', () => {
+  const moment = { rule_id: 'r', rule_name: 'Seamless delivery', start: '2026-12-05T23:41:00Z', end: '2026-12-06T00:28:00Z' };
+
+  it('names the day, the span and the rule', () => {
+    expect(momentLabel(moment, TZ)).toBe('Sat Dec 5 · 6:41 – 7:28 PM · Seamless delivery');
+  });
+
+  it('reads an in-progress moment as running until now', () => {
+    expect(momentLabel({ ...moment, end: null }, TZ)).toBe('Sat Dec 5 · 6:41 PM – now · Seamless delivery');
+  });
+
+  it('names both days when a moment crosses midnight', () => {
+    expect(momentLabel({ ...moment, end: '2026-12-06T05:10:00Z' }, TZ))
+      .toBe('Sat Dec 5 6:41 PM – Sun Dec 6 12:10 AM · Seamless delivery');
+  });
+});
+
+describe('humanizeCode', () => {
+  it('turns snake_case codes into readable text, and leaves everything else alone', () => {
+    expect(humanizeCode('in_the_works')).toBe('In the works');
+    expect(humanizeCode('not_home')).toBe('Not home');
+    expect(humanizeCode('a1_b2')).toBe('A1 b2');
+    for (const same of ["Danny's Pizzeria", 'delivered', '22', '0042', 'Picked_Up', 'foo-bar_baz', '', '_lead', '1_a', '7:42 PM · in 12 min'])
+      expect(humanizeCode(same)).toBe(same);
+  });
+
+  it('applies to a state shown in the editor', () => {
+    expect(fieldShows(ent('in_the_works'), 'sensor.eta', null, NOW, TZ)).toEqual({ kind: 'value', text: 'In the works' });
+  });
+});

@@ -1,0 +1,498 @@
+"""Everyday settings editable from the web UI (schema 2: sources + rules) and their validation.
+
+The YAML Config stays the source of defaults and of everything the UI can't edit.
+`EffectiveSettings` is what the director uses; it is rebuilt from a validated
+`SettingsPatch` and the YAML delays, never mutated. A v1 file (one source URL and
+a sunset window) migrates to one source and one sun rule; see `migrate_v1`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr, ValidationError
+
+from director.config import Config, CropConfig, RetryConfig
+from director.map_tiles import MapTiles, check_attribution, check_key, check_template
+from director.rules import (
+    MAX_OFFSET_MIN,
+    MAX_URL_LENGTH,
+    Card,
+    CardSource,
+    CardSourcePatch,
+    CropPatch,
+    HaStateTrigger,
+    NowPlayingSource,
+    NowPlayingSourcePatch,
+    NowPlayingTrigger,
+    Rule,
+    RulePatch,
+    Source,
+    SourcePatch,
+    StreamSource,
+    StreamSourcePatch,
+    SunTrigger,
+    rule_to_dict,
+    slugify,
+    source_to_dict,
+)
+
+SCHEMA = 2
+MAX_RETRY_COUNT = 10
+MAX_SOURCES = 20
+MAX_RULES = 20
+MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
+NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
+URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
+_TRIGGER_TAGS = frozenset({"sun", "schedule", "ha_state", "now_playing"})
+_SOURCE_TAGS = frozenset({"stream", "card", "now_playing"})
+UNKNOWN_APPLE_TV = "unknown Apple TV: add it in Settings first"
+
+MIGRATED_SOURCE_ID = "camera"
+MIGRATED_SOURCE_NAME = "Camera"
+MIGRATED_RULE_ID = "golden-hour"
+MIGRATED_RULE_NAME = "Golden hour"
+
+
+class FrameSize(NamedTuple):
+    w: int
+    h: int
+
+
+@dataclass(frozen=True)
+class EffectiveSettings:
+    enabled: bool
+    retry: RetryConfig
+    sources: tuple[Source, ...]
+    rules: tuple[Rule, ...]
+    map_tiles: MapTiles = MapTiles()
+
+    def source(self, source_id: str) -> Source | None:
+        return next((s for s in self.sources if s.id == source_id), None)
+
+    def rule(self, rule_id: str) -> Rule | None:
+        return next((r for r in self.rules if r.id == rule_id), None)
+
+    def ha_entities(self) -> frozenset[str]:
+        """Entity ids the rules and cards reference (what the HA client subscribes to).
+
+        Cards count whether or not they are playing, so the editor's preview has live data.
+        """
+        rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
+        cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
+        return frozenset((*rules, *cards))
+
+    def uses_apple_tv(self, device_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(source names, rule names) that name this Apple TV: what blocks removing it."""
+        sources = tuple(s.name for s in self.sources
+                        if isinstance(s, NowPlayingSource) and s.now_playing.device_id == device_id)
+        rules = tuple(r.name for r in self.rules
+                      if isinstance(r.trigger, NowPlayingTrigger) and r.trigger.device_id == device_id)
+        return sources, rules
+
+
+def card_entities(card: Card) -> tuple[str, ...]:
+    """Every entity a card reads: its fields, its image and its map tracker."""
+    image = (card.image_entity,) if card.image_entity else ()
+    tracker = (card.map.tracker_entity,) if card.map else ()
+    return (*(f.entity_id for f in card.fields), *image, *tracker)
+
+
+class SettingsInvalid(ValueError):
+    """Validation failed; `fields` maps a dotted field path to a message."""
+
+    def __init__(self, fields: Mapping[str, str]) -> None:
+        super().__init__("; ".join(f"{path}: {msg}" for path, msg in fields.items()))
+        self.fields = dict(fields)
+
+
+class SourceInUse(Exception):
+    """A save removes a source that rules in the same save still reference (HTTP 409)."""
+
+    def __init__(self, source_id: str, rule_names: tuple[str, ...]) -> None:
+        super().__init__(f"source {source_id!r} is used by {', '.join(rule_names)}")
+        self.source_id = source_id
+        self.rule_names = rule_names
+
+
+class UnknownSource(LookupError):
+    """A request named a source id that doesn't exist (HTTP 404)."""
+
+
+class NoSource(LookupError):
+    """Play now without a source, and there is no source to fall back on (HTTP 409)."""
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class MapTilesPatch(_Model):
+    """`api_key` is write-only: absent or null keeps the stored key, "" clears it.
+
+    `api_key_set` is what GET returns in its place; it is accepted so a GET body can be sent
+    straight back, and ignored.
+    """
+
+    url_template: StrictStr
+    attribution: StrictStr
+    api_key: StrictStr | None = None
+    api_key_set: StrictBool | None = None
+
+
+class SettingsPatch(_Model):
+    enabled: StrictBool
+    retry_count: StrictInt
+    sources: tuple[SourcePatch, ...]
+    rules: tuple[RulePatch, ...]
+    # Absent keeps the current tiles (a client that predates map tiles never resets them).
+    map_tiles: MapTilesPatch | None = None
+
+
+class _WindowV1(_Model):
+    before_min: StrictInt
+    after_min: StrictInt
+
+
+class SettingsPatchV1(_Model):
+    """The schema-1 file shape, read only to migrate it."""
+
+    enabled: StrictBool
+    source_url: StrictStr
+    crop: CropPatch | None
+    window: _WindowV1
+    retry_count: StrictInt
+
+
+# ---- parsing ----------------------------------------------------------------------------------
+
+
+def _path(loc: tuple) -> str:
+    """Dotted field path; drops the discriminated-union tag after 'trigger' and union member names."""
+    parts: list[str] = []
+    for i, part in enumerate(loc):
+        text = str(part)
+        if i and loc[i - 1] == "trigger" and text in _TRIGGER_TAGS:
+            continue
+        if i >= 2 and loc[i - 2] == "sources" and isinstance(loc[i - 1], int) and text in _SOURCE_TAGS:
+            continue
+        if text in ("float", "int", "str", "bool") or "[" in text:
+            continue
+        parts.append(text)
+    return ".".join(parts) or "settings"
+
+
+def _fields(exc: ValidationError) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for err in exc.errors():
+        msg = err["msg"].removeprefix("Value error, ")
+        fields.setdefault(_path(err["loc"]), msg)
+    return fields
+
+
+def parse_patch(raw: object) -> SettingsPatch:
+    """Shape, type and per-field range check; cross-item checks are validate()'s job."""
+    try:
+        return SettingsPatch.model_validate(raw)
+    except ValidationError as exc:
+        raise SettingsInvalid(_fields(exc)) from None
+
+
+def _crop_from_patch(patch: CropPatch | None) -> CropConfig | None:
+    return None if patch is None else CropConfig(x=patch.x, y=patch.y, w=patch.size, h=patch.size)
+
+
+def to_dict(settings: EffectiveSettings) -> dict:
+    """The wire shape: {enabled, retry_count, sources, rules, map_tiles}. Never holds the tile key."""
+    tiles = settings.map_tiles
+    return {
+        "enabled": settings.enabled,
+        "retry_count": settings.retry.count,
+        "sources": [source_to_dict(s) for s in settings.sources],
+        "rules": [rule_to_dict(r) for r in settings.rules],
+        "map_tiles": {"url_template": tiles.url_template, "attribution": tiles.attribution,
+                      "api_key_set": tiles.api_key is not None},
+    }
+
+
+def to_file_dict(settings: EffectiveSettings) -> dict:
+    """The settings-file shape: the wire shape plus the stored tile key. Never send it to a client."""
+    data = to_dict(settings)
+    tiles = settings.map_tiles
+    data["map_tiles"] = {"url_template": tiles.url_template, "attribution": tiles.attribution,
+                         "api_key": tiles.api_key}
+    return data
+
+
+# ---- validation -------------------------------------------------------------------------------
+
+
+def _crop_key(crop: CropConfig | None) -> tuple[int, int, int, int] | None:
+    return None if crop is None else (crop.x, crop.y, crop.w, crop.h)
+
+
+def _changed(patch: StreamSourcePatch, current: EffectiveSettings) -> bool:
+    saved = None if patch.id is None else current.source(patch.id)
+    crop = None if patch.crop is None else (patch.crop.x, patch.crop.y, patch.crop.size, patch.crop.size)
+    if not isinstance(saved, StreamSource):
+        return True
+    return saved.url != patch.url or _crop_key(saved.crop) != crop
+
+
+def needs_frame_size(patch: SettingsPatch, current: EffectiveSettings | None) -> frozenset[str]:
+    """URLs of cropped sources whose URL or crop changed: only those are checked against a frame.
+
+    `current=None` means persisted state being reloaded, not an edit, so nothing needs a frame.
+    """
+    if current is None:
+        return frozenset()
+    return frozenset(s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current))
+
+
+def stream_patches(patch: SettingsPatch) -> tuple[StreamSourcePatch, ...]:
+    """The patch's stream sources; cards have no URL, crop or frame."""
+    return tuple(s for s in patch.sources if isinstance(s, StreamSourcePatch))
+
+
+def _check_url(url: str) -> str | None:
+    if len(url) > MAX_URL_LENGTH or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        return "must be a single http(s) or rtsp(s) URL"
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return "must be a valid http(s) or rtsp(s) URL"
+    if parts.scheme not in URL_SCHEMES:
+        return "must be an http(s) or rtsp(s) URL"
+    if not host:
+        return "must have a host"
+    return None
+
+
+def _check_crop_fields(crop: CropPatch, prefix: str) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    for name in ("x", "y"):
+        value = getattr(crop, name)
+        if value < 0:
+            errors[f"{prefix}.{name}"] = "must not be negative"
+        elif value % 2:
+            errors[f"{prefix}.{name}"] = "must be even (4:2:0)"
+    if crop.size <= 0:
+        errors[f"{prefix}.size"] = "must be positive"
+    elif crop.size % 2:
+        errors[f"{prefix}.size"] = "must be even (4:2:0)"
+    return errors
+
+
+def _check_crop(src: StreamSourcePatch, prefix: str, cfg: Config, frame: FrameSize | None,
+                needs_frame: bool) -> dict[str, str]:
+    """A null crop is always allowed: a full-frame copy remux, output_size unused for that source."""
+    crop = src.crop
+    if crop is None:
+        return {}
+    if cfg.output_size is None:
+        return {prefix: "a crop needs output_size in the director config"}
+    errors = _check_crop_fields(crop, prefix)
+    if errors:
+        return errors
+    if frame is None:
+        return {prefix: "frame size unknown: load the snapshot first"} if needs_frame else {}
+    if crop.x + crop.size > frame.w or crop.y + crop.size > frame.h:
+        return {prefix: f"must fit inside the {frame.w}x{frame.h} source frame"}
+    return {}
+
+
+def _assign_ids(
+    items: tuple[SourcePatch, ...] | tuple[RulePatch, ...],
+    known: frozenset[str] | None,
+    reserved: frozenset[str],
+    prefix: str,
+    errors: dict[str, str],
+) -> list[str]:
+    """Keep given ids (checked against `known` when editing), slug new ones from their names."""
+    given = [item.id for item in items if item.id is not None]
+    taken = set(given) | set(known or ()) | reserved
+    seen: set[str] = set()
+    ids: list[str] = []
+    for i, item in enumerate(items):
+        if item.id is None:
+            new_id = slugify(item.name, frozenset(taken), fallback=prefix.rstrip("s"))
+            taken.add(new_id)
+            ids.append(new_id)
+            continue
+        if item.id in seen:
+            errors[f"{prefix}.{i}.id"] = "duplicate id"
+        elif item.id in reserved or (known is not None and item.id not in known):
+            errors[f"{prefix}.{i}.id"] = "unknown id: send null for a new item"
+        seen.add(item.id)
+        ids.append(item.id)
+    return ids
+
+
+def _check_source_in_use(patch: SettingsPatch, current: EffectiveSettings | None) -> None:
+    if current is None:
+        return
+    kept = {s.id for s in patch.sources if s.id is not None}
+    for saved in current.sources:
+        if saved.id in kept:
+            continue
+        users = tuple(r.name for r in patch.rules if r.source_id == saved.id)
+        if users:
+            raise SourceInUse(saved.id, users)
+
+
+def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, FrameSize | tuple[int, int] | None],
+                   current: EffectiveSettings | None, errors: dict[str, str],
+                   defer_frames: bool = False, apple_tv_ids: frozenset[str] | None = None) -> list[Source]:
+    known = None if current is None else frozenset(s.id for s in current.sources)
+    ids = _assign_ids(patch.sources, known, frozenset({NEW_ID}), "sources", errors)
+    wanted = frozenset() if defer_frames else needs_frame_size(patch, current)
+    sources = []
+    for i, (src, sid) in enumerate(zip(patch.sources, ids)):
+        if isinstance(src, CardSourcePatch):
+            sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card))
+            continue
+        if isinstance(src, NowPlayingSourcePatch):
+            if apple_tv_ids is not None and src.now_playing.device_id not in apple_tv_ids:
+                errors[f"sources.{i}.now_playing.device_id"] = UNKNOWN_APPLE_TV
+            sources.append(NowPlayingSource(id=sid, name=src.name, kind="now_playing", now_playing=src.now_playing))
+            continue
+        if msg := _check_url(src.url):
+            errors[f"sources.{i}.url"] = msg
+        raw_frame = frames.get(src.url)
+        frame = None if raw_frame is None else FrameSize(*raw_frame)
+        crop_errors = _check_crop(src, f"sources.{i}.crop", cfg, frame, src.url in wanted)
+        errors.update(crop_errors)
+        if not crop_errors:
+            sources.append(StreamSource(id=sid, name=src.name, url=src.url, crop=_crop_from_patch(src.crop)))
+    return sources
+
+
+def default_map_tiles(cfg: Config) -> MapTiles:
+    """The YAML's map tiles, else the spec defaults (CARTO Dark Matter). Never holds a key."""
+    yaml_tiles, base = cfg.map_tiles, MapTiles()
+    if yaml_tiles is None:
+        return base
+    return MapTiles(url_template=yaml_tiles.url_template or base.url_template,
+                    attribution=base.attribution if yaml_tiles.attribution is None else yaml_tiles.attribution)
+
+
+def _check_map_tiles(patch: SettingsPatch, cfg: Config, current: EffectiveSettings | None,
+                     errors: dict[str, str]) -> MapTiles:
+    kept = current.map_tiles if current is not None else default_map_tiles(cfg)
+    tiles = patch.map_tiles
+    if tiles is None:
+        return kept
+    checks = {"url_template": check_template(tiles.url_template),
+              "attribution": check_attribution(tiles.attribution),
+              "api_key": None if tiles.api_key is None else check_key(tiles.api_key)}
+    errors.update({f"map_tiles.{name}": msg for name, msg in checks.items() if msg})
+    key = kept.api_key if tiles.api_key is None else (tiles.api_key or None)
+    return MapTiles(url_template=tiles.url_template, attribution=tiles.attribution.strip(), api_key=key)
+
+
+def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: EffectiveSettings | None,
+                 errors: dict[str, str], apple_tv_ids: frozenset[str] | None = None) -> list[Rule]:
+    known = None if current is None else frozenset(r.id for r in current.rules)
+    ids = _assign_ids(patch.rules, known, frozenset({MANUAL_RULE_ID, NEW_ID}), "rules", errors)
+    rules = []
+    for i, (rule, rid) in enumerate(zip(patch.rules, ids)):
+        trigger = rule.trigger
+        if isinstance(trigger, NowPlayingTrigger) and apple_tv_ids is not None and trigger.device_id not in apple_tv_ids:
+            errors[f"rules.{i}.trigger.device_id"] = UNKNOWN_APPLE_TV
+        if rule.source_id not in source_ids:
+            errors[f"rules.{i}.source_id"] = "unknown source: save the source first"
+            continue
+        rules.append(Rule(id=rid, **rule.model_dump(exclude={"id"}, round_trip=True)))
+    return rules
+
+
+def validate(
+    patch: SettingsPatch,
+    cfg: Config,
+    frames: Mapping[str, FrameSize | tuple[int, int] | None],
+    current: EffectiveSettings | None,
+    defer_frames: bool = False,
+    apple_tv_ids: frozenset[str] | None = None,
+) -> EffectiveSettings:
+    """Cross-item checks on a parsed patch; collect every problem into one SettingsInvalid.
+
+    `frames` maps a source URL to its known frame size. Raises SourceInUse (a 409, not a
+    field error) when the patch drops a saved source that its own rules still use.
+    `defer_frames` skips only the "frame size unknown" check, for a cheap pass before probing.
+    `apple_tv_ids` are the paired Apple TVs a Now Playing source or trigger may name; None
+    (reloading persisted settings) skips that check, so a lost library never drops the settings.
+    """
+    _check_source_in_use(patch, current)
+    errors: dict[str, str] = {}
+    if not 0 <= patch.retry_count <= MAX_RETRY_COUNT:
+        errors["retry_count"] = f"must be between 0 and {MAX_RETRY_COUNT}"
+    if len(patch.sources) > MAX_SOURCES:
+        errors["sources"] = f"at most {MAX_SOURCES} sources"
+    if len(patch.rules) > MAX_RULES:
+        errors["rules"] = f"at most {MAX_RULES} rules"
+    if errors.keys() & {"sources", "rules"}:
+        raise SettingsInvalid(errors)
+    sources = _check_sources(patch, cfg, frames, current, errors, defer_frames, apple_tv_ids)
+    source_ids = frozenset(s.id for s in patch.sources if s.id is not None) | frozenset(s.id for s in sources)
+    rules = _check_rules(patch, source_ids, current, errors, apple_tv_ids)
+    map_tiles = _check_map_tiles(patch, cfg, current, errors)
+    if errors:
+        raise SettingsInvalid(errors)
+    return EffectiveSettings(
+        enabled=patch.enabled,
+        retry=RetryConfig(count=patch.retry_count, delays_s=cfg.retry.delays_s),
+        sources=tuple(sources),
+        rules=tuple(rules),
+        map_tiles=map_tiles,
+    )
+
+
+# ---- defaults and migration -------------------------------------------------------------------
+
+
+def _clamp(value: int) -> int:
+    return max(-MAX_OFFSET_MIN, min(MAX_OFFSET_MIN, value))
+
+
+def _migrated_rule(before_min: int, after_min: int) -> tuple[Rule, ...]:
+    start, end = _clamp(-before_min), _clamp(after_min)
+    if start >= end:  # an empty v1 window never played; there is nothing to carry over
+        return ()
+    trigger = SunTrigger(type="sun", event="sunset", start_offset_min=start, end_offset_min=end)
+    return (Rule(id=MIGRATED_RULE_ID, name=MIGRATED_RULE_NAME, enabled=True,
+                 source_id=MIGRATED_SOURCE_ID, trigger=trigger, active_hours=None),)
+
+
+def from_config(cfg: Config) -> EffectiveSettings:
+    """The YAML's single source and sunset window, as one source and one 'Golden hour' rule."""
+    return EffectiveSettings(
+        enabled=True,
+        retry=cfg.retry,
+        sources=(StreamSource(id=MIGRATED_SOURCE_ID, name=MIGRATED_SOURCE_NAME, url=cfg.source_url,
+                              crop=cfg.crop),),
+        rules=_migrated_rule(cfg.window.before_min, cfg.window.after_min),
+        map_tiles=default_map_tiles(cfg),
+    )
+
+
+def migrate_v1(raw: object, cfg: Config) -> EffectiveSettings:
+    """A schema-1 `settings` object as v2, checked exactly like a v2 file. Raises SettingsInvalid."""
+    try:
+        v1 = SettingsPatchV1.model_validate(raw)
+    except ValidationError as exc:
+        raise SettingsInvalid(_fields(exc)) from None
+    rules = _migrated_rule(v1.window.before_min, v1.window.after_min)
+    if not rules:
+        raise SettingsInvalid({"window": "empty: the window must last longer than zero minutes"})
+    v2 = {
+        "enabled": v1.enabled,
+        "retry_count": v1.retry_count,
+        "sources": [{"id": MIGRATED_SOURCE_ID, "name": MIGRATED_SOURCE_NAME, "url": v1.source_url,
+                     "crop": None if v1.crop is None else v1.crop.model_dump()}],
+        "rules": [rule_to_dict(r) for r in rules],
+    }
+    return validate(parse_patch(v2), cfg, {}, None)

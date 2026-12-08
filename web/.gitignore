@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.e2e-data/
+.e2e-data-setup/
+test-results/
+.e2e-data-np/

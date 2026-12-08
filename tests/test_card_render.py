@@ -1,0 +1,125 @@
+"""Card frames against pinned PNG baselines, plus absolute marker anchors.
+
+Regenerate the baselines only with `uv run --frozen python scripts/card-baselines.py --write`
+(orchestrator sign-off needed; see the script).
+"""
+
+import pytest
+from PIL import Image, ImageChops
+
+from director.card.geo import fit
+from director.card.layout import DESIGN, Picture, layout_card
+from director.card.render import MAP_PAD, CardRenderer, measure
+from director.map_tiles import MapTiles
+from tests.card_scenes import (
+    COURIER,
+    HOME,
+    NOW,
+    SCENES,
+    SIZE,
+    TILES,
+    TZ,
+    baseline_path,
+    fake_tile,
+    photo,
+    render_scene,
+)
+
+GOLD = (255, 181, 71)
+WHITE = (243, 243, 243)
+
+
+def render(name: str) -> Image.Image:
+    return render_scene(SCENES[name], SIZE).image
+
+
+@pytest.mark.parametrize("name", sorted(SCENES))
+def test_frames_match_their_pinned_baselines(name):
+    frame = render(name)
+    expected = Image.open(baseline_path(name)).convert("RGB")
+    assert frame.size == (SIZE, SIZE) and frame.mode == "RGB"
+    diff = ImageChops.difference(frame, expected).getbbox()
+    assert diff is None, f"{name} differs from its baseline in {diff}"
+
+
+def _map_op(result) -> Picture:
+    """The map's box as the layout placed it (its width depends on the highlight tile)."""
+    return next(op for op in layout_card(result.content, measure) if isinstance(op, Picture) and op.kind == "map")
+
+
+def _expected_px(point, view, area: Picture) -> tuple[float, float]:
+    k = SIZE / DESIGN
+    x, y = view.to_area(*point)
+    return (area.x + x) * k, (area.y + y) * k
+
+
+def _centroid(frame: Image.Image, color, box) -> tuple[float, float]:
+    xs, ys = [], []
+    x0, y0, x1, y1 = box
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if frame.getpixel((x, y)) == color:
+                xs.append(x + 0.5)
+                ys.append(y + 0.5)
+    assert xs, f"no {color} pixels in {box}"
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def test_markers_sit_exactly_on_their_own_coordinates():
+    """Absolute, not relative: each marker against its own lat/lon, never against each other."""
+    result = render_scene(SCENES["map-highlight-image"], SIZE)
+    frame, area = result.image, _map_op(result)
+    view = fit([COURIER, HOME], area.w, area.h, MAP_PAD)
+    cx, cy = _expected_px(COURIER, view, area)
+    gx, gy = _centroid(frame, GOLD, (int(cx) - 20, int(cy) - 20, int(cx) + 20, int(cy) + 20))
+    assert abs(gx - cx) <= 1 and abs(gy - cy) <= 1
+    hx, hy = _expected_px(HOME, view, area)
+    wx, wy = _centroid(frame, WHITE, (int(hx) - 30, int(hy) - 30, int(hx) + 30, int(hy) + 30))
+    assert abs(wx - hx) <= 1 and abs(wy - hy) <= 1
+
+
+def test_the_tracker_marker_follows_the_tracker_alone_when_home_is_unknown():
+    scene = SCENES["map-highlight-image"]
+    alone = render_scene(scene.__class__(scene.card, scene.ha.__class__(home=None, entities=scene.ha.entities)), SIZE)
+    area = _map_op(alone)
+    view = fit([COURIER], area.w, area.h, MAP_PAD)
+    cx, cy = _expected_px(COURIER, view, area)
+    gx, gy = _centroid(alone.image, GOLD, (int(cx) - 20, int(cy) - 20, int(cx) + 20, int(cy) + 20))
+    assert abs(gx - cx) <= 1 and abs(gy - cy) <= 1
+
+
+def test_missing_tiles_are_reported_so_the_feed_can_fetch_them():
+    result = render_scene(SCENES["map-blank-tiles"], SIZE)
+    assert result.missing_tiles and all(len(t) == 3 for t in result.missing_tiles)
+    assert render_scene(SCENES["map-highlight-image"], SIZE).missing_tiles == ()
+
+
+def test_a_keyed_template_without_a_key_renders_the_no_map_layout():
+    scene = SCENES["map-highlight-image"]
+    keyed = MapTiles(url_template="https://t.example/{z}/{x}/{y}.png?key={key}", attribution="a")
+    renderer = CardRenderer(SIZE, TZ)
+    result = renderer.render(scene.card, scene.ha, NOW, image=photo(), tile=lambda z, x, y: fake_tile(z, x, y),
+                             map_tiles=keyed, api_key=None)
+    assert result.content.variant == "no_map" and result.missing_tiles == ()
+
+
+def test_the_frame_is_the_requested_size():
+    scene = SCENES["waiting"]
+    result = CardRenderer(720, TZ).render(scene.card, scene.ha, NOW, image=None, tile=lambda z, x, y: None,
+                                          map_tiles=TILES, api_key=None)
+    assert result.image.size == (720, 720)
+
+
+def test_the_clock_reads_the_injected_now_in_the_directors_zone():
+    from datetime import timedelta
+
+    scene = SCENES["map-highlight-image"]
+    renderer = CardRenderer(SIZE, TZ)
+
+    def clock_at(now):
+        return renderer.render(scene.card, scene.ha, now, image=None, tile=lambda z, x, y: None, map_tiles=TILES,
+                               api_key=None).content.clock
+
+    assert clock_at(NOW) == "7:30"
+    assert clock_at(NOW + timedelta(seconds=59)) == "7:30"
+    assert clock_at(NOW + timedelta(seconds=60)) == "7:31"

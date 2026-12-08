@@ -1,0 +1,139 @@
+"""CardKit: builds a card's feed and one-off frames from the current settings."""
+
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+
+from director.card.render import CardRenderer
+from director.card.service import CardKit
+from director.config import RetryConfig
+from director.map_tiles import MapTiles
+from director.rules import CardSource, StreamSource
+from director.settings import EffectiveSettings
+from tests.card_scenes import DELIVERY, DELIVERY_ENTITIES, TZ, FakeHaView, fake_tile
+from tests.fakes import FakeClock
+
+T0 = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)
+CARD = CardSource(id="delivery", name="Delivery", kind="card", card=DELIVERY)
+CAM = StreamSource(id="cam", name="Cam", url="https://cam.example/x.m3u8")
+KEYED = MapTiles("https://t.example/{z}/{x}/{y}.png?key={key}", "© T")
+
+
+class Ha(FakeHaView):
+    def add_listener(self, listener):
+        return lambda: None
+
+
+class Tiles:
+    def __init__(self):
+        self.keys = []
+
+    def cached(self, template, z, x, y, key):
+        self.keys.append(key)
+        return fake_tile(z, x, y)
+
+    async def get(self, template, z, x, y, key):
+        return fake_tile(z, x, y)
+
+
+def kit(tiles=KEYED, environ=None, key_env="TILE_KEY", **kw) -> CardKit:
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, CARD), rules=(), map_tiles=tiles)
+    return CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=DELIVERY_ENTITIES), images=None, tiles=Tiles(),
+                   clock=FakeClock(T0), settings=lambda: settings, key_env=key_env,
+                   environ=environ if environ is not None else {}, **kw)
+
+
+def test_feed_builds_a_card_feed_for_a_card_source():
+    feed = kit().feed("delivery")
+    assert feed is not None
+
+
+@pytest.mark.parametrize("source_id", ["cam", "nope"])
+def test_feed_refuses_anything_but_a_saved_card(source_id):
+    with pytest.raises(LookupError):
+        kit().feed(source_id)
+
+
+def test_a_frame_without_any_key_renders_the_no_map_layout():
+    result = kit().frame("delivery")
+    assert result.content.variant == "no_map"
+    assert result.image.size == (96, 96)
+
+
+def test_the_env_key_makes_the_map_usable_and_reaches_the_tile_lookup():
+    k = kit(environ={"TILE_KEY": "ENVKEY"})
+    assert k.frame("delivery").content.variant == "map"
+    assert set(k.tiles.keys) == {"ENVKEY"}
+
+
+def test_a_stored_key_wins_over_the_env_key():
+    k = kit(tiles=replace(KEYED, api_key="STORED"), environ={"TILE_KEY": "ENVKEY"})
+    k.frame("delivery")
+    assert set(k.tiles.keys) == {"STORED"}
+
+
+def test_map_ready_reports_whether_maps_can_be_drawn():
+    assert kit().map_ready() is False
+    assert kit(environ={"TILE_KEY": "x"}).map_ready() is True
+    assert kit(tiles=MapTiles("https://t.example/{z}/{x}/{y}.png", "a")).map_ready() is True
+
+
+# ---- Now Playing ---------------------------------------------------------------------------------
+
+from director.card.np_feed import NowPlayingFeed  # noqa: E402
+from director.card.np_render import NowPlayingRenderer  # noqa: E402
+from director.card.service import NowPlayingKit  # noqa: E402
+from director.now_playing_state import NpState  # noqa: E402
+from director.rules import NowPlaying, NowPlayingSource  # noqa: E402
+
+TV = NowPlayingSource(id="den-tv", name="Den TV", kind="now_playing", now_playing=NowPlaying(device_id="den"))
+
+
+class Live:
+    def state(self, device_id):
+        return NpState(status="connected", play_state="idle") if device_id == "den" else None
+
+    def artwork(self, device_id):
+        return None
+
+    def name(self, device_id):
+        return "Den" if device_id == "den" else None
+
+    def add_listener(self, listener):
+        return lambda: None
+
+
+def np_kit(wired: bool = True) -> tuple[CardKit, list]:
+    renderers = []
+
+    def renderer():
+        renderers.append(NowPlayingRenderer(96, TZ))
+        return renderers[-1]
+
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, CARD, TV), rules=())
+    made = CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=DELIVERY_ENTITIES), images=None, tiles=Tiles(),
+                   clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={},
+                   now_playing=NowPlayingKit(live=Live(), renderer=renderer, preview=NowPlayingRenderer(96, TZ))
+                   if wired else None)
+    return made, renderers
+
+
+def test_feed_builds_a_now_playing_feed_with_its_own_renderer():
+    made, renderers = np_kit()
+    first, second = made.feed("den-tv"), made.feed("den-tv")
+    assert isinstance(first, NowPlayingFeed) and isinstance(second, NowPlayingFeed)
+    assert len(renderers) == 2 and renderers[0] is not renderers[1]
+
+
+def test_without_now_playing_a_now_playing_source_has_no_feed():
+    with pytest.raises(LookupError):
+        np_kit(wired=False)[0].feed("den-tv")
+
+
+async def test_preview_renders_now_playing_from_the_live_state():
+    made, _ = np_kit()
+    image = await made.preview("den-tv")
+    assert image.size == (96, 96)
+    with pytest.raises(LookupError):
+        await made.preview("den-tv", now=T0)  # Now Playing keeps no history to replay

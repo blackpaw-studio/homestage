@@ -1,0 +1,393 @@
+"""Director configuration (YAML) and AirPlay credentials loading."""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from director.map_tiles import check_attribution, check_template
+
+Port = Annotated[int, Field(ge=1, le=65535)]
+
+CREDS_FILE_ENV = "HOMEVIEW_CREDS_FILE"
+CREDS_ENV = "HOMEVIEW_CREDS"
+
+
+# Addresses a LAN-only, unauthenticated listener may bind: RFC 1918, ULA, loopback.
+LAN_BIND_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1/128")
+)
+
+
+def lan_bind_ip(value: str) -> str:
+    """A specific private or loopback address; never a wildcard or public one."""
+    address = ipaddress.ip_address(value)
+    if address.is_unspecified:
+        raise ValueError("wildcard addresses would expose the listener on every interface")
+    if not any(address in net for net in LAN_BIND_NETWORKS):
+        raise ValueError("must be a private (RFC 1918 / ULA) or loopback address")
+    return value
+
+
+_HOST_PATTERN = re.compile(r"^(?:[a-z0-9]|[a-z0-9][a-z0-9._-]*[a-z0-9]|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$")
+
+
+class ConfigError(ValueError):
+    """Invalid or missing configuration. The message names the offending field."""
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+DEFAULT_CLIENT_NAME = "HomeStage"
+CLIENT_NAME_MAX = 64
+
+
+def validate_client_name(value: str) -> str:
+    """1-64 printable characters: the name goes into a pairing HTTP header."""
+    if not value.strip() or len(value) > CLIENT_NAME_MAX:
+        raise ValueError(f"client_name must be 1-{CLIENT_NAME_MAX} characters and not blank")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise ValueError("client_name must not contain control characters")
+    return value
+
+
+class AirPlayServiceConfig(_Frozen):
+    """The device's AirPlay mDNS service record (public TXT data, no secrets).
+
+    Set it to connect without an mDNS scan: the HomeView ignores unicast mDNS
+    queries from other subnets.
+    """
+
+    identifier: StrictStr = Field(min_length=1)
+    port: Port
+    name: StrictStr = "HomeView"
+    properties: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def _int_port(cls, value: object) -> object:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("must be an integer")
+        return value
+
+
+class DeviceConfig(_Frozen):
+    ip: str
+    identifier: str | None = None
+    airplay_service: AirPlayServiceConfig | None = None
+    # Name the receiver shows while pairing and the sender name it sees. Pairings made
+    # under another name keep working; set this to the name used when pairing.
+    client_name: StrictStr = DEFAULT_CLIENT_NAME
+
+    _client_name_valid = field_validator("client_name")(validate_client_name)
+
+    @field_validator("ip")
+    @classmethod
+    def _valid_ip(cls, value: str) -> str:
+        ipaddress.ip_address(value)
+        return value
+
+    @model_validator(mode="after")
+    def _identifiers_agree(self) -> "DeviceConfig":
+        svc = self.airplay_service
+        if svc is not None and self.identifier and svc.identifier != self.identifier:
+            raise ValueError("airplay_service.identifier must match device.identifier")
+        return self
+
+
+class HlsConfig(_Frozen):
+    # None: chosen in the setup wizard (receiver.json) instead of here.
+    bind_ip: str | None = None
+    port: Port = 8765
+    out_dir: str = "/hls"
+
+    # The HomeView fetches the playlist from this address, so it must be specific.
+    @field_validator("bind_ip")
+    @classmethod
+    def _lan_ip(cls, value: str | None) -> str | None:
+        return None if value is None else lan_bind_ip(value)
+
+    def url_for(self, bind_ip: str) -> str:
+        """The HLS base URL the receiver fetches from when the site is bound to `bind_ip`."""
+        host = f"[{bind_ip}]" if ":" in bind_ip else bind_ip
+        return f"http://{host}:{self.port}"
+
+
+class ApiConfig(_Frozen):
+    bind_ip: str
+    port: Port = 8780
+
+    # Unauthenticated in v1: LAN or loopback only.
+    @field_validator("bind_ip")
+    @classmethod
+    def _lan_ip(cls, value: str) -> str:
+        return lan_bind_ip(value)
+
+
+class LocationConfig(_Frozen):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    tz: str
+
+    @field_validator("tz")
+    @classmethod
+    def _known_tz(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown timezone {value!r}") from exc
+        return value
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.tz)
+
+
+class WindowConfig(_Frozen):
+    before_min: int = Field(default=45, ge=0, le=720)
+    after_min: int = Field(default=15, ge=0, le=720)
+
+
+class RetryConfig(_Frozen):
+    count: int = Field(default=3, ge=0, le=20)
+    delays_s: tuple[float, ...] = Field(default=(15, 60, 180), min_length=1)
+
+    @field_validator("delays_s")
+    @classmethod
+    def _positive(cls, value: tuple[float, ...]) -> tuple[float, ...]:
+        if any(d < 0 for d in value):
+            raise ValueError("delays must be >= 0")
+        return value
+
+    def delay_for(self, attempt_index: int) -> float:
+        """Delay before retry number attempt_index (0-based); reuses the last delay."""
+        return self.delays_s[min(attempt_index, len(self.delays_s) - 1)]
+
+
+def _even(value: int) -> int:
+    # 4:2:0 chroma subsampling needs even dimensions and offsets.
+    if value % 2:
+        raise ValueError("must be even (4:2:0)")
+    return value
+
+
+class CropConfig(_Frozen):
+    """Source-pixel crop rectangle; enables re-encoding instead of copy."""
+
+    x: StrictInt = Field(ge=0)
+    y: StrictInt = Field(ge=0)
+    w: StrictInt = Field(gt=0)
+    h: StrictInt = Field(gt=0)
+
+    @field_validator("x", "y", "w", "h")
+    @classmethod
+    def _even_values(cls, value: int) -> int:
+        return _even(value)
+
+
+class SizeConfig(_Frozen):
+    w: StrictInt = Field(gt=0)
+    h: StrictInt = Field(gt=0)
+
+    @field_validator("w", "h")
+    @classmethod
+    def _even_values(cls, value: int) -> int:
+        return _even(value)
+
+
+HA_TOKEN_ENV = "HOMEVIEW_HA_TOKEN"
+
+
+class HaConfig(_Frozen):
+    """Home Assistant's base URL; the long-lived token comes from the env var `token_env`."""
+
+    url: StrictStr
+    token_env: Annotated[StrictStr, Field(pattern=r"^[A-Z_][A-Z0-9_]*$")] = HA_TOKEN_ENV
+
+    @field_validator("url")
+    @classmethod
+    def _http_base(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("must be an http(s) URL with a host")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("must not carry credentials, a query or a fragment")
+        return value
+
+    @property
+    def ws_url(self) -> str:
+        parts = urlsplit(self.url)
+        scheme = "wss" if parts.scheme == "https" else "ws"
+        return urlunsplit((scheme, parts.netloc, parts.path.rstrip("/") + "/api/websocket", "", ""))
+
+
+class MapTilesConfig(_Frozen):
+    """YAML defaults for map tiles; the web UI's saved values win over these."""
+
+    url_template: StrictStr | None = None
+    attribution: StrictStr | None = None
+    # Name of an env var holding the tile API key, used when no key is saved in settings.
+    key_env: StrictStr | None = None
+
+    @field_validator("url_template")
+    @classmethod
+    def _template(cls, value: str | None) -> str | None:
+        if value is not None and (msg := check_template(value)):
+            raise ValueError(msg)
+        return value
+
+    @field_validator("attribution")
+    @classmethod
+    def _attribution(cls, value: str | None) -> str | None:
+        if value is not None and (msg := check_attribution(value)):
+            raise ValueError(msg)
+        return value
+
+    @field_validator("key_env")
+    @classmethod
+    def _env_name(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}", value):
+            raise ValueError("must be an environment variable name like HOMEVIEW_TILE_KEY")
+        return value
+
+
+class Config(_Frozen):
+    # None: the receiver is set up in the web UI (director.receiver_store) instead.
+    device: DeviceConfig | None = None
+    hls: HlsConfig
+    api: ApiConfig
+    source_url: str
+    location: LocationConfig
+    window: WindowConfig = WindowConfig()
+    retry: RetryConfig = RetryConfig()
+    state_path: str
+    # Where the web UI's settings.json lives; defaults to next to state_path.
+    settings_path: str | None = None
+    crop: CropConfig | None = None
+    output_size: SizeConfig | None = None
+    # Caps ffmpeg decoder/filter/encoder threads on the re-encode path (RAM scales with them).
+    ffmpeg_threads: int = Field(default=2, ge=1, le=64, strict=True)
+    # Host header values the web API answers to (DNS-rebinding guard); None = the defaults below.
+    allowed_hosts: list[StrictStr] | None = None
+    # Home Assistant link for ha_state rules; absent = those rules never match.
+    ha: HaConfig | None = None
+    # Map tile defaults for info cards; absent = CARTO Dark Matter (director.map_tiles).
+    map_tiles: MapTilesConfig | None = None
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _host_list(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        hosts = [v.strip().lower() for v in value]
+        if not hosts:
+            raise ValueError("must not be empty (omit it for the defaults)")
+        for host in hosts:
+            if not _HOST_PATTERN.match(host):
+                raise ValueError(f"{host!r} must be a bare host or host:port, without scheme or path")
+        return hosts
+
+    @property
+    def resolved_allowed_hosts(self) -> list[str]:
+        if self.allowed_hosts is not None:
+            return list(self.allowed_hosts)
+        ip, port = self.api.bind_ip, self.api.port
+        own = f"[{ip}]" if ":" in ip else ip
+        return [f"{own}:{port}", f"localhost:{port}", f"127.0.0.1:{port}"]
+
+    @property
+    def resolved_settings_path(self) -> str:
+        return self.settings_path or str(Path(self.state_path).with_name("settings.json"))
+
+    @model_validator(mode="after")
+    def _crop_needs_output_size(self) -> "Config":
+        if self.crop is not None and self.output_size is None:
+            raise ValueError("output_size is required when crop is set")
+        if self.output_size is not None and self.crop is None:
+            raise ValueError("output_size only applies with crop; set crop too")
+        return self
+
+
+def _field_errors(exc: ValidationError) -> str:
+    parts = []
+    for err in exc.errors():
+        field = ".".join(str(p) for p in err["loc"])
+        parts.append(f"{field}: {err['msg']}")
+    return "; ".join(parts)
+
+
+def load_config(path: str | Path) -> Config:
+    """Load and validate the YAML config. Raises ConfigError naming bad fields."""
+    try:
+        raw = yaml.safe_load(Path(path).read_text())
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror}") from exc
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"config {path} is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"config {path} must be a mapping")
+    try:
+        return Config.model_validate(raw)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid config: {_field_errors(exc)}") from None
+
+
+class Credentials:
+    """AirPlay pairing credentials. Never rendered by repr()/str()."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def reveal(self) -> str:
+        """The raw credential string, for handing to pyatv only."""
+        return self._value
+
+    def __repr__(self) -> str:
+        return "Credentials(<redacted>)"
+
+    __str__ = __repr__
+
+
+def load_credentials(
+    file_env: str = CREDS_FILE_ENV,
+    env: str = CREDS_ENV,
+    environ: Mapping[str, str] | None = None,
+) -> Credentials:
+    """Read creds from the file named by $file_env, else from $env."""
+    environ = os.environ if environ is None else environ
+    path = environ.get(file_env)
+    if path:
+        try:
+            value = Path(path).read_text().strip()
+        except OSError as exc:
+            raise ConfigError(f"cannot read credentials file named by {file_env}: {exc.strerror}") from None
+        source = file_env
+    else:
+        value = environ.get(env, "").strip()
+        source = env
+    if not value:
+        raise ConfigError(f"no AirPlay credentials: set {file_env} or {env} (checked {source})")
+    return Credentials(value)

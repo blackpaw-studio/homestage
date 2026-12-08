@@ -1,0 +1,12 @@
+# Never in the image: pairing creds and the local venv.
+secrets/
+.venv/
+.git/
+.github/
+docs/
+tests/
+**/__pycache__/
+*.fifo
+web/node_modules/
+web/dist/
+web/e2e/

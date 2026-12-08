@@ -1,0 +1,420 @@
+"""Entrypoint argument handling."""
+
+import pytest
+import yaml
+
+from director.__main__ import main
+from tests.test_config import VALID
+
+
+def test_debug_flag_is_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--config", str(tmp_path / "x.yaml"), "--debug"])
+    assert exc.value.code != 0
+    assert "debug" in capsys.readouterr().err
+
+
+def test_check_config_passes_without_credentials(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("HOMEVIEW_CREDS", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump(VALID))
+    assert main(["--config", str(path), "--check-config"]) == 0
+    assert "ok" in capsys.readouterr().out
+
+
+def test_invalid_config_exits_nonzero_naming_field(tmp_path, capsys):
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump({**VALID, "hls": {"bind_ip": "0.0.0.0"}}))
+    assert main(["--config", str(path), "--check-config"]) == 2
+    assert "hls.bind_ip" in capsys.readouterr().err
+
+
+def test_missing_credentials_exit_nonzero(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("HOMEVIEW_CREDS", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump(VALID))
+    assert main(["--config", str(path)]) == 2
+    assert "credentials" in capsys.readouterr().err
+
+
+# ---- web UI wiring -------------------------------------------------------------
+
+OWN_HOST = {"Host": "192.168.1.10:8780"}  # the test config's API bind address; the guard rejects other Hosts
+
+def _boot(cfg):
+    """A managed boot: the YAML device with env credentials, as before the wizard."""
+    from director.config import Credentials
+    from director.receiver_runtime import ReceiverBoot, ReceiverRuntime
+
+    return ReceiverBoot(True, ReceiverRuntime("HomeView", cfg.device, Credentials("x"), cfg.hls.bind_ip))
+
+
+def _cfg(tmp_path, **extra):
+    from director.config import Config
+
+    return Config.model_validate({**VALID, "state_path": str(tmp_path / "data" / "state.json"),
+                                  "hls": {**VALID["hls"], "out_dir": str(tmp_path / "hls")}, **extra})
+
+
+def test_settings_path_defaults_to_a_sibling_of_state_path(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert cfg.resolved_settings_path == str(tmp_path / "data" / "settings.json")
+
+
+def test_settings_path_can_be_set_explicitly(tmp_path):
+    cfg = _cfg(tmp_path, settings_path=str(tmp_path / "elsewhere.json"))
+    assert cfg.resolved_settings_path == str(tmp_path / "elsewhere.json")
+
+
+async def test_corrupt_settings_file_at_boot_still_serves_the_yaml_values(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.config import Credentials
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "settings.json").write_text("{corrupt")
+    services = build_services(_cfg(tmp_path), _boot(_cfg(tmp_path)), SystemClock(), tmp_path / "web", "9.9.9")
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    data = await (await client.get("/api/settings")).json()
+    assert data["settings_version"] == 0 and data["settings"]["sources"][0]["url"] == VALID["source_url"]
+    status = await (await client.get("/api/status")).json()
+    assert status["version"] == "9.9.9" and status["enabled"] is True and status["state"] == "idle"
+    assert (await client.get("/healthz")).status == 200
+
+
+async def test_saved_settings_survive_a_reboot_and_reach_the_runner(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import json
+
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.config import Credentials
+
+    cfg = _cfg(tmp_path)
+    first = await aiohttp_client(
+        build_services(cfg, _boot(cfg), SystemClock(), None, "1").api_app, headers=OWN_HOST)
+    current = await (await first.get("/api/settings")).json()
+    new = {**current["settings"], "enabled": False, "retry_count": 7}
+    resp = await first.put("/api/settings", data=json.dumps({"settings_version": 0, "settings": new}),
+                           headers={"Content-Type": "application/json"})
+    assert resp.status == 200
+    services = build_services(cfg, _boot(cfg), SystemClock(), None, "1")
+    assert services.runner.status()["enabled"] is False
+    rebooted = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    again = await (await rebooted.get("/api/settings")).json()
+    assert again["settings_version"] == 1 and again["settings"]["retry_count"] == 7
+
+
+# ---- Home Assistant wiring (v3) ---------------------------------------------------------
+
+
+def _build(cfg, environ=None):
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.config import Credentials
+
+    return build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ=environ or {})
+
+
+async def test_without_ha_config_status_is_unconfigured_and_ha_rules_never_match(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.evaluator import Inputs, advance_ha, desired
+    from director.rules import Rule
+
+    services = _build(_cfg(tmp_path))
+    assert services.ha.status == "unconfigured"
+    assert services.runner.status()["ha"] == "unconfigured"
+    noise = Rule.model_validate({"id": "noise", "name": "Noise", "enabled": True, "source_id": "camera",
+                                 "trigger": {"type": "ha_state", "entity_id": "binary_sensor.noise",
+                                             "match": {"equals": "unknown"}}})
+    clock_now = services.runner.status()["sunset_today"]
+    history = advance_ha({}, [noise], services.ha.states(), services.ha.connected, clock_now)
+    assert history == {}
+
+
+async def test_ha_config_with_a_missing_token_logs_and_reports_unconfigured(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    cfg = _cfg(tmp_path, ha={"url": "http://ha.lan:8123", "token_env": "HA_TOKEN"})
+    services = _build(cfg, environ={})
+    assert services.ha.status == "unconfigured"
+    assert "HA_TOKEN" in caplog.text
+
+
+async def test_ha_config_with_a_token_builds_a_client_subscribed_to_the_rules_entities(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import json
+
+    from director.ha import HaClient
+
+    (tmp_path / "data").mkdir()
+    body = {"enabled": True, "retry_count": 3,
+            "sources": [{"id": "camera", "name": "Camera", "url": VALID["source_url"], "crop": None}],
+            "rules": [{"id": "noise", "name": "Noise", "enabled": True, "source_id": "camera",
+                       "trigger": {"type": "ha_state", "entity_id": "binary_sensor.noise",
+                                   "match": {"equals": "on"}, "hold_after_min": 5, "max_min": None},
+                       "active_hours": None}]}
+    (tmp_path / "data" / "settings.json").write_text(json.dumps({"version": 1, "schema": 2, "settings": body}))
+    cfg = _cfg(tmp_path, ha={"url": "http://ha.lan:8123", "token_env": "HA_TOKEN"})
+    services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN"})
+    assert isinstance(services.ha, HaClient)
+    assert services.ha.status == "disconnected"
+    assert services.ha.entities == frozenset({"binary_sensor.noise"})
+
+
+def test_version_prefers_the_env_var_then_package_metadata(monkeypatch):
+    from director.__main__ import resolve_version
+
+    monkeypatch.setenv("HOMEVIEW_VERSION", "abc1234")
+    assert resolve_version() == "abc1234"
+    monkeypatch.delenv("HOMEVIEW_VERSION")
+    assert resolve_version() not in ("", "abc1234")
+
+
+async def test_the_wired_api_enforces_the_default_host_allowlist(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.config import Credentials
+
+    client = await aiohttp_client(build_services(_cfg(tmp_path), _boot(_cfg(tmp_path)), SystemClock(), None, "1").api_app)
+    assert (await client.get("/api/settings")).status == 403  # the test client's Host is a random loopback port
+    assert (await client.get("/api/settings", headers={"Host": "192.168.1.10:8780"})).status == 200
+    assert (await client.get("/api/settings", headers={"Host": "homeview.example"})).status == 403
+    assert (await client.get("/healthz")).status == 200
+
+
+async def test_an_ha_rule_saves_without_ha_config_but_never_matches(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import json
+
+    services = _build(_cfg(tmp_path))
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    current = await (await client.get("/api/settings")).json()
+    assert current["info"]["ha"] == "unconfigured"
+    noise = {"id": None, "name": "Noise", "enabled": True, "source_id": "camera", "active_hours": None,
+             "trigger": {"type": "ha_state", "entity_id": "binary_sensor.noise", "match": {"equals": "on"},
+                         "hold_after_min": 5, "max_min": None}}
+    new = {**current["settings"], "rules": [noise, *current["settings"]["rules"]]}
+    resp = await client.put("/api/settings", data=json.dumps({"settings_version": 0, "settings": new}),
+                            headers={"Content-Type": "application/json"})
+    assert resp.status == 200
+    status = await (await client.get("/api/status")).json()
+    assert status["ha"] == "unconfigured" and status["current"] is None
+
+
+async def test_the_ha_connector_accepts_a_get_states_reply_larger_than_aiohttps_4mb_default(aiohttp_server):
+    from aiohttp import WSMsgType, web
+
+    from director.__main__ import WsConnector
+
+    big = "x" * (5 * 1024 * 1024)
+
+    async def handler(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_str(big)
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/api/websocket", handler)
+    server = await aiohttp_server(app)
+    connector = WsConnector()
+    try:
+        ws = await connector(str(server.make_url("/api/websocket")))
+        msg = await ws.receive()
+        assert msg.type == WSMsgType.TEXT and len(msg.data) == len(big)
+        await ws.close()
+    finally:
+        await connector.close()
+
+
+# ---- info cards (wiring) ------------------------------------------------------------------
+
+
+async def test_cards_are_wired_with_tiles_under_the_state_dir_and_the_yaml_key_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    cfg = _cfg(tmp_path, ha={"url": "http://ha.lan:8123", "token_env": "HA_TOKEN"},
+               map_tiles={"key_env": "TILE_KEY"})
+    services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN", "TILE_KEY": "SENTINEL-TILE-KEY"})
+    kit = services.card_kit
+    assert kit.images is not None and kit.ha is services.ha
+    assert kit.key_env == "TILE_KEY" and kit.api_key() == "SENTINEL-TILE-KEY"
+    assert kit.tiles._root == tmp_path / "data" / "tiles"
+    assert services.runner._remuxer._card_feeds == kit.feed
+    await services.close()
+
+
+async def test_without_ha_cards_have_no_picture_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    services = _build(_cfg(tmp_path))
+    assert services.card_kit.images is None
+    assert services.card_kit.api_key() is None
+    await services.close()
+
+
+async def test_the_wired_api_previews_a_saved_card(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import json
+
+    services = _build(_cfg(tmp_path))
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    current = await (await client.get("/api/settings")).json()
+    card = {"id": None, "name": "Delivery", "kind": "card",
+            "card": {"title": "Delivery", "fields": [], "highlight_field": None, "image_entity": None, "map": None}}
+    new = {**current["settings"], "sources": [*current["settings"]["sources"], card]}
+    resp = await client.put("/api/settings", data=json.dumps({"settings_version": 0, "settings": new}),
+                            headers={"Content-Type": "application/json"})
+    assert resp.status == 200
+    snap = await client.get("/api/snapshot?source_id=delivery")
+    assert snap.status == 200 and snap.content_type == "image/jpeg"
+    await services.close()
+
+
+# ---- receiver setup wiring (wizard) ---------------------------------------------------------
+
+
+def _unconfigured_cfg(tmp_path):
+    from director.config import Config
+
+    data = {k: v for k, v in VALID.items() if k != "device"}
+    return Config.model_validate({**data, "state_path": str(tmp_path / "data" / "state.json"),
+                                  "hls": {"port": 8765, "out_dir": str(tmp_path / "hls")}})
+
+
+class FakeSites:
+    def __init__(self):
+        self.started = []
+
+    async def __call__(self, app, host, port):
+        self.started.append((host, port))
+
+        class Site:
+            async def cleanup(self_inner):
+                self.started.append(("cleanup", host))
+
+        return Site()
+
+
+async def test_an_unconfigured_boot_serves_the_api_and_reports_unconfigured(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.receiver_runtime import resolve_receiver
+
+    cfg = _unconfigured_cfg(tmp_path)
+    boot = resolve_receiver(cfg, {}, tmp_path / "data")
+    sites = FakeSites()
+    services = build_services(cfg, boot, SystemClock(), None, "1", environ={}, start_site=sites)
+    await services.slot.apply(boot.runtime)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    status = await (await client.get("/api/status")).json()
+    assert status["receiver"] == "unconfigured" and status["state"] == "unconfigured"
+    receiver = await (await client.get("/api/receiver")).json()
+    assert receiver["configured"] is False and receiver["managed_by_config"] is False
+    info = (await (await client.get("/api/settings")).json())["info"]
+    assert info["device_name"] is None and info["device_ip"] is None
+    assert (await client.post("/play-now")).status == 409
+    assert sites.started == []  # no HLS listener until a receiver is set up
+    await services.close()
+
+
+async def test_a_wizard_boot_serves_hls_on_the_saved_address(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.config import Credentials
+    from director.receiver_runtime import resolve_receiver
+    from director.receiver_store import save
+    from tests.test_receiver_store import RECORD
+
+    cfg = _unconfigured_cfg(tmp_path)
+    save(tmp_path / "data", RECORD, Credentials("SENTINEL-SECRET-7f3a9c"))
+    boot = resolve_receiver(cfg, {}, tmp_path / "data")
+    sites = FakeSites()
+    services = build_services(cfg, boot, SystemClock(), None, "1", environ={}, start_site=sites)
+    await services.slot.apply(boot.runtime)
+    assert sites.started == [(RECORD.bind_ip, 8765)]
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    status = await (await client.get("/api/status")).json()
+    assert status["receiver"] == "ready" and status["state"] == "idle"
+    receiver = await (await client.get("/api/receiver")).json()
+    assert receiver == {"configured": True, "managed_by_config": False, "name": "Living Room", "ip": RECORD.ip,
+                        "model": "HomeAccessory17,1", "bind_ip": RECORD.bind_ip, "client_name": RECORD.client_name}
+    info = (await (await client.get("/api/settings")).json())["info"]
+    assert info["device_name"] == "Living Room" and info["device_ip"] == RECORD.ip
+    assert services.runner._remuxer._base_url() == f"http://{RECORD.bind_ip}:8765"
+    await services.close()
+
+
+async def test_a_managed_boot_is_ready_and_read_only(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    cfg = _cfg(tmp_path)
+    services = _build(cfg)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    assert (await (await client.get("/api/status")).json())["receiver"] == "ready"
+    receiver = await (await client.get("/api/receiver")).json()
+    assert receiver["managed_by_config"] is True
+    resp = await client.post("/api/receiver/discover")
+    assert resp.status == 409 and (await resp.json())["error"] == "managed_by_config"
+    await services.close()
+
+
+def test_env_credentials_without_a_device_exit_nonzero(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOMEVIEW_CREDS", "x")
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    path = tmp_path / "director.yaml"
+    data = {k: v for k, v in VALID.items() if k != "device"}
+    path.write_text(yaml.safe_dump({**data, "state_path": str(tmp_path / "state.json")}))
+    assert main(["--config", str(path)]) == 2
+    assert "device" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("client_name", [None, "Den Director"])
+def test_boot_sets_the_pairing_name_once_from_the_receiver(tmp_path, client_name):
+    """W3: Apple TV links read AIRPLAY_CLIENT_NAME and never write it, so boot sets it."""
+    from director.__main__ import set_boot_client_name
+    from director.config import Credentials, DeviceConfig
+    from director.receiver_runtime import ReceiverRuntime
+
+    environ: dict[str, str] = {}
+    runtime = None if client_name is None else ReceiverRuntime(
+        "Den", DeviceConfig(ip="192.0.2.200", client_name=client_name), Credentials("x"), "192.0.2.15")
+    set_boot_client_name(runtime, environ)
+    assert environ == {"AIRPLAY_CLIENT_NAME": client_name or "HomeStage"}
+
+
+# ---- Now Playing wiring -----------------------------------------------------------------------
+
+
+async def test_now_playing_is_wired_to_the_runner_the_cards_and_the_shared_pairing_gate(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    services = _build(_cfg(tmp_path))
+    service = services.now_playing
+    assert services.runner._now_playing is service
+    assert services.card_kit.now_playing.live is service
+    assert services.apple_tv_setup._gate is services.setup._gate  # one pairing at a time, across both
+    assert service._store._dir == tmp_path / "data"
+    service._on_change()  # reaches the runner without raising
+    await services.close()
+    assert service._closed
+
+
+async def test_the_wired_api_lists_apple_tvs_and_refuses_now_playing_on_an_unknown_one(aiohttp_client, tmp_path,
+                                                                                       monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    import json
+
+    services = _build(_cfg(tmp_path))
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    assert await (await client.get("/api/apple-tvs")).json() == {"devices": [], "max": 5}
+    current = await (await client.get("/api/settings")).json()
+    source = {"id": None, "name": "TV now", "kind": "now_playing", "now_playing": {"device_id": "living-room"}}
+    new = {**current["settings"], "sources": [*current["settings"]["sources"], source]}
+    resp = await client.put("/api/settings", data=json.dumps({"settings_version": 0, "settings": new}),
+                            headers={"Content-Type": "application/json"})
+    assert resp.status == 422
+    await services.close()

@@ -1,0 +1,153 @@
+// Settings v3"): the Rules switch, Retries and Map tiles, plus the
+// read-only device list with a Home Assistant row. Sources, rules and crops live on their own pages.
+import { useEffect, useState } from 'preact/hooks';
+import type { HaLink, ReceiverInfo } from '../api';
+import { countChanges } from '../changes';
+import { MapTilesGroup } from '../components/MapTilesGroup';
+import { isWholeIn } from '../formRules';
+import { fmtTime } from '../format';
+import { AppleTvsGroup } from '../components/AppleTvsGroup';
+import { ReceiverGroup } from '../components/ReceiverGroup';
+import type { AppleTvsState } from '../hooks';
+import { tilesDraft, toTilesPayload, validateTiles, type TilesDraft } from '../tilesForm';
+import { ConflictNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
+
+export const MAX_RETRIES = 10;
+
+interface Draft {
+  readonly enabled: boolean;
+  readonly retry_count: number;
+  readonly tiles: TilesDraft;
+}
+
+const formatCoord = (n: number): string => n.toFixed(4).replace('-', '−');
+const retryError = (n: number): string | null => (isWholeIn(n, 0, MAX_RETRIES) ? null : `Retries must be 0 to ${MAX_RETRIES}.`);
+
+function HaValue({ link, host }: { readonly link: HaLink; readonly host: string | null }) {
+  if (link === 'unconfigured') return <span style={{ color: 'var(--text-3)' }}>Not configured</span>;
+  const state = link === 'connected' ? <><span class="dot" />Connected</> : <span class="v--error"><span class="dot" />Disconnected</span>;
+  return <>{host ? <span class="v__line mono">{host}</span> : null}<span class="v__line">{state}</span></>;
+}
+
+export interface SettingsPageProps extends EditorProps {
+  readonly receiver: ReceiverInfo | null;
+  readonly appleTvs: AppleTvsState;
+}
+
+export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, receiver, appleTvs }: SettingsPageProps) {
+  const pick = (r: typeof loaded): Draft => ({ enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles) });
+  const [original, setOriginal] = useState<Draft>(() => pick(loaded));
+  const [draft, setDraft] = useState<Draft>(original);
+  const [tried, setTried] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const save = useEditorSave(api, loaded, onSaved);
+  const changes = countChanges(original, draft);
+  const tz = loaded.info.location.tz;
+  const info = loaded.info;
+
+  useEffect(() => onDirtyChange(changes > 0), [changes, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  const clientError = retryError(draft.retry_count);
+  const tileErrors = validateTiles(draft.tiles);
+  const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
+  const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
+  const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
+  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount;
+
+  const submit = async (e?: Event) => {
+    e?.preventDefault();
+    setTried(true);
+    if (clientError || Object.keys(tileErrors).length) return;
+    const res = await save.save((base) => ({
+      ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
+    }));
+    if (!res) return;
+    setOriginal(pick(res));
+    setDraft(pick(res));
+    setTried(false);
+    setSavedAt(fmtTime(new Date().toISOString(), tz));
+  };
+  const discardMine = () => {
+    if (save.conflict) {
+      setOriginal(pick(save.conflict));
+      setDraft(pick(save.conflict));
+    }
+    save.dismiss();
+  };
+
+  return (
+    <>
+      <div class="page-head">
+        <h1>Settings</h1>
+        <p>Receiver and Apple TV changes apply right away. Everything else applies from the next start.</p>
+      </div>
+      <div class="settings">
+        <div class="settings__form">
+        <ReceiverGroup receiver={receiver} />
+        <AppleTvsGroup api={api} list={appleTvs.list} reload={appleTvs.reload} />
+        <form class="settings__form" novalidate onSubmit={submit}>
+          {save.conflict ? <ConflictNotice busy={save.saving} onKeepMine={() => void submit()} onDiscardMine={discardMine} /> : null}
+          {save.problem ? <div class="notice notice--error" role="alert"><div><strong>That didn’t work</strong>{save.problem}</div></div> : null}
+          <ErrorSummary count={errorCount} />
+
+          <section class="group" aria-labelledby="g-schedule">
+            <h2 class="group__label" id="g-schedule">Schedule</h2>
+            <ul class="list surface">
+              <li>
+                <label class="k" for="enabled">Rules</label>
+                <span class="switch">
+                  <input type="checkbox" role="switch" id="enabled" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.currentTarget.checked })} />
+                  <span />
+                </span>
+              </li>
+            </ul>
+            <GroupFoot error={save.fields.enabled ?? null}>When off, no rules start. Play now still works.</GroupFoot>
+          </section>
+
+          <section class="group" aria-labelledby="g-retries">
+            <h2 class="group__label" id="g-retries">Retries</h2>
+            <ul class="list surface">
+              <li>
+                <label class="k" for="retries">Retries per show</label>
+                <span>
+                  <input id="retries" type="number" inputMode="numeric" min={0} max={MAX_RETRIES} aria-describedby="retries-msg"
+                    value={Number.isFinite(draft.retry_count) ? draft.retry_count : ''} aria-invalid={retries ? 'true' : undefined}
+                    onInput={(e) => {
+                      const raw = e.currentTarget.value;
+                      setDraft({ ...draft, retry_count: raw.trim() === '' ? Number.NaN : Number(raw) });
+                    }} />
+                </span>
+              </li>
+            </ul>
+            <GroupFoot id="retries-msg" error={retries}>
+              0 to {MAX_RETRIES}. Only for failures on our side, like a dropped source. A dismissal or takeover on the HomeView never retries.
+            </GroupFoot>
+          </section>
+
+          <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
+            errors={tilesShown} onChange={(tiles) => setDraft({ ...draft, tiles })} />
+
+          <SaveBar changes={changes} saving={save.saving} label="Save changes" savedAt={savedAt}
+            onDiscard={() => {
+              setDraft(original);
+              setTried(false);
+            }} />
+        </form>
+        </div>
+
+        <aside class="settings__aside" aria-labelledby="g-device">
+          <h2 class="group__label" id="g-device">Device and service</h2>
+          <ul class="list surface">
+            <li><span class="k">Output</span><span class="v">{info.output_size ? `${info.output_size.w} × ${info.output_size.h}` : '—'}</span></li>
+            <li><span class="k">Location</span><span class="v">{formatCoord(info.location.lat)}, {formatCoord(info.location.lon)}</span></li>
+            <li><span class="k">Time zone</span><span class="v">{tz}</span></li>
+            <li><span class="k">Home Assistant</span><span class="v"><HaValue link={status.ha} host={info.ha_host} /></span></li>
+            <li><span class="k">Version</span><span class="v mono">{status.version}</span></li>
+          </ul>
+          <p class="group__foot">These come from the job file. Change them there and redeploy.</p>
+        </aside>
+      </div>
+    </>
+  );
+}

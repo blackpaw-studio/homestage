@@ -1,0 +1,32 @@
+// The one-line status under each rule on the Rules page").
+import type { Rule, Status } from './api';
+import { dayOffset, fmtAtDay, fmtTime } from './format';
+import { clock12, inHours } from './ruleText';
+
+export interface StatusLine {
+  readonly text: string;
+  readonly tone: '' | 'live' | 'error' | 'off';
+}
+
+export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): StatusLine {
+  const cur = s.current;
+  if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
+    const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays' : ' while the sensor matches';
+    const until = cur.until_kind === 'sensor' ? held
+      : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';
+    return { text: `Playing${until}`, tone: 'live' };
+  }
+  if (s.state === 'unconfigured' || s.state === 'setup') return { text: 'Waiting for setup', tone: 'off' };
+  if (!rule.enabled) return { text: 'Off', tone: 'off' };
+  if (!s.enabled) return { text: 'Rules are off', tone: 'off' };
+  const h = rule.active_hours;
+  const hours = !h ? '' : inHours(h, now.toISOString(), tz) ? ` · until ${clock12(h.end)}` : ` · from ${clock12(h.start)}`;
+  if (rule.trigger.type === 'now_playing') return { text: `Waiting on the Apple TV${hours}`, tone: '' };
+  if (rule.trigger.type === 'ha_state') {
+    if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
+    if (s.ha === 'unconfigured') return { text: 'Can’t match until Home Assistant is configured', tone: 'error' };
+    return { text: `Waiting on sensor${hours}`, tone: '' };
+  }
+  const at = s.rules.find((o) => o.rule_id === rule.id)?.at;
+  return at ? { text: `Next ${fmtAtDay(at, now, tz)}`, tone: '' } : { text: 'Nothing in the next few days', tone: '' };
+}

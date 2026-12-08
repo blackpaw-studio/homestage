@@ -1,0 +1,152 @@
+/* Now Playing: web components, ported from the design mockup. Loads after
+   styles.css, v3.css and wizard.css; nothing here restyles an existing component. */
+
+
+/* ---------- Status and what's playing ---------- */
+.atv-status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-footnote); font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.atv-status .dot { margin: 0; width: 7px; height: 7px; }
+.atv-status.is-busy .dot { animation: breathe 1.4s ease-in-out infinite; }
+.atv-status.is-error { color: var(--red); }
+.atv-status.is-error svg { width: 15px; height: 15px; }
+
+.np-line { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--t-footnote); color: var(--text-2); }
+.np-line > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-line b { color: var(--text); font-weight: 600; }
+.np-line.is-live::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); order: 0; }
+.np-line.is-live:has(.np-art)::before { display: none; }
+.np-line.is-quiet { color: var(--text-3); }
+.np-line.is-error { color: var(--red); }
+/* 16:9 artwork chip; the gold keyline marks "playing" when there is art. */
+.np-art { flex: none; width: 36px; height: 20px; border-radius: 5px; background: var(--fill-1) center / cover no-repeat; }
+.np-line.is-live .np-art { box-shadow: 0 0 0 1.5px var(--gold); }
+
+/* ---------- Settings → Apple TVs ---------- */
+.list li.atv-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "tile body status" "tile now actions";
+  align-items: center; gap: var(--s-1) var(--s-4); padding-top: var(--s-4); padding-bottom: var(--s-4); }
+.atv-row > .tile { grid-area: tile; align-self: start; width: 44px; height: 44px; border-radius: 12px; }
+.atv-row > .tile svg { width: 22px; height: 22px; }
+.atv-row .atv-row__body { grid-area: body; display: grid; gap: 1px; min-width: 0; }
+.atv-row .atv-row__body b { font-size: var(--t-body); font-weight: 600; letter-spacing: -0.01em; }
+.atv-row .atv-row__body span { color: var(--text-2); font-size: var(--t-footnote); }
+.atv-row .atv-row__body .mono { color: var(--text-3); }
+.atv-row .atv-status { grid-area: status; justify-self: end; }
+.atv-row .np-line { grid-area: now; margin-top: var(--s-1); }
+.atv-row .atv-row__actions { grid-area: actions; display: flex; gap: var(--s-2); justify-self: end; }
+.atv-row.is-error .atv-row__body b { color: var(--text); }
+.atv-row .row-note { grid-column: 2 / -1; margin: var(--s-3) 0 0; }
+.list li.atv-add { justify-content: space-between; }
+.list li.atv-add span { color: var(--text-2); font-size: var(--t-footnote); }
+
+/* ---------- Add Apple TV: two codes ---------- */
+.steps--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* The plan: two numbered rows, each saying what that code is for. */
+.codes { margin: 0; padding: 0; list-style: none; border-radius: var(--r-inner); background: rgb(255 255 255 / 0.04); box-shadow: inset 0 0 0 1px var(--card-edge); counter-reset: code; }
+.codes li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: var(--s-4); counter-increment: code; }
+.codes li + li { box-shadow: inset 0 1px 0 var(--row-sep); }
+.codes li::before { content: counter(code); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  box-shadow: inset 0 0 0 1.5px var(--fill-3); color: var(--text-2); font-size: var(--t-footnote); font-weight: 600; }
+.codes li.is-done::before { content: ""; background: var(--text) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23111113' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E") center / 14px no-repeat; box-shadow: none; }
+.codes li.is-now::before { box-shadow: inset 0 0 0 2px var(--text); color: var(--text); }
+.codes b { display: block; font-size: var(--t-subhead); font-weight: 600; }
+.codes p { color: var(--text-2); font-size: var(--t-footnote); }
+.codes .codes__state { font-size: var(--t-footnote); color: var(--text-3); font-weight: 600; }
+.codes li.is-done .codes__state { color: var(--text-2); }
+.codes li.is-now .codes__state { color: var(--text); }
+
+/* "Code 1 of 2" eyebrow over the step title: two short segments, not a second step bar. */
+.code-of { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-footnote); font-weight: 600; color: var(--text-2); }
+.code-of i { width: 18px; height: 4px; border-radius: 2px; background: var(--fill-2); }
+.code-of i.is-on { background: var(--text); }
+
+/* Skip on code 2: a text button between Back and the primary. */
+.wz-actions .skip-link { margin-left: auto; font-size: var(--t-footnote); color: var(--text-2); }
+.wz-actions .skip-link + .btn--primary { margin-left: var(--s-3); }
+
+/* A quiet success line ("AirPlay code accepted") between the two codes. */
+.ok-line { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-radius: var(--r-inner);
+  background: rgb(255 255 255 / 0.04); box-shadow: inset 0 0 0 1px var(--card-edge); font-size: var(--t-footnote); color: var(--text-2); }
+.ok-line .mark { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--text); color: var(--on-primary); display: grid; place-items: center; }
+.ok-line .mark svg { width: 12px; height: 12px; }
+.ok-line b { color: var(--text); font-weight: 600; }
+.pick.is-disabled { cursor: default; opacity: 0.55; }
+.pick.is-disabled:hover { background: none; }
+.done .np-line { justify-content: center; margin-top: var(--s-1); }
+
+/* ---------- Source editor: device picker inside the group ---------- */
+.list li.picks-row { display: block; padding: var(--s-3); }
+.list li.picks-row .picks { background: none; box-shadow: none; }
+/* The picks' own rows, not the outer list's: undo .list li's flex row and padding. */
+.list li.picks-row .picks > li { display: block; min-height: 0; padding: 0; }
+.list li.picks-row .picks > li + li { box-shadow: none; margin-top: 2px; }
+.list li.picks-row .pick { border-radius: 12px; min-height: 64px; }
+.picks-row .np-line { margin-top: 1px; }
+.picks-row .atv-status { margin-left: auto; }
+
+/* ---------- Rule editor: Now Playing trigger ---------- */
+.seg--4 span { padding: 0 var(--s-2); }
+/* App multi-select: chips for chosen apps, then the search field, in one box. */
+.chips-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 48px; padding: 6px; border-radius: 12px; background: var(--fill-1); }
+.chips-box:focus-within { background: var(--fill-2); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.5); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 4px 0 5px; border-radius: 10px; background: var(--nav-selected); font-size: var(--t-footnote); font-weight: 600; }
+.chip button { appearance: none; border: 0; background: none; color: var(--text-2); width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; }
+.chip button:hover { background: var(--fill-2); color: var(--text); }
+.chip button svg { width: 13px; height: 13px; }
+.chips-box input { flex: 1 1 120px; min-width: 120px; height: 34px; border: 0; background: none; padding: 0 8px; color: var(--text); font: 500 var(--t-subhead) var(--font); text-align: left; }
+.list .chips-box input, .list .chips-box input:focus { background: none; box-shadow: none; width: auto; }
+.chips-box input::placeholder { color: rgb(235 235 245 / 0.62); }
+.chips-box .any { display: inline-flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 10px; background: var(--text); color: var(--on-primary); font-size: var(--t-footnote); font-weight: 600; }
+.app-mono { flex: none; width: 24px; height: 24px; border-radius: 7px; background: rgb(255 255 255 / 0.14); display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--text); }
+.app-mono--lg { width: 32px; height: 32px; border-radius: 9px; font-size: 14px; }
+/* Options with a checkbox: several can be chosen, the list stays open. A long app list scrolls,
+   with its section labels and the count footer in view. */
+.options--multi { max-height: min(440px, 60vh); overflow-y: auto; overscroll-behavior: contain; }
+.options__label { padding: var(--s-3) var(--s-3) var(--s-1); font-size: var(--t-caption); font-weight: 600; color: var(--text-2); }
+.options__label:first-child { padding-top: var(--s-1); }
+.options--multi .options__foot { position: sticky; bottom: calc(-1 * var(--s-2)); margin: 0 calc(-1 * var(--s-2)) calc(-1 * var(--s-2)); padding: var(--s-2) var(--s-4) var(--s-3); background: #2a2a2e; border-top: 1px solid rgb(255 255 255 / 0.08); }
+.options--multi li[role="option"] .check { flex: none; width: 22px; height: 22px; border-radius: 7px; box-shadow: inset 0 0 0 1.5px var(--fill-3); display: grid; place-items: center; color: transparent; }
+.options--multi li[role="option"] .check svg { width: 14px; height: 14px; }
+.options--multi li[aria-selected="true"] { background: none; box-shadow: none; }
+.options--multi li[aria-selected="true"] .check { background: var(--text); color: var(--on-primary); box-shadow: none; }
+.options--multi li.is-active { background: var(--fill-1); box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.5); }
+.options__foot { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
+.options__foot .link-btn { font-size: var(--t-footnote); }
+.apps-hint { font-size: var(--t-footnote); color: var(--text-2); }
+.apps-hint b { color: var(--text); font-weight: 600; }
+.combo__picked .tile { flex: none; width: 36px; height: 36px; border-radius: 9px; }
+.combo__picked .tile svg { width: 18px; height: 18px; }
+.readback dd.is-live { color: var(--gold-ink); }
+
+/* App filter without the app list (code 2 skipped): the box is inert, the hint says why. */
+.chips-box.is-disabled { opacity: 0.5; pointer-events: none; }
+.apps-off { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; font-size: var(--t-footnote); color: var(--text-2); }
+.atv-row__body .is-warn { color: var(--text-2); }
+
+/* ---------- Phone ---------- */
+@media (max-width: 640px) {
+  .list li.atv-row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "tile body" "tile status" "now now" "actions actions"; padding-left: var(--s-4); padding-right: var(--s-4); }
+  .atv-row > .tile { width: 40px; height: 40px; }
+  .atv-row .atv-status { justify-self: start; }
+  .atv-row .np-line { margin-top: var(--s-2); }
+  .atv-row .atv-row__actions { justify-self: stretch; margin-top: var(--s-2); }
+  .atv-row .atv-row__actions .btn { flex: 1; }
+  .atv-row .row-note { grid-column: 1 / -1; }
+  .seg--4 { display: grid; grid-template-columns: 1fr 1fr; border-radius: 16px; }
+  .seg--4 span { border-radius: 13px; }
+  .codes li { grid-template-columns: 28px minmax(0, 1fr); }
+  .codes .codes__state { grid-column: 2; }
+  .wz-actions:has(.skip-link) { flex-wrap: wrap; }
+  .wz-actions .skip-link { order: 3; flex-basis: 100%; margin: var(--s-2) 0 0; text-align: center; }
+  .wz-actions .skip-link + .btn--primary { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atv-status.is-busy .dot { animation: none; }
+}
+
+/* ---------- Dashboard (dashboard.html's page styles) ---------- */
+/* A drawn source already carries its own title and progress, so the hero drops its caption. */
+.hero--drawn { background: #0b0b0d center / cover no-repeat; }
+.hero--drawn .hero__foot { display: none; }
+.list .v:has(.np-line) { min-width: 0; }
+.list .v .np-line { display: flex; justify-content: flex-end; font-size: var(--t-subhead); }
+.list .v .np-line + .np-line { margin-top: 2px; }
+.list .v .np-line small { color: var(--text-3); font-size: var(--t-footnote); }

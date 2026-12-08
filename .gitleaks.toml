@@ -1,0 +1,7 @@
+# The tests use obvious SENTINEL-* strings as fake secrets to prove they never reach logs or responses.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fake sentinel secrets in tests"
+regexes = ['''SENTINEL-[A-Za-z0-9-]+''']

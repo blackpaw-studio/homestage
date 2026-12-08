@@ -1,0 +1,506 @@
+"""Evaluator: which (rule, source) should play now, and when that can next change. Pure; fake sun."""
+
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from director.config import RetryConfig
+from director.evaluator import (
+    MANUAL,
+    Desired,
+    Inputs,
+    Manual,
+    Suppression,
+    Track,
+    advance_ha,
+    desired,
+    next_fire,
+    next_local_midnight,
+    next_wake,
+    rule_outlook,
+    suppression_for,
+    trigger_window,
+)
+from director.rules import Rule, StreamSource
+from director.settings import EffectiveSettings
+from tests.fakes import FakeSun
+
+TZ = ZoneInfo("America/New_York")
+FRI = date(2026, 12, 4)
+SAT = FRI + timedelta(days=1)
+NOISE = "binary_sensor.noise"
+
+
+def at(day: date, hh: int, mm: int = 0, ss: int = 0) -> datetime:
+    return datetime.combine(day, time(hh, mm, ss), tzinfo=TZ)
+
+
+SUN = FakeSun(TZ)
+SOURCES = (StreamSource(id="harbor", name="Harbor", url="https://n/x"), StreamSource(id="sky", name="Sky", url="rtsp://s/x"))
+
+
+def mk(id, trigger, source_id="harbor", enabled=True, active_hours=None) -> Rule:
+    return Rule.model_validate({"id": id, "name": id.title(), "enabled": enabled, "source_id": source_id,
+                                "trigger": trigger, "active_hours": active_hours})
+
+
+def sunset(start=-45, end=15):
+    return {"type": "sun", "event": "sunset", "start_offset_min": start, "end_offset_min": end}
+
+
+def schedule(start, end, days=("mon", "tue", "wed", "thu", "fri", "sat", "sun")):
+    return {"type": "schedule", "days": list(days), "start": start, "end": end}
+
+
+def ha(hold=5, max_min=None, match=None):
+    return {"type": "ha_state", "entity_id": NOISE, "match": match or {"equals": "on"},
+            "hold_after_min": hold, "max_min": max_min}
+
+
+GOLDEN = mk("golden", sunset())
+
+
+def inputs(*rules, enabled=True, sources=SOURCES, **kw) -> Inputs:
+    settings = EffectiveSettings(enabled=enabled, retry=RetryConfig(), sources=sources, rules=tuple(rules))
+    return Inputs(settings=settings, sun=SUN, tz=TZ, **kw)
+
+
+def pick(i: Inputs, now: datetime) -> tuple[str, str] | None:
+    d = desired(now, i)
+    return None if d is None else (d.rule_id, d.source_id)
+
+
+# ---- windows --------------------------------------------------------------------------------------
+
+
+def test_sunset_window_is_the_instant_plus_offsets():
+    w = trigger_window(GOLDEN.trigger, FRI, SUN, TZ)
+    assert (w.start, w.end) == (at(FRI, 18, 15), at(FRI, 19, 15))
+
+
+def test_golden_hour_offsets_shift_each_edge():
+    trigger = mk("g", {"type": "sun", "event": "golden_hour_morning", "start_offset_min": -10,
+                       "end_offset_min": 20}).trigger
+    w = trigger_window(trigger, FRI, SUN, TZ)
+    assert (w.start, w.end) == (at(FRI, 6, 20), at(FRI, 7, 50))
+
+
+def test_a_golden_hour_window_that_comes_out_empty_never_matches():
+    rule = mk("g", {"type": "sun", "event": "golden_hour_evening", "start_offset_min": 40,
+                    "end_offset_min": -30})
+    assert trigger_window(rule.trigger, FRI, SUN, TZ) is None
+    assert all(desired(at(FRI, h, m), inputs(rule)) is None for h in range(17, 21) for m in (0, 30))
+
+
+def test_rule_matches_inside_its_window_only():
+    i = inputs(GOLDEN)
+    assert pick(i, at(FRI, 18, 14, 59)) is None
+    assert desired(at(FRI, 18, 15), i) == Desired("golden", "harbor", at(FRI, 18, 15), at(FRI, 19, 15))
+    assert pick(i, at(FRI, 19, 15)) is None
+
+
+def test_schedule_crossing_midnight_matches_after_midnight_on_the_next_day():
+    i = inputs(mk("late", schedule("22:00", "02:00", days=["fri"])))
+    assert desired(at(SAT, 1), i).start == at(FRI, 22)
+    assert desired(at(SAT, 1), i).until == at(SAT, 2)
+    assert pick(i, at(SAT, 2)) is None
+
+
+def test_schedule_days_follow_the_day_the_window_starts():
+    i = inputs(mk("late", schedule("22:00", "02:00", days=["fri"])))
+    assert pick(i, at(FRI, 1)) is None  # Thursday night's window: thu isn't listed
+    assert pick(i, at(SAT, 23)) is None  # Saturday's window: sat isn't listed
+    assert pick(i, at(FRI, 22, 30)) == ("late", "harbor")
+
+
+# ---- order, preemption, resume --------------------------------------------------------------------
+
+
+def test_a_higher_rule_preempts_and_the_lower_one_resumes_with_its_original_start():
+    i = inputs(mk("sched", schedule("18:30", "19:00"), source_id="sky"), GOLDEN)
+    assert desired(at(FRI, 18, 20), i).key == ("golden", at(FRI, 18, 15), "harbor")
+    assert pick(i, at(FRI, 18, 30)) == ("sched", "sky")
+    resumed = desired(at(FRI, 19, 0), i)
+    assert resumed.key == ("golden", at(FRI, 18, 15), "harbor")
+
+
+def test_disabled_rule_is_skipped():
+    i = inputs(mk("sched", schedule("18:00", "20:00"), enabled=False, source_id="sky"), GOLDEN)
+    assert pick(i, at(FRI, 18, 30)) == ("golden", "harbor")
+
+
+def test_a_rule_whose_source_is_missing_is_skipped_and_the_next_rule_wins():
+    i = inputs(mk("sched", schedule("18:00", "20:00"), source_id="gone"), GOLDEN)
+    assert pick(i, at(FRI, 18, 30)) == ("golden", "harbor")
+
+
+def test_global_disable_leaves_only_manual_play():
+    manual = Manual("sky", at(FRI, 18, 20), at(FRI, 19, 20))
+    assert desired(at(FRI, 18, 30), inputs(GOLDEN, enabled=False)) is None
+    d = desired(at(FRI, 18, 30), inputs(GOLDEN, enabled=False, manual=manual))
+    assert d == Desired(MANUAL, "sky", at(FRI, 18, 20), at(FRI, 19, 20))
+
+
+def test_manual_play_ranks_above_every_rule_and_ends_at_its_until():
+    i = inputs(GOLDEN, manual=Manual("sky", at(FRI, 18, 0), at(FRI, 18, 40)))
+    assert pick(i, at(FRI, 18, 30)) == (MANUAL, "sky")
+    assert pick(i, at(FRI, 18, 40)) == ("golden", "harbor")
+
+
+# ---- active hours ---------------------------------------------------------------------------------
+
+
+def test_active_hours_gate_matching_and_clip_until():
+    rule = mk("night", schedule("18:00", "08:00"), active_hours={"start": "19:00", "end": "07:00"})
+    i = inputs(rule)
+    assert pick(i, at(FRI, 18, 30)) is None
+    d = desired(at(FRI, 20), i)
+    assert d.start == at(FRI, 18) and d.until == at(SAT, 7)
+    assert pick(i, at(SAT, 7, 30)) is None
+
+
+def test_active_hours_inside_the_day():
+    rule = mk("day", schedule("06:00", "23:00"), active_hours={"start": "09:00", "end": "17:00"})
+    i = inputs(rule)
+    assert pick(i, at(FRI, 8, 59)) is None
+    assert desired(at(FRI, 9), i).until == at(FRI, 17)
+
+
+# ---- Home Assistant -------------------------------------------------------------------------------
+
+
+def feed(rules, steps, history=None):
+    """Run advance_ha over [(now, state | None, connected)] and return the final history."""
+    history = {} if history is None else history
+    for now, value, connected in steps:
+        states = {} if value is None else {NOISE: value}
+        history = advance_ha(history, rules, states, connected, now)
+    return history
+
+
+def test_ha_rule_holds_after_the_entity_clears_and_rematching_keeps_the_start():
+    rule = mk("noise", ha(hold=5), source_id="sky")
+    t0, clear = at(FRI, 20), at(FRI, 20, 10)
+    history = feed([rule], [(t0, "on", True), (clear, "off", True)])
+    i = inputs(rule, ha_history=history)
+    held = desired(clear + timedelta(minutes=4, seconds=59), i)
+    assert held.start == t0 and held.until == clear + timedelta(minutes=5)
+    assert desired(clear + timedelta(minutes=5), i) is None
+    again = feed([rule], [(clear + timedelta(minutes=3), "on", True)], history)
+    assert desired(clear + timedelta(minutes=3), inputs(rule, ha_history=again)).start == t0
+
+
+def test_ha_rule_while_matching_without_a_cap_has_an_open_until():
+    rule = mk("noise", ha())
+    history = feed([rule], [(at(FRI, 20), "on", True)])
+    assert desired(at(FRI, 23), inputs(rule, ha_history=history)).until is None
+
+
+def test_ha_hold_of_zero_ends_as_soon_as_the_entity_clears():
+    rule = mk("noise", ha(hold=0))
+    history = feed([rule], [(at(FRI, 20), "on", True), (at(FRI, 20, 5), "off", True)])
+    assert desired(at(FRI, 20, 5), inputs(rule, ha_history=history)) is None
+
+
+def test_after_the_cap_the_rule_waits_for_a_clear_before_it_can_activate_again():
+    rule = mk("noise", ha(hold=5, max_min=30))
+    t0 = at(FRI, 20)
+    history = feed([rule], [(t0, "on", True)])
+    assert desired(t0 + timedelta(minutes=29), inputs(rule, ha_history=history)).until == t0 + timedelta(minutes=30)
+    history = feed([rule], [(t0 + timedelta(minutes=30), "on", True), (t0 + timedelta(hours=2), "on", True)], history)
+    assert desired(t0 + timedelta(hours=2), inputs(rule, ha_history=history)) is None
+    history = feed([rule], [(t0 + timedelta(hours=3), "off", True), (t0 + timedelta(hours=3, minutes=1), "on", True)],
+                   history)
+    d = desired(t0 + timedelta(hours=3, minutes=1), inputs(rule, ha_history=history))
+    assert d.start == t0 + timedelta(hours=3, minutes=1)
+
+
+def test_a_disconnected_client_counts_as_not_matching():
+    rule = mk("noise", ha(hold=5))
+    t0 = at(FRI, 20)
+    history = feed([rule], [(t0, "on", True), (t0 + timedelta(minutes=1), "on", False)])
+    assert history[rule.trigger].cleared_at == t0 + timedelta(minutes=1)
+    assert desired(t0 + timedelta(minutes=6), inputs(rule, ha_history=history)) is None
+
+
+@pytest.mark.parametrize(
+    ("match", "value", "matches"),
+    [
+        ({"above": 60}, "60.5", True),
+        ({"above": 60}, "60", False),
+        ({"below": 10}, "9.99", True),
+        ({"above": 60}, "unavailable", False),
+        ({"below": 10}, "nan", False),
+        ({"equals": "on"}, "ON", False),
+    ],
+)
+def test_ha_match_conditions(match, value, matches):
+    rule = mk("noise", ha(match=match))
+    history = feed([rule], [(at(FRI, 20), value, True)])
+    assert (desired(at(FRI, 20), inputs(rule, ha_history=history)) is not None) is matches
+
+
+def test_editing_an_ha_condition_resets_its_tracking():
+    old = mk("noise", ha(hold=5))
+    new = mk("noise", ha(hold=5, match={"equals": "detected"}))
+    history = feed([old], [(at(FRI, 20), "on", True)])
+    assert advance_ha(history, [new], {NOISE: "on"}, True, at(FRI, 20, 1)) == {}
+
+
+# ---- suppression and skip today --------------------------------------------------------------------
+
+
+def test_a_suppressed_sun_activation_stays_off_until_its_window_ends_and_a_lower_rule_takes_over():
+    lower = mk("sched", schedule("18:00", "20:00"), source_id="sky")
+    i = inputs(GOLDEN, lower)
+    d = desired(at(FRI, 18, 30), i)
+    sup = suppression_for(d, i, at(FRI, 18, 30))
+    assert sup == Suppression("golden", at(FRI, 18, 15), at(FRI, 19, 15))
+    i = replace(i, suppressions=(sup,))
+    assert pick(i, at(FRI, 18, 31)) == ("sched", "sky")
+    assert pick(replace(i, settings=replace(i.settings, rules=(GOLDEN,))), at(SAT, 18, 20)) == ("golden", "harbor")
+
+
+def test_ha_suppression_expires_at_local_midnight_for_a_stuck_sensor():
+    rule = mk("noise", ha(hold=5))
+    t0 = at(FRI, 21)
+    history = feed([rule], [(t0, "on", True)])
+    i = inputs(rule, ha_history=history)
+    sup = suppression_for(desired(t0, i), i, t0 + timedelta(minutes=10))
+    assert sup.expires_at == at(SAT, 0)
+    i = replace(i, suppressions=(sup,))
+    assert desired(at(FRI, 23, 59), i) is None
+    assert desired(at(SAT, 0), i).start == t0
+
+
+def test_ha_suppression_dismissed_after_midnight_lasts_until_the_next_midnight():
+    rule = mk("noise", ha(hold=5))
+    t0, stop = at(FRI, 23, 30), at(SAT, 0, 30)
+    history = feed([rule], [(t0, "on", True), (stop, "on", True)])
+    i = inputs(rule, ha_history=history)
+    sup = suppression_for(desired(stop, i), i, stop)
+    assert sup.expires_at == at(SAT + timedelta(days=1), 0)
+    assert desired(stop + timedelta(minutes=1), replace(i, suppressions=(sup,))) is None
+
+
+def test_ha_suppression_expiry_uses_the_cap_and_a_pending_hold():
+    rule = mk("noise", ha(hold=5, max_min=60))
+    t0 = at(FRI, 20)
+    history = feed([rule], [(t0, "on", True), (t0 + timedelta(minutes=10), "off", True)])
+    i = inputs(rule, ha_history=history)
+    now = t0 + timedelta(minutes=12)
+    assert suppression_for(desired(now, i), i, now).expires_at == t0 + timedelta(minutes=15)
+
+
+def test_manual_play_is_never_suppressed():
+    i = inputs(manual=Manual("sky", at(FRI, 18), at(FRI, 19)))
+    assert suppression_for(desired(at(FRI, 18, 5), i), i, at(FRI, 18, 5)) is None
+
+
+def test_skip_today_blocks_every_rule_but_not_manual_play():
+    skip = next_local_midnight(at(FRI, 18, 30), TZ)
+    assert skip == at(SAT, 0)
+    i = inputs(GOLDEN, mk("late", schedule("23:00", "01:00")), skip_until=skip)
+    assert pick(i, at(FRI, 18, 30)) is None
+    assert pick(i, at(FRI, 23, 30)) is None
+    assert pick(i, at(SAT, 0, 30)) == ("late", "harbor")
+    with_manual = replace(i, manual=Manual("sky", at(FRI, 18, 30), at(FRI, 19, 30)))
+    assert pick(with_manual, at(FRI, 18, 40)) == (MANUAL, "sky")
+
+
+# ---- next_wake and next_fire --------------------------------------------------------------------------
+
+
+def test_next_wake_is_the_next_window_edge():
+    i = inputs(GOLDEN)
+    assert next_wake(at(FRI, 12), i) == at(FRI, 18, 15)
+    assert next_wake(at(FRI, 18, 15), i) == at(FRI, 19, 15)
+    assert next_wake(at(FRI, 19, 15), i) == at(SAT, 18, 15)
+
+
+def test_next_wake_includes_hold_cap_suppression_skip_and_manual_edges():
+    rule = mk("noise", ha(hold=5, max_min=60))
+    t0 = at(FRI, 20)
+    history = feed([rule], [(t0, "on", True), (t0 + timedelta(minutes=10), "off", True)])
+    assert next_wake(t0 + timedelta(minutes=11), inputs(rule, ha_history=history)) == t0 + timedelta(minutes=15)
+    history = feed([rule], [(t0, "on", True)])
+    assert next_wake(t0 + timedelta(minutes=1), inputs(rule, ha_history=history)) == t0 + timedelta(minutes=60)
+    sup = Suppression("x", t0, t0 + timedelta(minutes=7))
+    assert next_wake(t0, inputs(suppressions=(sup,))) == t0 + timedelta(minutes=7)
+    assert next_wake(t0, inputs(skip_until=at(SAT, 0))) == at(SAT, 0)
+    assert next_wake(t0, inputs(manual=Manual("sky", t0, t0 + timedelta(hours=1)))) == t0 + timedelta(hours=1)
+    assert next_wake(t0, inputs()) is None
+
+
+def test_next_wake_includes_active_hours_edges():
+    rule = mk("night", schedule("18:00", "08:00"), active_hours={"start": "19:00", "end": "07:00"})
+    assert next_wake(at(FRI, 18, 30), inputs(rule)) == at(FRI, 19)
+    assert next_wake(at(FRI, 20), inputs(rule)) == at(SAT, 7)
+
+
+def test_desired_is_constant_between_wakes_over_48_hours():
+    """The invariant the runner relies on: sleeping until next_wake never misses a change."""
+    history = feed([mk("noise", ha(hold=5, max_min=90))],
+                   [(at(FRI, 2), "on", True), (at(FRI, 3), "off", True)])
+    i = inputs(
+        mk("sched", schedule("18:30", "19:00", days=["fri", "sun"]), source_id="sky"),
+        mk("night", schedule("22:00", "02:00"), active_hours={"start": "23:00", "end": "01:30"}),
+        GOLDEN,
+        mk("morning", {"type": "sun", "event": "golden_hour_morning", "start_offset_min": -15,
+                       "end_offset_min": 15}),
+        mk("noise", ha(hold=5, max_min=90)),
+        ha_history=history,
+        suppressions=(Suppression("golden", at(SAT, 18, 15), at(SAT, 19, 15)),),
+        skip_until=at(FRI, 6),
+        manual=Manual("sky", at(FRI, 10), at(FRI, 11)),
+    )
+    now, end = at(FRI, 0), at(FRI, 0) + timedelta(hours=48)
+    changes = 0
+    while now < end:
+        wake = next_wake(now, i) or end
+        assert wake > now
+        expected = desired(now, i)
+        t = now + timedelta(minutes=1)
+        while t < min(wake, end):
+            assert desired(t, i) == expected, (now, t, wake)
+            t += timedelta(minutes=1)
+        now, changes = wake, changes + 1
+    assert changes > 10
+
+
+def test_next_fire_names_the_earliest_timed_rule():
+    i = inputs(mk("late", schedule("22:00", "23:00")), GOLDEN)
+    nf = next_fire(at(FRI, 12), i)
+    assert (nf.rule_id, nf.at) == ("golden", at(FRI, 18, 15))
+    nf = next_fire(at(FRI, 18, 30), i)  # golden is playing; late is next
+    assert (nf.rule_id, nf.at) == ("late", at(FRI, 22))
+
+
+def test_next_fire_respects_active_hours_and_skip_today():
+    rule = mk("night", schedule("18:00", "08:00"), active_hours={"start": "19:00", "end": "07:00"})
+    assert next_fire(at(FRI, 12), inputs(rule)).at == at(FRI, 19)
+    nf = next_fire(at(FRI, 12), inputs(GOLDEN, skip_until=at(SAT, 0)))
+    assert nf.at == at(SAT, 18, 15)
+
+
+def test_next_fire_is_waiting_on_sensor_when_only_ha_rules_remain():
+    nf = next_fire(at(FRI, 12), inputs(mk("noise", ha())))
+    assert (nf.rule_id, nf.at) == ("noise", None)
+    assert next_fire(at(FRI, 12), inputs(GOLDEN, enabled=False)) is None
+
+
+def test_rule_outlook_gives_each_enabled_rule_its_next_start_in_priority_order():
+    late = mk("late", schedule("22:00", "23:00"))
+    off = mk("off", schedule("20:00", "21:00"), enabled=False)
+    noise = mk("noise", ha())
+    out = rule_outlook(at(FRI, 18, 30), inputs(GOLDEN, noise, late, off))
+    assert [(o.rule_id, o.at) for o in out] == [("golden", at(SAT, 18, 15)), ("noise", None), ("late", at(FRI, 22))]
+    out = rule_outlook(at(FRI, 12), inputs(GOLDEN, late, skip_until=at(SAT, 0)))
+    assert [(o.rule_id, o.at) for o in out] == [("golden", at(SAT, 18, 15)), ("late", at(SAT, 22))]
+
+
+# ---- Now Playing (the shared held-trigger path) -------------------------------------------------------
+
+from director.evaluator import advance_held, held_matches  # noqa: E402
+from director.now_playing_state import NpState  # noqa: E402
+
+LIVING = "living-room"
+
+
+def np_trigger(apps=(), hold=5, max_min=None, device=LIVING):
+    return {"type": "now_playing", "device_id": device, "apps": list(apps), "hold_after_min": hold, "max_min": max_min}
+
+
+def np_state(play_state="playing", app_id="com.apple.TVWatchList", status="connected"):
+    return NpState(status=status, play_state=play_state, app_id=app_id)
+
+
+def np_feed(rules, steps, history=None):
+    """Run advance_held over [(now, NpState | None)] for the living-room Apple TV."""
+    history = {} if history is None else history
+    for now, state in steps:
+        devices = {} if state is None else {LIVING: state}
+        history = advance_held(history, rules, held_matches({}, False, devices), now)
+    return history
+
+
+@pytest.mark.parametrize(
+    ("state", "apps", "matches"),
+    [
+        (np_state("playing"), (), True),
+        (np_state("seeking"), (), True),  # a scrub or a buffer isn't a stop
+        (np_state("loading"), (), True),
+        (np_state("paused"), (), False),
+        (np_state("idle"), (), False),
+        (np_state("stopped"), (), False),
+        (np_state("unknown", status="connecting"), (), False),
+        (np_state("playing", status="connecting"), (), False),
+        (np_state("playing", status="needs_repair"), (), False),
+        (None, (), False),
+        (np_state("playing", app_id="com.netflix.Netflix"), ("com.netflix.Netflix", "com.apple.TVWatchList"), True),
+        (np_state("playing", app_id="com.google.ios.youtube"), ("com.netflix.Netflix",), False),
+        (np_state("playing", app_id=None), ("com.netflix.Netflix",), False),
+        (np_state("playing", app_id=None), (), True),
+    ],
+)
+def test_now_playing_matches_while_connected_and_playing_in_an_allowed_app(state, apps, matches):
+    rule = mk("tv", np_trigger(apps))
+    history = np_feed([rule], [(at(FRI, 20), state)])
+    assert (desired(at(FRI, 20), inputs(rule, ha_history=history)) is not None) is matches
+
+
+def test_a_pause_holds_the_now_playing_rule_then_it_ends():
+    rule = mk("tv", np_trigger(hold=5), source_id="sky")
+    t0, paused = at(FRI, 20), at(FRI, 20, 30)
+    history = np_feed([rule], [(t0, np_state()), (paused, np_state("paused"))])
+    i = inputs(rule, ha_history=history)
+    held = desired(paused + timedelta(minutes=4), i)
+    assert held.start == t0 and held.until == paused + timedelta(minutes=5)
+    assert next_wake(paused, i) == paused + timedelta(minutes=5)
+    assert desired(paused + timedelta(minutes=5), i) is None
+
+
+def test_switching_to_an_app_outside_the_filter_starts_the_hold():
+    rule = mk("tv", np_trigger(("com.netflix.Netflix",), hold=2))
+    t0 = at(FRI, 20)
+    history = np_feed([rule], [(t0, np_state(app_id="com.netflix.Netflix")),
+                               (t0 + timedelta(minutes=10), np_state(app_id="com.google.ios.youtube"))])
+    assert history[rule.trigger].cleared_at == t0 + timedelta(minutes=10)
+
+
+def test_a_now_playing_cap_rearms_only_after_playback_stops():
+    rule = mk("tv", np_trigger(hold=5, max_min=60))
+    t0 = at(FRI, 20)
+    history = np_feed([rule], [(t0, np_state()), (t0 + timedelta(minutes=61), np_state())])
+    assert desired(t0 + timedelta(minutes=61), inputs(rule, ha_history=history)) is None
+    history = np_feed([rule], [(t0 + timedelta(minutes=70), np_state("paused")),
+                               (t0 + timedelta(minutes=71), np_state())], history)
+    assert desired(t0 + timedelta(minutes=71), inputs(rule, ha_history=history)).start == t0 + timedelta(minutes=71)
+
+
+def test_ha_and_now_playing_rules_track_side_by_side():
+    noise, tv = mk("noise", ha(hold=5)), mk("tv", np_trigger(), source_id="sky")
+    t0 = at(FRI, 20)
+    history = advance_held({}, [noise, tv], held_matches({NOISE: "on"}, True, {LIVING: np_state()}), t0)
+    assert set(history) == {noise.trigger, tv.trigger}
+    history = advance_held(history, [noise, tv], held_matches({NOISE: "off"}, True, {LIVING: np_state()}),
+                           t0 + timedelta(minutes=1))
+    assert history[noise.trigger].cleared_at == t0 + timedelta(minutes=1) and history[tv.trigger].cleared_at is None
+
+
+def test_now_playing_rules_wait_on_the_apple_tv_in_the_outlook():
+    rule = mk("tv", np_trigger())
+    i = inputs(rule)
+    assert [(o.rule_id, o.at) for o in rule_outlook(at(FRI, 20), i)] == [("tv", None)]
+    assert next_fire(at(FRI, 20), i).at is None
+
+
+def test_dismissing_a_now_playing_activation_suppresses_it_until_the_hold_ends():
+    rule = mk("tv", np_trigger(hold=5))
+    t0, paused = at(FRI, 20), at(FRI, 20, 10)
+    history = np_feed([rule], [(t0, np_state()), (paused, np_state("paused"))])
+    i = inputs(rule, ha_history=history)
+    sup = suppression_for(desired(paused, i), i, paused)
+    assert sup == Suppression("tv", t0, paused + timedelta(minutes=5))

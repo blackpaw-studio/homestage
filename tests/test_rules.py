@@ -1,0 +1,348 @@
+"""Rule and source model: wire shapes, field limits, slug ids."""
+
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from director.rules import (
+    HaStateTrigger,
+    RulePatch,
+    ScheduleTrigger,
+    CardSource,
+    CardSourcePatch,
+    Source,
+    SourcePatch,
+    StreamSource,
+    StreamSourcePatch,
+    SunTrigger,
+    slugify,
+    source_to_dict,
+)
+
+SOURCE_PATCH = TypeAdapter(SourcePatch)
+SOURCE = TypeAdapter(Source)
+
+SUN = {"type": "sun", "event": "sunset", "start_offset_min": -45, "end_offset_min": 15}
+SCHEDULE = {"type": "schedule", "days": ["mon", "fri"], "start": "22:00", "end": "02:00"}
+HA = {"type": "ha_state", "entity_id": "binary_sensor.nursery_noise", "match": {"equals": "on"},
+      "hold_after_min": 5, "max_min": None}
+
+
+def rule(trigger: dict, **overrides) -> dict:
+    return {"id": None, "name": "R", "enabled": True, "source_id": "camera", "trigger": trigger,
+            "active_hours": None, **overrides}
+
+
+@pytest.mark.parametrize(
+    ("trigger", "kind"),
+    [
+        (SUN, SunTrigger),
+        ({**SUN, "event": "golden_hour_morning", "start_offset_min": 0, "end_offset_min": 0}, SunTrigger),
+        (SCHEDULE, ScheduleTrigger),
+        (HA, HaStateTrigger),
+        ({**HA, "match": {"above": 60}}, HaStateTrigger),
+        ({**HA, "match": {"below": 12.5}, "max_min": 720}, HaStateTrigger),
+    ],
+)
+def test_each_trigger_shape_parses(trigger, kind):
+    parsed = RulePatch.model_validate(rule(trigger))
+    assert isinstance(parsed.trigger, kind)
+
+
+def test_ha_trigger_defaults_hold_after_to_five_minutes():
+    trigger = {k: v for k, v in HA.items() if k not in ("hold_after_min", "max_min")}
+    parsed = RulePatch.model_validate(rule(trigger)).trigger
+    assert parsed.hold_after_min == 5 and parsed.max_min is None
+
+
+def test_active_hours_parse():
+    parsed = RulePatch.model_validate(rule(HA, active_hours={"start": "19:00", "end": "07:00"}))
+    assert parsed.active_hours.start == "19:00"
+
+
+def test_name_is_trimmed():
+    assert RulePatch.model_validate(rule(SUN, name="  Golden hour ")).name == "Golden hour"
+
+
+def bad_rule(**changes) -> dict:
+    trigger = changes.pop("trigger", HA)
+    return rule({**trigger, **changes.pop("t", {})}, **changes)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        bad_rule(t={"match": {"equals": "on", "above": 3}}),  # two keys
+        bad_rule(t={"match": {}}),
+        bad_rule(t={"match": {"above": True}}),
+        bad_rule(t={"match": {"above": "3"}}),
+        bad_rule(t={"entity_id": "light"}),
+        bad_rule(t={"entity_id": "Light.x"}),
+        bad_rule(t={"entity_id": "a.b.c"}),
+        bad_rule(trigger=SCHEDULE, t={"start": "24:00"}),
+        bad_rule(trigger=SCHEDULE, t={"start": "7:5"}),
+        bad_rule(trigger=SCHEDULE, t={"end": "07:60"}),
+        bad_rule(trigger=SCHEDULE, t={"start": "02:00"}),  # start == end: empty
+        bad_rule(trigger=SCHEDULE, t={"days": []}),
+        bad_rule(trigger=SCHEDULE, t={"days": ["mon", "mon"]}),
+        bad_rule(trigger=SCHEDULE, t={"days": ["monday"]}),
+        bad_rule(trigger=SUN, t={"start_offset_min": -241}),
+        bad_rule(trigger=SUN, t={"end_offset_min": 241}),
+        bad_rule(trigger=SUN, t={"start_offset_min": 15, "end_offset_min": 15}),  # empty instant window
+        bad_rule(trigger=SUN, t={"event": "noon"}),
+        bad_rule(t={"hold_after_min": -1}),
+        bad_rule(t={"hold_after_min": 121}),
+        bad_rule(t={"max_min": 0}),
+        bad_rule(t={"max_min": 721}),
+        bad_rule(trigger={"type": "game", "team": "nyy"}),
+        bad_rule(active_hours={"start": "19:00", "end": "19:00"}),
+        bad_rule(name="   "),
+        bad_rule(name="x" * 61),
+        bad_rule(enabled="yes"),
+        bad_rule(surprise=1),
+    ],
+)
+def test_invalid_rules_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(payload)
+
+
+@pytest.mark.parametrize("offset", [-240, 240])
+def test_offsets_at_the_limit_are_accepted(offset):
+    lo, hi = (offset, 240) if offset < 0 else (-240, offset)
+    parsed = RulePatch.model_validate(rule({**SUN, "start_offset_min": lo, "end_offset_min": hi}))
+    assert (parsed.trigger.start_offset_min, parsed.trigger.end_offset_min) == (lo, hi)
+
+
+def test_golden_hour_accepts_an_inverted_offset_pair():
+    """Golden hour is already an interval; offsets shift each edge, an empty result just never matches."""
+    trigger = {**SUN, "event": "golden_hour_evening", "start_offset_min": 30, "end_offset_min": -30}
+    assert RulePatch.model_validate(rule(trigger)).trigger.start_offset_min == 30
+
+
+def test_source_patch_parses_crop_and_rejects_extra_keys():
+    src = SOURCE_PATCH.validate_python({"id": None, "name": "Cam", "url": "rtsp://cam/x",
+                                        "crop": {"x": 0, "y": 0, "size": 100}})
+    assert src.crop.size == 100
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({"id": None, "name": "Cam", "url": "rtsp://cam/x", "crop": None, "x": 1})
+
+
+# ---- card sources -------------------------------------------------------------------------------
+
+FIELD = {"label": "PIN", "entity_id": "sensor.order_pin", "attribute": None}
+CARD = {"title": "Delivery", "fields": [FIELD], "highlight_field": 0, "image_entity": "image.courier",
+        "map": {"tracker_entity": "device_tracker.courier"}}
+
+
+def card_source(**card_overrides) -> dict:
+    return {"id": None, "name": "Delivery", "kind": "card", "card": {**CARD, **card_overrides}}
+
+
+def test_a_source_without_kind_parses_as_a_stream():
+    src = SOURCE_PATCH.validate_python({"id": None, "name": "Cam", "url": "rtsp://cam/x", "crop": None})
+    assert isinstance(src, StreamSourcePatch)
+    assert src.kind == "stream"
+
+
+def test_a_card_source_parses():
+    src = SOURCE_PATCH.validate_python(card_source())
+    assert isinstance(src, CardSourcePatch)
+    assert src.card.fields[0].entity_id == "sensor.order_pin"
+    assert src.card.map.tracker_entity == "device_tracker.courier"
+
+
+def test_card_title_and_labels_are_trimmed():
+    src = SOURCE_PATCH.validate_python(card_source(title="  Delivery ", fields=[{**FIELD, "label": " PIN "}]))
+    assert (src.card.title, src.card.fields[0].label) == ("Delivery", "PIN")
+
+
+def test_card_optional_parts_default_to_none():
+    src = SOURCE_PATCH.validate_python({"id": None, "name": "D", "kind": "card", "card": {"title": "D"}})
+    assert src.card.fields == () and src.card.highlight_field is None
+    assert src.card.image_entity is None and src.card.map is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {**card_source(), "url": "rtsp://cam/x"},
+        {"id": None, "name": "Cam", "kind": "stream", "url": "rtsp://cam/x", "card": CARD},
+        {"id": None, "name": "X", "kind": "poster", "url": "rtsp://cam/x"},
+        card_source(fields=[FIELD] * 9),
+        card_source(title="x" * 61),
+        card_source(title="   "),
+        card_source(fields=[{**FIELD, "label": "x" * 31}]),
+        card_source(fields=[{**FIELD, "label": ""}]),
+        card_source(highlight_field=1),
+        card_source(highlight_field=-1),
+        card_source(fields=[], highlight_field=0),
+        card_source(image_entity="sensor.x"),
+        card_source(fields=[{**FIELD, "entity_id": "not-an-entity"}]),
+        card_source(map={"tracker_entity": "Device.Courier"}),
+        card_source(fields=[{**FIELD, "attribute": "Bad Name"}]),
+        card_source(fields=[{**FIELD, "attribute": "x" * 65}]),
+    ],
+)
+def test_invalid_card_sources_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(payload)
+
+
+# ---- delivery layout ---------------------------------------------------------------------------
+
+DELIVERY = {"roles": {"status": 0, "eta": 1, "origin": 2, "pin": 3},
+            "status_phases": {"in_the_works": "preparing", "out_for_delivery": "on_the_way",
+                              "arriving_soon": "nearby", "dropoff_arrived": "at_door"}}
+FOUR = [{**FIELD, "label": label} for label in ("Status", "ETA", "From", "PIN")]
+
+
+def delivery_source(**overrides) -> dict:
+    return card_source(**{"fields": FOUR, "highlight_field": None, "layout": "delivery", "delivery": DELIVERY,
+                          **overrides})
+
+
+def test_an_existing_card_loads_as_an_info_card():
+    src = SOURCE_PATCH.validate_python(card_source())
+    assert src.card.layout == "info" and src.card.delivery is None
+
+
+def test_a_delivery_card_parses_its_roles_and_phases():
+    card = SOURCE_PATCH.validate_python(delivery_source()).card
+    assert card.layout == "delivery"
+    assert (card.delivery.roles.status, card.delivery.roles.eta, card.delivery.roles.origin,
+            card.delivery.roles.pin) == (0, 1, 2, 3)
+    assert card.delivery.status_phases["arriving_soon"] == "nearby"
+
+
+def test_delivery_optional_roles_default_to_none():
+    card = SOURCE_PATCH.validate_python(
+        delivery_source(delivery={"roles": {"status": 0, "eta": 1}, "status_phases": {}})).card
+    assert card.delivery.roles.origin is None and card.delivery.roles.pin is None
+
+
+def test_a_delivery_card_serializes_its_layout_and_an_info_card_omits_it():
+    card = SOURCE.validate_python({**delivery_source(), "id": "delivery"})
+    out = source_to_dict(card)["card"]
+    assert out["layout"] == "delivery"
+    assert out["delivery"] == {**DELIVERY, "roles": DELIVERY["roles"]}
+    assert "layout" not in source_to_dict(SOURCE.validate_python({**card_source(), "id": "d"}))["card"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        card_source(layout="delivery"),  # delivery block required
+        card_source(delivery=DELIVERY, fields=FOUR),  # forbidden on an info card
+        card_source(layout="poster"),
+        delivery_source(delivery={**DELIVERY, "roles": {"status": 0, "eta": 4}}),
+        delivery_source(delivery={**DELIVERY, "roles": {"status": -1, "eta": 1}}),
+        delivery_source(delivery={**DELIVERY, "roles": {"status": 0, "eta": 1, "pin": 9}}),
+        delivery_source(delivery={**DELIVERY, "roles": {"eta": 1}}),
+        delivery_source(delivery={**DELIVERY, "roles": {"status": 0, "eta": 1, "extra": 2}}),
+        delivery_source(delivery={**DELIVERY, "status_phases": {"delivered": "done"}}),
+        delivery_source(delivery={**DELIVERY, "status_phases": {"": "nearby"}}),
+    ],
+)
+def test_invalid_delivery_cards_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(payload)
+
+
+def test_saved_sources_parse_by_kind_and_serialize_with_it():
+    stream = SOURCE.validate_python({"id": "cam", "name": "Cam", "url": "rtsp://cam/x", "crop": None})
+    card = SOURCE.validate_python({**card_source(), "id": "delivery"})
+    assert isinstance(stream, StreamSource) and isinstance(card, CardSource)
+    assert source_to_dict(stream) == {"id": "cam", "name": "Cam", "kind": "stream", "url": "rtsp://cam/x",
+                                      "crop": None}
+    assert source_to_dict(card) == {"id": "delivery", "name": "Delivery", "kind": "card", "card": CARD}
+
+
+@pytest.mark.parametrize(
+    ("name", "taken", "expected"),
+    [
+        ("Camera", set(), "camera"),
+        ("Camera", {"camera"}, "camera-2"),
+        ("Camera", {"camera", "camera-2"}, "camera-3"),
+        ("  Nursery's Cam!! ", set(), "nursery-s-cam"),
+        ("Café → Bridge", set(), "caf-bridge"),
+        ("!!!", set(), "item"),
+        ("!!!", {"item"}, "item-2"),
+    ],
+)
+def test_slugify_suffixes_collisions(name, taken, expected):
+    assert slugify(name, frozenset(taken)) == expected
+
+
+def test_slugify_caps_the_length():
+    assert len(slugify("x" * 200, frozenset())) <= 40
+
+
+# ---- Now Playing -----------------------------------------------------------------------------
+
+NP = {"type": "now_playing", "device_id": "living-room", "apps": ["com.apple.TVWatchList", "com.netflix.Netflix"],
+      "hold_after_min": 5, "max_min": None}
+NP_SOURCE = {"id": "tv-now", "name": "TV now", "kind": "now_playing", "now_playing": {"device_id": "living-room"}}
+
+
+def test_a_now_playing_trigger_parses_and_round_trips():
+    from director.rules import NowPlayingTrigger, trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(NP))
+    assert isinstance(parsed.trigger, NowPlayingTrigger)
+    assert parsed.trigger.apps == ("com.apple.TVWatchList", "com.netflix.Netflix")
+    assert trigger_to_dict(parsed.trigger) == NP
+
+
+def test_a_now_playing_trigger_defaults_to_any_app_and_five_minutes():
+    parsed = RulePatch.model_validate(rule({"type": "now_playing", "device_id": "den"}))
+    assert parsed.trigger.apps == () and parsed.trigger.hold_after_min == 5 and parsed.trigger.max_min is None
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        {**NP, "apps": [f"com.example.app{i}" for i in range(51)]},
+        {**NP, "apps": ["com.netflix.Netflix", "com.netflix.Netflix"]},
+        {**NP, "apps": ["com.bad app"]},
+        {**NP, "apps": [".leading.dot"]},
+        {**NP, "apps": ["x" * 256]},
+        {**NP, "hold_after_min": 121},
+        {**NP, "hold_after_min": -1},
+        {**NP, "max_min": 0},
+        {**NP, "device_id": "Living Room"},
+        {**NP, "extra": 1},
+    ],
+)
+def test_invalid_now_playing_triggers_are_rejected(trigger):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule(trigger))
+
+
+def test_fifty_apps_is_the_limit():
+    parsed = RulePatch.model_validate(rule({**NP, "apps": [f"com.example.app{i}" for i in range(50)]}))
+    assert len(parsed.trigger.apps) == 50
+
+
+def test_a_now_playing_source_parses_and_round_trips():
+    from director.rules import NowPlayingSource, NowPlayingSourcePatch
+
+    saved = SOURCE.validate_python(NP_SOURCE)
+    assert isinstance(saved, NowPlayingSource) and saved.now_playing.device_id == "living-room"
+    assert source_to_dict(saved) == NP_SOURCE
+    patch = SOURCE_PATCH.validate_python({**NP_SOURCE, "id": None})
+    assert isinstance(patch, NowPlayingSourcePatch)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {**NP_SOURCE, "url": "rtsp://cam"},
+        {**NP_SOURCE, "crop": {"x": 0, "y": 0, "size": 10}},
+        {**NP_SOURCE, "now_playing": {}},
+        {**NP_SOURCE, "now_playing": {"device_id": "Den TV"}},
+        {k: v for k, v in NP_SOURCE.items() if k != "now_playing"},
+    ],
+)
+def test_invalid_now_playing_sources_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(payload)

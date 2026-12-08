@@ -1,0 +1,243 @@
+"""Fixed card scenes for the render baselines: fake HA, procedural tiles, a fixed clock.
+
+Shared by tests/test_card_render.py and scripts/card-baselines.py so the pinned PNGs and
+the test always render the same inputs. Positions are synthetic (not anyone's home).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from PIL import Image, ImageDraw
+
+from director.ha import EntityData
+from director.map_tiles import MapTiles
+from director.rules import Card, CardField, CardMap, DeliveryCard, DeliveryRoles
+
+FIXTURES = Path(__file__).parent / "fixtures" / "cards"
+NOW = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)  # 7:30 PM in New York
+TZ = ZoneInfo("America/New_York")
+HOME = (41.033944, -122.4309)
+COURIER = (41.0434, -122.4193)
+SIZE = 1088
+TILES = MapTiles(url_template="https://tiles.example/{z}/{x}/{y}.png", attribution="© OpenStreetMap contributors © CARTO")
+
+
+@dataclass(frozen=True)
+class FakeHaView:
+    connected: bool = True
+    home: tuple[float, float] | None = HOME
+    entities: dict[str, EntityData] = field(default_factory=dict)
+
+    def entity(self, entity_id: str) -> EntityData | None:
+        return self.entities.get(entity_id) if self.connected else None
+
+
+def ent(state: str, **attributes: Any) -> EntityData:
+    return EntityData(state, MappingProxyType(attributes))
+
+
+def fake_tile(z: int, x: int, y: int) -> Image.Image:
+    """A deterministic dark 'street map' tile: ground, a block grid and one diagonal road."""
+    tile = Image.new("RGBA", (256, 256), (22, 22, 26, 255))
+    draw = ImageDraw.Draw(tile)
+    for i in range(0, 256, 64):
+        draw.line([(i + (x % 3) * 8, 0), (i + (x % 3) * 8, 255)], fill=(40, 40, 46, 255), width=3)
+        draw.line([(0, i + (y % 3) * 8), (255, i + (y % 3) * 8)], fill=(40, 40, 46, 255), width=3)
+    if (x + y) % 2:
+        draw.line([(0, 255), (255, 0)], fill=(58, 58, 66, 255), width=6)
+    return tile
+
+
+def photo() -> Image.Image:
+    return Image.open(FIXTURES / "photo.png").convert("RGBA")
+
+
+DELIVERY_ENTITIES = {
+    "sensor.order_pin": ent("4471"),
+    "sensor.order_eta": ent((NOW + timedelta(minutes=12)).isoformat(), device_class="timestamp"),
+    "sensor.order_status": ent("Picked up"),
+    "sensor.order_note": ent("unavailable"),
+    "device_tracker.courier": ent("not_home", latitude=COURIER[0], longitude=COURIER[1]),
+    "image.courier": ent("2026-12-06T00:20:00+00:00"),
+}
+DELIVERY = Card(
+    title="Delivery",
+    fields=(CardField(label="PIN", entity_id="sensor.order_pin"),
+            CardField(label="Arrives", entity_id="sensor.order_eta"),
+            CardField(label="Status", entity_id="sensor.order_status"),
+            CardField(label="Note", entity_id="sensor.order_note")),
+    highlight_field=0,
+    image_entity="image.courier",
+    map=CardMap(tracker_entity="device_tracker.courier"),
+)
+MANY_ENTITIES = {
+    "sensor.washer_state": ent("Rinse"),
+    "sensor.washer_left": ent("18", unit_of_measurement="min"),
+    "sensor.washer_done": ent((NOW + timedelta(minutes=18)).isoformat(), device_class="timestamp"),
+    "sensor.washer_temp": ent("40", unit_of_measurement="°C"),
+    "sensor.washer_spin": ent("1200", unit_of_measurement="rpm"),
+    "sensor.washer_program": ent("Cottons Eco"),
+    "sensor.washer_energy": ent("0.42", unit_of_measurement="kWh"),
+    "sensor.washer_water": ent("38", unit_of_measurement="L"),
+}
+LAUNDRY = Card(
+    title="Laundry",
+    fields=tuple(CardField(label=label, entity_id=eid) for label, eid in (
+        ("Cycle", "sensor.washer_state"), ("Time left", "sensor.washer_left"), ("Done", "sensor.washer_done"),
+        ("Temperature", "sensor.washer_temp"), ("Spin", "sensor.washer_spin"),
+        ("Program", "sensor.washer_program"), ("Energy", "sensor.washer_energy"),
+        ("Water", "sensor.washer_water"))),
+)
+
+# Mirrors the live Seamless card (/api/settings "delivery" source and HA's sensor.seamless_*): no Courier field, and the PIN an ordinary field rather than the highlight tile.
+SEAMLESS_ENTITIES = {
+    "sensor.seamless_order_status": ent("heading_to_store"),
+    "sensor.seamless_eta": ent((NOW + timedelta(minutes=16)).isoformat(), device_class="timestamp"),
+    "sensor.seamless_restaurant": ent("Court Square Diner"),
+    "sensor.seamless_dropoff_pin": ent("31"),
+    "device_tracker.seamless_courier": ent("not_home", latitude=COURIER[0], longitude=COURIER[1]),
+    "image.seamless_courier_photo": ent("2026-12-06T00:20:00+00:00"),
+}
+SEAMLESS = Card(
+    title="Your Seamless order",
+    fields=tuple(CardField(label=label, entity_id=f"sensor.seamless_{key}") for label, key in (
+        ("Status", "order_status"), ("ETA", "eta"), ("From", "restaurant"), ("PIN", "dropoff_pin"))),
+    image_entity="image.seamless_courier_photo",
+    map=CardMap(tracker_entity="device_tracker.seamless_courier"),
+)
+SEAMLESS_LONG_NAME = {**SEAMLESS_ENTITIES,
+                      "sensor.seamless_restaurant": ent("Court Square Diner (Long Island City)")}
+
+
+# ---- the delivery layout (direction C), on the mockup's synthetic positions ----------
+
+D_HOME = (41.0, -122.4)  # synthetic positions, not anyone's home
+D_STORE = (41.050866, -122.3742)
+D_COURIER = {"otw": (41.029863, -122.3804), "near": (41.007864, -122.395), "door": (41.001195, -122.4006)}
+D_ETA = datetime(2026, 12, 6, 0, 46, tzinfo=timezone.utc)  # 7:46 PM in New York
+D_NOW = {"prep": D_ETA - timedelta(minutes=36), "otw": D_ETA - timedelta(minutes=16),
+         "near": D_ETA - timedelta(minutes=4), "door": D_ETA}
+STATUS_PHASES = {"confirmed": "preparing", "in_the_works": "preparing", "heading_to_store": "preparing",
+                 "picking_up_order": "preparing", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
+                 "dropoff_arrived": "at_door", "delivered": "at_door", "fulfilled": "at_door",
+                 "completed": "at_door"}
+SEAMLESS_DELIVERY = Card(
+    title="Your Seamless order",
+    fields=SEAMLESS.fields,
+    map=CardMap(tracker_entity="device_tracker.seamless_courier"),
+    layout="delivery",
+    delivery=DeliveryCard(roles=DeliveryRoles(status=0, eta=1, origin=2, pin=3), status_phases=STATUS_PHASES),
+)
+MAPBOX = MapTiles(url_template="https://tiles.example/{z}/{x}/{y}@2x.png", attribution="© Mapbox © OpenStreetMap")
+
+
+def delivery_entities(status: str, courier: tuple[float, float] | None, *, restaurant: str = "Court Square Diner",
+                      eta: datetime | None = D_ETA, pin: str | None = "31") -> dict[str, EntityData]:
+    tracker = ent("not_home", latitude=courier[0], longitude=courier[1]) if courier else ent("not_home")
+    return {
+        "sensor.seamless_order_status": ent(status, device_class="enum"),
+        "sensor.seamless_eta": ent(eta.isoformat() if eta else "unknown", device_class="timestamp"),
+        "sensor.seamless_restaurant": ent(restaurant, latitude=D_STORE[0], longitude=D_STORE[1]),
+        "sensor.seamless_dropoff_pin": ent(pin or "unknown"),
+        "device_tracker.seamless_courier": tracker,
+    }
+
+
+def fake_tile_2x(z: int, x: int, y: int) -> Image.Image:
+    """`fake_tile` drawn at 512 px, like an @2x provider tile."""
+    tile = Image.new("RGBA", (512, 512), (22, 22, 26, 255))
+    draw = ImageDraw.Draw(tile)
+    for i in range(0, 512, 128):
+        draw.line([(i + (x % 3) * 16, 0), (i + (x % 3) * 16, 511)], fill=(40, 40, 46, 255), width=6)
+        draw.line([(0, i + (y % 3) * 16), (511, i + (y % 3) * 16)], fill=(40, 40, 46, 255), width=6)
+    if (x + y) % 2:
+        draw.line([(0, 511), (511, 0)], fill=(58, 58, 66, 255), width=12)
+    return tile
+
+
+@dataclass(frozen=True)
+class Scene:
+    card: Card
+    ha: FakeHaView
+    image: bool = True  # whether the image fetch returned the photo
+    tiles: bool = True  # whether tiles are available (False = every tile blank)
+    replay_at: datetime | None = None  # a replay frame: photo placeholder, replay tag, T as "now"
+    now: datetime | None = None  # "now" for a live frame (default NOW)
+    map_tiles: MapTiles = TILES
+    retina: bool = False  # @2x tiles (512 px)
+    fade_from: str | None = None  # a delivery frame halfway through a crossfade from this phase
+
+
+def delivery_scene(key: str, status: str, courier: tuple[float, float] | None, **kw: Any) -> Scene:
+    tiles = kw.pop("tiles", True)
+    map_tiles = kw.pop("map_tiles", MAPBOX)
+    fade_from = kw.pop("fade_from", None)
+    ha = FakeHaView(home=kw.pop("home", D_HOME), connected=kw.pop("connected", True),
+                    entities=delivery_entities(status, courier, **kw))
+    return Scene(SEAMLESS_DELIVERY, ha, image=False, tiles=tiles, now=D_NOW[key], map_tiles=map_tiles, retina=True,
+                 fade_from=fade_from)
+
+
+SCENES: dict[str, Scene] = {
+    "map-highlight-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES)),
+    "map-no-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), image=False),
+    "map-blank-tiles": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), tiles=False),
+    "nomap-many": Scene(LAUNDRY, FakeHaView(entities=MANY_ENTITIES), image=False),
+    "nomap-highlight": Scene(DELIVERY.model_copy(update={"map": None}), FakeHaView(entities=DELIVERY_ENTITIES)),
+    "waiting": Scene(DELIVERY, FakeHaView(connected=False)),
+    "replay-map-photo": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), replay_at=NOW),
+    "seamless-map": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_ENTITIES)),
+    "seamless-nomap": Scene(SEAMLESS.model_copy(update={"map": None}), FakeHaView(entities=SEAMLESS_ENTITIES)),
+    "seamless-long-name": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_LONG_NAME)),
+    "seamless-no-photo": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_ENTITIES), image=False),
+    "delivery-prep": delivery_scene("prep", "picking_up_order", None),
+    "delivery-otw": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"]),
+    "delivery-near": delivery_scene("near", "out_for_delivery", D_COURIER["near"]),
+    "delivery-door": delivery_scene("door", "dropoff_arrived", D_COURIER["door"]),
+    "delivery-otw-near-fade": delivery_scene("near", "out_for_delivery", D_COURIER["near"], fade_from="on_the_way"),
+    "delivery-no-map": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"],
+                                      map_tiles=MapTiles(url_template="https://t.example/{z}/{x}/{y}?key={key}")),
+    "delivery-long-origin": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"],
+                                           restaurant="The Extraordinarily Long Named Neighbourhood Diner & Grill"),
+    "delivery-no-eta": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"], eta=None),
+    "delivery-waiting": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"], connected=False),
+}
+
+
+def baseline_path(name: str) -> Path:
+    return FIXTURES / f"{name}.png"
+
+
+def render_scene(scene: Scene, size: int = SIZE):
+    """Render one scene with the real CardRenderer and the fixed inputs above.
+
+    A replay scene takes the replay paint path: the photo placeholder in the image slot,
+    the replay tag on the frame, and the replayed instant as "now"."""
+    from dataclasses import replace
+
+    from director.card.render import CardRenderer
+    from director.card.replay import PLACEHOLDER_PX
+    from director.card.replay_paint import photo_placeholder, replay_tag
+
+    draw_tile = fake_tile_2x if scene.retina else fake_tile
+    tile = (lambda z, x, y: draw_tile(z, x, y)) if scene.tiles else (lambda z, x, y: None)
+    replay = scene.replay_at is not None
+    picture = photo_placeholder(PLACEHOLDER_PX) if replay else photo() if scene.image else None
+    now = scene.replay_at or scene.now or NOW
+    renderer = CardRenderer(size, TZ)
+    motion = None
+    if scene.fade_from is not None:  # settle on the new phase, then rewind its fade to the halfway point
+        from director.card.delivery_render import CROSSFADE_S, Fade
+
+        settled = renderer.render(scene.card, scene.ha, now, image=picture, tile=tile, map_tiles=scene.map_tiles,
+                                  api_key=None).motion
+        motion = replace(settled, fade=Fade(scene.fade_from, now - timedelta(seconds=CROSSFADE_S / 2)))
+    result = renderer.render(scene.card, scene.ha, now, image=picture, tile=tile, map_tiles=scene.map_tiles,
+                             api_key=None, motion=motion)
+    return replace(result, image=replay_tag(result.image, scene.replay_at, TZ)) if replay else result

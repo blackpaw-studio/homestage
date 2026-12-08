@@ -1,0 +1,179 @@
+"""Event parsing and end-reason classification."""
+
+import json
+import plistlib
+from pathlib import Path
+
+import pytest
+
+from director.end_reason import (
+    TAKEOVER_GRACE_S,
+    EndReason,
+    SOURCE_GRACE_S,
+    MrNowPlaying,
+    Notification,
+    ReceiverState,
+    SourceFailed,
+    TransportLost,
+    Unknown,
+    classify,
+    is_busy,
+    is_terminal,
+    parse_event_body,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture(name: str) -> bytes:
+    return (FIXTURES / f"{name}.bplist").read_bytes()
+
+
+def synthetic_body(inner: dict) -> bytes:
+    """An event body shaped like the captured ones (no real capture exists yet)."""
+    data = plistlib.dumps(inner, fmt=plistlib.FMT_BINARY)
+    return plistlib.dumps({"params": {"data": data}}, fmt=plistlib.FMT_BINARY)
+
+
+def mr_dryrun() -> list[MrNowPlaying]:
+    rows = json.loads((FIXTURES / "mr_dryrun_signals.json").read_text())["messages"]
+    return [MrNowPlaying(r["bundle_id"], r["state"]) for r in rows if r["bundle_id"]]
+
+
+# ---- parsing real captures ----------------------------------------------------
+
+
+def test_parse_loading():
+    assert parse_event_body(fixture("event_playback_loading")) == ReceiverState(rate=None, state="loading")
+
+
+def test_parse_playing_carries_rate():
+    assert parse_event_body(fixture("event_playback_playing")) == ReceiverState(rate=1.0, state="playing")
+
+
+@pytest.mark.parametrize(
+    "name, note",
+    [
+        ("event_ready_to_play", "readyToPlay"),
+        ("event_time_jumped", "timeJumped"),
+        ("event_current_item_changed", "currentItemChanged"),
+        ("event_loaded_time_ranges", "loadedTimeRangesChanged"),
+    ],
+)
+def test_parse_notifications(name, note):
+    assert parse_event_body(fixture(name)) == Notification(note)
+
+
+def test_parse_non_playback_command_is_a_notification():
+    assert parse_event_body(fixture("event_timing_peer_info")) == Notification("updateTimingPeerInfo")
+
+
+@pytest.mark.parametrize("body", [b"", b"garbage", plistlib.dumps([1, 2], fmt=plistlib.FMT_BINARY)])
+def test_parse_garbage_is_unknown(body):
+    assert isinstance(parse_event_body(body), Unknown)
+
+
+def test_captured_signals_during_normal_play_are_not_terminal():
+    names = [p.stem for p in FIXTURES.glob("event_*.bplist")]
+    signals = [parse_event_body(fixture(n)) for n in names] + mr_dryrun()
+    assert not any(is_terminal(s) for s in signals)
+
+
+# ---- classification -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        ReceiverState(rate=0.0, state="paused"),
+        ReceiverState(rate=None, state="stopped"),
+        parse_event_body(synthetic_body({"type": "playbackState", "name": "stopped"})),
+        parse_event_body(synthetic_body({"type": "playbackState", "name": "paused", "params": {"rate": 0.0}})),
+    ],
+)
+def test_receiver_stop_or_rate_zero_is_receiver_stopped(signal):
+    assert is_terminal(signal)
+    assert classify([ReceiverState(1.0, "playing"), signal]) == EndReason.RECEIVER_STOPPED
+
+
+@pytest.mark.parametrize("state", ["Playing", None, "Paused"])
+def test_foreign_now_playing_client_is_taken_over(state):
+    signal = MrNowPlaying("com.google.ios.youtube", state)
+    assert is_terminal(signal)
+    assert classify(mr_dryrun() + [signal]) == EndReason.TAKEN_OVER
+
+
+@pytest.mark.parametrize("bundle", ["studio.blackpaw.leo", "com.apple.TVAirPlay", "com.apple.airplayd", None])
+def test_own_or_idle_client_is_not_takeover(bundle):
+    assert not is_terminal(MrNowPlaying(bundle, "Playing"))
+
+
+def test_takeover_evidence_just_before_socket_loss_is_taken_over():
+    signals = [MrNowPlaying("com.google.ios.youtube", "Playing", at=10.0),
+               TransportLost("event", at=10.0 + TAKEOVER_GRACE_S)]
+    assert classify(signals) == EndReason.TAKEN_OVER
+
+
+def test_stale_takeover_evidence_before_socket_loss_is_receiver_stopped():
+    signals = [MrNowPlaying("com.google.ios.youtube", "Playing", at=10.0),
+               TransportLost("event", at=10.0 + TAKEOVER_GRACE_S + 0.5)]
+    assert classify(signals) == EndReason.RECEIVER_STOPPED
+
+
+def test_takeover_evidence_just_before_receiver_stop_is_taken_over():
+    signals = [MrNowPlaying("com.apple.Music", "Playing", at=5.0), ReceiverState(None, "stopped", at=5.5)]
+    assert classify(signals) == EndReason.TAKEN_OVER
+
+
+@pytest.mark.parametrize("channel", ["control", "event", "mr"])
+def test_receiver_side_close_alone_is_receiver_stopped(channel):
+    """Device checks: dismissal and phone takeover both just close our connections."""
+    trigger = TransportLost(channel)
+    assert is_terminal(trigger)
+    assert classify(mr_dryrun() + [trigger]) == EndReason.RECEIVER_STOPPED
+
+
+def test_source_failure_alone_is_connection_lost():
+    trigger = SourceFailed("ffmpeg exited 1")
+    assert is_terminal(trigger)
+    assert classify(mr_dryrun() + [trigger]) == EndReason.CONNECTION_LOST
+
+
+def test_source_failure_just_before_receiver_close_wins():
+    signals = [SourceFailed("stall", at=10.0), TransportLost("control", at=10.0 + SOURCE_GRACE_S)]
+    assert classify(signals) == EndReason.CONNECTION_LOST
+
+
+def test_source_failure_just_after_receiver_close_wins():
+    signals = [TransportLost("event", at=10.0), SourceFailed("ffmpeg exited 1", at=11.0)]
+    assert classify(signals) == EndReason.CONNECTION_LOST
+
+
+def test_stale_source_failure_before_receiver_close_is_receiver_stopped():
+    signals = [SourceFailed("old", at=10.0), TransportLost("control", at=10.0 + SOURCE_GRACE_S + 0.5)]
+    assert classify(signals) == EndReason.RECEIVER_STOPPED
+
+
+@pytest.mark.parametrize("signals", [[], [Unknown("boom")], [ReceiverState(1.0, "playing")], [Notification("x")]])
+def test_anything_else_is_error(signals):
+    assert classify(signals) == EndReason.ERROR
+
+
+# ---- busy check --------------------------------------------------------------------
+
+
+def test_idle_receiver_from_dry_run_is_not_busy():
+    assert not is_busy(mr_dryrun())
+
+
+def test_foreign_client_playing_is_busy():
+    assert is_busy(mr_dryrun() + [MrNowPlaying("com.google.ios.youtube", "Playing")])
+
+
+@pytest.mark.parametrize("state", ["Paused", None, "Stopped"])
+def test_foreign_client_not_playing_is_not_busy(state):
+    assert not is_busy([MrNowPlaying("com.google.ios.youtube", state)])
+
+
+def test_idle_airplay_client_playing_is_not_busy():
+    assert not is_busy([MrNowPlaying("com.apple.TVAirPlay", "Playing")])

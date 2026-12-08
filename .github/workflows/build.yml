@@ -1,0 +1,158 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    # Docs-only pushes would build an identical image and open a redundant version-bump PR.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # A healthy run takes a couple of minutes; a hang fails here instead of burning the 6 h default.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.10.0"
+      - name: Build patched venv
+        run: ./setup.sh
+      - name: Tests
+        run: uv run --frozen pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run
+      - run: npm run build
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.10.0"
+      # The e2e server imports the real Runner, which needs the locally patched pyatv.
+      - name: Build patched venv
+        working-directory: .
+        run: ./setup.sh
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      # Starts tests/e2e_server.py (real API, fake director) via uv and serves web/dist.
+      - name: Browser smoke test
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: web/test-results
+          if-no-files-found: ignore
+
+  image:
+    needs: [test, web]
+    # PRs build the image (no push) so Dockerfile breakage shows up before merge.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/blackpaw-studio/homestage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+
+  # Opens a version-bump PR in the deploy repo, if one is configured. Runs on pushes to main only,
+  # never on pull requests, so a fork PR cannot reach these secrets. Skips cleanly when they are
+  # absent (forks, or anyone who deploys some other way). Secrets reach the steps through env,
+  # never through the script text.
+  #   secrets.DEPLOY_REPO        "owner/name" of the repo holding versions.json
+  #   secrets.OLYMPUS_REPO_TOKEN token that can push branches and open PRs there
+  #   vars.DEPLOY_SERVICE        optional: the key in versions.json (default "homestage")
+  update-deploy-version:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DEPLOY_REPO: ${{ secrets.DEPLOY_REPO }}
+      GH_TOKEN: ${{ secrets.OLYMPUS_REPO_TOKEN }}
+      SERVICE: ${{ vars.DEPLOY_SERVICE || 'homestage' }}
+      IMAGE_TAG: ${{ github.sha }}
+      SOURCE_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the deploy repo is configured
+        id: gate
+        run: |
+          if [ -n "$DEPLOY_REPO" ] && [ -n "$GH_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "DEPLOY_REPO or OLYMPUS_REPO_TOKEN is not set; skipping the version bump."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open the version-bump PR
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          gh repo clone "$DEPLOY_REPO" deploy -- --depth 1
+          cd deploy
+          current=$(jq -r --arg s "$SERVICE" '.[$s] // "null"' versions.json)
+          if [ "$current" = "null" ]; then
+            echo "::error::Service '$SERVICE' is not a key in versions.json"
+            exit 1
+          fi
+          new_image="${current%:*}:${IMAGE_TAG}"
+          echo "Current: $current"
+          echo "New:     $new_image"
+          if [ "$current" = "$new_image" ]; then
+            echo "Already up to date."
+            exit 0
+          fi
+          jq --arg s "$SERVICE" --arg i "$new_image" '.[$s] = $i' versions.json > versions.json.tmp
+          mv versions.json.tmp versions.json
+          branch="version-bump/${SERVICE}-${IMAGE_TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -a -m "Update ${SERVICE} to ${IMAGE_TAG}"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" \
+              --title "Update ${SERVICE} to ${IMAGE_TAG}" \
+              --body "Updates the image tag in \`versions.json\` to \`${IMAGE_TAG}\`. Source: https://github.com/${SOURCE_REPO}/commit/${IMAGE_TAG}"
+          fi

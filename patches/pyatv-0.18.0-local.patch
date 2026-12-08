@@ -1,0 +1,858 @@
+--- a/pyatv/protocols/airplay/auth/hap.py
++++ b/pyatv/protocols/airplay/auth/hap.py
+@@ -2,6 +2,7 @@
+ 
+ from copy import copy
+ import logging
++import os
+ from typing import Any, Dict, Optional, Tuple
+ 
+ from pyatv.auth import hap_tlv8
+@@ -11,7 +12,7 @@
+     PairVerifyProcedure,
+ )
+ from pyatv.auth.hap_srp import SRPAuthHandler
+-from pyatv.exceptions import InvalidResponseError
++from pyatv.exceptions import AuthenticationError, InvalidResponseError, ProtocolError
+ from pyatv.support import log_binary
+ from pyatv.support.http import HttpConnection, HttpResponse
+ 
+@@ -29,9 +30,29 @@
+     if not isinstance(resp.body, bytes):
+         raise InvalidResponseError(f"got unexpected response: {resp.body}")
+ 
+-    return hap_tlv8.read_tlv(resp.body)
++    data = hap_tlv8.read_tlv(resp.body)
++    # Receivers can reject pairing with HTTP 200 and a TLV Error (local patch).
++    # Authentication means the credentials or PIN are bad; other codes are transient.
++    if hap_tlv8.TlvValue.Error in data:
++        code = int.from_bytes(data[hap_tlv8.TlvValue.Error], byteorder="little")
++        try:
++            name = hap_tlv8.ErrorCode(code).name
++        except ValueError:
++            name = hex(code)
++        if code == hap_tlv8.ErrorCode.Authentication:
++            raise AuthenticationError(f"pairing rejected by device: {name}")
++        raise ProtocolError(f"pairing error from device: {name}")
++    return data
+ 
+ 
++def _pairing_headers() -> Dict[str, str]:
++    """AIRPLAY_HEADERS plus the client name the receiver shows while pairing."""
++    name = os.environ.get("AIRPLAY_CLIENT_NAME") or "HomeStage"
++    if len(name) > 64 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in name):
++        raise ValueError("AIRPLAY_CLIENT_NAME must be at most 64 characters, without control characters")
++    return {**_AIRPLAY_HEADERS, "X-Apple-Client-Name": name}
++
++
+ class AirPlayHapPairSetupProcedure(PairSetupProcedure):
+     """Authenticate a device for AirPlay playback."""
+ 
+@@ -49,11 +70,11 @@
+         """
+         self.srp.initialize()
+ 
+-        await self.http.post("/pair-pin-start", headers=_AIRPLAY_HEADERS)
++        await self.http.post("/pair-pin-start", headers=_pairing_headers())
+ 
+         data = {hap_tlv8.TlvValue.Method: b"\x00", hap_tlv8.TlvValue.SeqNo: b"\x01"}
+         resp = await self.http.post(
+-            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_AIRPLAY_HEADERS
++            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_pairing_headers()
+         )
+         pairing_data = _get_pairing_data(resp)
+ 
+@@ -78,7 +99,7 @@
+             hap_tlv8.TlvValue.Proof: proof,
+         }
+         await self.http.post(
+-            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_AIRPLAY_HEADERS
++            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_pairing_headers()
+         )
+ 
+         data = {
+@@ -86,7 +107,7 @@
+             hap_tlv8.TlvValue.EncryptedData: self.srp.step3(name=display_name),
+         }
+         resp = await self.http.post(
+-            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_AIRPLAY_HEADERS
++            "/pair-setup", body=hap_tlv8.write_tlv(data), headers=_pairing_headers()
+         )
+         pairing_data = _get_pairing_data(resp)
+ 
+--- a/pyatv/protocols/airplay/channels.py
++++ b/pyatv/protocols/airplay/channels.py
+@@ -60,6 +60,8 @@
+ class EventChannel(BaseEventChannel):
+     """Connection used to handle the event channel."""
+ 
++    observer: Any = None  # PlaybackObserver (local patch)
++
+     def handle_received(self) -> None:
+         """Handle received data that was put in buffer."""
+         self.buffer: bytes
+@@ -93,8 +95,16 @@
+                         )
+                     )
+                 )
++                if self.observer is not None:
++                    self.observer.on_event_body(request.body)
+             except Exception:
+                 _LOGGER.exception("Failed to handle message on event channel")
++
++    def connection_lost(self, exc) -> None:
++        """Device connection was dropped."""
++        super().connection_lost(exc)
++        if self.observer is not None:
++            self.observer.on_channel_lost("event", exc)
+ 
+ 
+ class DataStreamListener(ABC):
+--- a/pyatv/protocols/airplay/player.py
++++ b/pyatv/protocols/airplay/player.py
+@@ -6,6 +6,7 @@
+ 
+ from pyatv import exceptions
+ from pyatv.protocols.raop.protocols import StreamProtocol, TimingServer
++from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+ from pyatv.support.http import decode_bplist_from_body
+ from pyatv.support.rtsp import RtspSession
+ 
+@@ -28,8 +29,10 @@
+     (_, server) = await asyncio.get_event_loop().create_datagram_endpoint(
+         TimingServer, local_addr=local_addr
+     )
+-    yield server
+-    server.close()
++    try:
++        yield server
++    finally:
++        server.close()
+ 
+ 
+ # pylint: disable=too-few-public-methods
+@@ -43,6 +46,12 @@
+ 
+     async def play_url(self, url: str, position: float = 0) -> None:
+         """Play media from an URL on the device."""
++        try:
++            await self._play_url(url, position)
++        finally:
++            self.stream_protocol.teardown()
++
++    async def _play_url(self, url: str, position: float = 0) -> None:
+         retry = 0
+ 
+         async with timing_server(self.rtsp) as server:
+@@ -58,6 +67,7 @@
+                     _LOGGER.debug(
+                         "Failed to stream %s, retry %d of %d", url, retry, PLAY_RETRIES
+                     )
++                    self.stream_protocol.teardown()
+                     await asyncio.sleep(1.0)
+                     continue
+ 
+@@ -74,6 +84,17 @@
+     # some time until the media starts playing, give it 5 seconds (attempts)
+     async def _wait_for_media_to_end(self) -> None:
+         attempts: int = WAIT_RETRIES
++        observer = PLAYBACK_OBSERVER.get()
++        if observer is not None:
++            observer.on_playing()
++            await asyncio.get_running_loop().create_future()  # until cancelled
++            return
++        import os
++        _hold = float(os.environ.get("AIRPLAY_HOLD_S", "0"))
++        if _hold:
++            _LOGGER.warning("Holding session open for %s s", _hold)
++            await asyncio.sleep(_hold)
++            return
+         video_started: bool = False
+ 
+         while True:
+--- a/pyatv/protocols/raop/protocols/airplayv2.py
++++ b/pyatv/protocols/raop/protocols/airplayv2.py
+@@ -12,6 +12,7 @@
+ from pyatv.protocols.airplay.auth import verify_connection
+ from pyatv.protocols.airplay.channels import EventChannel
+ from pyatv.protocols.raop.protocols import StreamContext, StreamProtocol
++from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+ from pyatv.support.chacha20 import Chacha20Cipher, Chacha20Cipher8byteNonce
+ from pyatv.support.http import decode_bplist_from_body
+ from pyatv.support.rtsp import RtspSession
+@@ -47,16 +48,21 @@
+         self._feedback_task: Optional[asyncio.Task] = None
+ 
+         self.uuid = str(uuid4())
++        self._session_id = str(uuid4()).upper()
++        self._stream_id = None
++        self._timing_peer = None
++        self._mr = None
+ 
+     async def _setup_base(self, timing_server_port: int) -> None:
+         self._verifier = await verify_connection(
+             self.context.credentials, self.rtsp.connection
+         )
+ 
+-        setup_resp = await self.rtsp.setup(
+-            body={
++        import os
++        body = {
+                 "deviceID": "AA:BB:CC:DD:EE:FF",
+-                "sessionUUID": str(uuid4()).upper(),
++                "sessionUUID": self._session_id,
++                "sessionCorrelationUUID": str(uuid4()).upper(),
+                 "timingPort": timing_server_port,
+                 "timingProtocol": "NTP",
+                 "isMultiSelectAirPlay": True,
+@@ -71,7 +77,39 @@
+                 "sourceVersion": "690.7.1",
+                 "statsCollectionEnabled": False,
+             }
+-        )
++        if os.environ.get("AIRPLAY_SENDER_MAC"):
++            body.update({"model": "Mac15,3", "osName": "macOS", "osVersion": "27.2",
++                         "osBuildVersion": "27C5040", "sourceVersion": "1010.13.1"})
++        if os.environ.get("AIRPLAY_TIMING") == "PTP":
++            peer = {"ID": self.uuid.upper(), "Addresses": [self.rtsp.connection.local_ip],
++                    "DeviceType": 0, "SupportsClockPortMatchingOverride": True}
++            self._timing_peer = peer
++            for k in ("timingPort", "groupContainsGroupLeader", "senderSupportsRelay"):
++                body.pop(k, None)
++            body.update({"timingProtocol": "PTP", "timingPeerInfo": peer,
++                         "timingPeerList": [peer], "updateSessionRequest": False,
++                         "isMultiSelectAirPlay": False})
++        if os.environ.get("AIRPLAY_IPHONE_SETUP"):
++            import random
++            corr = str(uuid4()).upper()
++            peer = {"ID": corr, "ClockID": random.getrandbits(63), "DeviceType": 0,
++                    "SupportsClockPortMatchingOverride": True}
++            self._timing_peer = peer
++            body.pop("timingPort", None)
++            body.update({
++                "osVersion": "27.2.1", "osBuildVersion": "24B156", "osName": "iPhone OS",
++                "model": "iPhone19,2", "sourceVersion": "1005.13.1", "name": os.environ.get("AIRPLAY_CLIENT_NAME") or "HomeStage",
++                "internalBuild": False, "isMultiSelectAirPlay": True,
++                "combinedGetInfoWithControlSetup": True, "isSharedConnection": True,
++                "sessionCorrelationUUID": corr, "groupUUID": str(uuid4()).upper(),
++                "timingProtocol": "PTP", "timingPeerInfo": peer, "timingPeerList": [peer],
++                "diagnosticsAndUsage": False, "groupContainsGroupLeader": False,
++                "statsCollectionEnabled": False, "supportsGroupCohesion": True,
++                "senderSupportsRelay": True, "updateSessionRequest": False,
++                "asyncPTPClockConfig": True,
++            })
++        _LOGGER.warning("base SETUP timing=%s", body["timingProtocol"])
++        setup_resp = await self.rtsp.setup(body=body)
+         resp = decode_bplist_from_body(setup_resp)
+         _LOGGER.debug("Setup response body: %s", resp)
+ 
+@@ -85,7 +123,7 @@
+         transport = None
+         while transport is None:
+             try:
+-                transport, _ = await setup_channel(
++                transport, channel = await setup_channel(
+                     EventChannel,
+                     self._verifier,
+                     self.rtsp.connection.remote_ip,
+@@ -103,6 +141,7 @@
+                 await asyncio.sleep(1.0)
+ 
+         self.event_channel = transport
++        channel.observer = PLAYBACK_OBSERVER.get()
+ 
+     async def setup(self, timing_server_port: int, control_client_port: int) -> None:
+         """To setup connection prior to starting to stream."""
+@@ -163,6 +202,9 @@
+         if self.event_channel:
+             self.event_channel.close()
+             self.event_channel = None
++        if self._mr:
++            self._mr.close()
++            self._mr = None
+ 
+     async def start_feedback(self) -> None:
+         """Start to send feedback (if supported and required)."""
+@@ -208,66 +250,125 @@
+         return self.context.rtpseq, packet
+ 
+     async def play_url(self, timing_server_port: int, url: str, position: float = 0.0):
+-        """Play media from a URL."""
++        """Play media from a URL using the AirPlay 2 play-queue flow (local patch)."""
++        try:
++            return await self._play_url(timing_server_port, url, position)
++        except BaseException:
++            self.teardown()
++            raise
++
++    async def _play_url(self, timing_server_port: int, url: str, position: float):
++        import os
++
+         await self._setup_base(timing_server_port)
+-        await self.start_feedback()
++        observer = PLAYBACK_OBSERVER.get()
++        if observer is not None:
++            self.rtsp.connection.observer = observer
++        late_feedback = os.environ.get("AIRPLAY_TIMING") == "PTP"
++        if not late_feedback:
++            await self.start_feedback()
++        receiver_info = await self.rtsp.info()
+         await self.rtsp.record()
++        if os.environ.get("AIRPLAY_MR_REGISTER"):
++            await self._register_media_remote(url, receiver_info)
+ 
+-        # Most fields are not needed here, but keeping them for reference
+-        body = {
++        channel_id = os.environ.get("AIRPLAY_CHANNEL_ID", "AA:BB:CC:DD:EE:FF-RCS-1")
++        if os.environ.get("AIRPLAY_IPHONE_SETUP"):
++            channel_id = f"{str(uuid4()).upper()}-RCS-405"
++        setup = await self.rtsp.setup(body={"streams": [{
++            "clientUUID": str(uuid4()).upper(),
++            "clientTypeUUID": "A6B27562-B43A-4F2D-B75F-82391E250194",
++            "channelID": channel_id,
++            "controlType": 1,
++            "type": 130,
++        }]})
++        streams = decode_bplist_from_body(setup).get("streams", [])
++        _LOGGER.warning("URL control SETUP %s -> %s", setup.code, streams)
++        self._stream_id = int(streams[0]["streamID"])
++        if os.environ.get("AIRPLAY_DRY_RUN"):
++            _LOGGER.warning("AIRPLAY_DRY_RUN: stopping before insertPlayQueueItem")
++            return setup
++
++        if observer is not None:
++            await observer.before_play()
++        item_id = str(uuid4()).upper()
++        item = {
++            "uuid": item_id,
++            "mediaType": os.environ.get("AIRPLAY_MEDIA_TYPE", "file"),
+             "Content-Location": url,
+             "Start-Position-Seconds": position,
+-            "uuid": self.uuid,
+-            "streamType": 1,
+-            "mediaType": "file",
+-            "mightSupportStorePastisKeyRequests": True,
+-            "playbackRestrictions": 0,
+-            "secureConnectionMs": 22,
+-            "volume": 1.0,
+-            "infoMs": 122,
+-            "connectMs": 18,
+-            "authMs": 0,
+-            "bonjourMs": 0,
+-            "referenceRestrictions": 3,
+-            "SenderMACAddress": "AA:BB:CC:DD:EE:FF",
+-            "model": "iPhone14,3",
+-            "postAuthMs": 0,
+-            "clientBundleID": "dev.pyatv.GPU",
+-            "clientProcName": "dev.pyatv.GPU",
+-            "osBuildVersion": "20G1116",
+-            "rate": 1.0,
+         }
++        if os.environ.get("AIRPLAY_RICH_ITEM"):
++            invalid = {"flags": 0, "value": 0, "epoch": 0, "timescale": 0}
++            item.pop("Start-Position-Seconds", None)
++            item.update({
++                "playbackRestrictions": 0, "referenceRestrictions": 3,
++                "supportsIntegratedTimeline": False, "snapTimeToPausePlayback": False,
++                "allowedCommonMediaClientDataKeys": 0,
++                "clientBundleID": "com.apple.WebKit.GPU", "playerLoggingID": "P/ATV",
++                "Start-Position": {"flags": 1, "value": int(position), "epoch": 0, "timescale": 1},
++                "timeToPausePlayback": invalid, "timeToPauseBuffering": invalid,
++            })
++        commands = [
++            {"type": "insertPlayQueueItem", "item": item},
++            {"type": "setProperty", "value": True,
++             "property": "isInterestedInDateRange", "item": {"uuid": item_id}},
++            {"type": "setProperty", "value": 1, "property": "actionAtItemEnd"},
++            {"type": "setRate", "rate": 1.0},
++        ]
++        resp = None
++        for command in commands:
++            resp = await self._send_command(command)
++            if not 200 <= resp.code < 300:
++                return resp
++        if late_feedback:
++            await self.start_feedback()
++        if observer is not None and hasattr(observer, "on_rate_control"):
++            observer.on_rate_control(self.set_rate)
++        return resp
+ 
+-        # Actually start the stream
+-        resp = await self.rtsp.connection.post(
+-            "/play",
+-            headers=HEADERS,
+-            body=plistlib.dumps(
+-                body, fmt=plistlib.FMT_BINARY  # pylint: disable=no-member
+-            ),
++    async def _send_command(self, command: dict):
++        """POST one play-queue command on the URL control stream (local patch)."""
++        from pyatv.support.rtsp import HTTP_PROTOCOL
++
++        resp = await self.rtsp.exchange(
++            "POST",
++            uri="/command",
++            protocol=HTTP_PROTOCOL,
++            headers={
++                "User-Agent": "AirPlay/870.14.1",
++                "X-Apple-ProtocolVersion": "1",
++                "X-Apple-Session-ID": self._session_id,
++                "X-Apple-StreamID": self._stream_id,
++            },
++            body={"params": {"data": plistlib.dumps(
++                command, fmt=plistlib.FMT_BINARY, sort_keys=False)}},
+             allow_error=True,
+         )
++        _LOGGER.warning("command %s -> %s", command["type"], resp.code)
++        return resp
+ 
+-        # Various commands, most of which are probably not needed for pyatv. Doing them
+-        # anyways, just to be sure things work. Most important command is "/rate" as
+-        # that sets playback rate to 100% (will start paused otherwise).
+-        # TODO: Maybe check some return values?
+-        await self.rtsp.exchange(
+-            "PUT", uri="/setProperty?isInterestedInDateRange", body={"value": True}
++    async def set_rate(self, rate: float) -> int:
++        """Re-send setRate on the current play queue; returns the status code."""
++        return (await self._send_command({"type": "setRate", "rate": rate})).code
++
++    async def _register_media_remote(self, url: str, receiver_info: dict) -> None:
++        """MediaRemote now-playing registration (AIRPLAY_MR_REGISTER, local patch)."""
++        from pyatv.protocols.raop.protocols.mr_register import (
++            MediaRemoteRegistration,
++            MrIdentity,
+         )
+-        await self.rtsp.exchange(
+-            "PUT", uri="/setProperty?actionAtItemEnd", body={"value": 0}
++
++        peer = dict(self._timing_peer or {
++            "ID": self.uuid.upper(), "DeviceType": 0,
++            "SupportsClockPortMatchingOverride": True})
++        peer.setdefault("Addresses", [self.rtsp.connection.local_ip])
++        identity = MrIdentity(
++            receiver_name=str(receiver_info.get("name", "")),
++            receiver_model=str(receiver_info.get("model", "")),
++            timing_peer_id=peer["ID"],
+         )
+-        await self.rtsp.exchange("POST", uri="/rate?value=1.000000")
+-        await self.rtsp.exchange(
+-            "PUT",
+-            uri="/setProperty?forwardEndTime",
+-            body={"value": {"flags": 0, "value": 0, "epoch": 0, "timescale": 0}},
++        self._mr = MediaRemoteRegistration(
++            self.rtsp, self._verifier, identity, observer=PLAYBACK_OBSERVER.get()
+         )
+-        await self.rtsp.exchange(
+-            "PUT",
+-            uri="/setProperty?reverseEndTime",
+-            body={"value": {"flags": 0, "value": 0, "epoch": 0, "timescale": 0}},
+-        )
+-
+-        return resp
++        await self._mr.run(url, peer)
+--- /dev/null
++++ b/pyatv/protocols/raop/protocols/mr_register.py
+@@ -0,0 +1,333 @@
++"""MediaRemote now-playing registration before AirPlay 2 URL playback (local patch).
++
++Mirrors what an iPhone sends to an Apple HomeView before playing a URL, taken
++from a stock atvproxy capture of that exchange:
++
++* RTSP ``POST /command`` setMRInfo (DeviceInfo protobuf wrapped in field 1)
++* SETUP type 130 / controlType 2 stream -> dataPort, encrypted data channel,
++  MRP handshake: DEVICE_INFO, SET_CONNECTION_STATE, CLIENT_UPDATES_CONFIG
++* RTSP ``POST /command`` updateMR* sequence plus SETPEERSX
++
++Enabled from airplayv2.play_url with AIRPLAY_MR_REGISTER=1.
++"""
++
++import asyncio
++from dataclasses import dataclass, field
++import logging
++import os
++import plistlib
++from random import randint
++from typing import Any, Dict, List, Optional, Tuple
++from urllib.parse import urlparse
++from uuid import NAMESPACE_URL, uuid4, uuid5
++
++from pyatv.auth.hap_channel import setup_channel
++from pyatv.auth.hap_pairing import PairVerifyProcedure
++from pyatv.protocols.airplay.channels import DataStreamChannel, DataStreamListener
++from pyatv.protocols.mrp import messages, protobuf
++from pyatv.support.http import HttpResponse, decode_bplist_from_body
++from pyatv.support.rtsp import RtspSession
++from pyatv.support.variant import write_variant
++
++_LOGGER = logging.getLogger(__name__)
++
++DATASTREAM_SALT = "DataStream-Salt"  # seed must be appended
++DATASTREAM_OUTPUT_INFO = "DataStream-Output-Encryption-Key"
++DATASTREAM_INPUT_INFO = "DataStream-Input-Encryption-Key"
++
++MR_CLIENT_TYPE_UUID = "1910A70F-DBC0-4242-AF95-115DB30604E1"
++DEFAULT_SENDER_NAME = "HomeStage"
++SENDER_BUNDLE_ID = "studio.blackpaw.leo"
++
++
++def sender_name() -> str:
++    """Name this sender presents; AIRPLAY_CLIENT_NAME overrides the default."""
++    return os.environ.get("AIRPLAY_CLIENT_NAME") or DEFAULT_SENDER_NAME
++
++
++SENDER_UID = str(uuid5(NAMESPACE_URL, "leo://homeview/sender")).upper()
++DEVICE_INFO_TIMEOUT = 5.0  # seconds to wait for the receiver's DEVICE_INFO reply
++
++# MRPlaybackState values: 1 playing, 2 paused, 3 stopped
++MR_STATE_PLAYING, MR_STATE_PAUSED, MR_STATE_STOPPED = 1, 2, 3
++
++# Same command list the iPhone advertised (MRMediaRemoteCommand ids)
++_INTERVAL_OPTS = {"kMRMediaRemoteCommandInfoPreferredIntervalsKey": [10]}
++SUPPORTED_COMMANDS: List[Dict[str, Any]] = [
++    {
++        "kCommandInfoOptionsKey": {
++            "kMRMediaRemoteCommandInfoCanBeControlledByScrubbingKey": False,
++            "kMRMediaRemoteCommandInfoSupportsReferencePosition": False,
++        },
++        "kCommandInfoCommandKey": 24,  # changePlaybackPosition
++        "kCommandInfoEnabledKey": True,
++    },
++    {"kCommandInfoOptionsKey": _INTERVAL_OPTS, "kCommandInfoCommandKey": 18,
++     "kCommandInfoEnabledKey": False},  # skipBackward
++    {"kCommandInfoOptionsKey": _INTERVAL_OPTS, "kCommandInfoCommandKey": 17,
++     "kCommandInfoEnabledKey": False},  # skipForward
++] + [
++    {"kCommandInfoCommandKey": cmd, "kCommandInfoEnabledKey": True}
++    for cmd in (5, 4, 2, 1, 0)  # ... togglePlayPause, stop, pause, play
++]
++
++
++class MrRegistrationError(Exception):
++    """The receiver rejected or ignored a MediaRemote registration step."""
++
++
++def _bplist(value: Any) -> bytes:
++    return plistlib.dumps(value, fmt=plistlib.FMT_BINARY, sort_keys=False)
++
++
++@dataclass(frozen=True)
++class MrIdentity:
++    """Values describing our sender and the receiver it groups with."""
++
++    receiver_name: str
++    receiver_model: str
++    timing_peer_id: str
++    group_uid: str = field(default_factory=lambda: str(uuid4()).upper())
++    grouped_device_uid: str = field(default_factory=lambda: str(uuid4()).upper())
++    routing_context_id: str = field(default_factory=lambda: str(uuid4()).upper())
++
++
++def build_device_info(identity: MrIdentity) -> protobuf.ProtocolMessage:
++    """DEVICE_INFO_MESSAGE shaped like the iPhone's, with our identity."""
++    message = messages.create(
++        protobuf.DEVICE_INFO_MESSAGE, identifier=str(uuid4()).upper()
++    )
++    info = protobuf.extract_inner(message)
++    info.uniqueIdentifier = SENDER_UID
++    info.name = sender_name()
++    info.localizedModelName = "iPhone"
++    info.systemBuildVersion = "24B156"
++    info.applicationBundleIdentifier = "com.apple.mediaremoted"
++    info.protocolVersion = 1
++    info.lastSupportedMessageType = 139
++    info.supportsSystemPairing = True
++    info.allowsPairing = True
++    info.systemMediaApplication = "com.apple.Music"
++    info.supportsACL = True
++    info.supportsSharedQueue = True
++    info.sharedQueueVersion = 3
++    info.deviceClass = protobuf.DeviceClass.iPhone
++    info.logicalDeviceCount = 1
++    info.isProxyGroupPlayer = True
++    info.groupUID = identity.group_uid
++    grouped = info.groupedDevices.add()
++    grouped.name = identity.receiver_name
++    grouped.localizedModelName = identity.receiver_model
++    grouped.deviceUID = identity.grouped_device_uid
++    grouped.groupUID = identity.group_uid
++    grouped.modelID = identity.receiver_model
++    grouped.airPlayGroupID = identity.group_uid
++    grouped.parentGroupContainsDiscoverableGroupLeader = 1
++    grouped.groupContainsDiscoverableGroupLeader = 1
++    info.isGroupLeader = True
++    info.isAirplayActive = False
++    info.systemPodcastApplication = "com.apple.podcasts"
++    info.senderDefaultGroupUID = identity.timing_peer_id
++    info.clusterType = 0
++    info.isClusterAware = True
++    info.modelID = "iPhone19,2"
++    info.supportsMultiplayer = False
++    info.routingContextID = identity.routing_context_id
++    info.airPlayGroupID = identity.group_uid
++    info.systemBooksApplication = "com.apple.iBooks"
++    info.parentGroupContainsDiscoverableGroupLeader = 1
++    info.groupContainsDiscoverableGroupLeader = 1
++    info.lastKnownClusterType = 2
++    info.supportsOutputContextSync = True
++    info.computerName = sender_name()
++    info.configuredClusterSize = 0
++    return message
++
++
++def build_now_playing_client(pid: int, bundle_id: str, name: str = "") -> bytes:
++    """Serialized NowPlayingClient protobuf (pid, bundle, uid, display name)."""
++    client = protobuf.NowPlayingClient()
++    client.processIdentifier = pid
++    client.bundleIdentifier = bundle_id
++    if name:
++        client.processUserIdentifier = os.getuid()
++        client.displayName = name
++    return client.SerializeToString()
++
++
++def now_playing_text(url: str) -> Dict[str, Any]:
++    """npi-text params describing the URL (iPhone sent an empty dict)."""
++    path = urlparse(url).path.rstrip("/")
++    title = path.rsplit("/", 1)[-1] or urlparse(url).netloc
++    return {"kMRMediaRemoteNowPlayingInfoTitle": title}
++
++
++def _client_and_state(
++    message: protobuf.ProtocolMessage,
++) -> Tuple[Optional[str], Optional[str]]:
++    """Player client bundle id and playback state of a message, if it has them."""
++    try:
++        inner = protobuf.extract_inner(message)
++    except Exception:  # pylint: disable=broad-except
++        return None, None
++    client = state = None
++    fields = inner.DESCRIPTOR.fields_by_name
++    if "playerPath" in fields and inner.HasField("playerPath"):
++        client = inner.playerPath.client.bundleIdentifier or None
++    if "playbackState" in fields and inner.HasField("playbackState"):
++        state = protobuf.PlaybackState.Enum.Name(inner.playbackState)
++    return client, state
++
++
++def _summary(client: Optional[str], state: Optional[str]) -> str:
++    parts = [f"client={client}"] if client else []
++    parts += [f"state={state}"] if state else []
++    return f" ({', '.join(parts)})" if parts else ""
++
++
++class _MrListener(DataStreamListener):
++    """Records protobuf types received on the MediaRemote data channel."""
++
++    def __init__(self, observer: Any = None) -> None:
++        self.received: List[str] = []
++        self.device_info = asyncio.Event()
++        self.lost: Optional[Exception] = None
++        self.observer = observer
++
++    def handle_protobuf(self, message: protobuf.ProtocolMessage) -> None:
++        name = protobuf.ProtocolMessage.Type.Name(message.type)
++        self.received.append(name)
++        client, state = _client_and_state(message)
++        _LOGGER.warning("MR data channel <- %s%s", name, _summary(client, state))
++        if message.type == protobuf.DEVICE_INFO_MESSAGE:
++            self.device_info.set()
++        if self.observer is not None and (client or state):
++            self.observer.on_now_playing(client, state)
++
++    def handle_connection_lost(self, exc: Optional[Exception]) -> None:
++        self.lost = exc
++        _LOGGER.warning("MR data channel closed: %s", exc)
++        if self.observer is not None:
++            self.observer.on_channel_lost("mr", exc)
++
++
++class MediaRemoteRegistration:
++    """Runs the registration on an existing, verified AirPlay 2 RTSP session."""
++
++    def __init__(
++        self,
++        rtsp: RtspSession,
++        verifier: PairVerifyProcedure,
++        identity: MrIdentity,
++        observer: Any = None,
++    ) -> None:
++        self.rtsp = rtsp
++        self.verifier = verifier
++        self.identity = identity
++        self.listener = _MrListener(observer)
++        self.transport: Optional[asyncio.BaseTransport] = None
++
++    async def _command(self, payload: Dict[str, Any]) -> HttpResponse:
++        resp = await self.rtsp.exchange(
++            "POST", uri="/command", body=payload, allow_error=True
++        )
++        _LOGGER.warning("MR command %s -> %s", payload["type"], resp.code)
++        if not 200 <= resp.code < 300:
++            raise MrRegistrationError(f"{payload['type']}: {resp.code}")
++        return resp
++
++    async def _playback_state(self, state: int) -> None:
++        await self._command(
++            {"type": "updateMRPlaybackState", "params": {"mrPlaybackState": state}}
++        )
++
++    async def _set_peers(self, peer: Dict[str, Any]) -> None:
++        resp = await self.rtsp.exchange(
++            "SETPEERSX",
++            content_type="/peer-list-changed-x",
++            body=_bplist([peer]),
++            allow_error=True,
++        )
++        _LOGGER.warning("MR SETPEERSX -> %s", resp.code)
++        if not 200 <= resp.code < 300:
++            raise MrRegistrationError(f"SETPEERSX: {resp.code}")
++
++    async def _open_data_channel(self, device_info: protobuf.ProtocolMessage) -> None:
++        seed = randint(0, 2**63)
++        stream = {
++            "controlType": 2,
++            "channelID": str(uuid4()).upper(),
++            "seed": seed,
++            "clientUUID": str(uuid4()).upper(),
++            "type": 130,
++            "wantsDedicatedSocket": True,
++            "clientTypeUUID": MR_CLIENT_TYPE_UUID,
++        }
++        resp = await self.rtsp.setup(body={"streams": [stream]})
++        streams = decode_bplist_from_body(resp).get("streams", [])
++        _LOGGER.warning("MR control SETUP %s -> %s", resp.code, streams)
++        if not streams or "dataPort" not in streams[0]:
++            raise MrRegistrationError("MR control SETUP returned no dataPort")
++        data_port = streams[0]["dataPort"]
++        self.transport, protocol = await setup_channel(
++            DataStreamChannel,
++            self.verifier,
++            self.rtsp.connection.remote_ip,
++            data_port,
++            DATASTREAM_SALT + str(seed),
++            DATASTREAM_OUTPUT_INFO,
++            DATASTREAM_INPUT_INFO,
++        )
++        channel: DataStreamChannel = protocol  # type: ignore[assignment]
++        channel.listener = self.listener
++        channel.send_protobuf(device_info)
++        try:
++            await asyncio.wait_for(self.listener.device_info.wait(), DEVICE_INFO_TIMEOUT)
++        except asyncio.TimeoutError:
++            raise MrRegistrationError("no DEVICE_INFO reply on data channel") from None
++        channel.send_protobuf(messages.set_connection_state())
++        channel.send_protobuf(messages.client_updates_config(keyboard=False))
++
++    async def run(self, url: str, timing_peer: Dict[str, Any]) -> None:
++        """Send the full registration sequence; on any failure close the channel."""
++        try:
++            await self._run(url, timing_peer)
++        except BaseException:
++            self.close()
++            raise
++
++    async def _run(self, url: str, timing_peer: Dict[str, Any]) -> None:
++        device_info = build_device_info(self.identity)
++        raw_info = protobuf.extract_inner(device_info).SerializeToString()
++        mr_info = b"\x0a" + write_variant(len(raw_info)) + raw_info  # field 1
++        await self._command(
++            {"type": "setMRInfo", "params": {"mrInfo": mr_info, "clientPID": os.getpid()}}
++        )
++        await self._open_data_channel(device_info)
++        await self._command({
++            "type": "updateMRNowPlayingInfo",
++            "params": {"type": "npi-text", "params": now_playing_text(url),
++                       "mergePolicy": "replace"},
++        })
++        await self._playback_state(MR_STATE_STOPPED)
++        await self._command({"type": "updateMRSupportedCommands",
++                             "params": {"mrSupportedCommandsFromSender": []}})
++        await self._command({"type": "updateMRNowPlayingClient", "params": {
++            "mrNowPlayingClient": build_now_playing_client(
++                os.getpid(), "com.apple.airplayd")}})
++        await self._playback_state(MR_STATE_PLAYING)
++        await self._command({"type": "updateMRSupportedCommands", "params": {
++            "mrSupportedCommandsFromSender": [_bplist(c) for c in SUPPORTED_COMMANDS]}})
++        await self._command({"type": "updateMRNowPlayingClient", "params": {
++            "mrNowPlayingClient": build_now_playing_client(
++                os.getpid(), SENDER_BUNDLE_ID, sender_name())}})
++        await self._set_peers(timing_peer)
++        await self._playback_state(MR_STATE_PAUSED)
++        _LOGGER.warning("MR registration done: received=%s", self.listener.received)
++
++    def close(self) -> None:
++        """Close the MediaRemote data channel."""
++        if self.transport:
++            self.transport.close()
++            self.transport = None
++
+--- /dev/null
++++ b/pyatv/protocols/raop/protocols/observer.py
+@@ -0,0 +1,48 @@
++"""Playback observer hook for long-running senders (local patch).
++
++A sender sets PLAYBACK_OBSERVER before calling play_url. It is a ContextVar, so
++the value is per task: injection without global mutable state. When it is set:
++
++* event-channel request bodies, MediaRemote now-playing reports and the loss of
++  the event, MediaRemote or control connection are forwarded to it;
++* ``before_play()`` is awaited just before insertPlayQueueItem and may raise to
++  abort playback (the busy check);
++* ``on_rate_control(set_rate)`` (optional) hands over a way to re-send setRate
++  once the play queue is accepted;
++* ``on_playing()`` is called once the play queue is accepted, after which the
++  player holds the session until its task is cancelled (no /playback-info
++  polling, AIRPLAY_HOLD_S ignored).
++
++When it is unset, pyatv behaves as before.
++"""
++
++from contextvars import ContextVar
++from typing import Awaitable, Callable, Optional, Protocol
++
++
++class PlaybackObserver(Protocol):
++    """Receives playback signals from the AirPlay 2 URL player."""
++
++    def on_event_body(self, body: bytes) -> None:
++        """Raw body of a request the receiver sent on the event channel."""
++
++    def on_now_playing(self, bundle_id: Optional[str], state: Optional[str]) -> None:
++        """Now-playing client and playback state from the MediaRemote channel."""
++
++    def on_channel_lost(self, channel: str, exc: Optional[BaseException]) -> None:
++        """The "event", "mr" or "control" connection closed."""
++
++    async def before_play(self) -> None:
++        """Called before insertPlayQueueItem; raise to abort."""
++
++    def on_playing(self) -> None:
++        """The receiver accepted the play queue."""
++
++    def on_rate_control(self, set_rate: Callable[[float], Awaitable[int]]) -> None:
++        """Optional: receives a coroutine function that re-sends setRate (returns
++        the status code), e.g. to nudge a receiver that stays paused."""
++
++
++PLAYBACK_OBSERVER: ContextVar[Optional[PlaybackObserver]] = ContextVar(
++    "PLAYBACK_OBSERVER", default=None
++)
+--- a/pyatv/support/http.py
++++ b/pyatv/support/http.py
+@@ -325,6 +325,8 @@
+ 
+ class HttpConnection(asyncio.Protocol):
+     """Representation of a HTTP connection."""
++
++    observer: Any = None  # PlaybackObserver (local patch)
+ 
+     @dataclass
+     class PendingRequest:
+@@ -416,6 +418,8 @@
+             pending_request.event.set()
+         self._requests.clear()
+         self.transport = None
++        if self.observer is not None:
++            self.observer.on_channel_lost("control", exc)
+ 
+     async def get(self, path: str, allow_error: bool = False) -> HttpResponse:
+         """Make a GET request and return response."""

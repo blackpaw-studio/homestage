@@ -1,0 +1,832 @@
+{
+ "units": "output px at 1088 x 1088; text x/baseline use Pillow anchors (ls, ms, rs)",
+ "font": "Inter Display (info-cards/fonts), Pillow ImageFont.Layout.BASIC, weights 500/600/700",
+ "paint": "paint at 2x, LANCZOS to 1088 (paint.py)",
+ "tokens": {
+  "S": 1088,
+  "M": 64,
+  "W": 960,
+  "C": {
+   "bg": "#0b0b0d",
+   "text": "#f3f3f3",
+   "text2": "#9e9ea6",
+   "text3": "#5c5c63",
+   "gold": "#ffb547",
+   "tile": "#1c1c1f",
+   "track": "rgba(255,255,255,0.16)",
+   "pausedFill": "rgba(255,255,255,0.42)"
+  },
+  "CLOCK": {
+   "px": 64,
+   "weight": 600,
+   "baseline": 107
+  },
+  "BAR": {
+   "y": 956,
+   "h": 12,
+   "minFill": 12
+  },
+  "TIMES": {
+   "px": 48,
+   "weight": 600,
+   "baseline": 1032
+  },
+  "SUB": {
+   "ladder": [
+    56,
+    50,
+    44
+   ],
+   "weight": 600,
+   "baseline": 900
+  },
+  "TITLE": {
+   "one": [
+    136,
+    120,
+    104
+   ],
+   "two": [
+    104,
+    92
+   ],
+   "weight": 700,
+   "lead": 1.08,
+   "gapToSub": 40
+  },
+  "APP": {
+   "px": 44,
+   "weight": 600,
+   "gapToTitle": 44
+  },
+  "ART": {
+   "top": 136,
+   "gapToText": 48,
+   "radius": 24,
+   "bleedH": 612,
+   "fade": 200,
+   "fadeGap": 24,
+   "shadow": {
+    "dy": 16,
+    "blur": 28,
+    "alpha": 0.5
+   }
+  },
+  "WASH": {
+   "mix": 0.4,
+   "scrim": 0.6,
+   "scrimRamp": 200
+  },
+  "TOP_SCRIM": {
+   "y1": 180,
+   "a0": 0.72
+  },
+  "NOART": {
+   "tile": 120,
+   "tileRadius": 28,
+   "letterPx": 64,
+   "appPx": 64,
+   "appGap": 32,
+   "gapToTitle": 72,
+   "one": [
+    168,
+    148,
+    128
+   ],
+   "two": [
+    128,
+    112
+   ],
+   "sub": [
+    64,
+    56,
+    48
+   ],
+   "top": 148
+  },
+  "PAUSE": {
+   "barW": 11,
+   "gap": 10,
+   "radius": 3,
+   "after": 18
+  }
+ },
+ "states": {
+  "tv": [
+   {
+    "op": "fill",
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "wash",
+    "src": "assets/art-tv.png",
+    "tint": "#192a2f",
+    "mix": 0.4
+   },
+   {
+    "op": "scrim",
+    "role": "bottom-scrim",
+    "y0": 429,
+    "y1": 629,
+    "a0": 0.0,
+    "a1": 0.6,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "art",
+    "role": "artwork",
+    "src": "assets/art-tv.png",
+    "x": 0,
+    "y": 0,
+    "w": 1088,
+    "h": 612,
+    "r": 0,
+    "fade": [
+     405,
+     605
+    ],
+    "shadow": null
+   },
+   {
+    "op": "scrim",
+    "role": "top-scrim",
+    "y0": 0,
+    "y1": 180,
+    "a0": 0.72,
+    "a1": 0.0,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "rect",
+    "role": "track",
+    "x": 64,
+    "y": 956,
+    "w": 960,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.16)"
+   },
+   {
+    "op": "rect",
+    "role": "fill",
+    "x": 64,
+    "y": 956,
+    "w": 544,
+    "h": 12,
+    "r": 6.0,
+    "fill": "#ffb547"
+   },
+   {
+    "op": "text",
+    "role": "remaining",
+    "text": "−17:48",
+    "px": 48,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 1024,
+    "baseline": 1032,
+    "anchor": "rs",
+    "width": 147
+   },
+   {
+    "op": "text",
+    "role": "elapsed",
+    "text": "23:14",
+    "px": 48,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 118
+   },
+   {
+    "op": "text",
+    "role": "subtitle",
+    "text": "Severance · S2, E4",
+    "px": 56,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 900,
+    "anchor": "ls",
+    "width": 474
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "Woe’s Hollow",
+    "px": 136,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 804,
+    "anchor": "ls",
+    "width": 856
+   },
+   {
+    "op": "text",
+    "role": "app",
+    "text": "Apple TV+",
+    "px": 44,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 661,
+    "anchor": "ls",
+    "width": 214
+   },
+   {
+    "op": "text",
+    "role": "clock",
+    "text": "9:14",
+    "px": 64,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 544,
+    "baseline": 107,
+    "anchor": "ms",
+    "width": 120
+   }
+  ],
+  "music": [
+   {
+    "op": "fill",
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "wash",
+    "src": "assets/art-music.png",
+    "tint": "#341b14",
+    "mix": 0.4
+   },
+   {
+    "op": "scrim",
+    "role": "bottom-scrim",
+    "y0": 429,
+    "y1": 629,
+    "a0": 0.0,
+    "a1": 0.6,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "art",
+    "role": "artwork",
+    "src": "assets/art-music.png",
+    "x": 322,
+    "y": 136,
+    "w": 445,
+    "h": 445,
+    "r": 24,
+    "fade": null,
+    "shadow": {
+     "dy": 16,
+     "blur": 28,
+     "alpha": 0.5
+    }
+   },
+   {
+    "op": "rect",
+    "role": "track",
+    "x": 64,
+    "y": 956,
+    "w": 960,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.16)"
+   },
+   {
+    "op": "rect",
+    "role": "fill",
+    "x": 64,
+    "y": 956,
+    "w": 424,
+    "h": 12,
+    "r": 6.0,
+    "fill": "#ffb547"
+   },
+   {
+    "op": "text",
+    "role": "remaining",
+    "text": "−2:09",
+    "px": 48,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 1024,
+    "baseline": 1032,
+    "anchor": "rs",
+    "width": 130
+   },
+   {
+    "op": "text",
+    "role": "elapsed",
+    "text": "1:42",
+    "px": 48,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 89
+   },
+   {
+    "op": "text",
+    "role": "subtitle",
+    "text": "The Quiet Hours · Low Tide",
+    "px": 56,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 900,
+    "anchor": "ls",
+    "width": 683
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "Glass Horizon",
+    "px": 136,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 804,
+    "anchor": "ls",
+    "width": 868
+   },
+   {
+    "op": "text",
+    "role": "app",
+    "text": "Music",
+    "px": 44,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 661,
+    "anchor": "ls",
+    "width": 120
+   },
+   {
+    "op": "text",
+    "role": "clock",
+    "text": "9:14",
+    "px": 64,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 544,
+    "baseline": 107,
+    "anchor": "ms",
+    "width": 120
+   }
+  ],
+  "paused": [
+   {
+    "op": "fill",
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "wash",
+    "src": "assets/art-tv.png",
+    "tint": "#192a2f",
+    "mix": 0.4
+   },
+   {
+    "op": "scrim",
+    "role": "bottom-scrim",
+    "y0": 429,
+    "y1": 629,
+    "a0": 0.0,
+    "a1": 0.6,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "art",
+    "role": "artwork",
+    "src": "assets/art-tv.png",
+    "x": 0,
+    "y": 0,
+    "w": 1088,
+    "h": 612,
+    "r": 0,
+    "fade": [
+     405,
+     605
+    ],
+    "shadow": null
+   },
+   {
+    "op": "scrim",
+    "role": "top-scrim",
+    "y0": 0,
+    "y1": 180,
+    "a0": 0.72,
+    "a1": 0.0,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "rect",
+    "role": "track",
+    "x": 64,
+    "y": 956,
+    "w": 960,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.16)"
+   },
+   {
+    "op": "rect",
+    "role": "fill",
+    "x": 64,
+    "y": 956,
+    "w": 544,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.42)"
+   },
+   {
+    "op": "text",
+    "role": "remaining",
+    "text": "−17:48",
+    "px": 48,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 1024,
+    "baseline": 1032,
+    "anchor": "rs",
+    "width": 147
+   },
+   {
+    "op": "rect",
+    "role": "pause-bar",
+    "x": 64,
+    "y": 997,
+    "w": 11,
+    "h": 35,
+    "r": 3,
+    "fill": "#f3f3f3"
+   },
+   {
+    "op": "rect",
+    "role": "pause-bar",
+    "x": 85,
+    "y": 997,
+    "w": 11,
+    "h": 35,
+    "r": 3,
+    "fill": "#f3f3f3"
+   },
+   {
+    "op": "text",
+    "role": "paused",
+    "text": "Paused",
+    "px": 48,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 114,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 162
+   },
+   {
+    "op": "text",
+    "role": "paused-time",
+    "text": " · 23:14",
+    "px": 48,
+    "weight": 500,
+    "color": "#9e9ea6",
+    "x": 276,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 150
+   },
+   {
+    "op": "text",
+    "role": "subtitle",
+    "text": "Severance · S2, E4",
+    "px": 56,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 900,
+    "anchor": "ls",
+    "width": 474
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "Woe’s Hollow",
+    "px": 136,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 804,
+    "anchor": "ls",
+    "width": 856
+   },
+   {
+    "op": "text",
+    "role": "app",
+    "text": "Apple TV+",
+    "px": 44,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 661,
+    "anchor": "ls",
+    "width": 214
+   },
+   {
+    "op": "text",
+    "role": "clock",
+    "text": "9:14",
+    "px": 64,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 544,
+    "baseline": 107,
+    "anchor": "ms",
+    "width": 120
+   }
+  ],
+  "noart": [
+   {
+    "op": "fill",
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "rect",
+    "role": "app-tile",
+    "x": 64,
+    "y": 260,
+    "w": 120,
+    "h": 120,
+    "r": 28,
+    "fill": "#1c1c1f"
+   },
+   {
+    "op": "text",
+    "role": "app-letter",
+    "text": "C",
+    "px": 64,
+    "weight": 700,
+    "color": "#9e9ea6",
+    "x": 124,
+    "baseline": 344,
+    "anchor": "ms",
+    "width": 46
+   },
+   {
+    "op": "text",
+    "role": "app",
+    "text": "Channels",
+    "px": 64,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 216,
+    "baseline": 344,
+    "anchor": "ls",
+    "width": 274
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "The Keeper’s",
+    "px": 128,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 546,
+    "anchor": "ls",
+    "width": 780
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "Log",
+    "px": 128,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 684,
+    "anchor": "ls",
+    "width": 222
+   },
+   {
+    "op": "text",
+    "role": "subtitle",
+    "text": "Harbor Lights · S1, E3",
+    "px": 64,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 788,
+    "anchor": "ls",
+    "width": 610
+   },
+   {
+    "op": "rect",
+    "role": "track",
+    "x": 64,
+    "y": 956,
+    "w": 960,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.16)"
+   },
+   {
+    "op": "rect",
+    "role": "fill",
+    "x": 64,
+    "y": 956,
+    "w": 347,
+    "h": 12,
+    "r": 6.0,
+    "fill": "#ffb547"
+   },
+   {
+    "op": "text",
+    "role": "remaining",
+    "text": "−24:45",
+    "px": 48,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 1024,
+    "baseline": 1032,
+    "anchor": "rs",
+    "width": 161
+   },
+   {
+    "op": "text",
+    "role": "elapsed",
+    "text": "14:02",
+    "px": 48,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 120
+   },
+   {
+    "op": "text",
+    "role": "clock",
+    "text": "9:14",
+    "px": 64,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 544,
+    "baseline": 107,
+    "anchor": "ms",
+    "width": 120
+   }
+  ],
+  "long": [
+   {
+    "op": "fill",
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "wash",
+    "src": "assets/art-long.png",
+    "tint": "#262b1c",
+    "mix": 0.4
+   },
+   {
+    "op": "scrim",
+    "role": "bottom-scrim",
+    "y0": 374,
+    "y1": 574,
+    "a0": 0.0,
+    "a1": 0.6,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "art",
+    "role": "artwork",
+    "src": "assets/art-long.png",
+    "x": 0,
+    "y": 0,
+    "w": 1088,
+    "h": 612,
+    "r": 0,
+    "fade": [
+     350,
+     550
+    ],
+    "shadow": null
+   },
+   {
+    "op": "scrim",
+    "role": "top-scrim",
+    "y0": 0,
+    "y1": 180,
+    "a0": 0.72,
+    "a1": 0.0,
+    "color": "#0b0b0d"
+   },
+   {
+    "op": "rect",
+    "role": "track",
+    "x": 64,
+    "y": 956,
+    "w": 960,
+    "h": 12,
+    "r": 6.0,
+    "fill": "rgba(255,255,255,0.16)"
+   },
+   {
+    "op": "rect",
+    "role": "fill",
+    "x": 64,
+    "y": 956,
+    "w": 104,
+    "h": 12,
+    "r": 6.0,
+    "fill": "#ffb547"
+   },
+   {
+    "op": "text",
+    "role": "remaining",
+    "text": "−46:30",
+    "px": 48,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 1024,
+    "baseline": 1032,
+    "anchor": "rs",
+    "width": 162
+   },
+   {
+    "op": "text",
+    "role": "elapsed",
+    "text": "5:40",
+    "px": 48,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 1032,
+    "anchor": "ls",
+    "width": 102
+   },
+   {
+    "op": "text",
+    "role": "subtitle",
+    "text": "Harbor Lights: The Complete Coastal… · S3, E11",
+    "px": 44,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 900,
+    "anchor": "ls",
+    "width": 932
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "the Lighthouse…",
+    "px": 92,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 816,
+    "anchor": "ls",
+    "width": 704
+   },
+   {
+    "op": "text",
+    "role": "title",
+    "text": "The Night Everyone at",
+    "px": 92,
+    "weight": 700,
+    "color": "#f3f3f3",
+    "x": 64,
+    "baseline": 717,
+    "anchor": "ls",
+    "width": 942
+   },
+   {
+    "op": "text",
+    "role": "app",
+    "text": "Netflix",
+    "px": 44,
+    "weight": 600,
+    "color": "#9e9ea6",
+    "x": 64,
+    "baseline": 606,
+    "anchor": "ls",
+    "width": 130
+   },
+   {
+    "op": "text",
+    "role": "clock",
+    "text": "9:14",
+    "px": 64,
+    "weight": 600,
+    "color": "#f3f3f3",
+    "x": 544,
+    "baseline": 107,
+    "anchor": "ms",
+    "width": 120
+   }
+  ]
+ }
+}

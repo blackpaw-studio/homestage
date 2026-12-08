@@ -1,0 +1,460 @@
+"""The Now Playing service: one long-lived link per paired Apple TV, and what each one plays.
+
+Each device gets a task that connects (rescanning its address), listens for push updates and
+polls `metadata.playing()` every POLL_S. On MRP that poll reads pyatv's own cached state, so it
+recovers a push callback that errored but can't detect an Apple TV that stops sending state over
+a link that stays up (plan risk 1, still open: a rule's max minutes bounds such a show). A failed connect or a lost link retries with backoff from 1 s,
+doubling to 60 s, reset after each successful connect; while it is down the state is
+`unknown`. Rejected credentials mark the device "needs re-pair" and stop its retries until
+`reconcile()` (after a re-pair or any library change).
+
+State changes go through the pure reducer (director.now_playing_state). A play-state, app or
+status change wakes the runner (`on_change`); any change the card shows tells the listeners
+(the card feeds). Artwork is fetched only when its hash changes, at most MAX_ARTWORK_BYTES a
+body, decoded with a pixel cap, shrunk to the card and kept in a bounded LRU. The installed
+app list (Companion) loads once after the first connect and again on demand, single-flight.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import itertools
+import logging
+import math
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from PIL import Image
+
+from director.apple_tv_pyatv import LinkError, NeedsRepair, Unreachable
+from director.apple_tv_store import AppleTv, AppleTvCreds, Library
+from director.clock import Clock
+from director.now_playing_state import (
+    ArtworkLoaded,
+    AuthFailed,
+    Connected,
+    Connecting,
+    Event,
+    Lost,
+    NpState,
+    Poll,
+    Push,
+    Reset,
+    Sample,
+    reduce,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+POLL_S = 15.0
+POLL_TIMEOUT_S = 10.0  # a poll that hangs this long counts as a lost link
+BACKOFF_START_S = 1.0
+BACKOFF_MAX_S = 60.0
+MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+ARTWORK_CACHE_BYTES = 16 * 1024 * 1024
+MAX_ARTWORK_PIXELS = 40_000_000  # refused before decoding (decompression bombs)
+ARTWORK_SIDE = 1088  # the card never draws artwork larger than its own side
+MISSING_ARTWORK_MEMORY = 64  # hashes known to have no (usable) artwork
+
+
+class NotPaired(Exception):
+    """The device's app list (Companion) isn't paired."""
+
+
+class LinkLike(Protocol):
+    def start(self, on_sample: Callable[[Sample], None], on_lost: Callable[[LinkError], None]) -> None: ...
+
+    async def poll(self) -> Sample: ...
+
+    async def artwork(self) -> bytes | None: ...
+
+    async def app_list(self) -> list[tuple[str, str]]: ...
+
+    def close(self) -> None: ...
+
+
+class BoundaryLike(Protocol):
+    async def connect(self, device: AppleTv, creds: AppleTvCreds) -> LinkLike: ...
+
+
+class StoreLike(Protocol):
+    @property
+    def library(self) -> Library: ...
+
+    def creds(self, device_id: str) -> AppleTvCreds | None: ...
+
+    def note_app(self, device_id: str, bundle_id: str, name: str | None) -> Library: ...
+
+
+Listener = Callable[[str], None]  # called with the device id whose card should redraw
+
+
+@dataclass(eq=False)
+class _Device:
+    """One device's runtime. Mutable and private to the service."""
+
+    token: int
+    task: asyncio.Task | None = None
+    link: LinkLike | None = None
+    retry_at: float | None = None
+    apps: list[tuple[str, str]] | None = None
+    apps_inflight: asyncio.Future | None = None
+    art_inflight: set[str] = field(default_factory=set)
+
+
+def decode_artwork(data: bytes) -> Image.Image | None:
+    """Untrusted bytes to an RGB image no larger than the card, or None. Never raises."""
+    if not data or len(data) > MAX_ARTWORK_BYTES:
+        return None
+    try:
+        image = Image.open(io.BytesIO(data))
+        if image.width * image.height > MAX_ARTWORK_PIXELS:
+            return None
+        image.draft("RGB", (ARTWORK_SIDE, ARTWORK_SIDE))
+        image = image.convert("RGB")
+        image.thumbnail((ARTWORK_SIDE, ARTWORK_SIDE), Image.LANCZOS)
+        return image
+    except Exception as exc:  # noqa: BLE001 - any decoder failure means no artwork
+        _LOGGER.info("artwork could not be decoded: %s", type(exc).__name__)
+        return None
+
+
+class _ArtworkCache:
+    """hash -> image, least recently used out first, bounded by decoded bytes."""
+
+    def __init__(self, budget: int) -> None:
+        self._budget = budget
+        self._items: OrderedDict[str, Image.Image] = OrderedDict()
+        self._missing: OrderedDict[str, None] = OrderedDict()
+
+    def get(self, key: str) -> Image.Image | None:
+        image = self._items.get(key)
+        if image is not None:
+            self._items.move_to_end(key)
+        return image
+
+    def known(self, key: str) -> bool:
+        return key in self._items or key in self._missing
+
+    def put(self, key: str, image: Image.Image | None) -> None:
+        if image is None:
+            self._missing[key] = None
+            while len(self._missing) > MISSING_ARTWORK_MEMORY:
+                self._missing.popitem(last=False)
+            return
+        self._items[key] = image
+        self._items.move_to_end(key)
+        while sum(_size(i) for i in self._items.values()) > self._budget and len(self._items) > 1:
+            self._items.popitem(last=False)
+
+
+def _size(image: Image.Image) -> int:
+    return image.width * image.height * len(image.getbands())
+
+
+class NowPlayingService:
+    def __init__(self, store: StoreLike, boundary: BoundaryLike, clock: Clock, on_change: Callable[[], None],
+                 poll_s: float = POLL_S) -> None:
+        self._store = store
+        self._boundary = boundary
+        self._clock = clock
+        self._on_change = on_change
+        self._poll_s = poll_s
+        self._states: dict[str, NpState] = {}
+        self._devices: dict[str, _Device] = {}
+        self._listeners: dict[int, Listener] = {}
+        self._art = _ArtworkCache(ARTWORK_CACHE_BYTES)
+        self._background: set[asyncio.Task] = set()
+        self._tokens = itertools.count(1)
+        self._keys = itertools.count()
+        self._closed = False
+
+    # ---- read side ------------------------------------------------------------------------------
+
+    def snapshot(self) -> dict[str, NpState]:
+        """Every library device's state (connecting until its link reports), by device id."""
+        return {d.id: self._states.get(d.id, NpState()) for d in self._store.library.devices}
+
+    def state(self, device_id: str) -> NpState | None:
+        if self._store.library.get(device_id) is None:
+            return None
+        return self._states.get(device_id, NpState())
+
+    def name(self, device_id: str) -> str | None:
+        device = self._store.library.get(device_id)
+        return None if device is None else device.name
+
+    def retry_in(self, device_id: str) -> int | None:
+        """Whole seconds until the next connect attempt, while waiting for one."""
+        dev = self._devices.get(device_id)
+        if dev is None or dev.retry_at is None:
+            return None
+        return max(0, math.ceil(dev.retry_at - self._clock.monotonic()))
+
+    def artwork(self, device_id: str) -> Image.Image | None:
+        """The current item's artwork (shared: callers must not modify it), or None."""
+        state = self._states.get(device_id)
+        return None if state is None or state.artwork_hash is None else self._art.get(state.artwork_hash)
+
+    def apps(self, device_id: str) -> list[tuple[str, str]] | None:
+        """The installed apps as (bundle id, name), once loaded; None without them."""
+        dev = self._devices.get(device_id)
+        return None if dev is None or dev.apps is None else list(dev.apps)
+
+    def add_listener(self, listener: Listener) -> Callable[[], None]:
+        key = next(self._keys)
+        self._listeners[key] = listener
+        return lambda: self._listeners.pop(key, None) and None
+
+    # ---- lifecycle ------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self.reconcile()
+
+    async def run(self) -> None:
+        """Keep every device's link until cancelled (alongside the HA client)."""
+        self.start()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await self.close()
+
+    def reconcile(self, restart: frozenset[str] = frozenset()) -> None:
+        """Match the links to the library: start new devices, stop removed ones, and restart
+        those in `restart` (just re-paired) or waiting for a re-pair."""
+        if self._closed:
+            return
+        library = self._store.library
+        for device_id in [i for i in self._devices if i not in library.ids]:
+            self._stop(device_id)
+            self._states.pop(device_id, None)
+            self._notify(device_id)
+        for device in library.devices:
+            state = self._states.get(device.id)
+            if device.id not in self._devices:
+                self._launch(device.id)
+            elif device.id in restart or (state is not None and state.status == "needs_repair"):
+                apps = self._devices[device.id].apps if device.paired.companion else None
+                self._stop(device.id)
+                self._states[device.id], _ = reduce(state or NpState(), Reset(), {})
+                self._launch(device.id, apps)
+
+    async def close(self) -> None:
+        self._closed = True
+        tasks = [d.task for d in self._devices.values() if d.task is not None] + list(self._background)
+        for device_id in list(self._devices):
+            self._stop(device_id)
+        for task in self._background:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._background.clear()
+
+    def _launch(self, device_id: str, apps: list[tuple[str, str]] | None = None) -> None:
+        dev = _Device(next(self._tokens), apps=apps)
+        self._devices[device_id] = dev
+        dev.task = asyncio.create_task(self._run_device(device_id, dev))
+
+    def _stop(self, device_id: str) -> None:
+        dev = self._devices.pop(device_id, None)
+        if dev is None:
+            return
+        if dev.task is not None and dev.task is not asyncio.current_task():
+            dev.task.cancel()  # its finally closes the link
+        if dev.apps_inflight is not None:
+            dev.apps_inflight.cancel()
+
+    # ---- one device -----------------------------------------------------------------------------
+
+    async def _run_device(self, device_id: str, dev: _Device) -> None:
+        delay = BACKOFF_START_S
+        while True:
+            device = self._store.library.get(device_id)
+            if device is None:
+                return
+            creds = self._store.creds(device_id)
+            if creds is None:
+                self._apply(device_id, dev, AuthFailed())
+                return
+            self._apply(device_id, dev, Connecting())
+            try:
+                link = await self._boundary.connect(device, creds)
+            except NeedsRepair:
+                self._apply(device_id, dev, AuthFailed())
+                return
+            except LinkError:
+                await self._wait_retry(dev, delay)
+                delay = min(delay * 2, BACKOFF_MAX_S)
+                continue
+            delay = BACKOFF_START_S
+            if await self._session(device_id, dev, device, link) == "repair":
+                self._apply(device_id, dev, AuthFailed())
+                return
+            self._apply(device_id, dev, Lost())
+            await self._wait_retry(dev, delay)
+            delay = min(delay * 2, BACKOFF_MAX_S)
+
+    async def _wait_retry(self, dev: _Device, delay: float) -> None:
+        dev.retry_at = self._clock.monotonic() + delay
+        try:
+            await self._clock.sleep(delay)
+        finally:
+            dev.retry_at = None
+
+    async def _session(self, device_id: str, dev: _Device, device: AppleTv, link: LinkLike) -> str:
+        """Push updates plus polls until the link is lost ("lost") or its credentials fail ("repair")."""
+        lost: asyncio.Future[LinkError] = asyncio.get_running_loop().create_future()
+
+        def on_lost(error: LinkError) -> None:
+            if not lost.done():
+                lost.set_result(error)
+
+        def on_sample(sample: Sample) -> None:
+            self._apply(device_id, dev, Push(sample, self._clock.now()))
+
+        dev.link = link
+        try:
+            self._apply(device_id, dev, Connected())
+            link.start(on_sample, on_lost)
+            if device.paired.companion and dev.apps is None:
+                self._spawn(self._load_apps_quietly(device_id, dev))
+            while True:
+                try:
+                    sample = await self._bounded(link.poll(), lost)
+                except NeedsRepair:
+                    return "repair"
+                except (LinkError, TimeoutError):
+                    return "lost"
+                if sample is None:  # the link was lost meanwhile
+                    return "repair" if isinstance(lost.result(), NeedsRepair) else "lost"
+                self._apply(device_id, dev, Poll(sample, self._clock.now()))
+                await self._first(self._clock.sleep(self._poll_s), lost)
+                if lost.done():
+                    return "repair" if isinstance(lost.result(), NeedsRepair) else "lost"
+        finally:
+            dev.link = None
+            link.close()
+
+    async def _bounded(self, poll: Awaitable[Sample], lost: asyncio.Future) -> Sample | None:
+        """The poll's result; None if the link is lost first; TimeoutError past POLL_TIMEOUT_S."""
+        task = asyncio.ensure_future(poll)
+        await self._first(asyncio.shield(task), lost, self._clock.sleep(POLL_TIMEOUT_S))
+        if task.done():
+            return task.result()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if lost.done():
+            return None
+        _LOGGER.info("an Apple TV poll timed out")
+        raise TimeoutError
+
+    @staticmethod
+    async def _first(*aws: Awaitable[Any]) -> None:
+        """Wait for the first of `aws` to finish; cancel the rest (futures passed in are left alone)."""
+        tasks = [a if isinstance(a, asyncio.Future) else asyncio.ensure_future(a) for a in aws]
+        owned = [t for t, a in zip(tasks, aws) if t is not a]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in owned:
+                task.cancel()
+            await asyncio.gather(*owned, return_exceptions=True)
+
+    # ---- state ------------------------------------------------------------------------------------
+
+    def _apply(self, device_id: str, dev: _Device, event: Event) -> None:
+        if self._devices.get(device_id) is not dev:
+            return  # a stopped or replaced link reporting late
+        old = self._states.get(device_id, NpState())
+        new, changed = reduce(old, event, dict(dev.apps or ()))
+        self._states[device_id] = new
+        if new.playing and new.app_id and (new.app_id != old.app_id or not old.playing):
+            self._note_app(device_id, new)
+        self._want_artwork(device_id, dev, new)
+        if changed.wake:
+            self._on_change()
+        if changed.render:
+            self._notify(device_id)
+
+    def _note_app(self, device_id: str, state: NpState) -> None:
+        try:
+            self._store.note_app(device_id, state.app_id or "", state.app_name)
+        except OSError as exc:
+            _LOGGER.warning("could not remember the app seen playing (%s)", exc.strerror)
+
+    def _notify(self, device_id: str) -> None:
+        for listener in tuple(self._listeners.values()):
+            try:
+                listener(device_id)
+            except Exception as exc:  # noqa: BLE001 - one listener must not break the others
+                _LOGGER.error("now playing listener failed: %s", type(exc).__name__)
+
+    # ---- artwork ----------------------------------------------------------------------------------
+
+    def _want_artwork(self, device_id: str, dev: _Device, state: NpState) -> None:
+        key = state.artwork_hash
+        if key is None or dev.link is None or self._art.known(key) or key in dev.art_inflight:
+            return
+        dev.art_inflight.add(key)
+        self._spawn(self._fetch_artwork(device_id, dev, dev.link, key))
+
+    async def _fetch_artwork(self, device_id: str, dev: _Device, link: LinkLike, key: str) -> None:
+        try:
+            data = await link.artwork()
+        except LinkError as exc:
+            _LOGGER.info("artwork fetch failed: %s", exc.kind)
+            return  # not remembered: asked again on the next update
+        finally:
+            dev.art_inflight.discard(key)
+        self._art.put(key, None if data is None else decode_artwork(data))
+        if self._art.get(key) is not None:
+            self._apply(device_id, dev, ArtworkLoaded(key))
+
+    # ---- apps -------------------------------------------------------------------------------------
+
+    async def refresh_apps(self, device_id: str) -> list[tuple[str, str]]:
+        """Load the installed apps now (single-flight). LookupError, NotPaired or Unreachable."""
+        device = self._store.library.get(device_id)
+        if device is None:
+            raise LookupError(device_id)
+        if not device.paired.companion:
+            raise NotPaired(device_id)
+        dev = self._devices.get(device_id)
+        if dev is None or dev.link is None:
+            raise Unreachable()
+        return await self._load_apps(dev, dev.link)
+
+    async def _load_apps(self, dev: _Device, link: LinkLike) -> list[tuple[str, str]]:
+        if dev.apps_inflight is None:
+            fut = asyncio.ensure_future(link.app_list())
+            dev.apps_inflight = fut
+
+            def done(f: asyncio.Future) -> None:
+                if dev.apps_inflight is f:
+                    dev.apps_inflight = None
+                if not f.cancelled() and f.exception() is None:
+                    dev.apps = list(f.result())
+
+            fut.add_done_callback(done)
+        return list(await asyncio.shield(dev.apps_inflight))
+
+    async def _load_apps_quietly(self, device_id: str, dev: _Device) -> None:
+        link = dev.link
+        if link is None:
+            return
+        try:
+            await self._load_apps(dev, link)
+        except LinkError as exc:
+            _LOGGER.info("the app list did not load: %s", exc.kind)
+
+    def _spawn(self, coro: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background_done)
+
+    def _background_done(self, task: asyncio.Task) -> None:
+        self._background.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            _LOGGER.error("now playing task failed: %s", type(task.exception()).__name__)

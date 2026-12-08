@@ -1,0 +1,557 @@
+"""The rules evaluator: what should be playing now, and when that can next change. Pure.
+
+`desired(now, inputs)` walks Play now and then the rules in order and returns the
+first enabled, matching, unsuppressed rule whose source exists. `next_wake` is the
+earliest future instant at which `desired` could change without an outside event
+(a window or active-hours edge, a hold or cap, a suppression, skip or manual expiry).
+HA state changes, Now Playing changes and settings saves wake the runner on their own.
+
+HA and Now Playing triggers share one path (`HeldTrigger`): each is tracked while it matches
+and held for `hold_after_min` after it stops, capped by `max_min`, with the same re-arm rule.
+
+All instants are compared in UTC: comparing two datetimes that share a tzinfo
+ignores DST folds.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
+
+from director.ha import HistoryRecord
+from director.now_playing_state import NpState
+from director.rules import (
+    DAYS,
+    INSTANT_EVENTS,
+    ActiveHours,
+    HaStateTrigger,
+    HeldTrigger,
+    NowPlayingTrigger,
+    Rule,
+    ScheduleTrigger,
+    SunTrigger,
+    parse_hhmm,
+)
+from director.settings import MANUAL_RULE_ID, EffectiveSettings
+from director.sun import Sun
+
+MANUAL = MANUAL_RULE_ID
+HELD = (HaStateTrigger, NowPlayingTrigger)  # isinstance form of HeldTrigger
+_SEARCH_DAYS = 9  # a weekly schedule's next window is at most 8 days out
+
+
+@dataclass(frozen=True)
+class Window:
+    """A [start, end) interval in UTC."""
+
+    start: datetime
+    end: datetime
+
+    def contains(self, moment: datetime) -> bool:
+        return self.start <= moment < self.end
+
+
+@dataclass(frozen=True)
+class Desired:
+    """What should play. `until` is None while an HA rule matches with no cap or active-hours end."""
+
+    rule_id: str
+    source_id: str
+    start: datetime
+    until: datetime | None
+
+    @property
+    def key(self) -> tuple[str, datetime, str]:
+        """Identity of the activation: a new key means stop and start; same key only extends."""
+        return self.rule_id, self.start, self.source_id
+
+
+@dataclass(frozen=True)
+class Manual:
+    """Play now: above every rule until `until`; not persisted."""
+
+    source_id: str
+    start: datetime
+    until: datetime
+
+
+@dataclass(frozen=True)
+class Suppression:
+    """A dismissed activation; it ends at `expires_at`, fixed when the dismissal happened."""
+
+    rule_id: str
+    activation_start: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class Track:
+    """A held trigger's current activation: when it began and when it stopped matching
+    (None while it matches). Past its cap a matching track is kept, inactive, until a non-match
+    drops it: that is the re-arm rule."""
+
+    start: datetime
+    cleared_at: datetime | None = None
+
+
+HaHistory = Mapping[HeldTrigger, Track]
+Matches = Callable[[HeldTrigger], bool]
+
+
+@dataclass(frozen=True)
+class Inputs:
+    settings: EffectiveSettings
+    sun: Sun
+    tz: tzinfo
+    ha_history: HaHistory = None  # type: ignore[assignment]
+    suppressions: tuple[Suppression, ...] = ()
+    skip_until: datetime | None = None
+    manual: Manual | None = None
+
+    def __post_init__(self) -> None:
+        if self.ha_history is None:
+            object.__setattr__(self, "ha_history", {})
+
+
+@dataclass(frozen=True)
+class NextFire:
+    """The next rule expected to fire; `at` is None when it waits on a sensor."""
+
+    rule_id: str
+    rule_name: str
+    at: datetime | None
+    window: Window | None
+
+
+# ---- time helpers -----------------------------------------------------------------------------------
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment.astimezone(timezone.utc)
+
+
+def _local(day: date, clock: time, tz: tzinfo) -> datetime:
+    return _utc(datetime.combine(day, clock, tzinfo=tz))
+
+
+def _local_day(moment: datetime, tz: tzinfo) -> date:
+    return moment.astimezone(tz).date()
+
+
+def next_local_midnight(moment: datetime, tz: tzinfo) -> datetime:
+    return _local(_local_day(moment, tz) + timedelta(days=1), time(0), tz)
+
+
+def _span(day: date, start: str, end: str, tz: tzinfo) -> Window:
+    """HH:MM start on `day` to the next HH:MM end (the following day if end <= start)."""
+    start_t, end_t = parse_hhmm(start), parse_hhmm(end)
+    end_day = day if end_t > start_t else day + timedelta(days=1)
+    return Window(_local(day, start_t, tz), _local(end_day, end_t, tz))
+
+
+# ---- trigger windows --------------------------------------------------------------------------------
+
+
+def _sun_window(trigger: SunTrigger, day: date, sun: Sun) -> Window | None:
+    if trigger.event in INSTANT_EVENTS:
+        instant = sun.sunrise(day) if trigger.event == "sunrise" else sun.sunset(day)
+        if instant is None:
+            return None
+        start, end = instant, instant
+    else:
+        interval = sun.golden_hour(day, rising=trigger.event == "golden_hour_morning")
+        if interval is None:
+            return None
+        start, end = interval
+    start = _utc(start + timedelta(minutes=trigger.start_offset_min))
+    end = _utc(end + timedelta(minutes=trigger.end_offset_min))
+    return Window(start, end) if start < end else None
+
+
+def trigger_window(trigger: SunTrigger | ScheduleTrigger, day: date, sun: Sun, tz: tzinfo) -> Window | None:
+    """The window belonging to local date `day` (a schedule's start weekday), if any."""
+    if isinstance(trigger, SunTrigger):
+        return _sun_window(trigger, day, sun)
+    if DAYS[day.weekday()] not in trigger.days:
+        return None
+    return _span(day, trigger.start, trigger.end, tz)
+
+
+def _windows(trigger: SunTrigger | ScheduleTrigger, first: date, count: int, sun: Sun, tz: tzinfo) -> list[Window]:
+    days = (first + timedelta(days=n) for n in range(count))
+    return [w for w in (trigger_window(trigger, d, sun, tz) for d in days) if w is not None]
+
+
+def _current_window(trigger: SunTrigger | ScheduleTrigger, now: datetime, sun: Sun, tz: tzinfo) -> Window | None:
+    first = _local_day(now, tz) - timedelta(days=1)
+    return next((w for w in _windows(trigger, first, 3, sun, tz) if w.contains(now)), None)
+
+
+def _upcoming_windows(trigger: SunTrigger | ScheduleTrigger, now: datetime, sun: Sun, tz: tzinfo) -> list[Window]:
+    """Windows that haven't ended by `now`, in start order."""
+    first = _local_day(now, tz) - timedelta(days=1)
+    return sorted((w for w in _windows(trigger, first, _SEARCH_DAYS, sun, tz) if w.end > now),
+                  key=lambda w: w.start)
+
+
+# ---- active hours -------------------------------------------------------------------------------------
+
+
+def _ah_spans(ah: ActiveHours, now: datetime, tz: tzinfo, days: int = 3) -> list[Window]:
+    first = _local_day(now, tz) - timedelta(days=1)
+    return [_span(first + timedelta(days=n), ah.start, ah.end, tz) for n in range(days)]
+
+
+def _ah_span_at(ah: ActiveHours, now: datetime, tz: tzinfo) -> Window | None:
+    return next((s for s in _ah_spans(ah, now, tz) if s.contains(now)), None)
+
+
+def in_active_hours(ah: ActiveHours | None, now: datetime, tz: tzinfo) -> bool:
+    return ah is None or _ah_span_at(ah, now, tz) is not None
+
+
+def _ah_edges_after(ah: ActiveHours, now: datetime, tz: tzinfo) -> list[datetime]:
+    return [edge for s in _ah_spans(ah, now, tz) for edge in (s.start, s.end) if edge > now]
+
+
+def _first_active(ah: ActiveHours | None, window: Window, tz: tzinfo) -> datetime | None:
+    """Earliest instant of `window` inside the active hours."""
+    if ah is None:
+        return window.start
+    if _ah_span_at(ah, window.start, tz) is not None:
+        return window.start
+    starts = [s.start for s in _ah_spans(ah, window.start, tz) if s.start > window.start]
+    first = min(starts, default=None)
+    return first if first is not None and first < window.end else None
+
+
+# ---- Home Assistant tracking --------------------------------------------------------------------------
+
+
+def _step(track: Track | None, matching: bool, trigger: HeldTrigger, now: datetime) -> Track | None:
+    if track is None:
+        return Track(now) if matching else None
+    if trigger.max_min is not None and now >= track.start + timedelta(minutes=trigger.max_min):
+        return replace(track, cleared_at=None) if matching else None  # capped; a clear re-arms
+    hold = timedelta(minutes=trigger.hold_after_min)
+    if track.cleared_at is not None and now >= track.cleared_at + hold:
+        return Track(now) if matching else None
+    if matching:
+        return replace(track, cleared_at=None)
+    return track if track.cleared_at is not None else replace(track, cleared_at=now)
+
+
+# A scrub (seeking) or a buffer (loading, also pyatv's mapping of MRP Interrupted) keeps a match:
+# the spec's "not matching" states are paused, stopped, idle and disconnected, and with a hold of 0
+# a scrub would otherwise stop and restart the stream.
+NP_MATCHING_STATES = frozenset({"playing", "seeking", "loading"})
+
+
+def now_playing_matches(trigger: NowPlayingTrigger, state: NpState | None) -> bool:
+    """Connected and playing (or seeking or loading), in one of the trigger's apps (any app when it
+    lists none). The app is the MRP app id (plan N4): an Apple TV that reports none matches only
+    `any app`."""
+    if state is None or state.status != "connected" or state.play_state not in NP_MATCHING_STATES:
+        return False
+    return not trigger.apps or state.app_id in trigger.apps
+
+
+def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
+                 now_playing: Mapping[str, NpState]) -> Matches:
+    """Whether each held trigger matches, from one snapshot of HA and of the Apple TVs. A
+    disconnected HA client or a non-numeric state for a numeric match counts as not matching."""
+    def matches(trigger: HeldTrigger) -> bool:
+        if isinstance(trigger, NowPlayingTrigger):
+            return now_playing_matches(trigger, now_playing.get(trigger.device_id))
+        return ha_connected and trigger.match.matches(ha_states.get(trigger.entity_id))
+
+    return matches
+
+
+def advance_held(history: HaHistory, rules: Iterable[Rule], matches: Matches, now: datetime) -> dict[HeldTrigger, Track]:
+    """Next history of every held trigger. Keyed by the whole trigger, so editing it resets tracking."""
+    now = _utc(now)
+    triggers = {r.trigger for r in rules if isinstance(r.trigger, HELD)}
+    result: dict[HeldTrigger, Track] = {}
+    for trigger in triggers:
+        track = _step(history.get(trigger), matches(trigger), trigger, now)
+        if track is not None:
+            result[trigger] = track
+    return result
+
+
+def advance_ha(history: HaHistory, rules: Iterable[Rule], states: Mapping[str, str], connected: bool,
+               now: datetime) -> dict[HeldTrigger, Track]:
+    """`advance_held` with no Apple TV state (Now Playing triggers count as not matching)."""
+    return advance_held(history, rules, held_matches(states, connected, {}), now)
+
+
+def _ha_end(track: Track, trigger: HeldTrigger) -> datetime | None:
+    """When this activation ends if nothing changes: the cap or the hold after a clear."""
+    ends = []
+    if trigger.max_min is not None:
+        ends.append(track.start + timedelta(minutes=trigger.max_min))
+    if track.cleared_at is not None:
+        ends.append(track.cleared_at + timedelta(minutes=trigger.hold_after_min))
+    return min(ends, default=None)
+
+
+def _ha_activation(trigger: HeldTrigger, now: datetime, history: HaHistory) -> tuple[datetime, datetime | None] | None:
+    track = history.get(trigger)
+    if track is None:
+        return None
+    end = _ha_end(track, trigger)
+    if end is not None and now >= end:
+        return None
+    return track.start, end
+
+
+# ---- replay: moments from recorded history -------------------------------------------------------------
+
+MOMENT_LIMIT = 50
+
+
+@dataclass(frozen=True)
+class Moment:
+    """A past period when a card's rule would have shown it; `end` is None while still in progress."""
+
+    rule_id: str
+    rule_name: str
+    start: datetime
+    end: datetime | None
+
+
+def ha_moments(trigger: HaStateTrigger, records: Sequence[HistoryRecord], until: datetime
+               ) -> tuple[tuple[datetime, datetime | None], ...]:
+    """(start, end) of each activation the trigger would have had over recorded states.
+
+    Folds the live `_step` over the records, stepping at each pending hold or cap end before the
+    next record, as the runner's wake does. An activation whose end is after `until` has end None.
+    """
+    until = _utc(until)
+    out: list[tuple[datetime, datetime | None]] = []
+    track: Track | None = None
+    shown = False  # the current track's moment is open (not yet closed at its end)
+    matching = False
+
+    def settle(upto: datetime) -> None:
+        nonlocal track, shown
+        while shown and track is not None:
+            end = _ha_end(track, trigger)
+            if end is None or end > upto:
+                return
+            out.append((track.start, end))
+            started = track.start
+            track = _step(track, matching, trigger, end)
+            shown = track is not None and track.start != started
+
+    for record in sorted(records, key=lambda r: r.at):
+        moment = _utc(record.at)
+        if moment > until:
+            break
+        settle(moment)
+        matching = trigger.match.matches(record.state)
+        previous = track
+        track = _step(track, matching, trigger, moment)
+        if track is not None and (previous is None or track.start != previous.start):
+            shown = True
+    settle(until)
+    if shown and track is not None:
+        out.append((track.start, None))
+    return tuple(out)
+
+
+def _clip_to_active_hours(start: datetime, end: datetime | None, ah: ActiveHours, until: datetime,
+                          tz: tzinfo) -> list[tuple[datetime, datetime | None]]:
+    limit = until if end is None else end
+    first = _local_day(start, tz) - timedelta(days=1)
+    days = (_local_day(limit, tz) - first).days + 2
+    pieces = []
+    for n in range(days):
+        span = _span(first + timedelta(days=n), ah.start, ah.end, tz)
+        piece_start, piece_end = max(start, span.start), min(limit, span.end)
+        if piece_start >= piece_end:
+            continue
+        open_ended = end is None and span.end >= until
+        pieces.append((piece_start, None if open_ended else piece_end))
+    return pieces
+
+
+def card_moments(rules: Iterable[Rule], source_id: str, records: Mapping[str, Sequence[HistoryRecord]],
+                 until: datetime, tz: tzinfo, limit: int = MOMENT_LIMIT) -> tuple[Moment, ...]:
+    """Moments of every ha_state rule showing `source_id` (enabled or not), clipped to the rule's
+    active hours, newest first. Priority between rules is ignored."""
+    until = _utc(until)
+    found: list[Moment] = []
+    for rule in rules:
+        trigger = rule.trigger
+        if rule.source_id != source_id or not isinstance(trigger, HaStateTrigger):
+            continue
+        for start, end in ha_moments(trigger, records.get(trigger.entity_id, ()), until):
+            pieces = ([(start, end)] if rule.active_hours is None
+                      else _clip_to_active_hours(start, end, rule.active_hours, until, tz))
+            found += [Moment(rule.id, rule.name, a, b) for a, b in pieces]
+    found.sort(key=lambda m: m.start, reverse=True)
+    return tuple(found[:limit])
+
+
+# ---- evaluation ---------------------------------------------------------------------------------------
+
+
+def _activation(rule: Rule, now: datetime, i: Inputs) -> tuple[datetime, datetime | None] | None:
+    """(start, until) of the rule's activation at `now`, before suppression."""
+    trigger = rule.trigger
+    if isinstance(trigger, HELD):
+        found = _ha_activation(trigger, now, i.ha_history)
+    else:
+        window = _current_window(trigger, now, i.sun, i.tz)
+        found = None if window is None else (window.start, window.end)
+    if found is None:
+        return None
+    start, until = found
+    if rule.active_hours is not None:
+        span = _ah_span_at(rule.active_hours, now, i.tz)
+        if span is None:
+            return None
+        until = span.end if until is None else min(until, span.end)
+    return start, until
+
+
+def _suppressed(rule_id: str, start: datetime, now: datetime, suppressions: Iterable[Suppression]) -> bool:
+    return any(s.rule_id == rule_id and s.activation_start == start and now < s.expires_at for s in suppressions)
+
+
+def _rules_blocked(now: datetime, i: Inputs) -> bool:
+    return not i.settings.enabled or (i.skip_until is not None and now < i.skip_until)
+
+
+def desired(now: datetime, i: Inputs) -> Desired | None:
+    now = _utc(now)
+    manual = i.manual
+    if manual is not None and now < manual.until and i.settings.source(manual.source_id) is not None:
+        return Desired(MANUAL, manual.source_id, _utc(manual.start), _utc(manual.until))
+    if _rules_blocked(now, i):
+        return None
+    for rule in i.settings.rules:
+        if not rule.enabled or i.settings.source(rule.source_id) is None:
+            continue
+        found = _activation(rule, now, i)
+        if found is None or _suppressed(rule.id, found[0], now, i.suppressions):
+            continue
+        return Desired(rule.id, rule.source_id, found[0], found[1])
+    return None
+
+
+def _rule_edges(rule: Rule, now: datetime, i: Inputs) -> list[datetime]:
+    trigger = rule.trigger
+    edges: list[datetime] = []
+    if isinstance(trigger, HELD):
+        track = i.ha_history.get(trigger)
+        end = None if track is None else _ha_end(track, trigger)
+        if end is not None:
+            edges.append(end)
+    else:
+        upcoming = _upcoming_windows(trigger, now, i.sun, i.tz)
+        edges += [edge for w in upcoming[:2] for edge in (w.start, w.end)]
+    if rule.active_hours is not None:
+        edges += _ah_edges_after(rule.active_hours, now, i.tz)
+    return edges
+
+
+def next_wake(now: datetime, i: Inputs) -> datetime | None:
+    """Earliest instant after `now` at which desired() could change without an outside event."""
+    now = _utc(now)
+    edges = [s.expires_at for s in i.suppressions]
+    if i.skip_until is not None:
+        edges.append(i.skip_until)
+    if i.manual is not None:
+        edges.append(i.manual.until)
+    if i.settings.enabled:
+        for rule in i.settings.rules:
+            if rule.enabled:
+                edges += _rule_edges(rule, now, i)
+    return min((_utc(e) for e in edges if e > now), default=None)
+
+
+def suppression_for(d: Desired, i: Inputs, now: datetime) -> Suppression | None:
+    """The record that dismisses `d`'s activation; None for Play now (it is cleared instead)."""
+    rule = i.settings.rule(d.rule_id) if d.rule_id != MANUAL else None
+    if rule is None:
+        return None
+    start = _utc(d.start)
+    trigger = rule.trigger
+    if isinstance(trigger, HELD):
+        # Dismissed for the rest of the local day the user dismissed it on, not the day it began.
+        ends = [next_local_midnight(_utc(now), i.tz)]
+        track = i.ha_history.get(trigger)
+        if track is not None and track.start == start and (end := _ha_end(track, trigger)) is not None:
+            ends.append(end)
+        return Suppression(rule.id, start, min(ends))
+    windows = _windows(trigger, _local_day(start, i.tz) - timedelta(days=1), 3, i.sun, i.tz)
+    window = next((w for w in windows if w.start == start), None)
+    expires = window.end if window is not None else next_local_midnight(_utc(now), i.tz)
+    return Suppression(rule.id, start, expires)
+
+
+def _timed_next(rule: Rule, now: datetime, floor: datetime, i: Inputs) -> tuple[datetime, Window] | None:
+    trigger = rule.trigger
+    assert not isinstance(trigger, HELD)
+    for window in _upcoming_windows(trigger, floor, i.sun, i.tz):
+        clipped = Window(max(window.start, floor), window.end)
+        first = _first_active(rule.active_hours, clipped, i.tz)
+        if first is None or first <= now or _suppressed(rule.id, window.start, first, i.suppressions):
+            continue
+        return first, window
+    return None
+
+
+@dataclass(frozen=True)
+class Outlook:
+    """When an enabled rule can next start: an instant for sun and schedule rules, None for an
+    HA or Now Playing rule (it waits on its sensor or Apple TV) or when nothing is found within the search horizon."""
+
+    rule_id: str
+    at: datetime | None
+
+
+def rule_outlook(now: datetime, i: Inputs) -> tuple[Outlook, ...]:
+    """Every enabled rule whose source exists, in priority order, for the dashboard's Up next."""
+    now = _utc(now)
+    floor = max(now, i.skip_until) if i.skip_until is not None else now
+    out = []
+    for rule in i.settings.rules:
+        if not rule.enabled or i.settings.source(rule.source_id) is None:
+            continue
+        if isinstance(rule.trigger, HELD):
+            out.append(Outlook(rule.id, None))
+            continue
+        found = _timed_next(rule, now, floor, i)
+        out.append(Outlook(rule.id, None if found is None else found[0]))
+    return tuple(out)
+
+
+def next_fire(now: datetime, i: Inputs, playing_rule_id: str | None = None) -> NextFire | None:
+    """The next rule expected to start, for the dashboard: the earliest timed rule, else the
+    first HA rule (other than the one playing) as 'waiting on sensor'."""
+    now = _utc(now)
+    if not i.settings.enabled:
+        return None
+    floor = max(now, i.skip_until) if i.skip_until is not None else now
+    best: tuple[datetime, Rule, Window] | None = None
+    waiting: Rule | None = None
+    for rule in i.settings.rules:
+        if not rule.enabled or i.settings.source(rule.source_id) is None:
+            continue
+        if isinstance(rule.trigger, HELD):
+            if waiting is None and rule.id != playing_rule_id:
+                waiting = rule
+            continue
+        found = _timed_next(rule, now, floor, i)
+        if found is not None and (best is None or found[0] < best[0]):
+            best = (found[0], rule, found[1])
+    if best is not None:
+        return NextFire(best[1].id, best[1].name, best[0], best[2])
+    if waiting is not None:
+        return NextFire(waiting.id, waiting.name, None, None)
+    return None

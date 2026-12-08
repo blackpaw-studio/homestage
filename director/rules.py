@@ -1,0 +1,406 @@
+"""Sources and rules: the wire/file models and their field-level limits.
+
+Frozen pydantic throughout. Patches (`SourcePatch`, `RulePatch`) are what a client
+sends: `id` is null for a new item. `Source` and `Rule` are the saved forms with
+server-generated ids. Cross-item checks (references, limits, frames) live in
+director.settings.validate.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import time
+from typing import Annotated, Literal, Union
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+    Tag,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+from director.config import CropConfig
+
+MAX_OFFSET_MIN = 240
+MAX_HOLD_MIN = 120
+MAX_CAP_MIN = 720
+DEFAULT_HOLD_MIN = 5
+MAX_NAME_LENGTH = 60
+MAX_URL_LENGTH = 2048
+MAX_CARD_TITLE = 60
+MAX_CARD_LABEL = 30
+MAX_CARD_FIELDS = 8
+IMAGE_DOMAIN = "image"
+MAX_STATUS_VALUE = 64
+MAX_STATUS_PHASES = 32
+SLUG_MAX = 40
+MAX_TRIGGER_APPS = 50
+_SLUG_BASE_MAX = SLUG_MAX - 4  # room for a "-NN" collision suffix
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+SunEvent = Literal["sunrise", "sunset", "golden_hour_morning", "golden_hour_evening"]
+INSTANT_EVENTS = frozenset({"sunrise", "sunset"})
+
+Name = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH)]
+HHMM = Annotated[StrictStr, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+SlugId = Annotated[StrictStr, StringConstraints(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
+EntityId = Annotated[StrictStr, StringConstraints(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$", max_length=255)]
+Offset = Annotated[StrictInt, Field(ge=-MAX_OFFSET_MIN, le=MAX_OFFSET_MIN)]
+Number = Annotated[StrictFloat | StrictInt, Field(allow_inf_nan=False)]
+CardTitle = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CARD_TITLE)]
+CardLabel = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CARD_LABEL)]
+AttributeName = Annotated[StrictStr, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
+BundleId = Annotated[StrictStr, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")]
+
+
+def parse_hhmm(value: str) -> time:
+    hours, minutes = value.split(":")
+    return time(int(hours), int(minutes))
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class CropPatch(_Model):
+    """The wire crop: a square at (x, y) of side `size`, in source pixels."""
+
+    x: StrictInt
+    y: StrictInt
+    size: StrictInt
+
+
+class SunTrigger(_Model):
+    type: Literal["sun"]
+    event: SunEvent
+    start_offset_min: Offset
+    end_offset_min: Offset
+
+    @model_validator(mode="after")
+    def _instant_window_not_empty(self) -> "SunTrigger":
+        if self.event in INSTANT_EVENTS and self.start_offset_min >= self.end_offset_min:
+            raise ValueError("the start offset must be before the end offset")
+        return self
+
+
+class ScheduleTrigger(_Model):
+    type: Literal["schedule"]
+    days: tuple[Day, ...] = Field(min_length=1, max_length=7)
+    start: HHMM
+    end: HHMM
+
+    @field_validator("days")
+    @classmethod
+    def _unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("days must not repeat")
+        return value
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "ScheduleTrigger":
+        if self.start == self.end:
+            raise ValueError("start and end must differ")
+        return self
+
+
+class Match(_Model):
+    """Exactly one of equals (a state string), above or below (strict numeric comparisons)."""
+
+    equals: Annotated[StrictStr, StringConstraints(min_length=1, max_length=255)] | None = None
+    above: Number | None = None
+    below: Number | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "Match":
+        if sum(v is not None for v in (self.equals, self.above, self.below)) != 1:
+            raise ValueError("needs exactly one of equals, above or below")
+        return self
+
+    def matches(self, state: str | None) -> bool:
+        if state is None:
+            return False
+        if self.equals is not None:
+            return state == self.equals
+        try:
+            value = float(state)
+        except ValueError:
+            return False
+        if value != value or value in (float("inf"), float("-inf")):
+            return False
+        return value > self.above if self.above is not None else value < self.below  # type: ignore[operator]
+
+    def to_dict(self) -> dict:
+        return self.model_dump(exclude_none=True)
+
+
+class HaStateTrigger(_Model):
+    type: Literal["ha_state"]
+    entity_id: EntityId
+    match: Match
+    hold_after_min: Annotated[StrictInt, Field(ge=0, le=MAX_HOLD_MIN)] = DEFAULT_HOLD_MIN
+    max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
+
+
+class NowPlayingTrigger(_Model):
+    """Matches while the Apple TV plays, in one of `apps` (MRP app ids) or any app when empty."""
+
+    type: Literal["now_playing"]
+    device_id: SlugId
+    apps: tuple[BundleId, ...] = Field(default=(), max_length=MAX_TRIGGER_APPS)
+    hold_after_min: Annotated[StrictInt, Field(ge=0, le=MAX_HOLD_MIN)] = DEFAULT_HOLD_MIN
+    max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
+
+    @field_validator("apps")
+    @classmethod
+    def _unique_apps(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("apps must not repeat")
+        return value
+
+
+# The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
+HeldTrigger = HaStateTrigger | NowPlayingTrigger
+
+Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger],
+                    Field(discriminator="type")]
+
+
+class ActiveHours(_Model):
+    start: HHMM
+    end: HHMM
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "ActiveHours":
+        if self.start == self.end:
+            raise ValueError("start and end must differ")
+        return self
+
+
+class _RuleFields(_Model):
+    name: Name
+    enabled: StrictBool
+    source_id: SlugId
+    trigger: Trigger
+    active_hours: ActiveHours | None = None
+
+
+class RulePatch(_RuleFields):
+    id: SlugId | None = None
+
+
+class Rule(_RuleFields):
+    id: SlugId
+
+
+class CardField(_Model):
+    """One line on a card: the entity's state, or the named attribute."""
+
+    label: CardLabel
+    entity_id: EntityId
+    attribute: AttributeName | None = None
+
+
+class CardMap(_Model):
+    """Any entity with latitude/longitude attributes; home is HA's configured location."""
+
+    tracker_entity: EntityId
+
+
+Phase = Literal["preparing", "on_the_way", "nearby", "at_door"]
+StatusValue = Annotated[StrictStr, StringConstraints(min_length=1, max_length=MAX_STATUS_VALUE)]
+
+
+class DeliveryRoles(_Model):
+    """Which field plays each part on the delivery card, by index into `Card.fields`."""
+
+    status: StrictInt
+    eta: StrictInt
+    origin: StrictInt | None = None
+    pin: StrictInt | None = None
+
+    def indices(self) -> tuple[int, ...]:
+        return tuple(i for i in (self.status, self.eta, self.origin, self.pin) if i is not None)
+
+
+class DeliveryCard(_Model):
+    """The delivery layout's config: field roles, and the order-status values mapped to phases."""
+
+    roles: DeliveryRoles
+    status_phases: dict[StatusValue, Phase] = Field(default_factory=dict, max_length=MAX_STATUS_PHASES)
+
+
+class Card(_Model):
+    title: CardTitle
+    fields: tuple[CardField, ...] = Field(default=(), max_length=MAX_CARD_FIELDS)
+    highlight_field: StrictInt | None = None
+    image_entity: EntityId | None = None
+    map: CardMap | None = None
+    layout: Literal["info", "delivery"] = "info"
+    delivery: DeliveryCard | None = None
+
+    @model_validator(mode="after")
+    def _delivery_matches_layout(self) -> "Card":
+        if self.layout == "delivery" and self.delivery is None:
+            raise ValueError("a delivery card needs its delivery roles")
+        if self.layout != "delivery" and self.delivery is not None:
+            raise ValueError("only a delivery card takes delivery roles")
+        if self.delivery is not None and any(not 0 <= i < len(self.fields) for i in self.delivery.roles.indices()):
+            raise ValueError("every delivery role must point at one of the fields")
+        return self
+
+    @field_validator("highlight_field")
+    @classmethod
+    def _highlight_in_range(cls, value: int | None, info: ValidationInfo) -> int | None:
+        fields = info.data.get("fields")
+        if value is not None and fields is not None and not 0 <= value < len(fields):
+            raise ValueError("must point at one of the fields")
+        return value
+
+    @field_validator("image_entity")
+    @classmethod
+    def _image_domain(cls, value: str | None) -> str | None:
+        if value is not None and value.split(".", 1)[0] != IMAGE_DOMAIN:
+            raise ValueError("must be an image.* entity")
+        return value
+
+
+class StreamSourcePatch(_Model):
+    id: SlugId | None = None
+    name: Name
+    kind: Literal["stream"] = "stream"
+    url: StrictStr
+    crop: CropPatch | None = None
+
+
+class CardSourcePatch(_Model):
+    id: SlugId | None = None
+    name: Name
+    kind: Literal["card"]
+    card: Card
+
+
+class NowPlaying(_Model):
+    device_id: SlugId
+
+
+class NowPlayingSourcePatch(_Model):
+    id: SlugId | None = None
+    name: Name
+    kind: Literal["now_playing"]
+    now_playing: NowPlaying
+
+
+class StreamSource(_Model):
+    id: SlugId
+    name: Name
+    kind: Literal["stream"] = "stream"
+    url: StrictStr
+    crop: CropConfig | None = None
+
+
+class CardSource(_Model):
+    id: SlugId
+    name: Name
+    kind: Literal["card"]
+    card: Card
+
+
+class NowPlayingSource(_Model):
+    """Drawn by the director from what an Apple TV plays: no URL and no crop."""
+
+    id: SlugId
+    name: Name
+    kind: Literal["now_playing"]
+    now_playing: NowPlaying
+
+
+SOURCE_KINDS = ("stream", "card", "now_playing")
+_KIND_ERROR = "kind must be 'stream', 'card' or 'now_playing'"
+
+
+def _source_kind(value: object) -> str | None:
+    """The union tag; a source saved before cards existed has no `kind` and is a stream."""
+    kind = value.get("kind", "stream") if isinstance(value, dict) else getattr(value, "kind", None)
+    return kind if kind in SOURCE_KINDS else None
+
+
+SourcePatch = Annotated[
+    Union[Annotated[StreamSourcePatch, Tag("stream")], Annotated[CardSourcePatch, Tag("card")],
+          Annotated[NowPlayingSourcePatch, Tag("now_playing")]],
+    Discriminator(_source_kind, custom_error_type="source_kind", custom_error_message=_KIND_ERROR),
+]
+Source = Annotated[
+    Union[Annotated[StreamSource, Tag("stream")], Annotated[CardSource, Tag("card")],
+          Annotated[NowPlayingSource, Tag("now_playing")]],
+    Discriminator(_source_kind, custom_error_type="source_kind", custom_error_message=_KIND_ERROR),
+]
+
+
+def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger) -> dict:
+    data = trigger.model_dump()
+    if isinstance(trigger, ScheduleTrigger):
+        data["days"] = list(trigger.days)
+    if isinstance(trigger, NowPlayingTrigger):
+        data["apps"] = list(trigger.apps)
+    if isinstance(trigger, HaStateTrigger):
+        data["match"] = trigger.match.to_dict()
+    return data
+
+
+def rule_to_dict(rule: Rule) -> dict:
+    return {
+        "id": rule.id,
+        "name": rule.name,
+        "enabled": rule.enabled,
+        "source_id": rule.source_id,
+        "trigger": trigger_to_dict(rule.trigger),
+        "active_hours": None if rule.active_hours is None else rule.active_hours.model_dump(),
+    }
+
+
+def card_to_dict(card: Card) -> dict:
+    """An info card keeps the shape it had before layouts existed: no `layout` or `delivery` keys."""
+    data = card.model_dump(mode="json")
+    if card.layout == "info":
+        del data["layout"], data["delivery"]
+    return data
+
+
+def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict:
+    if isinstance(source, CardSource):
+        return {"id": source.id, "name": source.name, "kind": "card", "card": card_to_dict(source.card)}
+    if isinstance(source, NowPlayingSource):
+        return {"id": source.id, "name": source.name, "kind": "now_playing",
+                "now_playing": {"device_id": source.now_playing.device_id}}
+    crop = source.crop
+    return {
+        "id": source.id,
+        "name": source.name,
+        "kind": "stream",
+        "url": source.url,
+        "crop": None if crop is None else {"x": crop.x, "y": crop.y, "size": crop.w},
+    }
+
+
+_NON_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def slugify(name: str, taken: frozenset[str], fallback: str = "item") -> str:
+    """A stable id from a name: lowercase ascii words joined by '-', suffixed -2, -3 … on collision."""
+    base = _NON_SLUG.sub("-", name.lower())[:_SLUG_BASE_MAX].strip("-") or fallback
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"

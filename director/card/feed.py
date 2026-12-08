@@ -1,0 +1,241 @@
+"""CardFeed: the latest frame of one card, kept current while the card plays.
+
+It renders at once on start (missing tiles blank, no picture yet), then fetches what the
+frame lacked in the background and renders again as each tile or the picture arrives. It
+also renders when a referenced entity's state or attributes change, when HA connects or
+drops (the waiting layout), at least every REFRESH_S so relative times stay current, and
+just after each minute turns so the header clock is never a minute behind. While a
+delivery card's camera eases or its phase crossfades (the render says `animating`), it
+renders every frame, passing the last `motion` back, and stops once everything settles.
+A render failure is kept and raised to the consumer from `frame_bytes()`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
+
+from PIL import Image
+
+from director.card import CARD_FPS
+from director.card.render import HaView, RenderResult
+from director.clock import Clock
+from director.map_tiles import MapTiles
+from director.rules import CardSource
+from director.settings import card_entities
+
+_LOGGER = logging.getLogger(__name__)
+
+REFRESH_S = 30.0
+# The card shows a clock, so it also re-renders just after each minute turns. The margin keeps a
+# timer that fires a hair early (monotonic vs wall time) from rendering the old minute again.
+MINUTE_MARGIN_S = 0.05
+# At most one render per encoded frame: a chatty sensor coalesces instead of spending
+# 60–170 ms of synchronous Pillow work on the event loop for every update.
+MIN_RENDER_INTERVAL_S = 1.0 / CARD_FPS
+
+
+class Renderer(Protocol):
+    def render(self, card: Any, ha: HaView, now: Any, *, image: Image.Image | None,
+               tile: Callable[[int, int, int], Image.Image | None], map_tiles: MapTiles,
+               api_key: str | None, motion: Any = None) -> RenderResult: ...
+
+
+class ListenableHa(HaView, Protocol):
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]: ...
+
+
+class Tiles(Protocol):
+    def cached(self, template: str, z: int, x: int, y: int, api_key: str | None) -> Image.Image | None: ...
+
+    def get(self, template: str, z: int, x: int, y: int,
+            api_key: str | None) -> Awaitable[Image.Image | None]: ...
+
+
+class Images(Protocol):
+    def get(self, entity_id: str, state_key: str) -> Awaitable[Image.Image | None]: ...
+
+
+@dataclass(frozen=True)
+class FeedDeps:
+    renderer: Renderer
+    ha: ListenableHa
+    images: Images | None
+    tiles: Tiles | None
+    clock: Clock
+    map_tiles: MapTiles
+    api_key: str | None
+
+
+class CardFeed:
+    def __init__(self, source: CardSource, deps: FeedDeps) -> None:
+        self._card = source.card
+        self._deps = deps
+        self._entities = card_entities(source.card)
+        self._dirty = asyncio.Event()
+        self._frame: bytes | None = None
+        self._error: BaseException | None = None
+        self._seen: object = None
+        self._image: Image.Image | None = None
+        self._image_key: str | None = None
+        self._wanted_tiles: set[tuple[int, int, int]] = set()
+        self._tasks: set[asyncio.Task] = set()
+        self._loop_task: asyncio.Task | None = None
+        self._remove_listener: Callable[[], None] | None = None
+        self._rendered_at = 0.0
+        self._motion: Any = None  # the last render's, so the next one eases and fades from it
+
+    # ---- consumer side --------------------------------------------------------------------------
+
+    def frame_bytes(self) -> bytes:
+        """The latest frame as raw RGB bytes; raises the render error if the last render failed."""
+        if self._error is not None:
+            raise self._error
+        if self._frame is None:
+            raise RuntimeError("the card feed has not started")
+        return self._frame
+
+    async def start(self) -> None:
+        """Render the first frame now (raising if that fails), then keep it current."""
+        self._seen = self._snapshot()
+        self._render()
+        if self._error is not None:
+            raise self._error
+        self._remove_listener = self._deps.ha.add_listener(self._on_ha)
+        self._loop_task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._remove_listener is not None:
+            self._remove_listener()
+            self._remove_listener = None
+        tasks = [t for t in (self._loop_task, *self._tasks) if t is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._loop_task = None
+        self._tasks.clear()
+
+    # ---- triggers -------------------------------------------------------------------------------
+
+    def _snapshot(self) -> object:
+        ha = self._deps.ha
+        return ha.connected, ha.home, tuple(ha.entity(e) for e in self._entities)
+
+    def _on_ha(self) -> None:
+        seen = self._snapshot()
+        if seen != self._seen:
+            self._seen = seen
+            self._dirty.set()
+
+    async def _loop(self) -> None:
+        clock = self._deps.clock
+        while True:
+            await self._wait_dirty(min(REFRESH_S, to_next_minute(clock.now())))
+            wait = self._rendered_at + MIN_RENDER_INTERVAL_S - clock.monotonic()
+            if wait > 0:
+                await clock.sleep(wait)  # events in the meantime fold into this one render
+            self._dirty.clear()
+            self._render()
+
+    async def _wait_dirty(self, timeout: float) -> None:
+        await wait_dirty(self._dirty, self._deps.clock, timeout)
+
+    # ---- rendering ------------------------------------------------------------------------------
+
+    def _render(self) -> None:
+        deps = self._deps
+        self._rendered_at = deps.clock.monotonic()
+        template = deps.map_tiles.url_template
+        tiles = deps.tiles
+        key = deps.api_key
+        lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
+        try:
+            result = deps.renderer.render(self._card, deps.ha, deps.clock.now(), image=self._image, tile=lookup,
+                                          map_tiles=deps.map_tiles, api_key=deps.api_key, motion=self._motion)
+        except Exception as exc:  # the feeder turns this into the session's failure
+            _LOGGER.error("card render failed: %s", type(exc).__name__)
+            self._error = exc
+            return
+        self._frame = result.image.tobytes()
+        self._error = None
+        self._motion = result.motion
+        if result.animating:
+            self._dirty.set()  # the next frame moves on its own: render it at the frame rate
+        self._fetch_missing(result.missing_tiles)
+        self._fetch_image()
+
+    def _fetch_missing(self, missing: tuple[tuple[int, int, int], ...]) -> None:
+        tiles = self._deps.tiles
+        if tiles is None:
+            return
+        for ref in missing:
+            if ref not in self._wanted_tiles:
+                self._wanted_tiles.add(ref)
+                self._spawn(self._fetch_tile(tiles, ref))
+
+    async def _fetch_tile(self, tiles: Tiles, ref: tuple[int, int, int]) -> None:
+        try:
+            image = await tiles.get(self._deps.map_tiles.url_template, *ref, self._deps.api_key)
+        finally:
+            self._wanted_tiles.discard(ref)
+        if image is not None:
+            self._dirty.set()
+
+    def _fetch_image(self) -> None:
+        images, entity_id = self._deps.images, self._card.image_entity
+        entity = self._deps.ha.entity(entity_id) if entity_id else None
+        if images is None or entity is None or entity.state == self._image_key:
+            return
+        self._image_key = entity.state
+        self._spawn(self._load_image(images, entity_id, entity.state))
+
+    async def _load_image(self, images: Images, entity_id: str, state_key: str) -> None:
+        """Fetch the picture; a miss or an error is asked for again on the next render
+        (HaImages' own negative cache keeps that from hammering HA)."""
+        try:
+            image = await images.get(entity_id, state_key)
+        except Exception:
+            self._forget_image_key(state_key)
+            raise
+        if state_key != self._image_key:
+            return  # a newer state's fetch owns the picture
+        if image is None:
+            self._image_key = None
+        if image is not self._image:
+            self._image = image
+            self._dirty.set()
+
+    def _forget_image_key(self, state_key: str) -> None:
+        if self._image_key == state_key:
+            self._image_key = None
+
+    def _spawn(self, coro: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._task_done)
+
+    def _task_done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            _LOGGER.warning("card fetch failed: %s", type(task.exception()).__name__)
+
+
+def to_next_minute(now: datetime) -> float:
+    """Seconds until just after the minute turns."""
+    return 60 - now.second - now.microsecond / 1e6 + MINUTE_MARGIN_S
+
+
+async def wait_dirty(dirty: asyncio.Event, clock: Clock, timeout: float) -> None:
+    """Until `dirty` is set or `timeout` passes on the clock, whichever comes first."""
+    woken = asyncio.create_task(dirty.wait())
+    timer = asyncio.create_task(clock.sleep(timeout))
+    try:
+        await asyncio.wait({woken, timer}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (woken, timer):
+            task.cancel()
+        await asyncio.gather(woken, timer, return_exceptions=True)

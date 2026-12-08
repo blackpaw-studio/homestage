@@ -1,0 +1,562 @@
+"""Settings v2 (sources + rules): YAML defaults via migration, and server-side validation."""
+
+import copy
+
+import pytest
+
+from director.config import Config, CropConfig
+from director.map_tiles import DEFAULT_ATTRIBUTION, DEFAULT_URL_TEMPLATE
+from tests.test_config import VALID
+
+OUT = {"w": 1088, "h": 1088}
+FRAME = (2560, 1440)
+CROP = {"x": 400, "y": 100, "size": 1000}
+CAM_URL = VALID["source_url"]
+SKY_URL = "rtsp://cam.lan:554/nursery"
+SUN = {"type": "sun", "event": "sunset", "start_offset_min": -45, "end_offset_min": 15}
+HA = {"type": "ha_state", "entity_id": "binary_sensor.noise", "match": {"equals": "on"},
+      "hold_after_min": 5, "max_min": None}
+
+
+def make_cfg(crop: bool = True) -> Config:
+    data = copy.deepcopy(VALID)
+    if crop:
+        data["crop"] = {"x": 200, "y": 0, "w": 1440, "h": 1440}
+        data["output_size"] = OUT
+    return Config.model_validate(data)
+
+
+def source(id=None, name="Camera", url=CAM_URL, crop=None) -> dict:
+    return {"id": id, "name": name, "url": url, "crop": crop}
+
+
+def rule(id=None, name="Golden hour", source_id="camera", trigger=SUN, **extra) -> dict:
+    return {"id": id, "name": name, "enabled": True, "source_id": source_id, "trigger": trigger,
+            "active_hours": None, **extra}
+
+
+def raw(**overrides) -> dict:
+    base = {
+        "enabled": True,
+        "retry_count": 3,
+        "sources": [source("camera", crop=dict(CROP))],
+        "rules": [rule("golden-hour")],
+    }
+    return {**base, **overrides}
+
+
+def check(patch: dict, cfg=None, frames=None, current="default"):
+    from director.settings import from_config, parse_patch, validate
+
+    cfg = cfg or make_cfg()
+    frames = {CAM_URL: FRAME, SKY_URL: (1920, 1080)} if frames is None else frames
+    cur = from_config(cfg) if current == "default" else current
+    return validate(parse_patch(patch), cfg, frames, cur)
+
+
+def errors(patch: dict, **kw) -> dict[str, str]:
+    from director.settings import SettingsInvalid
+
+    with pytest.raises(SettingsInvalid) as exc:
+        check(patch, **kw)
+    return exc.value.fields
+
+
+# ---- defaults from the YAML (the v1 migration) --------------------------------------------
+
+
+def test_from_config_migrates_the_yaml_into_one_source_and_one_sun_rule():
+    from director.rules import SunTrigger
+    from director.settings import from_config
+
+    s = from_config(make_cfg())
+    assert s.enabled is True
+    assert s.retry.count == 3 and s.retry.delays_s == (15, 60, 180)
+    (src,) = s.sources
+    assert (src.id, src.name, src.url) == ("camera", "Camera", CAM_URL)
+    assert src.crop == CropConfig(x=200, y=0, w=1440, h=1440)
+    (r,) = s.rules
+    assert (r.id, r.name, r.enabled, r.source_id, r.active_hours) == (
+        "golden-hour", "Golden hour", True, "camera", None)
+    assert r.trigger == SunTrigger(type="sun", event="sunset", start_offset_min=-45, end_offset_min=15)
+
+
+def test_from_config_clamps_yaml_offsets_to_the_rule_limit():
+    from director.settings import from_config
+
+    data = copy.deepcopy(VALID)
+    data["window"] = {"before_min": 300, "after_min": 15}
+    trigger = from_config(Config.model_validate(data)).rules[0].trigger
+    assert trigger.start_offset_min == -240
+
+
+# ---- valid patches ---------------------------------------------------------------------------
+
+
+def test_valid_patch_keeps_yaml_delays_and_ids():
+    s = check(raw(retry_count=5, enabled=False))
+    assert s.enabled is False and s.retry.count == 5 and s.retry.delays_s == (15, 60, 180)
+    assert [x.id for x in s.sources] == ["camera"] and [x.id for x in s.rules] == ["golden-hour"]
+    assert s.sources[0].crop == CropConfig(x=400, y=100, w=1000, h=1000)
+
+
+def test_new_items_get_slug_ids_that_avoid_existing_ones():
+    s = check(raw(
+        sources=[source("camera"), source(None, name="Camera", url=SKY_URL)],
+        rules=[rule("golden-hour"), rule(None, name="Golden hour", source_id="camera")],
+    ))
+    assert [x.id for x in s.sources] == ["camera", "camera-2"]
+    assert [x.id for x in s.rules] == ["golden-hour", "golden-hour-2"]
+
+
+def test_a_new_rule_never_takes_the_manual_id():
+    s = check(raw(rules=[rule(None, name="Manual")]))
+    assert s.rules[0].id == "manual-2"
+
+
+def test_new_is_reserved_for_the_web_ui_create_routes():
+    s = check(raw(sources=[source("camera"), source(None, name="New", url=SKY_URL)], rules=[rule(None, name="New")]))
+    assert s.sources[1].id == "new-2" and s.rules[0].id == "new-2"
+
+
+def test_rtsp_sources_are_accepted_with_a_null_crop_even_with_output_size():
+    s = check(raw(sources=[source("camera"), source(None, name="Nursery", url=SKY_URL)]))
+    assert s.sources[1].url == SKY_URL and s.sources[1].crop is None
+
+
+def test_rtsps_url_is_accepted():
+    s = check(raw(sources=[source("camera"), source(None, name="S", url="rtsps://u:p@cam.lan/x")]))
+    assert s.sources[1].url.startswith("rtsps://")
+
+
+def test_ha_rule_with_active_hours_is_accepted():
+    s = check(raw(rules=[rule(None, name="Noise", trigger=HA, active_hours={"start": "19:00", "end": "07:00"})]))
+    assert s.rules[0].active_hours.end == "07:00"
+
+
+def test_twenty_sources_and_rules_are_accepted():
+    sources = [source(None, name=f"S{i}", url=f"https://c{i}.example/x.m3u8") for i in range(20)]
+    sources[0] = source("camera")
+    rules = [rule(None, name=f"R{i}") for i in range(20)]
+    s = check(raw(sources=sources, rules=rules))
+    assert len(s.sources) == 20 and len(s.rules) == 20
+
+
+# ---- invalid patches -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "field", "fragment"),
+    [
+        ({"sources": [source("camera", url="ftp://cam/x.m3u8")]}, "sources.0.url", "http"),
+        ({"sources": [source("camera", url="https:///nohost")]}, "sources.0.url", "host"),
+        ({"sources": [source("camera", url="https://a b/x")]}, "sources.0.url", "single"),
+        ({"sources": [source("camera", url="https://x/" + "a" * 2048)]}, "sources.0.url", "single"),
+        ({"retry_count": 11}, "retry_count", "10"),
+        ({"retry_count": -1}, "retry_count", "10"),
+        ({"sources": [source("camera", crop={"x": 401, "y": 100, "size": 1000})]}, "sources.0.crop.x", "even"),
+        ({"sources": [source("camera", crop={"x": 400, "y": 100, "size": 999})]}, "sources.0.crop.size", "even"),
+        ({"sources": [source("camera", crop={"x": 400, "y": 100, "size": 0})]}, "sources.0.crop.size", "positive"),
+        ({"sources": [source("camera", crop={"x": -2, "y": 100, "size": 1000})]}, "sources.0.crop.x", "negative"),
+        ({"sources": [source("camera", crop={"x": 1562, "y": 0, "size": 1000})]}, "sources.0.crop", "frame"),
+        ({"sources": [source("camera", crop={"x": 0, "y": 442, "size": 1000})]}, "sources.0.crop", "frame"),
+        ({"rules": [rule(None, source_id="nope")]}, "rules.0.source_id", "unknown"),
+        ({"rules": [rule("not-saved-yet")]}, "rules.0.id", "unknown"),
+        ({"sources": [source("camera"), source("ghost", url=SKY_URL)]}, "sources.1.id", "unknown"),
+        ({"rules": [rule("golden-hour"), rule("golden-hour")]}, "rules.1.id", "duplicate"),
+        ({"sources": [source(None, name=f"S{i}") for i in range(21)], "rules": []}, "sources", "20"),
+        ({"rules": [rule(None, name=f"R{i}") for i in range(21)]}, "rules", "20"),
+    ],
+)
+def test_invalid_patch_is_rejected_with_a_field_message(overrides, field, fragment):
+    fields = errors(raw(**overrides))
+    assert fragment in fields[field], fields
+
+
+@pytest.mark.parametrize(
+    ("trigger_change", "field"),
+    [
+        ({"entity_id": "Light.x"}, "rules.0.trigger.entity_id"),
+        ({"hold_after_min": 121}, "rules.0.trigger.hold_after_min"),
+        ({"max_min": 0}, "rules.0.trigger.max_min"),
+        ({"match": {"equals": "on", "below": 3}}, "rules.0.trigger.match"),
+        ({"match": {"above": "x"}}, "rules.0.trigger.match.above"),
+    ],
+)
+def test_parse_errors_use_dotted_paths_without_union_tags(trigger_change, field):
+    from director.settings import SettingsInvalid, parse_patch
+
+    with pytest.raises(SettingsInvalid) as exc:
+        parse_patch(raw(rules=[rule(None, trigger={**HA, **trigger_change})]))
+    assert field in exc.value.fields, exc.value.fields
+
+
+def test_parse_error_path_for_a_schedule_time():
+    from director.settings import SettingsInvalid, parse_patch
+
+    trigger = {"type": "schedule", "days": ["mon"], "start": "24:00", "end": "02:00"}
+    with pytest.raises(SettingsInvalid) as exc:
+        parse_patch(raw(rules=[rule(None, trigger=trigger)]))
+    assert "rules.0.trigger.start" in exc.value.fields
+
+
+def test_crop_is_rejected_without_output_size():
+    fields = errors(raw(), cfg=make_cfg(crop=False))
+    assert "output_size" in fields["sources.0.crop"]
+
+
+def test_null_crop_is_fine_without_output_size():
+    s = check(raw(sources=[source("camera")]), cfg=make_cfg(crop=False))
+    assert s.sources[0].crop is None
+
+
+def test_removing_a_source_a_rule_still_uses_raises_source_in_use_naming_the_rules():
+    from director.settings import SourceInUse
+
+    cur = check(raw(sources=[source("camera"), source(None, name="Sky", url=SKY_URL)],
+                    rules=[rule("golden-hour")]))
+    cur = check(raw(sources=[source("camera"), source("sky", name="Sky", url=SKY_URL)],
+                    rules=[rule("golden-hour"), rule(None, name="Noise", source_id="sky", trigger=HA),
+                           rule(None, name="Late", source_id="sky")]), current=cur)
+    with pytest.raises(SourceInUse) as exc:
+        check(raw(sources=[source("camera")],
+                  rules=[rule("golden-hour"), rule("noise", name="Noise", source_id="sky", trigger=HA),
+                         rule("late", name="Late", source_id="sky")]), current=cur)
+    assert exc.value.source_id == "sky"
+    assert exc.value.rule_names == ("Noise", "Late")
+
+
+def test_removing_a_source_together_with_its_rules_is_fine():
+    cur = check(raw(sources=[source("camera"), source(None, name="Sky", url=SKY_URL)]))
+    s = check(raw(sources=[source("camera")]), current=cur)
+    assert [x.id for x in s.sources] == ["camera"]
+
+
+def test_unknown_frame_rejects_a_crop_on_a_changed_source():
+    fields = errors(raw(), frames={})
+    assert "frame size unknown" in fields["sources.0.crop"]
+
+
+def test_unknown_frame_is_fine_when_the_source_is_unchanged():
+    from director.settings import from_config
+
+    cfg = make_cfg()
+    cur = from_config(cfg)
+    same = raw(enabled=False, sources=[source("camera", crop={"x": 200, "y": 0, "size": 1440})])
+    assert check(same, cfg=cfg, frames={}, current=cur).enabled is False
+
+
+def test_unknown_frame_rejects_a_changed_url_even_with_the_same_crop():
+    fields = errors(raw(sources=[source("camera", url="https://moved.example/x.m3u8",
+                                        crop={"x": 200, "y": 0, "size": 1440})]), frames={})
+    assert "frame size unknown" in fields["sources.0.crop"]
+
+
+def test_needs_frame_size_lists_only_changed_cropped_sources():
+    from director.settings import from_config, needs_frame_size, parse_patch
+
+    cur = from_config(make_cfg())
+    patch = parse_patch(raw(sources=[
+        source("camera", crop={"x": 200, "y": 0, "size": 1440}),  # unchanged
+        source(None, name="Sky", url=SKY_URL, crop={"x": 0, "y": 0, "size": 1000}),  # new + cropped
+        source(None, name="Bare", url="https://bare.example/x"),  # no crop
+    ]))
+    assert needs_frame_size(patch, cur) == frozenset({SKY_URL})
+    assert needs_frame_size(patch, None) == frozenset()
+
+
+def test_reload_with_no_current_skips_id_and_frame_checks():
+    s = check(raw(sources=[source("anything", crop=dict(CROP))], rules=[rule("x", source_id="anything")]),
+              frames={}, current=None)
+    assert s.rules[0].id == "x"
+
+
+def test_all_errors_are_reported_together():
+    fields = errors(raw(retry_count=99, sources=[source("camera", url="ftp://x")]))
+    assert set(fields) == {"retry_count", "sources.0.url"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"enabled": "yes"},
+        {"retry_count": "3"},
+        {"retry_count": 3.5},
+        {"sources": [{"id": None, "name": "x", "url": 5, "crop": None}]},
+        {"sources": [{"id": None, "name": "x", "url": "http://x", "crop": {"x": 1, "y": 1}}]},
+        {"sources": [{"id": None, "name": "x", "url": "http://x", "crop": {"x": True, "y": 0, "size": 100}}]},
+        {"rules": "nope"},
+        {"surprise": 1},
+    ],
+)
+def test_malformed_patch_is_rejected_by_parse(bad):
+    from director.settings import SettingsInvalid, parse_patch
+
+    payload = {**raw(), **bad}
+    with pytest.raises(SettingsInvalid) as exc:
+        parse_patch(payload)
+    assert exc.value.fields
+
+
+def test_to_dict_is_the_documented_wire_shape():
+    from director.settings import to_dict
+
+    s = check(raw(rules=[rule("golden-hour"), rule(None, name="Noise", trigger=HA,
+                                                   active_hours={"start": "19:00", "end": "07:00"})]))
+    assert to_dict(s) == {
+        "enabled": True,
+        "retry_count": 3,
+        "sources": [{"id": "camera", "name": "Camera", "kind": "stream", "url": CAM_URL, "crop": CROP}],
+        "rules": [
+            {"id": "golden-hour", "name": "Golden hour", "enabled": True, "source_id": "camera",
+             "trigger": SUN, "active_hours": None},
+            {"id": "noise", "name": "Noise", "enabled": True, "source_id": "camera",
+             "trigger": HA, "active_hours": {"start": "19:00", "end": "07:00"}},
+        ],
+        "map_tiles": {"url_template": DEFAULT_URL_TEMPLATE, "attribution": DEFAULT_ATTRIBUTION,
+                      "api_key_set": False},
+    }
+
+
+def test_to_dict_round_trips_through_parse_and_validate():
+    from director.settings import to_dict
+
+    s = check(raw(rules=[rule("golden-hour"), rule(None, name="Noise", trigger={**HA, "match": {"above": 60}})]))
+    assert check(to_dict(s), current=s) == s
+
+
+# ---- card sources ----------------------------------------------------------------------------
+
+CARD = {"title": "Delivery",
+        "fields": [{"label": "PIN", "entity_id": "sensor.order_pin", "attribute": None},
+                   {"label": "ETA", "entity_id": "sensor.order", "attribute": "eta"}],
+        "highlight_field": 0, "image_entity": "image.courier",
+        "map": {"tracker_entity": "device_tracker.courier"}}
+
+
+def card_source(id=None, name="Delivery", card=None) -> dict:
+    return {"id": id, "name": name, "kind": "card", "card": card or CARD}
+
+
+def test_a_card_source_saves_without_any_frame_and_a_rule_can_use_it():
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source()],
+                  rules=[rule("golden-hour"), rule(None, name="Food", source_id="delivery", trigger=HA)]),
+              frames={CAM_URL: FRAME})
+    card = s.source("delivery")
+    assert card.kind == "card" and card.card.title == "Delivery"
+    assert s.rules[1].source_id == "delivery"
+
+
+def test_needs_frame_size_ignores_cards():
+    from director.settings import from_config, needs_frame_size, parse_patch
+
+    patch = parse_patch(raw(sources=[source("camera", crop={"x": 200, "y": 0, "size": 1440}), card_source()]))
+    assert needs_frame_size(patch, from_config(make_cfg())) == frozenset()
+
+
+def test_card_field_errors_carry_the_full_path():
+    bad = {**CARD, "fields": [CARD["fields"][0], {**CARD["fields"][1], "entity_id": "nope"}]}
+    fields = errors(raw(sources=[source("camera", crop=dict(CROP)), card_source(card=bad)]))
+    assert "sources.1.card.fields.1.entity_id" in fields
+
+
+def test_ha_entities_include_every_card_entity():
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source()],
+                  rules=[rule("golden-hour"), rule(None, name="Food", source_id="delivery", trigger=HA)]))
+    assert s.ha_entities() == frozenset({"binary_sensor.noise", "sensor.order_pin", "sensor.order",
+                                         "image.courier", "device_tracker.courier"})
+
+
+def test_removing_a_card_a_rule_still_uses_raises_source_in_use():
+    from director.settings import SourceInUse
+
+    cur = check(raw(sources=[source("camera", crop=dict(CROP)), card_source()],
+                    rules=[rule("golden-hour"), rule(None, name="Food", source_id="delivery", trigger=HA)]))
+    with pytest.raises(SourceInUse) as exc:
+        check(raw(sources=[source("camera", crop=dict(CROP))],
+                  rules=[rule("golden-hour"), rule("food", name="Food", source_id="delivery", trigger=HA)]),
+              current=cur)
+    assert exc.value.source_id == "delivery"
+
+
+def test_card_sources_count_toward_the_source_limit():
+    sources = [source("camera", crop=dict(CROP))] + [card_source(name=f"Card {i}") for i in range(20)]
+    assert "sources" in errors(raw(sources=sources))
+
+
+def test_a_card_round_trips_through_to_dict():
+    from director.settings import to_dict
+
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source()]))
+    assert to_dict(s)["sources"][1] == {"id": "delivery", "name": "Delivery", "kind": "card", "card": CARD}
+    assert check(to_dict(s), current=s) == s
+
+
+# ---- map tiles -------------------------------------------------------------------------------
+
+CUSTOM = {"url_template": "https://{s}.tiles.example/{z}/{x}/{y}.png", "attribution": "© Example"}
+KEYED = {"url_template": "https://tiles.example/{z}/{x}/{y}.png?key={key}", "attribution": "© Example"}
+
+
+def test_map_tiles_default_to_the_spec_values():
+    from director.settings import from_config
+
+    tiles = from_config(make_cfg()).map_tiles
+    assert (tiles.url_template, tiles.attribution, tiles.api_key) == (DEFAULT_URL_TEMPLATE, DEFAULT_ATTRIBUTION, None)
+
+
+def test_the_yaml_map_tiles_are_the_fallback():
+    from director.settings import from_config
+
+    data = copy.deepcopy(VALID) | {"map_tiles": {**CUSTOM, "key_env": "HOMEVIEW_TILE_KEY"}}
+    cfg = Config.model_validate(data)
+    assert from_config(cfg).map_tiles.url_template == CUSTOM["url_template"]
+    assert cfg.map_tiles.key_env == "HOMEVIEW_TILE_KEY"
+    assert check(raw(sources=[source("camera")]), cfg=cfg, current=None).map_tiles.attribution == "© Example"
+
+
+@pytest.mark.parametrize("key_env", ["lower", "1ABC", "A B", ""])
+def test_the_yaml_key_env_must_be_an_env_var_name(key_env):
+    with pytest.raises(ValueError):
+        Config.model_validate(copy.deepcopy(VALID) | {"map_tiles": {"key_env": key_env}})
+
+
+def test_a_save_sets_custom_map_tiles():
+    tiles = check(raw(map_tiles=CUSTOM)).map_tiles
+    assert (tiles.url_template, tiles.attribution) == (CUSTOM["url_template"], CUSTOM["attribution"])
+
+
+@pytest.mark.parametrize(
+    ("tiles", "path"),
+    [
+        ({**CUSTOM, "url_template": "https://tiles.example/{x}/{y}.png"}, "map_tiles.url_template"),
+        ({**CUSTOM, "url_template": "ftp://tiles.example/{z}/{x}/{y}.png"}, "map_tiles.url_template"),
+        ({**CUSTOM, "url_template": "https://t.example/" + "a" * 2048 + "{z}/{x}/{y}"}, "map_tiles.url_template"),
+        ({**CUSTOM, "attribution": "x" * 121}, "map_tiles.attribution"),
+        ({**CUSTOM, "api_key": "has space"}, "map_tiles.api_key"),
+    ],
+)
+def test_invalid_map_tiles_are_field_errors(tiles, path):
+    assert path in errors(raw(map_tiles=tiles))
+
+
+def test_a_save_without_map_tiles_keeps_the_current_ones():
+    cur = check(raw(map_tiles={**KEYED, "api_key": "SECRET"}))
+    kept = check(raw(), current=cur).map_tiles
+    assert (kept.url_template, kept.api_key) == (KEYED["url_template"], "SECRET")
+
+
+def test_the_api_key_is_write_only_on_the_wire():
+    from director.settings import to_dict
+
+    s = check(raw(map_tiles={**KEYED, "api_key": "SECRET"}))
+    wire = to_dict(s)
+    assert "SECRET" not in repr(wire)
+    assert wire["map_tiles"] == {**KEYED, "api_key_set": True}
+
+
+def test_the_file_form_keeps_the_key_and_reloads_it():
+    from director.settings import to_file_dict
+
+    s = check(raw(map_tiles={**KEYED, "api_key": "SECRET"}))
+    stored = to_file_dict(s)
+    assert stored["map_tiles"]["api_key"] == "SECRET"
+    assert check(stored, current=None).map_tiles.api_key == "SECRET"
+
+
+def test_a_put_without_the_key_keeps_it_and_an_empty_string_clears_it():
+    from director.settings import to_dict
+
+    cur = check(raw(map_tiles={**KEYED, "api_key": "SECRET"}))
+    echoed = to_dict(cur)  # what the UI got from GET, sent straight back
+    assert check(echoed, current=cur).map_tiles.api_key == "SECRET"
+    assert check(raw(map_tiles={**CUSTOM, "api_key": None}), current=cur).map_tiles.api_key == "SECRET"
+    assert check(raw(map_tiles={**KEYED, "api_key": ""}), current=cur).map_tiles.api_key is None
+    assert check(raw(map_tiles={**KEYED, "api_key": "NEW"}), current=cur).map_tiles.api_key == "NEW"
+
+
+def test_settings_reprs_never_show_the_key():
+    s = check(raw(map_tiles={**KEYED, "api_key": "SECRET"}))
+    assert "SECRET" not in repr(s)
+
+
+def test_a_delivery_card_round_trips_through_to_dict():
+    from director.settings import to_dict
+
+    card = {**CARD, "highlight_field": None, "layout": "delivery",
+            "delivery": {"roles": {"status": 0, "eta": 1}, "status_phases": {"arriving_soon": "nearby"}}}
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source(card=card)]), frames={CAM_URL: FRAME})
+    assert s.source("delivery").card.layout == "delivery"
+    assert check(to_dict(s), current=s, frames={CAM_URL: FRAME}) == s
+
+
+# ---- Now Playing ------------------------------------------------------------------------------
+
+NP_SOURCE = {"id": None, "name": "TV now", "kind": "now_playing", "now_playing": {"device_id": "living-room"}}
+NP_TRIGGER = {"type": "now_playing", "device_id": "living-room", "apps": ["com.netflix.Netflix"],
+              "hold_after_min": 5, "max_min": None}
+
+
+def check_np(patch: dict, apple_tv_ids=frozenset({"living-room"}), frames=None):
+    from director.settings import from_config, parse_patch, validate
+
+    cfg = make_cfg()
+    return validate(parse_patch(patch), cfg, {CAM_URL: FRAME} if frames is None else frames, from_config(cfg),
+                    apple_tv_ids=apple_tv_ids)
+
+
+def test_a_now_playing_source_and_rule_save_without_any_frame():
+    saved = check_np(raw(sources=[source("camera"), NP_SOURCE],
+                         rules=[rule(name="TV time", source_id="tv-now", trigger=NP_TRIGGER)]), frames={})
+    assert saved.source("tv-now").now_playing.device_id == "living-room"
+    assert saved.rules[0].trigger.apps == ("com.netflix.Netflix",)
+
+
+def test_an_unknown_apple_tv_is_a_field_error_on_the_source_and_the_trigger():
+    from director.settings import SettingsInvalid
+
+    with pytest.raises(SettingsInvalid) as exc:
+        check_np(raw(sources=[source("camera"), {**NP_SOURCE, "now_playing": {"device_id": "den"}}],
+                     rules=[rule(name="TV", trigger={**NP_TRIGGER, "device_id": "bedroom"})]))
+    assert set(exc.value.fields) == {"sources.1.now_playing.device_id", "rules.0.trigger.device_id"}
+    assert all(msg.startswith("unknown Apple TV") for msg in exc.value.fields.values())
+
+
+def test_a_now_playing_parse_error_path_drops_the_union_tags():
+    assert set(errors(raw(rules=[rule(trigger={**NP_TRIGGER, "hold_after_min": 121})]))) == {
+        "rules.0.trigger.hold_after_min"}
+    assert set(errors(raw(sources=[{**NP_SOURCE, "now_playing": {"device_id": "Bad Id"}}]))) == {
+        "sources.0.now_playing.device_id"}
+
+
+def test_reloading_persisted_settings_does_not_check_apple_tvs():
+    """A missing or corrupt Apple TV library must never throw the saved settings away."""
+    from director.settings import parse_patch, validate
+
+    patch = raw(sources=[source("camera"), {**NP_SOURCE, "id": "tv-now"}],
+                rules=[rule("tv", name="TV", source_id="tv-now", trigger=NP_TRIGGER)])
+    reloaded = validate(parse_patch(patch), make_cfg(), {}, None)
+    assert reloaded.source("tv-now") is not None
+
+
+def test_uses_apple_tv_names_the_sources_and_rules_that_use_it():
+    saved = check_np(raw(
+        sources=[source("camera"), NP_SOURCE, {**NP_SOURCE, "name": "Den card"}],
+        rules=[rule(name="TV time", source_id="camera", trigger=NP_TRIGGER),
+               rule(name="Golden hour"), rule(name="Den", source_id="den-card", trigger=SUN)]))
+    assert saved.uses_apple_tv("living-room") == (("TV now", "Den card"), ("TV time",))
+    assert saved.uses_apple_tv("bedroom") == ((), ())
+
+
+def test_removing_a_now_playing_source_a_rule_still_uses_raises_source_in_use():
+    from director.settings import SourceInUse
+
+    saved = check_np(raw(sources=[source("camera"), NP_SOURCE],
+                         rules=[rule(name="TV time", source_id="tv-now", trigger=NP_TRIGGER)]))
+    from director.settings import parse_patch, validate
+
+    with pytest.raises(SourceInUse) as exc:
+        validate(parse_patch(raw(sources=[source("camera")],
+                                 rules=[rule("tv-time", name="TV time", source_id="tv-now", trigger=NP_TRIGGER)])),
+                 make_cfg(), {CAM_URL: FRAME}, saved, apple_tv_ids=frozenset({"living-room"}))
+    assert exc.value.rule_names == ("TV time",)

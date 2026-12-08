@@ -1,0 +1,176 @@
+"""CardKit: everything a card needs, resolved from the current settings at each use.
+
+The remuxer asks it for a feed per activation (`feed`), and the snapshot endpoint for a
+single frame (`frame`). The tile key is resolved here: the stored key, else the env var
+the YAML names (`map_tiles.key_env`). Nothing else ever sees the environment.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from PIL import Image
+
+from director.card.feed import CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
+from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
+from director.card.render import HaView, RenderResult
+from director.card.test_card import TEST_CARD_ID
+from director.clock import Clock
+from director.map_tiles import resolve_key
+from director.rules import CardSource, NowPlayingSource
+from director.settings import EffectiveSettings
+
+_LOGGER = logging.getLogger(__name__)
+# A preview waits this long for missing tiles and the picture, then renders what it has.
+PREVIEW_FETCH_TIMEOUT_S = 3.0
+
+
+@dataclass(frozen=True)
+class NowPlayingKit:
+    """What a Now Playing card needs: the service's live state, a fresh renderer per feed (each
+    keeps its own static layer), and one renderer the previews share."""
+
+    live: NowPlayingLive
+    renderer: Callable[[], NpRenderer]
+    preview: NpRenderer
+
+
+@dataclass(frozen=True)
+class CardKit:
+    renderer: Renderer
+    ha: ListenableHa
+    images: Images | None
+    tiles: Tiles | None
+    clock: Clock
+    settings: Callable[[], EffectiveSettings]
+    key_env: str | None
+    environ: Mapping[str, str]
+    # The setup wizard's test card (director.card.test_card), served for its reserved id.
+    test_card: Callable[[], CardFeed] | None = None
+    # Preview fetches that outlive their request; held so they finish instead of being collected.
+    background: set[asyncio.Future] = field(default_factory=set, compare=False, repr=False)
+    now_playing: NowPlayingKit | None = None
+
+    def _now_playing(self, source_id: str) -> tuple[NowPlayingSource, NowPlayingKit] | None:
+        source = self.settings().source(source_id)
+        if not isinstance(source, NowPlayingSource):
+            return None
+        if self.now_playing is None:
+            raise LookupError("Now Playing is not wired")
+        return source, self.now_playing
+
+    def _card(self, source_id: str) -> tuple[CardSource, EffectiveSettings]:
+        current = self.settings()
+        source = current.source(source_id)
+        if not isinstance(source, CardSource):
+            raise LookupError(f"no card source {source_id!r}")
+        return source, current
+
+    def _deps(self, current: EffectiveSettings) -> FeedDeps:
+        tiles = current.map_tiles
+        return FeedDeps(renderer=self.renderer, ha=self.ha, images=self.images, tiles=self.tiles,
+                        clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ))
+
+    def api_key(self) -> str | None:
+        return resolve_key(self.settings().map_tiles, self.key_env, self.environ)
+
+    def env_key_set(self) -> bool:
+        """Whether the YAML-named env var holds a tile key. Never the key or the variable's name."""
+        return bool(self.key_env) and bool(self.environ.get(self.key_env))
+
+    def map_ready(self) -> bool:
+        """Whether cards can draw maps now: a keyed template needs a key from settings or env."""
+        return self.settings().map_tiles.usable(self.api_key())
+
+    def feed(self, source_id: str) -> CardFeed | NowPlayingFeed:
+        """A fresh feed for one activation of a saved card, Now Playing source or the test card.
+        Raises LookupError otherwise."""
+        if source_id == TEST_CARD_ID and self.test_card is not None:
+            return self.test_card()
+        playing = self._now_playing(source_id)
+        if playing is not None:
+            source, np = playing
+            return NowPlayingFeed(source.now_playing.device_id, NpFeedDeps(np.renderer(), np.live, self.clock))
+        source, current = self._card(source_id)
+        return CardFeed(source, self._deps(current))
+
+    def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
+              now: datetime | None = None) -> RenderResult:
+        """One frame of a saved card from the current HA state and cached tiles (no fetching).
+
+        `view` and `now` replace the live HA state and the clock, for replaying a past moment."""
+        source, current = self._card(source_id)
+        deps = self._deps(current)
+        template, key, tiles = deps.map_tiles.url_template, deps.api_key, self.tiles
+        lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
+        return self.renderer.render(source.card, self.ha if view is None else view,
+                                    self.clock.now() if now is None else now, image=image, tile=lookup,
+                                    map_tiles=deps.map_tiles, api_key=key)
+
+    async def preview(self, source_id: str, *, view: HaView | None = None, now: datetime | None = None,
+                      picture: Image.Image | None = None, skip_picture_fetch: bool = False) -> Image.Image:
+        """A frame for the editor: fetch the tiles and picture the first render lacks, wait up to
+        PREVIEW_FETCH_TIMEOUT_S for them, then render again. Raises LookupError unless it is a saved card.
+
+        A replay passes its own `view` and `now`, and a stand-in `picture` with `skip_picture_fetch`
+        (the live image entity says nothing about the past). Now Playing keeps no history, so it
+        previews only the present."""
+        playing = self._now_playing(source_id)
+        if playing is not None:
+            if view is not None or now is not None:
+                raise LookupError("Now Playing has no history to replay")
+            source, np = playing
+            deps = NpFeedDeps(np.preview, np.live, self.clock)
+            return render_now_playing(deps, source.now_playing.device_id).image
+        source, current = self._card(source_id)
+        first = self.frame(source_id, picture, view=view, now=now)
+        fetches = [*self._tile_fetches(current, first.missing_tiles)]
+        fetch = None if skip_picture_fetch else self._picture_fetch(source)
+        if fetch is not None:
+            fetches.append(fetch)
+        if not fetches:
+            return first.image
+        fetched = await self._gather_until_timeout(fetches, fetch)
+        return self.frame(source_id, fetched if fetched is not None else picture, view=view, now=now).image
+
+    def _tile_fetches(self, current: EffectiveSettings, missing) -> list[Awaitable[object]]:
+        tiles = self.tiles
+        if tiles is None:
+            return []
+        template, key = current.map_tiles.url_template, self.api_key()
+        return [tiles.get(template, *ref, key) for ref in missing]
+
+    def _picture_fetch(self, source: CardSource) -> Awaitable[Image.Image | None] | None:
+        entity_id = source.card.image_entity
+        entity = None if entity_id is None else self.ha.entity(entity_id)
+        if self.images is None or entity is None:
+            return None
+        return self.images.get(entity_id, entity.state)
+
+    async def _gather_until_timeout(self, fetches: list[Awaitable[object]],
+                                    picture: Awaitable[Image.Image | None] | None) -> Image.Image | None:
+        tasks = [asyncio.ensure_future(f) for f in fetches]
+        for task in tasks:
+            self.background.add(task)
+            task.add_done_callback(self.background.discard)
+            task.add_done_callback(_note_failure)
+        picture_task = tasks[-1] if picture is not None else None
+        timer = asyncio.ensure_future(self.clock.sleep(PREVIEW_FETCH_TIMEOUT_S))
+        all_done = asyncio.ensure_future(asyncio.wait(tasks))
+        try:
+            await asyncio.wait({timer, all_done}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            timer.cancel()
+            all_done.cancel()  # fetches still running finish in the background and fill the caches
+        if picture_task is None or not picture_task.done() or picture_task.cancelled():
+            return None
+        return None if picture_task.exception() is not None else picture_task.result()
+
+
+def _note_failure(task: asyncio.Future) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        _LOGGER.debug("preview fetch failed: %s", type(task.exception()).__name__)

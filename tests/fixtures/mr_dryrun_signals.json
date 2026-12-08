@@ -1,0 +1,45 @@
+{
+ "source": "MediaRemote registration dry run (nothing played)",
+ "messages": [
+  {
+   "message": "DEVICE_INFO_MESSAGE",
+   "bundle_id": null,
+   "state": null
+  },
+  {
+   "message": "SET_NOW_PLAYING_PLAYER_MESSAGE",
+   "bundle_id": "com.apple.TVAirPlay",
+   "state": null
+  },
+  {
+   "message": "SET_NOW_PLAYING_PLAYER_MESSAGE",
+   "bundle_id": "com.apple.TVAirPlay",
+   "state": null
+  },
+  {
+   "message": "DEVICE_INFO_UPDATE_MESSAGE",
+   "bundle_id": null,
+   "state": null
+  },
+  {
+   "message": "UPDATE_OUTPUT_DEVICE_MESSAGE",
+   "bundle_id": null,
+   "state": null
+  },
+  {
+   "message": "SET_STATE_MESSAGE",
+   "bundle_id": "com.apple.TVAirPlay",
+   "state": "Paused"
+  },
+  {
+   "message": "UPDATE_CLIENT_MESSAGE",
+   "bundle_id": null,
+   "state": null
+  },
+  {
+   "message": "SET_STATE_MESSAGE",
+   "bundle_id": "com.apple.TVAirPlay",
+   "state": null
+  }
+ ]
+}

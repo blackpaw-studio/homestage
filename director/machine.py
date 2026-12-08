@@ -1,0 +1,319 @@
+"""Director state machine. Pure: transition(state, event, ctx) -> (state, actions).
+
+v3 is a reconciler: the evaluator decides what should play (`Desired`) and the
+runner feeds every change in as `DesiredChanged`. The machine turns that into
+starts and stops, owns per-activation retries, and dismisses an activation
+(`Suppress`, or `ClearManual` for Play now) when a person or the receiver ends it.
+States, events and actions are frozen dataclasses; nothing here does I/O.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import Union
+
+from director.config import RetryConfig
+from director.end_reason import EndReason
+from director.evaluator import MANUAL, Desired
+
+# ---- states -----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Idle:
+    pass
+
+
+@dataclass(frozen=True)
+class Starting:
+    desired: Desired
+    attempt: int  # retries already used in this activation
+
+
+@dataclass(frozen=True)
+class Playing:
+    desired: Desired
+    attempt: int
+    since: datetime | None = None  # when this session reached Playing
+
+
+@dataclass(frozen=True)
+class Retrying:
+    desired: Desired
+    attempt: int
+    due: datetime
+
+
+@dataclass(frozen=True)
+class Halted:
+    reason: str
+
+
+@dataclass(frozen=True)
+class Unconfigured:
+    """No receiver is set up: nothing plays until the setup wizard commits one."""
+
+
+@dataclass(frozen=True)
+class Suspended:
+    """The setup wizard owns the receiver; `back` is where an abort returns to."""
+
+    back: Union[Idle, Halted, Unconfigured]
+
+
+State = Union[Idle, Starting, Playing, Retrying, Halted, Unconfigured, Suspended]
+ACTIVE = (Starting, Playing, Retrying)
+
+# ---- events -----------------------------------------------------------------
+
+
+class StartFailure(str, Enum):
+    UNREACHABLE = "unreachable"
+    REGISTRATION = "registration"
+    REMUX = "remux"
+    BUSY = "busy"  # another sender is playing: treated as taken_over
+    NOT_PLAYING = "not_playing"  # accepted, but MR never reported Playing (retry)
+    RECEIVER_STOPPED = "receiver_stopped"  # receiver closed it before play was confirmed
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class DesiredChanged:
+    desired: Desired | None
+
+
+@dataclass(frozen=True)
+class SessionStarted:
+    pass
+
+
+@dataclass(frozen=True)
+class StartFailed:
+    kind: StartFailure
+
+
+@dataclass(frozen=True)
+class SessionEnded:
+    reason: EndReason
+
+
+@dataclass(frozen=True)
+class RetryDue:
+    pass
+
+
+@dataclass(frozen=True)
+class Stop:
+    pass
+
+
+@dataclass(frozen=True)
+class SkipToday:
+    pass
+
+
+@dataclass(frozen=True)
+class CredentialsRejected:
+    detail: str
+
+
+@dataclass(frozen=True)
+class Suspend:
+    """The setup wizard takes the receiver: stop playing and evaluate nothing."""
+
+
+@dataclass(frozen=True)
+class ResumeReceiver:
+    """The setup wizard is done: with a new receiver (reconfigured) or the old one restored.
+
+    `lost` is set when the old receiver could not be put back: there is then no receiver, so
+    the director halts with that reason (or stays unconfigured if there never was one)."""
+
+    reconfigured: bool
+    lost: str | None = None
+
+
+Event = Union[DesiredChanged, SessionStarted, StartFailed, SessionEnded, RetryDue, Stop, SkipToday,
+              CredentialsRejected, Suspend, ResumeReceiver]
+
+# ---- actions ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StartSession:
+    desired: Desired
+
+
+@dataclass(frozen=True)
+class StopSession:
+    pass
+
+
+@dataclass(frozen=True)
+class ScheduleRetry:
+    delay: float
+
+
+@dataclass(frozen=True)
+class Suppress:
+    """Dismiss this rule activation until it would have ended."""
+
+    desired: Desired
+
+
+@dataclass(frozen=True)
+class ClearManual:
+    """End Play now (it is never suppressed)."""
+
+
+@dataclass(frozen=True)
+class SetSkip:
+    """Suppress every rule until local midnight; Play now still works."""
+
+
+@dataclass(frozen=True)
+class ReportError:
+    message: str
+
+
+Action = Union[StartSession, StopSession, ScheduleRetry, Suppress, ClearManual, SetSkip, ReportError]
+
+
+@dataclass(frozen=True)
+class Context:
+    """Facts the runner computes for a transition."""
+
+    now: datetime
+    retry: RetryConfig
+
+
+Transition = tuple[State, tuple[Action, ...]]
+# A session that plays this long without a hiccup earns its activation's full retry budget back,
+# so drops hours apart in a long HA activation never add up to exhaustion.
+STEADY_PLAY = timedelta(minutes=10)
+_DISMISS_REASONS = (EndReason.RECEIVER_STOPPED, EndReason.TAKEN_OVER)
+_DISMISS_START_FAILURES = (StartFailure.BUSY, StartFailure.RECEIVER_STOPPED)
+
+
+def _dismissal(desired: Desired) -> Action:
+    return ClearManual() if desired.rule_id == MANUAL else Suppress(desired)
+
+
+def _dismiss(desired: Desired) -> Transition:
+    return Idle(), (StopSession(), _dismissal(desired))
+
+
+def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
+    if isinstance(state, Playing) and state.since is not None and ctx.now - state.since >= STEADY_PLAY:
+        state = replace(state, attempt=0)
+    if state.attempt >= ctx.retry.count:
+        return _dismiss(state.desired)
+    delay = ctx.retry.delay_for(state.attempt)
+    due = ctx.now + timedelta(seconds=delay)
+    return Retrying(state.desired, state.attempt + 1, due), (StopSession(), ScheduleRetry(delay))
+
+
+def _reconcile(state: State, desired: Desired | None) -> Transition:
+    if not isinstance(state, ACTIVE):
+        return (Starting(desired, 0), (StartSession(desired),)) if desired is not None else (state, ())
+    if desired is None:
+        return Idle(), (() if isinstance(state, Retrying) else (StopSession(),))
+    if desired.key == state.desired.key:
+        return replace(state, desired=desired), ()
+    return Starting(desired, 0), (StartSession(desired),)  # StartSession tears the old one down first
+
+
+def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context) -> Transition:
+    match state, event:
+        case Starting(), SessionStarted():
+            return Playing(state.desired, state.attempt, ctx.now), ()
+        case Starting(), StartFailed(kind=kind) if kind in _DISMISS_START_FAILURES:
+            return _dismiss(state.desired)
+        case Starting(), StartFailed():
+            return _retry_or_dismiss(state, ctx)
+        case Playing(), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
+            return _dismiss(state.desired)
+        case Playing(), SessionEnded():
+            return _retry_or_dismiss(state, ctx)
+        case Retrying(), RetryDue():
+            return Starting(state.desired, state.attempt), (StartSession(state.desired),)
+    return state, ()
+
+
+def _on_setup(state: State, event: Suspend | ResumeReceiver) -> Transition:
+    match state, event:
+        case Suspended(), ResumeReceiver(reconfigured=True):
+            return Idle(), ()
+        case Suspended(back=Unconfigured()), ResumeReceiver(lost=str()):
+            return Unconfigured(), ()
+        case Suspended(), ResumeReceiver(lost=str(lost)):
+            return Halted(lost), (ReportError(lost),)
+        case Suspended(back=back), ResumeReceiver():
+            return back, ()
+        case Suspended(), Suspend():
+            return state, ()
+        case (Idle() | Halted() | Unconfigured()), Suspend():
+            return Suspended(state), ()
+        case _, Suspend():  # an active show: stop it; afterwards there is nothing to go back to
+            return Suspended(Idle()), (StopSession(),)
+    return state, ()
+
+
+def transition(state: State, event: Event, ctx: Context) -> Transition:
+    """Next state and the actions to run. Unhandled (state, event) pairs are no-ops.
+
+    Halted, Unconfigured and Suspended only leave through the setup wizard (Suspend, then
+    ResumeReceiver); every other event is ignored there.
+    """
+    if isinstance(event, (Suspend, ResumeReceiver)):
+        return _on_setup(state, event)
+    if isinstance(state, (Halted, Unconfigured, Suspended)):
+        return state, ()
+    match event:
+        case CredentialsRejected(detail=detail):
+            return Halted(detail), (StopSession(), ReportError(detail))
+        case DesiredChanged(desired=desired):
+            return _reconcile(state, desired)
+        case SkipToday() if isinstance(state, ACTIVE):
+            manual = (ClearManual(),) if state.desired.rule_id == MANUAL else ()
+            return Idle(), (StopSession(), SetSkip(), *manual)
+        case SkipToday():
+            return Idle(), (SetSkip(),)
+        case Stop() if isinstance(state, ACTIVE):
+            return _dismiss(state.desired)
+    if isinstance(state, ACTIVE):
+        return _on_active(state, event, ctx)
+    return state, ()
+
+
+# ---- dashboard classification ---------------------------------------------------
+
+_START_FAILURE_REASONS = {
+    StartFailure.BUSY: EndReason.TAKEN_OVER,
+    StartFailure.RECEIVER_STOPPED: EndReason.RECEIVER_STOPPED,
+    StartFailure.REMUX: EndReason.CONNECTION_LOST,
+}
+
+
+def show_end_reason(state: State, event: Event) -> EndReason | None:
+    """How the attempt ended, if this event ended one (a session, a start, or a stop). Pure.
+
+    Halting on rejected credentials is not an end; neither is a change that only extends
+    the activation, nor the window closing while only a retry was pending. A preempting
+    rule ends the old show as window_closed.
+    """
+    if isinstance(state, (Halted, Unconfigured, Suspended)):
+        return None
+    match event:
+        case SessionEnded(reason=reason):
+            return reason
+        case StartFailed(kind=kind):
+            return _START_FAILURE_REASONS.get(kind, EndReason.ERROR)
+        case DesiredChanged(desired=desired) if isinstance(state, (Starting, Playing)):
+            if desired is None or desired.key != state.desired.key:
+                return EndReason.WINDOW_CLOSED
+        case Stop() if isinstance(state, ACTIVE):
+            return EndReason.STOPPED
+    return None

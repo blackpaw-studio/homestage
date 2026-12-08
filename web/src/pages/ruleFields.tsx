@@ -1,0 +1,300 @@
+// The rule editor's trigger rows and active hours. Each part takes its
+// slice of the draft and reports a new one; errors are rule-relative paths ("trigger.days").
+import { useState } from 'preact/hooks';
+import type {
+  ActiveHours, Api, Day, HaEntity, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SunEvent, SunTrigger,
+} from '../api';
+import { EntityPicker } from '../components/EntityPicker';
+import { Track } from '../components/Track';
+import type { FieldErrors } from '../formRules';
+import { MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, matchKind, setMatch, type MatchKind } from '../ruleForm';
+import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
+import { NIGHT, nightWindows, onRail, sunTrack } from '../track';
+
+const DEFAULT_CAP_MIN = 30;
+const DAYS: ReadonlyArray<readonly [Day, string, string]> = [
+  ['mon', 'M', 'Monday'], ['tue', 'T', 'Tuesday'], ['wed', 'W', 'Wednesday'], ['thu', 'T', 'Thursday'],
+  ['fri', 'F', 'Friday'], ['sat', 'S', 'Saturday'], ['sun', 'S', 'Sunday'],
+];
+const PRESETS: ReadonlyArray<readonly [string, readonly Day[]]> = [
+  ['Every day', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']],
+  ['Weekdays', ['mon', 'tue', 'wed', 'thu', 'fri']],
+  ['Weekends', ['sat', 'sun']],
+];
+const EVENTS: ReadonlyArray<readonly [SunEvent, string]> = [
+  ['sunrise', 'Sunrise'], ['sunset', 'Sunset'], ['golden_hour_morning', 'Morning golden hour'], ['golden_hour_evening', 'Evening golden hour'],
+];
+
+/** A number field's value; blank stays NaN so validation can name it. */
+const num = (v: string): number => (v.trim() === '' ? Number.NaN : Number(v));
+const shown = (n: number): string => (Number.isFinite(n) ? String(n) : '');
+const has = (errors: FieldErrors, ...keys: string[]) => keys.some((k) => k in errors);
+
+function TimeRow({ id, label, value, nextDay = false, invalid, onChange }: {
+  readonly id: string; readonly label: string; readonly value: string; readonly nextDay?: boolean;
+  readonly invalid: boolean; readonly onChange: (v: string) => void;
+}) {
+  return (
+    <li>
+      <label class="k" for={id}>{label}</label>
+      <span class="ctrl">
+        {nextDay ? <span class="tag">Next day</span> : null}
+        <input id={id} type="time" value={value} aria-invalid={invalid || undefined} onInput={(e) => onChange(e.currentTarget.value)} />
+      </span>
+    </li>
+  );
+}
+
+// ---- Sun -----------------------------------------------------------------------------------
+
+type Dir = 'before' | 'after';
+
+function OffsetRow({ id, label, value, dir, refs, invalid, onChange }: {
+  readonly id: string; readonly label: string; readonly value: number; readonly dir: Dir;
+  readonly refs: readonly [string, string]; readonly invalid: boolean; readonly onChange: (minutes: number, dir: Dir) => void;
+}) {
+  const minutes = Number.isFinite(value) ? Math.abs(value) : Number.NaN;
+  return (
+    <li>
+      <label class="k" for={id}>{label}</label>
+      <span class="ctrl">
+        <span>
+          <input id={id} type="number" inputmode="numeric" min="0" max={MAX_OFFSET_MIN} value={shown(minutes)} aria-label={`${label} offset`}
+            aria-invalid={invalid || undefined} onInput={(e) => onChange(num(e.currentTarget.value), dir)} />
+          <span class="unit">min</span>
+        </span>
+        <select class="select" aria-label={`${label} before or after`} value={dir} onChange={(e) => onChange(minutes, e.currentTarget.value as Dir)}>
+          <option value="before">{refs[0]}</option>
+          <option value="after">{refs[1]}</option>
+        </select>
+      </span>
+    </li>
+  );
+}
+
+export interface SunFieldsProps {
+  readonly trigger: SunTrigger;
+  readonly today: SunDay;
+  readonly tz: string;
+  readonly now: Date;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: SunTrigger) => void;
+}
+
+export function SunFields({ trigger, today, tz, now, errors, onChange }: SunFieldsProps) {
+  // The sign lives in the select; a zero or blank offset keeps the direction last chosen.
+  const [dirs, setDirs] = useState<{ start: Dir; end: Dir }>({
+    start: trigger.start_offset_min < 0 ? 'before' : 'after',
+    end: trigger.end_offset_min < 0 ? 'before' : 'after',
+  });
+  const instant = isInstant(trigger.event);
+  const name = trigger.event === 'sunrise' ? 'sunrise' : 'sunset';
+  const refs = (edge: 'starts' | 'ends'): [string, string] =>
+    instant ? [`before ${name}`, `after ${name}`] : [`before it ${edge}`, `after it ${edge}`];
+  const set = (key: 'start' | 'end') => (minutes: number, dir: Dir) => {
+    setDirs({ ...dirs, [key]: dir });
+    onChange({ ...trigger, [`${key}_offset_min`]: (dir === 'before' ? -1 : 1) * minutes });
+  };
+  const w = sunWindow(trigger, today);
+  const rail = w ? sunTrack(w.start, w.end, tz) : null;
+  const event = trigger.event === 'sunrise' ? today.sunrise : trigger.event === 'sunset' ? today.sunset : null;
+  const pairInvalid = has(errors, 'trigger');
+  return (
+    <>
+      <li>
+        <label class="k" for="event">Sun event</label>
+        <select class="select" id="event" value={trigger.event} onChange={(e) => onChange({ ...trigger, event: e.currentTarget.value as SunEvent })}>
+          {EVENTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </li>
+      <OffsetRow id="start" label="Start" value={trigger.start_offset_min} dir={dirs.start} refs={refs('starts')}
+        invalid={pairInvalid || has(errors, 'trigger.start_offset_min')} onChange={set('start')} />
+      <OffsetRow id="end" label="End" value={trigger.end_offset_min} dir={dirs.end} refs={refs('ends')}
+        invalid={pairInvalid || has(errors, 'trigger.end_offset_min')} onChange={set('end')} />
+      {w && rail ? (
+        <Track rail={rail} windows={[[onRail(w.start, tz, rail), onRail(w.end, tz, rail)]]}
+          marker={event ? onRail(event, tz, rail) : null} now={onRail(now.toISOString(), tz, rail)} />
+      ) : null}
+    </>
+  );
+}
+
+// ---- Schedule ------------------------------------------------------------------------------
+
+export interface ScheduleFieldsProps {
+  readonly trigger: ScheduleTrigger;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: ScheduleTrigger) => void;
+}
+
+export function ScheduleFields({ trigger, errors, onChange }: ScheduleFieldsProps) {
+  const on = new Set(trigger.days);
+  const toggle = (d: Day) => onChange({ ...trigger, days: DAYS.map(([k]) => k).filter((k) => (k === d ? !on.has(k) : on.has(k))) });
+  const pair = has(errors, 'trigger');
+  const ok = !has(errors, 'trigger', 'trigger.start', 'trigger.end') && trigger.start !== trigger.end;
+  return (
+    <>
+      <li class="stack">
+        <span class="k" id="days-label">Days</span>
+        <div class="days-line">
+          <div class={`days${has(errors, 'trigger.days') ? ' is-invalid' : ''}`} role="group" aria-labelledby="days-label">
+            {DAYS.map(([k, letter, full]) => (
+              <button key={k} class="day" type="button" aria-pressed={on.has(k)} aria-label={full} onClick={() => toggle(k)}>{letter}</button>
+            ))}
+          </div>
+          <div class="day-presets">
+            {PRESETS.map(([label, days]) => (
+              <button key={label} class="btn btn--small" type="button" onClick={() => onChange({ ...trigger, days })}>{label}</button>
+            ))}
+          </div>
+        </div>
+      </li>
+      <TimeRow id="t-start" label="Start" value={trigger.start} invalid={pair || has(errors, 'trigger.start')}
+        onChange={(start) => onChange({ ...trigger, start })} />
+      <TimeRow id="t-end" label="End" value={trigger.end} nextDay={ok && crossesMidnight(trigger.start, trigger.end)}
+        invalid={pair || has(errors, 'trigger.end')} onChange={(end) => onChange({ ...trigger, end })} />
+      {ok ? <Track rail={NIGHT} windows={nightWindows(trigger.start, trigger.end)} neutral /> : null}
+    </>
+  );
+}
+
+// ---- Sensor --------------------------------------------------------------------------------
+
+export interface SensorFieldsProps {
+  readonly api: Api;
+  readonly trigger: HaStateTrigger;
+  readonly entity: HaEntity | null;
+  readonly unit: string;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: HaStateTrigger) => void;
+  readonly onPick: (e: HaEntity) => void;
+}
+
+export function SensorFields({ api, trigger, entity, unit, errors, onChange, onPick }: SensorFieldsProps) {
+  const kind = matchKind(trigger.match);
+  const value = 'equals' in trigger.match ? trigger.match.equals : shown('above' in trigger.match ? trigger.match.above : trigger.match.below);
+  return (
+    <>
+      <li class="stack">
+        <span class="k" id="ent-label">Home Assistant entity</span>
+        <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy="ent-label"
+          onPick={(e) => {
+            onPick(e);
+            onChange({ ...trigger, entity_id: e.entity_id });
+          }} />
+      </li>
+      <li class="stack-sm">
+        <span class="k" id="cond-label">Matches when it’s</span>
+        <span class="ctrl">
+          <span class="seg seg--sm" role="radiogroup" aria-labelledby="cond-label">
+            {(['equals', 'above', 'below'] as const).map((c) => (
+              <label key={c}>
+                <input type="radio" name="cond" checked={c === kind} onChange={() => onChange({ ...trigger, match: setMatch(c, kind === 'equals' && c !== 'equals' ? '' : value) })} />
+                <span>{c[0]?.toUpperCase()}{c.slice(1)}</span>
+              </label>
+            ))}
+          </span>
+          <span>
+            {kind === 'equals' ? (
+              <input class="text" style={{ width: '96px' }} type="text" value={value} aria-label="Value" aria-invalid={has(errors, 'trigger.match') || undefined}
+                onInput={(e) => onChange({ ...trigger, match: setMatch('equals', e.currentTarget.value) })} />
+            ) : (
+              <input type="number" inputmode="decimal" value={value} aria-label="Value" aria-invalid={has(errors, 'trigger.match') || undefined}
+                onInput={(e) => onChange({ ...trigger, match: setMatch(kind as MatchKind, e.currentTarget.value) })} />
+            )}
+            {kind !== 'equals' && unit ? <span class="unit">{unit}</span> : null}
+          </span>
+        </span>
+      </li>
+      <HeldRows trigger={trigger} errors={errors} onChange={onChange}
+        holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
+    </>
+  );
+}
+
+export interface HeldRowsProps<T extends HaStateTrigger | NowPlayingTrigger> {
+  readonly trigger: T;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: T) => void;
+  readonly holdLabel: string;
+  readonly holdHint: string;
+  readonly capHint: string;
+}
+
+/** Hold and cap: shared by the triggers that keep playing after they stop matching. */
+export function HeldRows<T extends HaStateTrigger | NowPlayingTrigger>({ trigger, errors, onChange, holdLabel, holdHint, capHint }: HeldRowsProps<T>) {
+  // A switched-off cap remembers its last value for when it comes back on.
+  const [lastCap, setLastCap] = useState(trigger.max_min ?? DEFAULT_CAP_MIN);
+  const capOn = trigger.max_min !== null;
+  return (
+    <>
+      <li>
+        <label class="k" for="hold">{holdLabel}<small>{holdHint}</small></label>
+        <span class="ctrl">
+          <span>
+            <input id="hold" type="number" inputmode="numeric" min="0" max={MAX_HOLD_MIN} value={shown(trigger.hold_after_min)}
+              aria-invalid={has(errors, 'trigger.hold_after_min') || undefined} onInput={(e) => onChange({ ...trigger, hold_after_min: num(e.currentTarget.value) })} />
+            <span class="unit">min</span>
+          </span>
+        </span>
+      </li>
+      <li>
+        <label class="k" for="cap">Limit each show<small>{capHint}</small></label>
+        <span class="ctrl">
+          <span style={capOn ? undefined : { opacity: 0.4 }}>
+            <input type="number" inputmode="numeric" min="1" max={MAX_CAP_MIN} aria-label="Limit in minutes" disabled={!capOn}
+              value={shown(capOn ? trigger.max_min ?? Number.NaN : lastCap)} aria-invalid={has(errors, 'trigger.max_min') || undefined}
+              onInput={(e) => onChange({ ...trigger, max_min: num(e.currentTarget.value) })} />
+            <span class="unit">min</span>
+          </span>
+          <span class="switch">
+            <input type="checkbox" role="switch" id="cap" checked={capOn} onChange={() => {
+              if (capOn) setLastCap(trigger.max_min ?? DEFAULT_CAP_MIN);
+              onChange({ ...trigger, max_min: capOn ? null : lastCap });
+            }} />
+            <span />
+          </span>
+        </span>
+      </li>
+    </>
+  );
+}
+
+// ---- Active hours --------------------------------------------------------------------------
+
+export const DEFAULT_HOURS: ActiveHours = { start: '19:00', end: '07:00' };
+
+export interface HoursFieldsProps {
+  readonly hours: ActiveHours | null;
+  readonly errors: FieldErrors;
+  readonly onChange: (h: ActiveHours | null) => void;
+}
+
+export function HoursFields({ hours, errors, onChange }: HoursFieldsProps) {
+  const [last, setLast] = useState<ActiveHours>(hours ?? DEFAULT_HOURS);
+  const pair = has(errors, 'active_hours');
+  const ok = hours !== null && !has(errors, 'active_hours', 'active_hours.start', 'active_hours.end') && hours.start !== hours.end;
+  return (
+    <ul class="list surface">
+      <li>
+        <label class="k" for="hours-on">Only between</label>
+        <span class="switch">
+          <input type="checkbox" role="switch" id="hours-on" checked={hours !== null} onChange={() => {
+            if (hours) setLast(hours);
+            onChange(hours ? null : last);
+          }} />
+          <span />
+        </span>
+      </li>
+      {hours ? (
+        <>
+          <TimeRow id="h-from" label="From" value={hours.start} invalid={pair || has(errors, 'active_hours.start')}
+            onChange={(start) => onChange({ ...hours, start })} />
+          <TimeRow id="h-to" label="To" value={hours.end} nextDay={ok && crossesMidnight(hours.start, hours.end)}
+            invalid={pair || has(errors, 'active_hours.end')} onChange={(end) => onChange({ ...hours, end })} />
+          {ok ? <Track rail={NIGHT} windows={nightWindows(hours.start, hours.end)} neutral /> : null}
+        </>
+      ) : null}
+    </ul>
+  );
+}

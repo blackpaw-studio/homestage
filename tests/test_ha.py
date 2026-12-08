@@ -1,0 +1,395 @@
+"""HaClient against a scripted HA websocket server: auth, states, events, resubscribe, reconnect."""
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+import aiohttp
+import pytest
+
+from director.ha import HaClient, HaUnavailable
+from tests.fake_ha import TOKEN, FakeHa, state, until
+from tests.fakes import FakeClock
+
+T0 = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
+NOISE = "binary_sensor.nursery_noise"
+TEMP = "sensor.office_temp"
+COURIER = "device_tracker.courier"
+
+
+class RecordingClock(FakeClock):
+    def __init__(self) -> None:
+        super().__init__(T0)
+        self.sleeps: list[float] = []
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        await super().sleep(seconds)
+
+
+class Env:
+    def __init__(self, fake, server, session, clock) -> None:
+        self.fake, self.clock, self.changes = fake, clock, 0
+        self.fail_connects = 0
+        self.url = str(server.make_url("/api/websocket"))
+
+        async def connect(url):
+            if self.fail_connects:
+                self.fail_connects -= 1
+                raise aiohttp.ClientConnectionError("connection refused")
+            return await session.ws_connect(url)
+
+        def on_change():
+            self.changes += 1
+
+        self.client = HaClient(self.url, TOKEN, connect, clock, on_change)
+        self.task: asyncio.Task | None = None
+
+    def start(self, entities=(NOISE,)):
+        self.client.set_entities(entities)
+        self.task = asyncio.create_task(self.client.run())
+
+    async def connected(self):
+        await until(lambda: self.client.connected)
+
+
+@pytest.fixture
+async def env(aiohttp_server):
+    fake = FakeHa([state(NOISE, "off", "Nursery noise"), state(TEMP, "21.5", "Office temperature"),
+                   state("light.kitchen", "on"),
+                   state(COURIER, "not_home", "Courier", latitude=41.013737, longitude=-122.4188, gps_accuracy=12)])
+    server = await aiohttp_server(fake.app())
+    session = aiohttp.ClientSession()
+    e = Env(fake, server, session, RecordingClock())
+    yield e
+    if e.task is not None:
+        e.task.cancel()
+        await asyncio.gather(e.task, return_exceptions=True)
+    await session.close()
+
+
+async def test_auth_sends_the_token_then_loads_states_and_subscribes(env):
+    env.start()
+    await env.connected()
+    assert env.fake.sent("auth") == [{"type": "auth", "access_token": TOKEN}]
+    assert len(env.fake.sent("get_states")) == 1
+    assert env.fake.sent("subscribe_entities")[0]["entity_ids"] == [NOISE]
+    assert env.client.states() == {NOISE: "off"}
+    assert env.client.status == "connected"
+    assert env.changes >= 1
+
+
+async def test_a_change_event_updates_state_and_notifies(env):
+    env.start()
+    await env.connected()
+    before = env.changes
+    await env.fake.change(NOISE, "on")
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    assert env.changes == before + 1
+
+
+async def test_a_removed_entity_becomes_unknown(env):
+    env.start()
+    await env.connected()
+    await env.fake.remove(NOISE)
+    await until(lambda: NOISE not in env.client.states())
+
+
+async def test_set_entities_unsubscribes_then_subscribes_the_new_set(env):
+    env.start()
+    await env.connected()
+    env.client.set_entities([NOISE, TEMP])
+    await until(lambda: len(env.fake.sent("subscribe_entities")) == 2)
+    first, second = env.fake.sent("subscribe_entities")
+    (unsub,) = env.fake.sent("unsubscribe_events")
+    assert unsub["subscription"] == first["id"]
+    assert sorted(second["entity_ids"]) == [NOISE, TEMP]
+    await until(lambda: env.client.states() == {NOISE: "off", TEMP: "21.5"})
+    await env.fake.change(TEMP, "25")
+    await until(lambda: env.client.states()[TEMP] == "25")
+
+
+async def test_set_entities_with_the_same_set_sends_nothing(env):
+    env.start()
+    await env.connected()
+    env.client.set_entities([NOISE])
+    await asyncio.sleep(0)
+    await env.fake.change(NOISE, "on")  # a round trip, so a stray subscribe would have arrived
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    assert len(env.fake.sent("subscribe_entities")) == 1
+
+
+async def test_no_entities_means_no_subscription(env):
+    env.start(entities=())
+    await env.connected()
+    assert env.fake.sent("subscribe_entities") == []
+    assert env.client.states() == {}
+
+
+async def test_drop_makes_every_state_unknown_then_backs_off_1_2_4_before_reconnecting(env):
+    env.start()
+    await env.connected()
+    before = env.changes
+    env.fail_connects = 2
+    await env.fake.drop()
+    await until(lambda: not env.client.connected)
+    assert env.client.states() == {} and env.client.status == "disconnected"
+    assert env.changes == before + 1
+    for delay in (1, 2, 4):
+        await until(lambda: len(env.clock.sleeps) >= 1)
+        assert env.clock.sleeps.pop(0) == delay
+        await env.clock.advance(delay)
+    await env.connected()
+    assert env.fake.connections == 2
+    assert env.client.states() == {NOISE: "off"}
+
+
+async def test_a_drop_during_the_initial_load_reconnects_instead_of_hanging(env):
+    env.fake.answer_get_states = False
+    env.start()
+    await until(lambda: len(env.fake.sent("get_states")) == 1)
+    env.fake.answer_get_states = True
+    await env.fake.drop()
+    await until(lambda: len(env.clock.sleeps) >= 1)
+    assert env.clock.sleeps.pop(0) == 1
+    await env.clock.advance(1)
+    await env.connected()
+    assert env.fake.connections == 2 and env.client.states() == {NOISE: "off"}
+
+
+async def test_backoff_is_capped_at_60_seconds_and_resets_after_auth(env):
+    env.fail_connects = 9
+    env.start()
+    seen = []
+    while len(seen) < 9:
+        await until(lambda: env.clock.sleeps)
+        delay = env.clock.sleeps.pop(0)
+        seen.append(delay)
+        await env.clock.advance(delay)
+    assert seen == [1, 2, 4, 8, 16, 32, 60, 60, 60]
+    await env.connected()
+    await env.fake.drop()
+    await until(lambda: env.clock.sleeps)
+    assert env.clock.sleeps == [1]
+
+
+async def test_auth_invalid_stays_disconnected_and_retries_at_the_ceiling(env, caplog):
+    env.fake.reject_auth = True
+    with caplog.at_level(logging.DEBUG):
+        env.start()
+        await until(lambda: env.clock.sleeps)
+    assert not env.client.connected and env.client.status == "disconnected"
+    assert env.clock.sleeps == [60]
+    assert "rejected" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+async def test_the_token_never_reaches_the_log(env, caplog):
+    with caplog.at_level(logging.DEBUG):
+        env.start()
+        await env.connected()
+        await env.fake.change(NOISE, "on")
+        await env.fake.send_raw({"type": "garbage", "access_token": "x"})
+        await env.fake.drop()
+        await until(lambda: env.clock.sleeps)
+    assert TOKEN not in caplog.text
+
+
+async def test_malformed_messages_are_ignored(env):
+    env.start()
+    await env.connected()
+    sub_id = env.fake.sent("subscribe_entities")[0]["id"]
+    for bad in ([1, 2], {"type": "event"}, {"id": sub_id, "type": "event", "event": {"c": {NOISE: "x"}}},
+                {"id": sub_id, "type": "event", "event": {"a": {NOISE: {"s": 5}}}}):
+        await env.fake.send_raw(bad)
+    await env.fake.change(NOISE, "on")
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    assert env.client.connected
+
+
+async def test_search_matches_id_or_name_case_insensitively(env):
+    env.start()
+    await env.connected()
+    assert [e.entity_id for e in await env.client.search("NURSERY")] == [NOISE]
+    assert [e.entity_id for e in await env.client.search("temperature")] == [TEMP]
+    (hit,) = await env.client.search("kitchen")
+    assert (hit.entity_id, hit.name, hit.state) == ("light.kitchen", "light.kitchen", "on")
+    assert len(await env.client.search("")) == 4
+
+
+async def test_search_filters_by_domain_before_the_limit(env):
+    env.fake.states = [*(state(f"sensor.photo_{i:03}", "1") for i in range(80)), state("image.photo_courier", "t1")]
+    env.start(entities=())
+    await env.connected()
+    assert [e.entity_id for e in await env.client.search("photo", domain="image")] == ["image.photo_courier"]
+    assert await env.client.search("photo", domain="imag") == []
+
+
+async def test_search_lists_each_entitys_attribute_names_a_card_field_can_read(env):
+    env.fake.states = [state("device_tracker.courier", "not_home", "Courier", latitude=41.003783, courier_name="Marco",
+                             **{"Bad Name": 1, "x" * 65: 2})]
+    env.start(entities=())
+    await env.connected()
+    (hit,) = await env.client.search("courier")
+    assert hit.attributes == ("courier_name", "friendly_name", "latitude")
+
+
+async def test_search_caps_at_the_limit(env):
+    env.fake.states = [state(f"sensor.s{i:03}", "1") for i in range(80)]
+    env.start(entities=())
+    await env.connected()
+    assert len(await env.client.search("sensor")) == 50
+    assert len(await env.client.search("sensor", limit=5)) == 5
+
+
+async def test_search_refreshes_states_at_most_every_30_seconds(env):
+    env.start()
+    await env.connected()
+    env.fake.states.append(state("sensor.new_one", "3"))
+    assert await env.client.search("new_one") == []  # cache from connect is fresh
+    await env.clock.advance(30)
+    assert [e.entity_id for e in await env.client.search("new_one")] == ["sensor.new_one"]
+    assert len(env.fake.sent("get_states")) == 2
+    await env.client.search("new_one")
+    assert len(env.fake.sent("get_states")) == 2
+
+
+async def test_search_serves_the_cache_while_disconnected(env):
+    env.start()
+    await env.connected()
+    env.fail_connects = 99
+    await env.fake.drop()
+    await until(lambda: not env.client.connected)
+    await env.clock.advance(31)
+    assert [e.entity_id for e in await env.client.search("nursery")] == [NOISE]
+
+
+async def test_search_without_any_cache_is_unavailable(env):
+    env.fail_connects = 99
+    env.start()
+    await until(lambda: env.clock.sleeps)
+    with pytest.raises(HaUnavailable):
+        await env.client.search("x")
+
+
+async def test_a_slow_refresh_times_out_and_serves_the_cache(env):
+    env.start()
+    await env.connected()
+    env.fake.answer_get_states = False
+    await env.clock.advance(30)
+    search = asyncio.create_task(env.client.search("nursery"))
+    await until(lambda: len(env.fake.sent("get_states")) == 2)
+    await env.clock.advance(5)
+    assert [e.entity_id for e in await search] == [NOISE]
+
+
+# ---- attributes, home and listeners (info cards) -----------------------------------------------
+
+
+class Listened:
+    def __init__(self, client) -> None:
+        self.calls = 0
+        self.remove = client.add_listener(self._hit)
+
+    def _hit(self) -> None:
+        self.calls += 1
+
+
+async def test_entity_data_carries_state_and_attributes_from_the_initial_load(env):
+    env.start(entities=(COURIER,))
+    await env.connected()
+    data = env.client.entity(COURIER)
+    assert data.state == "not_home"
+    assert (data.attributes["latitude"], data.attributes["longitude"]) == (41.013737, -122.4188)
+    assert env.client.entity(TEMP) is None  # not tracked
+
+
+async def test_an_attribute_only_change_updates_entity_and_fires_listeners_but_not_on_change(env):
+    env.start(entities=(COURIER,))
+    await env.connected()
+    heard, before = Listened(env.client), env.changes
+    await env.fake.change(COURIER, None, {"latitude": 41.023691})
+    await until(lambda: env.client.entity(COURIER).attributes["latitude"] == 41.023691)
+    assert heard.calls == 1 and env.changes == before
+    assert env.client.entity(COURIER).attributes["longitude"] == -122.4188  # merged, not replaced
+    assert env.client.entity(COURIER).state == "not_home"
+
+
+async def test_a_state_change_fires_both_listeners_and_on_change(env):
+    env.start(entities=(COURIER,))
+    await env.connected()
+    heard, before = Listened(env.client), env.changes
+    await env.fake.change(COURIER, "home")
+    await until(lambda: env.client.entity(COURIER).state == "home")
+    assert heard.calls == 1 and env.changes == before + 1
+
+
+async def test_an_attribute_removal_drops_the_key(env):
+    env.start(entities=(COURIER,))
+    await env.connected()
+    await env.fake.change(COURIER, None, removed_attributes=["latitude", "longitude"])
+    await until(lambda: "latitude" not in env.client.entity(COURIER).attributes)
+    assert "longitude" not in env.client.entity(COURIER).attributes
+    assert env.client.entity(COURIER).attributes["gps_accuracy"] == 12
+
+
+async def test_entity_attributes_cannot_be_mutated_by_a_reader(env):
+    env.start(entities=(COURIER,))
+    await env.connected()
+    with pytest.raises(TypeError):
+        env.client.entity(COURIER).attributes["latitude"] = 0
+
+
+async def test_home_comes_from_get_config(env):
+    env.start()
+    await env.connected()
+    assert env.client.home == (41.004081, -122.4014)
+
+
+async def test_home_is_none_when_get_config_is_refused(env):
+    env.fake.config = None
+    env.start()
+    await env.connected()
+    assert env.client.home is None
+
+
+@pytest.mark.parametrize("config", [{"latitude": "x", "longitude": 1}, {"latitude": 91.0, "longitude": 0.0}, {}])
+async def test_home_is_none_when_get_config_has_no_usable_location(env, config):
+    env.fake.config = config
+    env.start()
+    await env.connected()
+    assert env.client.home is None
+
+
+async def test_connect_and_disconnect_notify_listeners_and_disconnect_clears_data(env):
+    heard = Listened(env.client)
+    env.start(entities=(COURIER,))
+    await env.connected()
+    assert heard.calls == 1
+    await env.fake.drop()
+    await until(lambda: not env.client.connected)
+    assert heard.calls == 2
+    assert env.client.entity(COURIER) is None
+
+
+async def test_a_removed_listener_is_not_called_and_a_failing_one_does_not_break_others(env):
+    def boom() -> None:
+        raise RuntimeError("listener bug")
+
+    env.client.add_listener(boom)
+    gone = Listened(env.client)
+    gone.remove()
+    heard = Listened(env.client)
+    env.start(entities=(COURIER,))
+    await env.connected()
+    await env.fake.change(COURIER, None, {"latitude": 1.0})
+    await until(lambda: env.client.entity(COURIER).attributes["latitude"] == 1.0)
+    assert gone.calls == 0 and heard.calls == 2
+
+
+async def test_null_ha_has_no_entities_home_or_events():
+    from director.ha import NullHa
+
+    null = NullHa()
+    assert null.entity(COURIER) is None and null.home is None
+    null.add_listener(lambda: None)()
