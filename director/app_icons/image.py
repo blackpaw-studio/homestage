@@ -14,6 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ICON_SIDE = 512
 FORMATS = ("PNG", "JPEG")  # judged by Pillow from the bytes, never by a name or a content type
+MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")  # only picks the error code: Pillow still decides
 
 
 class BadIcon(ValueError):
@@ -25,19 +26,22 @@ class BadIcon(ValueError):
 
 
 def open_icon(data: bytes, max_bytes: int, max_pixels: int = MAX_ARTWORK_PIXELS) -> Image.Image:
-    """The image header-parsed (not yet decoded). Raises BadIcon: too_large, unsupported_type or bad_image."""
+    """The image header-parsed, not yet decoded. Raises BadIcon: too_large, unsupported_type (neither PNG
+    nor JPEG), bad_size (over `max_pixels`, bombs included) or bad_image (a PNG or JPEG that won't parse)."""
     if len(data) > max_bytes:
         raise BadIcon("too_large")
+    if data and not data.startswith(MAGIC):
+        raise BadIcon("unsupported_type")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             image = Image.open(io.BytesIO(data), formats=FORMATS)
-    except Image.UnidentifiedImageError:
-        raise BadIcon("unsupported_type") from None
-    except Exception:  # noqa: BLE001 - any parser failure, bombs included
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise BadIcon("bad_size") from None
+    except Exception:  # noqa: BLE001 - any parser failure
         raise BadIcon("bad_image") from None
     if image.width * image.height > max_pixels:
-        raise BadIcon("bad_image")
+        raise BadIcon("bad_size")
     return image
 
 
