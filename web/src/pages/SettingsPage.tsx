@@ -46,6 +46,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const [draft, setDraft] = useState<Draft>(original);
   const [tried, setTried] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [iconsKey, setIconsKey] = useState(0);
   const save = useEditorSave(api, loaded, onSaved);
   const changes = countChanges(original, draft);
   const tz = loaded.info.location.tz;
@@ -72,6 +73,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
       icon_storefront: draft.icon_storefront,
     }));
     if (!res) return;
+    if (res.settings.icon_storefront !== original.icon_storefront) setIconsKey((k) => k + 1); // sources may change
     setOriginal(pick(res));
     setDraft(pick(res));
     setTried(false);
@@ -95,7 +97,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
         <div class="settings__form">
         <ReceiverGroup receiver={receiver} />
         <AppleTvsGroup api={api} list={appleTvs.list} reload={appleTvs.reload} />
-        <AppIconsGroup api={api} />
+        <AppIconsGroup api={api} refreshKey={iconsKey} />
         <form class="settings__form" novalidate onSubmit={submit}>
           {save.conflict ? <ConflictNotice busy={save.saving} onKeepMine={() => void submit()} onDiscardMine={discardMine} /> : null}
           {save.problem ? <div class="notice notice--error" role="alert"><div><strong>That didn’t work</strong>{save.problem}</div></div> : null}

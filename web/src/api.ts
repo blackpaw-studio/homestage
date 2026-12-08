@@ -428,12 +428,12 @@ export class AppleTvInUseError extends Error {
   }
 }
 
-/** The current artwork as a small JPEG; `version` (the playing title or hash) busts the browser cache. */
 const appIconPath = (bundleId: string): string => `/api/app-icons/${encodeURIComponent(bundleId)}`;
 
 /** An app's shown icon as an <img> URL; a new `version` makes the browser fetch it again. */
 export const appIconUrl = (bundleId: string, version: number): string => `${appIconPath(bundleId)}?v=${version}`;
 
+/** The current artwork as a small JPEG; `version` (the playing title or hash) busts the browser cache. */
 export const appleTvArtworkUrl = (id: string, version: string): string =>
   `/api/apple-tvs/${encodeURIComponent(id)}/artwork?v=${encodeURIComponent(version)}`;
 

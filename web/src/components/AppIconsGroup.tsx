@@ -4,18 +4,18 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, appIconUrl, type Api, type AppIcon } from '../api';
 import { monogramGlyph, sourceLabel, tooLargeError } from '../appIconsModel';
-import { Button, Icon } from './ui';
+import { Icon } from './ui';
 
 export interface AppIconsGroupProps {
   readonly api: Api;
+  /** A new value reloads the list, as after a save that changed the App Store country. */
+  readonly refreshKey?: number;
 }
 
-interface RowProblem {
-  readonly bundleId: string;
-  readonly message: string;
-}
+type ByApp<T> = Readonly<Record<string, T>>;
 
 const failed = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
+const without = <T,>(map: ByApp<T>, key: string): ByApp<T> => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key));
 
 interface RowProps {
   readonly app: AppIcon;
@@ -30,7 +30,7 @@ function Row({ app, version, busy, problem, onFile, onRemove }: RowProps) {
   const name = app.name ?? app.bundle_id;
   const verb = app.source === 'upload' ? 'Replace' : 'Upload';
   return (
-    <li class={`atv-row app-icon-row${problem ? ' is-error' : ''}`}>
+    <li class={`atv-row app-icon-row${problem ? ' is-error' : ''}`} aria-busy={busy || undefined}>
       {app.source
         ? <img class="tile app-icon" src={appIconUrl(app.bundle_id, version)} alt={`${name} icon`} width={44} height={44} />
         : <span class="tile app-icon app-icon--mono" aria-hidden="true">{monogramGlyph(app.name, app.bundle_id)}</span>}
@@ -48,7 +48,7 @@ function Row({ app, version, busy, problem, onFile, onRemove }: RowProps) {
             }} />
         </label>
         {app.source === 'upload'
-          ? <Button small label="Remove" disabled={busy} onClick={onRemove} />
+          ? <button class="btn btn--small" type="button" disabled={busy} aria-label={`Remove the icon for ${name}`} onClick={onRemove}>Remove</button>
           : null}
       </span>
       {problem ? <div class="row-note row-note--danger" role="alert">{Icon.alert()}<div><strong>That didn’t work</strong>{problem}</div></div> : null}
@@ -56,39 +56,45 @@ function Row({ app, version, busy, problem, onFile, onRemove }: RowProps) {
   );
 }
 
-export function AppIconsGroup({ api }: AppIconsGroupProps) {
+export function AppIconsGroup({ api, refreshKey = 0 }: AppIconsGroupProps) {
   const [apps, setApps] = useState<readonly AppIcon[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<RowProblem | null>(null);
-  const [versions, setVersions] = useState<Readonly<Record<string, number>>>({});
+  const [busy, setBusy] = useState<ByApp<true>>({});
+  const [problems, setProblems] = useState<ByApp<string>>({});
+  const [versions, setVersions] = useState<ByApp<number>>({});
 
   useEffect(() => {
     let live = true;
     api.appIcons()
-      .then((list) => { if (live) setApps(list); })
+      .then((list) => {
+        if (!live) return;
+        setApps(list);
+        setLoadError(null);
+        // A reload can follow a change of country: fetch every preview again.
+        setVersions((v) => Object.fromEntries(list.map((a) => [a.bundle_id, (v[a.bundle_id] ?? 0) + 1])));
+      })
       .catch((e: unknown) => { if (live) setLoadError(failed(e, 'The app list couldn’t be loaded.')); });
     return () => { live = false; };
-  }, [api]);
+  }, [api, refreshKey]);
 
   const act = async (bundleId: string, run: () => Promise<{ readonly source: AppIcon['source'] }>) => {
-    setBusy(bundleId);
-    setProblem(null);
+    setBusy((b) => ({ ...b, [bundleId]: true }));
+    setProblems((p) => without(p, bundleId));
     try {
       const { source } = await run();
       setApps((list) => list?.map((a) => (a.bundle_id === bundleId ? { ...a, source } : a)) ?? list);
       setVersions((v) => ({ ...v, [bundleId]: (v[bundleId] ?? 0) + 1 }));
     } catch (e) {
-      setProblem({ bundleId, message: failed(e, 'The icon couldn’t be saved. Try again in a moment.') });
+      setProblems((p) => ({ ...p, [bundleId]: failed(e, 'The icon couldn’t be saved. Try again in a moment.') }));
     } finally {
-      setBusy(null);
+      setBusy((b) => without(b, bundleId));
     }
   };
 
   const upload = (bundleId: string, file: File) => {
     const tooBig = tooLargeError(file.size);
     if (tooBig) {
-      setProblem({ bundleId, message: tooBig });
+      setProblems((p) => ({ ...p, [bundleId]: tooBig }));
       return;
     }
     void act(bundleId, () => api.uploadAppIcon(bundleId, file));
@@ -104,8 +110,8 @@ export function AppIconsGroup({ api }: AppIconsGroupProps) {
       );
     }
     return apps.map((app) => (
-      <Row key={app.bundle_id} app={app} version={versions[app.bundle_id] ?? 0} busy={busy === app.bundle_id}
-        problem={problem?.bundleId === app.bundle_id ? problem.message : null}
+      <Row key={app.bundle_id} app={app} version={versions[app.bundle_id] ?? 0} busy={busy[app.bundle_id] === true}
+        problem={problems[app.bundle_id] ?? null}
         onFile={(file) => upload(app.bundle_id, file)}
         onRemove={() => void act(app.bundle_id, () => api.deleteAppIcon(app.bundle_id))} />
     ));
