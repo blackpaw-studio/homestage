@@ -195,6 +195,7 @@ async def test_get_settings_has_the_contract_shape(client):
                    "active_hours": None}],
         "map_tiles": {"url_template": DEFAULT_URL_TEMPLATE, "attribution": DEFAULT_ATTRIBUTION,
                       "api_key_set": False},
+        "icon_storefront": "us",
     }
     assert "api_key" not in data["settings"]["map_tiles"]
     assert data["info"] == {

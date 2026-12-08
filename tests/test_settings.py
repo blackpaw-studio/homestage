@@ -315,6 +315,7 @@ def test_to_dict_is_the_documented_wire_shape():
         ],
         "map_tiles": {"url_template": DEFAULT_URL_TEMPLATE, "attribution": DEFAULT_ATTRIBUTION,
                       "api_key_set": False},
+        "icon_storefront": "us",
     }
 
 
@@ -560,3 +561,41 @@ def test_removing_a_now_playing_source_a_rule_still_uses_raises_source_in_use():
                                  rules=[rule("tv-time", name="TV time", source_id="tv-now", trigger=NP_TRIGGER)])),
                  make_cfg(), {CAM_URL: FRAME}, saved, apple_tv_ids=frozenset({"living-room"}))
     assert exc.value.rule_names == ("TV time",)
+
+
+# ---- app icon storefront -------------------------------------------------------------------
+
+STOREFRONT_HELP = "must be a two-letter lowercase country code, like us or gb"
+
+
+def test_the_icon_storefront_defaults_to_us():
+    from director.settings import from_config
+
+    assert from_config(make_cfg()).icon_storefront == "us"
+
+
+def test_a_save_sets_the_icon_storefront_and_the_file_form_reloads_it():
+    from director.settings import to_file_dict
+
+    s = check(raw(icon_storefront="gb"))
+    assert s.icon_storefront == "gb"
+    assert check(to_file_dict(s), current=None).icon_storefront == "gb"
+
+
+def test_a_save_without_the_storefront_keeps_the_current_one():
+    cur = check(raw(icon_storefront="jp"))
+    assert check(raw(), current=cur).icon_storefront == "jp"
+
+
+@pytest.mark.parametrize("storefront", ["US", "usa", "u", "u1", "", "../", "g b"])
+def test_an_invalid_storefront_is_a_field_error_with_a_message(storefront):
+    assert errors(raw(icon_storefront=storefront))["icon_storefront"] == STOREFRONT_HELP
+
+
+def test_a_storefront_that_is_not_a_string_is_a_field_error():
+    assert "icon_storefront" in errors(raw(icon_storefront=7))
+
+
+def test_a_null_storefront_keeps_the_current_one():
+    cur = check(raw(icon_storefront="jp"))
+    assert check(raw(icon_storefront=None), current=cur).icon_storefront == "jp"

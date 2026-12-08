@@ -8,6 +8,7 @@ a sunset window) migrates to one source and one sun rule; see `migrate_v1`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -57,6 +58,11 @@ MIGRATED_RULE_ID = "golden-hour"
 MIGRATED_RULE_NAME = "Golden hour"
 
 
+DEFAULT_STOREFRONT = "us"
+STOREFRONT = re.compile(r"^[a-z]{2}$")
+STOREFRONT_HELP = "must be a two-letter lowercase country code, like us or gb"
+
+
 class FrameSize(NamedTuple):
     w: int
     h: int
@@ -69,6 +75,7 @@ class EffectiveSettings:
     sources: tuple[Source, ...]
     rules: tuple[Rule, ...]
     map_tiles: MapTiles = MapTiles()
+    icon_storefront: str = DEFAULT_STOREFRONT  # the App Store country app icons are looked up in
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -150,6 +157,8 @@ class SettingsPatch(_Model):
     rules: tuple[RulePatch, ...]
     # Absent keeps the current tiles (a client that predates map tiles never resets them).
     map_tiles: MapTilesPatch | None = None
+    # Absent or null keeps the current storefront.
+    icon_storefront: StrictStr | None = None
 
 
 class _WindowV1(_Model):
@@ -215,6 +224,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "rules": [rule_to_dict(r) for r in settings.rules],
         "map_tiles": {"url_template": tiles.url_template, "attribution": tiles.attribution,
                       "api_key_set": tiles.api_key is not None},
+        "icon_storefront": settings.icon_storefront,
     }
 
 
@@ -394,6 +404,15 @@ def _check_map_tiles(patch: SettingsPatch, cfg: Config, current: EffectiveSettin
     return MapTiles(url_template=tiles.url_template, attribution=tiles.attribution.strip(), api_key=key)
 
 
+def _check_storefront(patch: SettingsPatch, current: EffectiveSettings | None, errors: dict[str, str]) -> str:
+    kept = current.icon_storefront if current is not None else DEFAULT_STOREFRONT
+    if patch.icon_storefront is None:
+        return kept
+    if not STOREFRONT.fullmatch(patch.icon_storefront):
+        errors["icon_storefront"] = STOREFRONT_HELP
+    return patch.icon_storefront
+
+
 def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: EffectiveSettings | None,
                  errors: dict[str, str], apple_tv_ids: frozenset[str] | None = None) -> list[Rule]:
     known = None if current is None else frozenset(r.id for r in current.rules)
@@ -440,6 +459,7 @@ def validate(
     source_ids = frozenset(s.id for s in patch.sources if s.id is not None) | frozenset(s.id for s in sources)
     rules = _check_rules(patch, source_ids, current, errors, apple_tv_ids)
     map_tiles = _check_map_tiles(patch, cfg, current, errors)
+    storefront = _check_storefront(patch, current, errors)
     if errors:
         raise SettingsInvalid(errors)
     return EffectiveSettings(
@@ -448,6 +468,7 @@ def validate(
         sources=tuple(sources),
         rules=tuple(rules),
         map_tiles=map_tiles,
+        icon_storefront=storefront,
     )
 
 
