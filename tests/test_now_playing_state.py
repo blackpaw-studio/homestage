@@ -49,6 +49,14 @@ def test_a_push_sets_the_metadata_and_wakes_and_renders():
     assert (state.position, state.duration, state.artwork_hash, state.updated_at) == (1394.0, 2462.0, "art-1", T0)
 
 
+def test_a_push_is_normalised_and_keeps_its_media_type():
+    composite = replace(TV, title="Harbor Lights · S2 E5 — The Keeper’s Log", series=None, season=None, episode=None,
+                        media_type="video")
+    state, _ = reduce(connected(), Push(composite, T0), NAMES)
+    assert (state.series, state.season, state.episode, state.title, state.media_type) == (
+        "Harbor Lights", 2, 5, "The Keeper’s Log", "video")
+
+
 def test_the_app_list_name_wins_over_the_mrp_name():
     state, _ = reduce(connected(), Push(TV, T0), NAMES)
     assert state.app_name == "Apple TV"

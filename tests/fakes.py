@@ -501,10 +501,12 @@ class FakePlaying:
     """pyatv's Playing: what the Apple TV reports."""
 
     def __init__(self, state: str = "Idle", title=None, artist=None, album=None, series=None, season=None,
-                 episode=None, position=None, total_time=None, hash: str | None = None) -> None:
-        from pyatv.const import DeviceState
+                 episode=None, position=None, total_time=None, hash: str | None = None,
+                 media_type: str = "Unknown") -> None:
+        from pyatv.const import DeviceState, MediaType
 
         self.device_state = getattr(DeviceState, state)
+        self.media_type = getattr(MediaType, media_type)
         self.title, self.artist, self.album = title, artist, album
         self.series_name, self.season_number, self.episode_number = series, season, episode
         self.position, self.total_time = position, total_time

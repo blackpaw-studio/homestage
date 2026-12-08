@@ -134,6 +134,15 @@ async def test_poll_reads_what_is_playing_and_the_app():
                             position=1394.0, duration=2462.0, artwork_id="art-1")
 
 
+@pytest.mark.parametrize(("media_type", "expected"), [("Video", "video"), ("TV", "tv"), ("Music", "music"),
+                                                      ("Unknown", None)])
+async def test_poll_reads_the_media_type(media_type: str, expected: str | None):
+    fake = FakePyatv([LIVING])
+    fake.playing, fake.app = FakePlaying("Playing", title="Cardassians", media_type=media_type), None
+    link = await boundary(fake).connect(library_entry(), creds())
+    assert (await link.poll()).media_type == expected
+
+
 async def test_push_updates_arrive_as_samples_and_a_lost_link_is_reported_once():
     fake = FakePyatv([LIVING])
     link = await boundary(fake).connect(library_entry(), creds())

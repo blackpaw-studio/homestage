@@ -121,6 +121,9 @@ def _seconds(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
 
 
+MEDIA_TYPES = {"Music": "music", "Video": "video", "TV": "tv"}  # pyatv MediaType names; Unknown is None
+
+
 def sample_of(playing: Any, metadata: Any) -> Sample:
     """A Sample from pyatv's Playing and the metadata's current app and artwork id."""
     try:
@@ -141,6 +144,7 @@ def sample_of(playing: Any, metadata: Any) -> Sample:
         series=_text(playing.series_name), season=_int(playing.season_number), episode=_int(playing.episode_number),
         position=_seconds(playing.position), duration=duration or None,
         artwork_id=artwork_id or _text(getattr(playing, "hash", None)),
+        media_type=MEDIA_TYPES.get(getattr(getattr(playing, "media_type", None), "name", "")),
     )
 
 

@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Union
 
+from director.np_metadata import normalise
+
 Status = Literal["connecting", "connected", "needs_repair"]
 PLAY_STATES = frozenset({"playing", "paused", "idle", "stopped", "loading", "seeking", "unknown"})
 
@@ -37,6 +39,7 @@ class Sample:
     position: float | None
     duration: float | None
     artwork_id: str | None
+    media_type: str | None = None  # "music", "video", "tv"; None when MRP doesn't say
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,7 @@ class NpState:
     duration: float | None = None  # seconds; None for live streams
     artwork_hash: str | None = None
     updated_at: datetime | None = None
+    media_type: str | None = None
 
     @property
     def playing(self) -> bool:
@@ -135,12 +139,13 @@ def reduce(state: NpState, event: Event, app_names: Mapping[str, str]) -> tuple[
     return _diff(state, _sampled(event.sample, event.at, app_names))
 
 
-def _sampled(s: Sample, at: datetime, app_names: Mapping[str, str]) -> NpState:
+def _sampled(sample: Sample, at: datetime, app_names: Mapping[str, str]) -> NpState:
+    s = normalise(sample)
     name = app_names.get(s.app_id) if s.app_id is not None else None
     return NpState(status="connected", play_state=s.play_state if s.play_state in PLAY_STATES else "unknown",
                    app_id=s.app_id, app_name=name or s.app_name, title=s.title, artist=s.artist, album=s.album,
                    series=s.series, season=s.season, episode=s.episode, position=s.position, duration=s.duration,
-                   artwork_hash=s.artwork_id, updated_at=at)
+                   artwork_hash=s.artwork_id, updated_at=at, media_type=s.media_type)
 
 
 def _diff(old: NpState, new: NpState) -> tuple[NpState, Changed]:
