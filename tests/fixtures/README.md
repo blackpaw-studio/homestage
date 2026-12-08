@@ -5,8 +5,9 @@
   traffic. Identifiers and addresses are synthetic (RFC 5737 / 3849 ranges).
 - `mr_dryrun_signals.json`: the MediaRemote data-channel messages (type, client
   bundle id, playback state) from a registration dry run. Nothing played.
-- `np/`: placeholder artwork (generated gradients and shapes, no real art) and the
-  Now Playing layout type-spec the tests check the renderer against.
+- `np/`: placeholder artwork and a placeholder app icon (generated gradients and shapes,
+  no real art or brand icon; `art-still.png` and `icon-example.png` come from
+  `docs/design/np-v3/mock.py`) and the Now Playing layout type-spec.
 - `cards/`: pinned render baselines (regenerate with `scripts/card-baselines.py`).
   Their map tiles are drawn procedurally by `tests/card_scenes.py`; no provider imagery.
 - `frame_320x180.jpg`: a generated test pattern.

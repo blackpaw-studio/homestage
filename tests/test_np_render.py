@@ -10,6 +10,7 @@ import json
 from dataclasses import replace
 from datetime import timedelta
 from functools import cache
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops
@@ -130,3 +131,37 @@ def test_frames_match_the_v2_mockups_up_to_edge_antialiasing(state: str) -> None
                                  Image.open(MOCKUPS / f"{state}-1088.png").convert("RGB")).convert("L")
     assert sum(diff.histogram()[16:]) <= MOCKUP_EDGE_PIXELS
     assert sum(i * n for i, n in enumerate(diff.histogram())) / (SIZE * SIZE) < MOCKUP_MEAN_DIFF
+
+
+V3_SHOTS = Path(__file__).resolve().parents[1] / "docs/design/np-v3/shots"  # mock.py's renders, normative
+V3_STATES = {"a-tv-poster": "np-poster", "b-tv-noart": "np-tv-noart", "c-title-only": "np-title-only",
+             "c2-title-only-no-icon": "np-no-icon", "d-movie-still": "np-movie", "e-music": "np-music"}
+V3_MEAN_DIFF = 0.1  # mean channel difference over the frame, out of 255
+V3_EDGE_PIXELS = 64  # pixels that may differ by more than 15
+
+
+def _mock_inputs(scene):
+    """The scene's art and icon as mock.py feeds them: straight from the PNG, not through the decoder."""
+    art = None if scene.art is None else Image.open(ASSETS / f"art-{scene.art}.png").convert("RGB")
+    icon = None if scene.icon is None else Image.open(ASSETS / f"icon-{scene.icon}.png").convert("RGB")
+    return art, icon
+
+
+@pytest.mark.xfail(strict=True, reason="v3 card lands in steps 7-11")
+@pytest.mark.parametrize("shot", sorted(V3_STATES))
+def test_frames_match_the_v3_mockups(shot: str) -> None:
+    scene = NP_SCENES[V3_STATES[shot]]
+    art, icon = _mock_inputs(scene)
+    renderer = NowPlayingRenderer(SIZE, TZ, icons=lambda _bundle: icon)
+    frame = renderer.render(scene.state, NOW, artwork=art, device=DEVICE).image
+    diff = ImageChops.difference(frame, Image.open(V3_SHOTS / f"{shot}.png").convert("RGB")).convert("L")
+    assert sum(diff.histogram()[16:]) <= V3_EDGE_PIXELS
+    assert sum(i * n for i, n in enumerate(diff.histogram())) / (SIZE * SIZE) < V3_MEAN_DIFF
+
+
+@pytest.mark.xfail(strict=True, reason="the v3 clock lands in step 7")
+def test_the_delivery_card_matches_the_v3_mockup() -> None:
+    from tests.card_scenes import SCENES, render_scene
+
+    frame = render_scene(SCENES["delivery-near"], SIZE).image
+    assert ImageChops.difference(frame, Image.open(V3_SHOTS / "delivery-near.png").convert("RGB")).getbbox() is None
