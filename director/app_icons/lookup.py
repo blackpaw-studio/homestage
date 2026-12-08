@@ -65,6 +65,22 @@ class ItunesLookup:
 
     # ---- reading (sync, disk only) ------------------------------------------------------------
 
+    def country(self) -> str:
+        return self._country()
+
+    def cached(self, bundle_id: str) -> bool:
+        paths = self._paths(bundle_id)
+        return paths is not None and paths[1].is_file()
+
+    def png(self, bundle_id: str) -> bytes | None:
+        paths = self._paths(bundle_id)
+        if paths is None:
+            return None
+        try:
+            return paths[1].read_bytes()
+        except OSError:
+            return None
+
     def icon(self, bundle_id: str) -> Image.Image | None:
         """The cached icon for the current storefront, fresh or stale; None if there is none."""
         paths = self._paths(bundle_id)

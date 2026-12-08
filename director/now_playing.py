@@ -157,8 +157,9 @@ def _size(image: Image.Image) -> int:
 
 class NowPlayingService:
     def __init__(self, store: StoreLike, boundary: BoundaryLike, clock: Clock, on_change: Callable[[], None],
-                 poll_s: float = POLL_S) -> None:
+                 poll_s: float = POLL_S, on_app: Callable[[str], None] | None = None) -> None:
         self._store = store
+        self._on_app = on_app  # an app was seen playing (the icon resolver prefetches its icon)
         self._boundary = boundary
         self._clock = clock
         self._on_change = on_change
@@ -383,6 +384,11 @@ class NowPlayingService:
             self._store.note_app(device_id, state.app_id or "", state.app_name)
         except OSError as exc:
             _LOGGER.warning("could not remember the app seen playing (%s)", exc.strerror)
+        if self._on_app is not None and state.app_id:
+            try:
+                self._on_app(state.app_id)
+            except Exception as exc:  # noqa: BLE001 - an icon prefetch must never break the link
+                _LOGGER.error("app seen callback failed: %s", type(exc).__name__)
 
     def _notify(self, device_id: str) -> None:
         for listener in tuple(self._listeners.values()):

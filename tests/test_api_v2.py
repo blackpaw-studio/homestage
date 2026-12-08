@@ -123,6 +123,10 @@ class Env:
         self.environ: dict[str, str] = {}
         self.cfg = CFG
         self.apple_tv_ids = frozenset({"living-room"})
+        self.saves = 0
+
+    def _saved(self) -> None:
+        self.saves += 1
 
     def app(self):
         from director.card.history import HistoryCache
@@ -147,7 +151,8 @@ class Env:
         app = build_api_app(self.control)
         install_v2(app, self.control, ApiV2(self.cfg, self.store, self.cache, self.web_root, "1.2.3", self.ha,
                                             card_kit=kit, card_snapshots=self.card_snapshots,
-                                            card_replay=self.card_replay, apple_tvs=lambda: self.apple_tv_ids))
+                                            card_replay=self.card_replay, apple_tvs=lambda: self.apple_tv_ids,
+                                            after_save=self._saved))
         return app
 
 
@@ -235,7 +240,7 @@ async def test_put_round_trips_persists_and_wakes_the_runner(client, env):
     assert resp.status == 200
     saved = await resp.json()
     assert saved["settings_version"] == 1 and saved["settings"]["enabled"] is False
-    assert env.control.settings_changes == 1
+    assert env.control.settings_changes == 1 and env.saves == 1
     assert json.loads(env.path.read_text())["settings"]["retry_count"] == 5
     again = await (await client.get("/api/settings")).json()
     assert again == saved
@@ -947,3 +952,11 @@ async def test_a_now_playing_source_on_an_unknown_apple_tv_is_422_at_its_path(cl
     resp = await put(client, body(0, sources=[harbor(), {**NP_SOURCE, "now_playing": {"device_id": "den"}}]))
     assert resp.status == 422
     assert set((await resp.json())["fields"]) == {"sources.1.now_playing.device_id"}
+
+
+async def test_a_storefront_save_round_trips_and_a_bad_one_is_a_field_error(client, env):
+    resp = await put(client, body(0, icon_storefront="gb"))
+    assert resp.status == 200 and (await resp.json())["settings"]["icon_storefront"] == "gb"
+    resp = await put(client, body(1, icon_storefront="GB"))
+    assert resp.status == 422 and "icon_storefront" in (await resp.json())["fields"]
+    assert env.saves == 1

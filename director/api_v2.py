@@ -75,6 +75,8 @@ class ApiV2:
     receiver: Callable[[], ReceiverRuntime | None] | None = None
     # The Apple TV library's ids, which Now Playing sources and triggers must name; None = none known.
     apple_tvs: Callable[[], frozenset[str]] | None = None
+    # Called after each successful settings save (the icon resolver checks the storefront).
+    after_save: Callable[[], None] | None = None
 
 
 def _frame_json(size) -> dict | None:
@@ -280,6 +282,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
         deps.ha.set_entities(settings.ha_entities())
         if deps.card_snapshots is not None:
             deps.card_snapshots.clear()
+        if deps.after_save is not None:
+            deps.after_save()
         return web.json_response(settings_response(deps))
 
     async def get_snapshot(request: web.Request) -> web.Response:

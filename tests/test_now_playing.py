@@ -51,7 +51,8 @@ class Rig:
         boundary = PyatvAppleTvs(scan=self.fake.scan, pair=self.fake.pair, connect=timed, environ={}, timeout=1)
         self.wakes = 0
         self.renders: list[str] = []
-        self.service = NowPlayingService(self.store, boundary, self.clock, self._wake)
+        self.seen_apps: list[str] = []
+        self.service = NowPlayingService(self.store, boundary, self.clock, self._wake, on_app=self.seen_apps.append)
         self.service.add_listener(self.renders.append)
 
     def _wake(self) -> None:
@@ -298,6 +299,7 @@ async def test_apps_seen_playing_are_remembered_most_recent_first(tmp_path):
         rig.fake.link.push()
         recent = AppleTvStore(tmp_path).library.get("living-room").recent_apps
         assert [a.bundle_id for a in recent] == ["com.example.player", "com.apple.TVWatchList"]
+        assert rig.seen_apps == ["com.apple.TVWatchList", "com.example.player"]  # the icon prefetch hook
 
 
 async def test_close_leaves_no_pending_tasks_and_closes_every_link(tmp_path):

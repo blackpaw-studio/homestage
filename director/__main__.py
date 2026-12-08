@@ -17,6 +17,11 @@ import aiohttp
 from aiohttp import web
 
 from director.api import build_api_app
+from director.app_icons.fetch import CappedFetch
+from director.app_icons.fetch import http_fetch as icon_http_fetch
+from director.app_icons.lookup import ItunesLookup
+from director.app_icons.resolver import IconResolver, TaskSpawner
+from director.app_icons.uploads import IconUploads
 from director.card import CARD_SIZE_DEFAULT
 from director.card.render import CardRenderer
 from director.card.history import HistoryCache
@@ -148,6 +153,8 @@ class Services:
     now_playing: NowPlayingService | None = None
     apple_tv_setup: AppleTvSetup | None = None
     gate: PairingGate | None = None
+    icons: IconResolver | None = None
+    icon_tasks: TaskSpawner | None = None
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -158,6 +165,8 @@ class Services:
             await self.apple_tv_setup.close()
         if self.now_playing is not None:
             await self.now_playing.close()
+        if self.icon_tasks is not None:
+            await self.icon_tasks.close()
         if self.gate is not None:
             await self.gate.close()
         if self.hls is not None:
@@ -209,6 +218,19 @@ def data_dir(cfg: Config) -> Path:
     return Path(cfg.state_path).parent
 
 
+def build_icons(cfg: Config, settings: SettingsStore, apple_tvs: AppleTvStore, clock: Clock,
+                fetch: CappedFetch) -> tuple[IconResolver, TaskSpawner]:
+    """App icons under <data>/app-icons: uploads, then the iTunes cache for the settings' storefront."""
+    root = data_dir(cfg) / "app-icons"
+    tasks = TaskSpawner()
+    lookup = ItunesLookup(fetch, clock, root / "itunes", lambda: settings.current().icon_storefront)
+
+    def known_apps() -> list[str]:
+        return [app.bundle_id for device in apple_tvs.library.devices for app in device.recent_apps]
+
+    return IconResolver(IconUploads(root / "uploads"), lookup, tasks.spawn, clock, known_apps), tasks
+
+
 def build_setup(cfg: Config, boot: ReceiverBoot, runner: Runner, slot: ReceiverSlot, remuxer: Remuxer,
                 clock: Clock, http: LazyHttp, gate: PairingGate | None = None) -> ReceiverSetup:
     """The wizard's controller; read-only when the config file manages the receiver."""
@@ -235,6 +257,7 @@ def build_ha(cfg: Config, clock: Clock, on_change, environ: Mapping[str, str]) -
 def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
+    icon_fetch: CappedFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -252,7 +275,9 @@ def build_services(
     slot = ReceiverSlot(lambda rt: Sender(rt.device, rt.credentials), cfg.hls.url_for, hls)
     apple_tvs = AppleTvStore(data_dir(cfg))
     boundary = PyatvAppleTvs()
-    now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: runner and runner.now_playing_changed())
+    icons, icon_tasks = build_icons(cfg, settings, apple_tvs, clock, icon_fetch or icon_http_fetch(http, version))
+    now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: runner and runner.now_playing_changed(),
+                                    on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, now_playing)
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
                       output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
@@ -279,9 +304,10 @@ def build_services(
     replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
-                                      receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids))
+                                      receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
+                                      after_save=icons.settings_saved))
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate)
+                    gate, icons, icon_tasks)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -298,6 +324,7 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
     _LOGGER.info("serving the API on %s:%d", cfg.api.bind_ip, cfg.api.port)
     ha_task = asyncio.create_task(services.ha.run())
     np_task = asyncio.create_task(services.now_playing.run())
+    services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
