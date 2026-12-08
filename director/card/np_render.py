@@ -56,10 +56,11 @@ SIDE_STEPS, SIDE_EASE = 256, 1.4  # the poster's left fade: a 256-step ramp, eas
 IconSource = Callable[[str | None], Image.Image | None]  # bundle id -> its icon, from memory or disk only
 
 
-def icon_image(icons: IconSource | None, np: NpMedia) -> Image.Image:
-    """The app's icon, else its monogram (from the name shown, else the bundle id)."""
-    image = icons(np.app_id) if icons is not None and np.app_id else None
-    return image if image is not None else monogram(np.app, np.app_id)
+def icon_image(icons: IconSource | None, app_id: str | None, app_name: str | None) -> Image.Image:
+    """The app's icon, else its monogram: from the app's own name (not the card's "Apple TV"
+    fallback), else its bundle id."""
+    image = icons(app_id) if icons is not None and app_id else None
+    return image if image is not None else monogram(app_name, app_id)
 
 
 def metrics(k: float) -> tuple[Measure, Cap]:
@@ -189,7 +190,7 @@ class NowPlayingRenderer:
         content = content_for(state, now, wall_clock(now, self._tz), device, art)
         icon = None
         if isinstance(content, NpMedia):
-            icon = icon_image(self._icons, content)
+            icon = icon_image(self._icons, state.app_id, state.app_name)
             content = replace(content, icon=IconInfo(self._glow_of(icon)))
         ops = layout_now_playing(content, self._measure, self._cap)
         layer = self._static(ops.static, artwork, icon)

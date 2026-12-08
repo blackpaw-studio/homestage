@@ -116,9 +116,19 @@ def test_the_resolved_icon_is_drawn_and_a_missing_one_falls_back_to_the_monogram
     assert r > g + 8 and r > b + 8
 
 
+def test_an_app_without_a_name_gets_its_bundle_ids_monogram_not_the_fallback_names() -> None:
+    from director.card.np_icon import monogram
+
+    unnamed = replace(NP_SCENES["np-noart"].state, app_id="com.example.player", app_name=None)
+    result = NowPlayingRenderer(SIZE, TZ).render(unnamed, NOW, artwork=None, device=DEVICE)
+    expected = paint(layout_now_playing(result.content, *metrics(2.0)), None, SIZE, icon=monogram(None, "com.example.player"))
+    assert ImageChops.difference(result.image, expected).getbbox() is None  # "P", not "A" from "Apple TV"
+
+
 def reference(result, artwork: Image.Image | None, size: int = SIZE, icons=None) -> Image.Image:
     """The whole frame painted in one pass, with no cache."""
-    icon = icon_image(icons, result.content) if isinstance(result.content, NpMedia) else None
+    content = result.content
+    icon = icon_image(icons, content.app_id, content.app) if isinstance(content, NpMedia) else None
     return paint(layout_now_playing(result.content, *metrics(2 * size / FRAME)), artwork, size, icon=icon)
 
 
