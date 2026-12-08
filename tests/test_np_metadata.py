@@ -41,9 +41,26 @@ def test_video_artist_is_the_series_and_a_season_album_is_the_season() -> None:
     assert fields(normalise(s)) == ("Harbor Lights", 2, None, "The Keeper’s Log")
 
 
-def test_an_album_that_is_not_a_season_sets_no_season() -> None:
+def test_an_album_that_is_not_a_season_is_no_episode_evidence() -> None:
     s = video(title="The Keeper’s Log", artist="Harbor Lights", album="Season Two")
-    assert fields(normalise(s)) == ("Harbor Lights", None, None, "The Keeper’s Log")
+    assert fields(normalise(s)) == (None, None, None, "The Keeper’s Log")
+
+
+@pytest.mark.parametrize("media_type", ["video", "tv"])
+def test_a_film_whose_artist_is_its_director_keeps_its_title_as_the_hero(media_type: str) -> None:
+    s = replace(BARE, media_type=media_type, title="Metropolis", artist="Fritz Lang")
+    assert fields(normalise(s)) == (None, None, None, "Metropolis")
+
+
+@pytest.mark.parametrize(("season", "episode"), [(2, 5), (2, None), (None, 5)])
+def test_a_season_or_episode_number_from_pyatv_makes_the_artist_the_series(season, episode) -> None:
+    s = video(title="Cardassians", artist="Harbor Lights", season=season, episode=episode)
+    assert fields(normalise(s)) == ("Harbor Lights", season, episode, "Cardassians")
+
+
+def test_a_parsed_season_and_episode_is_evidence_but_the_titles_own_series_wins() -> None:
+    s = video(title="Harbor Lights · S2 E5 — The Keeper’s Log", artist="Someone Else")
+    assert fields(normalise(s)) == ("Harbor Lights", 2, 5, "The Keeper’s Log")
 
 
 def test_series_dash_episode_splits_only_when_the_left_side_is_the_artist() -> None:

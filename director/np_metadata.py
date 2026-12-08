@@ -7,7 +7,9 @@ rule below fills only the fields still empty, in this order:
 1. pyatv's series, season and episode, as reported;
 2. a title `<Series> · S<n> E<n> — <Episode>` (U+00B7, U+2014) gives all four and becomes the
    episode title;
-3. for video, the artist is the series and an album `Season <n>` is the season;
+3. for video, an album `Season <n>` is the season, and the artist is the series only with
+   episode evidence (a season or episode number from 1, 2 or the album): a film's artist is
+   often its director;
 4. a title `<Series> — <Episode>` splits only when its left side is the artist, since film
    titles contain em dashes too.
 
@@ -56,10 +58,11 @@ def normalise(s: Sample) -> Sample:
         episode = parsed[2] if episode is None else episode
         title = parsed[3]
     if s.media_type in VIDEO:
-        series = series or s.artist
         album = SEASON_ALBUM.match(s.album or "")
         if season is None and album is not None:
             season = _number(album[1])
+        if season is not None or episode is not None:
+            series = series or s.artist
     if parsed is None and s.artist and title and title.startswith(s.artist + DASH):
         series, title = series or s.artist, title[len(s.artist + DASH):] or title
     if (series, season, episode, title) == (s.series, s.season, s.episode, s.title):
