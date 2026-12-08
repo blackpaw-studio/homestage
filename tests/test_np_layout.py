@@ -90,6 +90,8 @@ def canonical(entries: list[dict]) -> list[str]:
 @pytest.mark.parametrize("state", list(STATES))
 def test_layout_matches_the_v2_type_spec_exactly(state: str) -> None:
     spec = [e for e in json.loads(SPEC.read_text())["states"][state] if e["op"] != "fill"]
+    v3_clock = {"px": 84, "baseline": 121}  # the shared clock grew in v3; the rest of v2 holds until step 8
+    spec = [{**e, **v3_clock} if e.get("text") == "9:14" and e.get("baseline") == 107 else e for e in spec]
     assert canonical([as_spec(op) for op in ops(STATES[state])]) == canonical(spec)
 
 
@@ -127,8 +129,8 @@ def test_every_run_stays_inside_the_margins_and_every_box_inside_the_frame(case:
 
 @pytest.mark.parametrize("case", [k for k, v in EDGE_CASES.items() if isinstance(v, NpMedia)])
 def test_the_clock_is_drawn_whole_centred_at_the_top(case: str) -> None:
-    clocks = [op for op in texts(EDGE_CASES[case]) if op.base == 107]
-    assert [(op.s, op.x, op.align, op.size) for op in clocks] == [("9:14", FRAME / 2, "center", 64)]
+    clocks = [op for op in texts(EDGE_CASES[case]) if op.base == 121]
+    assert [(op.s, op.x, op.align, op.size, op.weight) for op in clocks] == [("9:14", FRAME / 2, "center", 84, 600)]
 
 
 def test_a_long_series_is_cut_but_keeps_its_season_and_episode() -> None:

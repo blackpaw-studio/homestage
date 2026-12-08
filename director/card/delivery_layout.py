@@ -32,7 +32,7 @@ class Run(NamedTuple):
     base: float
 
 
-CLOCK = Run(64, SEMIBOLD, 107)
+CLOCK = Run(84, SEMIBOLD, 121)  # NP v3: shared by the delivery and Now Playing cards; cap top stays ~60
 STATUS = Run(44, SEMIBOLD, 628)  # the phase label (gold); the detail after it is MEDIUM, text2
 HERO = Run(300, BOLD, 889)
 HERO_X = 52  # the hero's advance origin: the mockup's 300 px digits start 12 px left of the margin

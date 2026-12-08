@@ -29,7 +29,12 @@ def rendered(name: str, size: int = SIZE):
     return render_np_scene(NP_SCENES[name], size)
 
 
-@pytest.mark.parametrize("name", sorted(NP_SCENES))
+# Regenerated once, at plan step 11, after the v3 card lands (steps 7-10 each change these frames).
+V3_PENDING = frozenset({"np-tv", "np-music", "np-paused", "np-noart", "np-long", "np-live"})
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="v3: step 11"))
+                                  if n in V3_PENDING else n for n in sorted(NP_SCENES)])
 def test_frames_match_their_pinned_baselines(name: str) -> None:
     frame = rendered(name).image
     expected = Image.open(baseline_path(name)).convert("RGB")
@@ -118,21 +123,6 @@ def test_a_down_device_renders_its_idle_line() -> None:
     assert not isinstance(result.content, NpMedia) and result.content.line == "Waiting for Living Room"
 
 
-MOCKUPS = ASSETS / "shots"
-# The shared op painter supersamples rounded-rect masks 4x where the design's paint.py draws them
-# straight at 2x, so a few antialiased pixels on the bar's and pause glyph's ends differ slightly.
-MOCKUP_MEAN_DIFF = 0.1  # mean channel difference over the frame, out of 255
-MOCKUP_EDGE_PIXELS = 64  # pixels that may differ by more than 15
-
-
-@pytest.mark.parametrize("state", ["tv", "music", "paused", "noart", "long"])
-def test_frames_match_the_v2_mockups_up_to_edge_antialiasing(state: str) -> None:
-    diff = ImageChops.difference(rendered(f"np-{state}").image,
-                                 Image.open(MOCKUPS / f"{state}-1088.png").convert("RGB")).convert("L")
-    assert sum(diff.histogram()[16:]) <= MOCKUP_EDGE_PIXELS
-    assert sum(i * n for i, n in enumerate(diff.histogram())) / (SIZE * SIZE) < MOCKUP_MEAN_DIFF
-
-
 V3_SHOTS = Path(__file__).resolve().parents[1] / "docs/design/np-v3/shots"  # mock.py's renders, normative
 V3_STATES = {"a-tv-poster": "np-poster", "b-tv-noart": "np-tv-noart", "c-title-only": "np-title-only",
              "c2-title-only-no-icon": "np-no-icon", "d-movie-still": "np-movie", "e-music": "np-music"}
@@ -159,7 +149,6 @@ def test_frames_match_the_v3_mockups(shot: str) -> None:
     assert sum(i * n for i, n in enumerate(diff.histogram())) / (SIZE * SIZE) < V3_MEAN_DIFF
 
 
-@pytest.mark.xfail(strict=True, reason="the v3 clock lands in step 7")
 def test_the_delivery_card_matches_the_v3_mockup() -> None:
     from tests.card_scenes import SCENES, render_scene
 
