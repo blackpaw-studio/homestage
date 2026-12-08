@@ -1,7 +1,8 @@
 """Now Playing card scenes for the pinned baselines (tests/test_np_render.py, scripts/card-baselines.py).
 
-The items use synthetic placeholder artwork (tests/fixtures/np), run through
-the service's artwork decoder as a real frame would be.
+The items use synthetic placeholder artwork and icons (tests/fixtures/np), run through the
+service's artwork decoder and the icon store's square PNG as a real frame's would be. The v3
+scenes (np-poster … np-movie) are the inputs of the v3 mockup's states (docs/design/np-v3).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
+from director.app_icons.image import load_png, to_square_png
 from director.now_playing import decode_artwork
 from director.now_playing_state import NpState
 
@@ -28,15 +30,26 @@ DEVICE = "Living Room"
 class NpScene:
     state: NpState
     art: str | None = None  # tests/fixtures/np/art-<art>.png
+    icon: str | None = None  # tests/fixtures/np/icon-<icon>.png; None: the app has no icon (a monogram)
 
     def artwork(self) -> Image.Image | None:
         return None if self.art is None else _artwork(self.art)
+
+    def icon_image(self) -> Image.Image | None:
+        return None if self.icon is None else _icon(self.icon)
 
 
 @cache
 def _artwork(name: str) -> Image.Image | None:
     """Decoded once per run; renderers only read it."""
     return decode_artwork((ASSETS / f"art-{name}.png").read_bytes())
+
+
+@cache
+def _icon(name: str) -> Image.Image:
+    """As the resolver holds it: the stored 512 px square PNG, loaded."""
+    with Image.open(ASSETS / f"icon-{name}.png") as image:
+        return load_png(to_square_png(image))
 
 
 TV = NpState(status="connected", play_state="playing", app_id="com.apple.tv", app_name="Apple TV+",
@@ -63,9 +76,26 @@ NP_SCENES: dict[str, NpScene] = {
     "np-idle": NpScene(NpState(status="connected", play_state="idle", updated_at=NOW)),
 }
 
+DS9 = "Star Trek: Deep Space Nine"
+EPISODE = NpState(status="connected", play_state="playing", app_id="com.example.player", app_name="Example+",
+                  series=DS9, season=2, episode=5, title="Cardassians", position=12 * 60 + 40,
+                  duration=45 * 60 + 31, media_type="tv", updated_at=NOW)
+TITLE_ONLY = replace(EPISODE, series=None, season=None, episode=None, title=DS9, media_type=None)
+NP_SCENES |= {
+    "np-poster": NpScene(replace(EPISODE, artwork_hash="poster"), "movie", "example"),
+    "np-tv-noart": NpScene(EPISODE, icon="example"),
+    "np-title-only": NpScene(TITLE_ONLY, icon="example"),
+    "np-no-icon": NpScene(TITLE_ONLY),
+    "np-movie": NpScene(replace(EPISODE, series=None, season=None, episode=None, title="Metropolis",
+                                position=62 * 60 + 10, duration=2 * 3600 + 33 * 60, media_type="video",
+                                artwork_hash="still"), "still", "example"),
+}
+
 
 def render_np_scene(scene: NpScene, size: int = SIZE):
     """A fresh renderer's frame, so no cached layer carries over."""
     from director.card.np_render import NowPlayingRenderer
 
-    return NowPlayingRenderer(size, TZ).render(scene.state, NOW, artwork=scene.artwork(), device=DEVICE)
+    icon = scene.icon_image()
+    icons = None if icon is None else (lambda _bundle_id: icon)
+    return NowPlayingRenderer(size, TZ, icons).render(scene.state, NOW, artwork=scene.artwork(), device=DEVICE)
