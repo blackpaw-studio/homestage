@@ -3,8 +3,8 @@
 pyatv's `scan`, `pair` and `connect` are injected so tests fake them. Pairing and connecting
 rescan the device's stored address by unicast (plan N3), falling back to a multicast scan when
 unicast finds nothing (an Apple TV on another subnet), for fresh AirPlay and Companion service
-records. Errors become `NeedsRepair` (credentials rejected), `Unreachable` or `Refused`, carrying no pyatv text. Nothing here
-writes AIRPLAY_CLIENT_NAME (plan W3): pairing reads the name the receiver set.
+records. Errors become `NeedsRepair` (credentials rejected), `Unreachable` or `Refused`,
+carrying no pyatv text. Nothing here writes AIRPLAY_CLIENT_NAME (plan W3): pairing reads the name the receiver set.
 """
 
 from __future__ import annotations
