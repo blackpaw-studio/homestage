@@ -159,3 +159,149 @@ def test_web_image_formats_decode(fmt):
     out = io.BytesIO()
     Image.new("RGB", (32, 32), (1, 2, 3)).save(out, fmt)
     assert decode_image(out.getvalue()).size == (32, 32)
+
+
+# ---- HaMediaArt: a media player's artwork over HA's media_player_proxy -------------------------
+
+PLAYER = "media_player.kitchen_speaker"
+PICTURE = f"/api/media_player_proxy/{PLAYER}?token=SECRETPROXYTOKEN&cache=1"
+
+
+class ProxyServer:
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, str | None]] = []
+        self.status = 200
+        self.body = png()
+        self.redirect_hits = 0
+
+    def app(self) -> web.Application:
+        app = web.Application()
+        app.router.add_get("/api/media_player_proxy/{entity_id}", self._art)
+        app.router.add_get("/elsewhere", self._elsewhere)
+        return app
+
+    async def _art(self, request: web.Request) -> web.StreamResponse:
+        self.requests.append((request.match_info["entity_id"], request.query_string,
+                              request.headers.get("Authorization")))
+        if self.status == 302:
+            raise web.HTTPFound("/elsewhere")
+        if self.status != 200:
+            return web.Response(status=self.status)
+        return web.Response(body=self.body, content_type="image/png")
+
+    async def _elsewhere(self, request: web.Request) -> web.StreamResponse:
+        self.redirect_hits += 1
+        return web.Response(body=png(), content_type="image/png")
+
+
+@pytest.fixture
+async def art_env(aiohttp_server):
+    from director.ha_image import HaMediaArt
+
+    server = ProxyServer()
+    http = await aiohttp_server(server.app())
+    session = aiohttp.ClientSession()
+    clock = FakeClock(T0)
+    art = HaMediaArt(session, str(http.make_url("")).rstrip("/"), TOKEN, clock)
+    yield server, art, clock
+    await session.close()
+
+
+async def test_media_art_sends_the_bearer_token_but_not_the_query(art_env):
+    server, art, _ = art_env
+    img = await art.get(PLAYER, PICTURE)
+    assert img.size == (40, 30) and img.mode == "RGB"
+    assert server.requests == [(PLAYER, "", f"Bearer {TOKEN}")]
+
+
+@pytest.mark.parametrize("picture", [
+    f"http://127.0.0.1:9/api/media_player_proxy/{PLAYER}",
+    "/api/media_player_proxy/media_player.other",
+    f"/api/media_player_proxy/{PLAYER}/../../config",
+    "/api/image_proxy/image.courier",
+])
+async def test_media_art_makes_no_request_for_any_other_picture(art_env, picture):
+    server, art, _ = art_env
+    assert await art.get(PLAYER, picture) is None
+    assert server.requests == []
+
+
+async def test_media_art_does_not_follow_a_redirect(art_env):
+    server, art, _ = art_env
+    server.status = 302
+    assert await art.get(PLAYER, PICTURE) is None
+    assert server.redirect_hits == 0
+
+
+async def test_media_art_refuses_an_oversize_body_and_a_pixel_bomb(art_env):
+    server, art, clock = art_env
+    server.body = b"\x89PNG" + b"0" * MAX_IMAGE_BYTES
+    assert await art.get(PLAYER, PICTURE) is None
+    server.body = png(size=(5000, 5000), color=(0, 0, 0))
+    assert await art.get(PLAYER, PICTURE + "2") is None
+
+
+async def test_media_art_is_shrunk_to_the_card(art_env):
+    from director.ha_image import MEDIA_ART_SIDE
+
+    server, art, _ = art_env
+    server.body = png(size=(2000, 1000))
+    assert max((await art.get(PLAYER, PICTURE)).size) == MEDIA_ART_SIDE
+
+
+def test_media_art_side_is_the_now_playing_artwork_side():
+    from director.ha_image import MEDIA_ART_SIDE
+    from director.now_playing import ARTWORK_SIDE
+
+    assert MEDIA_ART_SIDE == ARTWORK_SIDE
+
+
+async def test_media_art_caches_by_picture_and_retries_a_failure_after_a_minute(art_env):
+    server, art, clock = art_env
+    first = await art.get(PLAYER, PICTURE)
+    assert await art.get(PLAYER, PICTURE) is first
+    assert len(server.requests) == 1
+    other = PICTURE.replace("cache=1", "cache=2")
+    server.status = 500
+    assert await art.get(PLAYER, other) is None
+    server.status = 200
+    assert await art.get(PLAYER, other) is None
+    assert len(server.requests) == 2
+    await clock.advance(60)
+    assert (await art.get(PLAYER, other)).size == (40, 30)
+    assert len(server.requests) == 3
+
+
+async def test_media_art_cache_is_bounded(art_env):
+    from director.ha_image import MEDIA_ART_CACHE
+
+    server, art, _ = art_env
+    for i in range(MEDIA_ART_CACHE + 1):
+        await art.get(PLAYER, f"{PICTURE}{i}")
+    await art.get(PLAYER, f"{PICTURE}0")
+    assert len(server.requests) == MEDIA_ART_CACHE + 2
+
+
+@pytest.mark.parametrize("status", [401, 500, 302])
+async def test_media_art_never_logs_the_token_or_the_picture(art_env, caplog, status):
+    server, art, _ = art_env
+    server.status = status
+    with caplog.at_level(logging.DEBUG):
+        assert await art.get(PLAYER, PICTURE) is None
+        server.body = b"garbage"
+        server.status = 200
+        assert await art.get(PLAYER, PICTURE + "x") is None
+        assert await art.get(PLAYER, "http://evil.example/x?token=SECRETPROXYTOKEN") is None
+    assert "token=" not in caplog.text and "SECRETPROXYTOKEN" not in caplog.text and TOKEN not in caplog.text
+    assert PLAYER in caplog.text
+
+
+async def test_media_art_against_an_unreachable_ha_gives_none(art_env, caplog):
+    from director.ha_image import HaMediaArt
+
+    _, _, clock = art_env
+    async with aiohttp.ClientSession() as session:
+        art = HaMediaArt(session, "http://127.0.0.1:9", TOKEN, clock)
+        with caplog.at_level(logging.DEBUG):
+            assert await art.get(PLAYER, PICTURE) is None
+    assert "token=" not in caplog.text and TOKEN not in caplog.text
