@@ -8,7 +8,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "shots": "env -u PW_TEST_CONNECT_WS_ENDPOINT -u PW_TEST_CONNECT_EXPOSE_NETWORK playwright test -c playwright.shots.config.ts"
+    "shots": "vite build && env -u PW_TEST_CONNECT_WS_ENDPOINT -u PW_TEST_CONNECT_EXPOSE_NETWORK playwright test -c playwright.shots.config.ts"
   },
   "dependencies": {
     "preact": "^10.24.0"
