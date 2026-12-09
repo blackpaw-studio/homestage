@@ -1,7 +1,7 @@
-"""Render the README hero (docs/images/hero.png): delivery, Now Playing and an info card in a row.
+"""Render the README hero (docs/images/hero.png): delivery, Now Playing and a progress card in a row.
 
 Each card comes from the real renderer with the baseline scenes' inputs (tests/card_scenes.py,
-tests/np_scenes.py). The delivery card is the only one that differs from its baseline: it is
+tests/np_scenes.py). The delivery card is the only one that differs from its baseline (the progress card is its baseline scene): it is
 moved to a public spot in downtown Portland, Oregon and drawn on real Mapbox tiles (the dark-v11
 style the README recommends) instead of the procedural test tiles. Every position is synthetic:
 the "home" pin is a public street corner, not anyone's home.
@@ -114,7 +114,7 @@ def main(argv: list[str]) -> int:
         return 2
     cards = [delivery_card(mapbox_tiles(token)),
              render_np_scene(NP_SCENES["np-music"]).image,
-             render_scene(SCENES["nomap-many"]).image]
+             render_scene(SCENES["progress-start-end"]).image]
     row(cards).save(args.out, optimize=True)
     shrink(args.out)
     print(args.out)
