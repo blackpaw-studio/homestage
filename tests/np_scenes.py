@@ -31,6 +31,7 @@ class NpScene:
     state: NpState
     art: str | None = None  # tests/fixtures/np/art-<art>.png
     icon: str | None = None  # tests/fixtures/np/icon-<icon>.png; None: the app has no icon (a monogram)
+    device: str = DEVICE  # the player's name, shown when it is idle or down
 
     def artwork(self) -> Image.Image | None:
         return None if self.art is None else _artwork(self.art)
@@ -91,6 +92,15 @@ NP_SCENES |= {
                                 artwork_hash="still"), "still", "example"),
 }
 
+# An HA media player (a Sonos-like speaker): no bundle id, so a synthetic key and the monogram.
+NP_SCENES |= {
+    "np-ha-music": NpScene(NpState(status="connected", play_state="playing", app_id="ha.kitchen_speaker",
+                                   app_name="Kitchen Speaker", title="Tidewater", artist="The Harbor Lights",
+                                   album="Low Tide", position=63, duration=241, media_type="music",
+                                   artwork_hash="/api/media_player_proxy/media_player.kitchen_speaker?cache=1",
+                                   updated_at=NOW), "music", device="Kitchen Speaker"),
+}
+
 
 def render_np_scene(scene: NpScene, size: int = SIZE):
     """A fresh renderer's frame, so no cached layer carries over."""
@@ -98,4 +108,4 @@ def render_np_scene(scene: NpScene, size: int = SIZE):
 
     icon = scene.icon_image()
     icons = None if icon is None else (lambda _bundle_id: icon)
-    return NowPlayingRenderer(size, TZ, icons).render(scene.state, NOW, artwork=scene.artwork(), device=DEVICE)
+    return NowPlayingRenderer(size, TZ, icons).render(scene.state, NOW, artwork=scene.artwork(), device=scene.device)
