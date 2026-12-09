@@ -12,11 +12,13 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   crop of your choice for the HomeView's 1088 × 1088 screen.
 - **Draws info cards from Home Assistant.** An info card shows entity states and attributes, with
   an optional picture and an optional map of anything that has a location. The delivery layout was
-  built for Seamless orders. It follows the order through its phases, shows the courier on a live
-  map, counts down the ETA and puts the door PIN up large.
-- **Shows Now Playing for an Apple TV**, with artwork, title and progress.
+  built for food-delivery orders. It follows the order through its phases, shows the courier on a
+  live map, counts down the ETA and puts the door PIN up large. The progress layout tracks a
+  washer, an oven or a print job with its end time and a bar.
+- **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
+  artwork, title, series and episode, an app icon and progress.
 - **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state or what the
-  Apple TV is playing. They run in priority order, and the top rule that matches plays.
+  Apple TV or a Home Assistant media player is playing. They run in priority order, and the top rule that matches plays.
 - **Comes with a web UI.** It has a setup wizard that pairs the HomeView, a dashboard with Play now
   and Skip today, editors for rules and sources, and a card preview that can replay a past
   activation from Home Assistant history.
@@ -69,7 +71,7 @@ the UI shots come from the e2e test server's fake devices. `scripts/readme-cards
 - Optional:
   - a camera stream URL (HLS or RTSP);
   - Home Assistant, for state rules and cards;
-  - an Apple TV, for Now Playing;
+  - an Apple TV, or a Home Assistant `media_player`, for Now Playing;
   - a map-tile API key, for cards with a map.
 
 ## Quick start
@@ -144,7 +146,7 @@ A source is what plays. There are three kinds:
 | --- | --- |
 | Stream | An HLS or RTSP URL. Without a crop, the video is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. |
 | Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. **Progress** (a washer, an oven, a print job) gives fields the roles of end (a time, or minutes left), start, percent and up to three details, and draws the end time, a bar and the time left; label the end field "Done". |
-| Now Playing | What a paired Apple TV is playing. Add the Apple TV under Settings → Apple TVs, which pairs it with two on-screen codes. |
+| Now Playing | What a paired Apple TV, or a Home Assistant `media_player`, is playing. See [Now Playing](#now-playing). |
 
 ### Rules
 
@@ -155,13 +157,44 @@ A rule plays one source while its trigger matches. There are four triggers:
 | Sun | Around sunrise, sunset or either golden hour, with start and end offsets. |
 | Schedule | Chosen weekdays, between two times. |
 | Home Assistant state | While an entity equals a value, or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
-| Now Playing | While an Apple TV plays, in any app or in the apps you pick. |
+| Now Playing | While an Apple TV or a Home Assistant media player plays, in any app or in the apps you pick. |
 
 Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
 the next rule that still matches takes over. If someone stops the show on the HomeView, or another
 AirPlay sender takes over, HomeStage leaves that activation alone until it would have ended. For
 a state or Now Playing rule, that is midnight at the latest. A dropped connection is retried,
 as `retry` (or Settings) sets.
+
+### Now Playing
+
+A Now Playing source draws what a player is playing, and a Now Playing rule plays while it plays.
+Each source and rule picks one player, either **Apple TV** or **Home Assistant media player**.
+
+- **Apple TV.** Add it under Settings → Apple TVs, which pairs it with two on-screen codes.
+- **Home Assistant media player.** Pick any `media_player.*` entity, for a Sonos, a Plex client or
+  anything else Home Assistant already knows. It needs `ha.url` and a token (see
+  [Home Assistant](#home-assistant)), and HomeStage follows the entity over Home Assistant's
+  websocket, so there is no polling. Artwork is fetched through Home Assistant's own media-player
+  proxy, and a player that is unavailable, or Home Assistant being down, draws nothing and matches
+  no rule.
+
+The card shows the artwork, the title, and a progress bar with times when the player reports a
+duration (without one, it says Live or Paused). For
+a TV episode the series is the headline, with the season and episode (`S2 · E5`) and the episode
+title below it. Portrait posters bleed in from the right, and landscape stills from the top. With
+no artwork, the card glows in the colour of the app's icon. The clock at the top is 84 px, shared
+with the delivery and progress cards.
+
+**App icons.** Each card shows the app that is playing. HomeStage looks the icon up by bundle id
+in the iTunes Search API, and caches it on disk. A bundle id without an icon gets a monogram, the
+app's initial on a colour fixed by its id.
+
+- **Settings → Icon lookup** sets the App Store country (two letters, `us` by default) that apps
+  are looked up in.
+- **Settings → App icons** lists the apps your players have reported. Upload a PNG or JPEG
+  (64 to 2048 px, up to 1 MiB) to replace an icon, or remove the upload to go back to the lookup.
+  A Home Assistant player that doesn't report a bundle id (`app_id`) is listed under its own name
+  and takes an upload or the monogram. It is never looked up.
 
 ### Home Assistant
 
@@ -173,7 +206,8 @@ ha:
   url: http://192.168.1.20:8123   # your Home Assistant
 ```
 
-This turns on state rules, cards and card replay. Without it, state rules never match.
+This turns on state rules, cards, card replay and Now Playing from a media player. Without it,
+state rules never match and Home Assistant media players draw nothing.
 
 ### Map tiles
 
@@ -250,6 +284,9 @@ over AirPlay 2, through a patched pyatv. The same process serves the API and the
   and never commit them.
 - The map key and the Home Assistant token come from the environment, or from Settings for the map
   key. They are never returned by the API.
+- Outbound requests: the map provider you configure, Home Assistant, and, for app icons,
+  `itunes.apple.com` (the bundle id of an app that is playing, plus the App Store country) and its
+  image host `mzstatic.com`. Uploaded icons never leave the machine.
 
 ## Development
 
