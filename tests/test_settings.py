@@ -677,6 +677,65 @@ def test_a_null_storefront_keeps_the_current_one():
     assert check(raw(icon_storefront=None), current=cur).icon_storefront == "jp"
 
 
+# ---- rotation interval ---------------------------------------------------------------------
+
+
+def test_the_rotation_interval_defaults_to_five_minutes_and_is_left_out_of_the_dicts():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    assert s.rotate_interval_min == 5
+    assert "rotate_interval_min" not in to_dict(s) and "rotate_interval_min" not in to_file_dict(s)
+
+
+def test_a_custom_interval_is_saved_and_survives_the_file_round_trip():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(raw(rotate_interval_min=7))
+    assert s.rotate_interval_min == 7 and to_dict(s)["rotate_interval_min"] == 7
+    assert check(to_file_dict(s), current=None).rotate_interval_min == 7
+
+
+def test_a_save_without_the_interval_keeps_the_current_one():
+    cur = check(raw(rotate_interval_min=7))
+    assert check(raw(), current=cur).rotate_interval_min == 7
+    assert check(raw(), current=None).rotate_interval_min == 5
+
+
+@pytest.mark.parametrize("minutes", [1, 60])
+def test_the_interval_bounds_are_accepted(minutes):
+    assert check(raw(rotate_interval_min=minutes)).rotate_interval_min == minutes
+
+
+@pytest.mark.parametrize("minutes", [0, 61, -1])
+def test_an_interval_out_of_range_is_a_field_error(minutes):
+    assert errors(raw(rotate_interval_min=minutes))["rotate_interval_min"] == "must be between 1 and 60"
+
+
+@pytest.mark.parametrize("minutes", ["5", 2.5, True])
+def test_an_interval_that_is_not_an_integer_is_a_field_error(minutes):
+    assert "rotate_interval_min" in errors(raw(rotate_interval_min=minutes))
+
+
+def test_a_settings_file_without_rotation_reserializes_byte_identically():
+    import json
+
+    from director.settings import parse_patch, to_file_dict, validate
+
+    first = to_file_dict(check(raw(rules=[rule("golden-hour"), rule(None, name="Noise", trigger=HA)])))
+    again = to_file_dict(validate(parse_patch(first), make_cfg(), {CAM_URL: FRAME}, None))
+    assert json.dumps(first, sort_keys=False) == json.dumps(again, sort_keys=False)
+    assert "mode" not in json.dumps(first) and "rotate" not in json.dumps(first)
+
+
+def test_a_rotate_rule_survives_the_file_round_trip():
+    from director.settings import to_file_dict
+
+    s = check(raw(rules=[rule("golden-hour", mode="rotate")]))
+    assert s.rules[0].mode == "rotate"
+    assert check(to_file_dict(s), current=None).rules[0].mode == "rotate"
+
+
 # ---- Now Playing from a Home Assistant media player -----------------------------------------
 
 HA_NP_SOURCE = {"id": None, "name": "Kitchen now", "kind": "now_playing",

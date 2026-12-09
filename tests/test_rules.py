@@ -568,3 +568,29 @@ def test_a_url_stream_without_an_overlay_keeps_its_exact_shape():
                                     "crop": {"x": 0, "y": 0, "w": 720, "h": 720}})
     assert source_to_dict(saved) == {"id": "cam", "name": "Cam", "kind": "stream", "url": "rtsp://cam/x",
                                      "crop": {"x": 0, "y": 0, "size": 720}}
+
+
+# ---- rule mode ------------------------------------------------------------------------------
+
+
+def test_a_rule_mode_defaults_to_takeover_and_a_takeover_dict_has_no_mode_key():
+    from director.rules import Rule, rule_to_dict
+
+    patch = RulePatch.model_validate(rule(SUN))
+    assert patch.mode == "takeover"
+    saved = Rule(id="r", **patch.model_dump(exclude={"id"}, round_trip=True))
+    assert "mode" not in rule_to_dict(saved)
+
+
+def test_a_rotate_rule_round_trips_its_mode():
+    from director.rules import Rule, rule_to_dict
+
+    patch = RulePatch.model_validate(rule(SUN, mode="rotate"))
+    saved = Rule(id="r", **patch.model_dump(exclude={"id"}, round_trip=True))
+    assert saved.mode == "rotate" and rule_to_dict(saved)["mode"] == "rotate"
+
+
+@pytest.mark.parametrize("mode", ["x", "", 1, None])
+def test_an_unknown_rule_mode_is_rejected(mode):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule(SUN, mode=mode))

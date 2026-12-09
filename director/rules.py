@@ -233,6 +233,8 @@ class _RuleFields(_Model):
     source_id: SlugId
     trigger: Trigger
     active_hours: ActiveHours | None = None
+    # "takeover" owns the screen whenever it is eligible; "rotate" shares it with other rotate rules.
+    mode: Literal["takeover", "rotate"] = "takeover"
 
 
 class RulePatch(_RuleFields):
@@ -460,7 +462,8 @@ def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | Now
 
 
 def rule_to_dict(rule: Rule) -> dict:
-    return {
+    """`mode` is left out when it is the default, so rules saved before rotation keep their shape."""
+    data = {
         "id": rule.id,
         "name": rule.name,
         "enabled": rule.enabled,
@@ -468,6 +471,7 @@ def rule_to_dict(rule: Rule) -> dict:
         "trigger": trigger_to_dict(rule.trigger),
         "active_hours": None if rule.active_hours is None else rule.active_hours.model_dump(),
     }
+    return {**data, "mode": rule.mode} if rule.mode != "takeover" else data
 
 
 def card_to_dict(card: Card) -> dict:

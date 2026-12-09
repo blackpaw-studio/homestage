@@ -62,6 +62,9 @@ DEFAULT_STOREFRONT = "us"
 STOREFRONT = re.compile(r"^[a-z]{2}$")
 STOREFRONT_HELP = "must be a two-letter lowercase country code, like us or gb"
 
+DEFAULT_ROTATE_MIN = 5
+MAX_ROTATE_MIN = 60
+
 
 class FrameSize(NamedTuple):
     w: int
@@ -76,6 +79,7 @@ class EffectiveSettings:
     rules: tuple[Rule, ...]
     map_tiles: MapTiles = MapTiles()
     icon_storefront: str = DEFAULT_STOREFRONT  # the App Store country app icons are looked up in
+    rotate_interval_min: int = DEFAULT_ROTATE_MIN  # one slot of a rotation, in minutes
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -168,6 +172,8 @@ class SettingsPatch(_Model):
     map_tiles: MapTilesPatch | None = None
     # Absent or null keeps the current storefront.
     icon_storefront: StrictStr | None = None
+    # Absent or null keeps the current interval.
+    rotate_interval_min: StrictInt | None = None
 
 
 class _WindowV1(_Model):
@@ -226,6 +232,8 @@ def _crop_from_patch(patch: CropPatch | None) -> CropConfig | None:
 def to_dict(settings: EffectiveSettings) -> dict:
     """The wire shape: {enabled, retry_count, sources, rules, map_tiles}. Never holds the tile key."""
     tiles = settings.map_tiles
+    rotation = {} if settings.rotate_interval_min == DEFAULT_ROTATE_MIN else {
+        "rotate_interval_min": settings.rotate_interval_min}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -234,6 +242,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "map_tiles": {"url_template": tiles.url_template, "attribution": tiles.attribution,
                       "api_key_set": tiles.api_key is not None},
         "icon_storefront": settings.icon_storefront,
+        **rotation,  # left out at its default, so settings saved before rotation keep their shape
     }
 
 
@@ -463,6 +472,16 @@ def _check_storefront(patch: SettingsPatch, current: EffectiveSettings | None, e
     return patch.icon_storefront
 
 
+def _check_rotate_interval(patch: SettingsPatch, current: EffectiveSettings | None,
+                           errors: dict[str, str]) -> int:
+    kept = current.rotate_interval_min if current is not None else DEFAULT_ROTATE_MIN
+    if patch.rotate_interval_min is None:
+        return kept
+    if not 1 <= patch.rotate_interval_min <= MAX_ROTATE_MIN:
+        errors["rotate_interval_min"] = f"must be between 1 and {MAX_ROTATE_MIN}"
+    return patch.rotate_interval_min
+
+
 def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: EffectiveSettings | None,
                  errors: dict[str, str], apple_tv_ids: frozenset[str] | None = None) -> list[Rule]:
     known = None if current is None else frozenset(r.id for r in current.rules)
@@ -511,6 +530,7 @@ def validate(
     rules = _check_rules(patch, source_ids, current, errors, apple_tv_ids)
     map_tiles = _check_map_tiles(patch, cfg, current, errors)
     storefront = _check_storefront(patch, current, errors)
+    rotate_interval_min = _check_rotate_interval(patch, current, errors)
     if errors:
         raise SettingsInvalid(errors)
     return EffectiveSettings(
@@ -520,6 +540,7 @@ def validate(
         rules=tuple(rules),
         map_tiles=map_tiles,
         icon_storefront=storefront,
+        rotate_interval_min=rotate_interval_min,
     )
 
 
