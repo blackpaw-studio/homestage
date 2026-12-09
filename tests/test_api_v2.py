@@ -471,6 +471,15 @@ async def test_card_layouts_round_trip_and_serialize_only_their_own_block(client
     assert saved[3] == {**CARD_SOURCE, "id": "plain", "name": "Plain"}  # info keeps its pre-layout shape
 
 
+async def test_a_progress_card_with_a_camera_image_round_trips(client, env):
+    fields = [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}]
+    card = {"title": "Print", "fields": fields, "highlight_field": None, "image_entity": "camera.printer", "map": None,
+            "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []}}
+    assert (await put(client, body(0, sources=[harbor(), {**CARD_SOURCE, "name": "Print", "card": card}]))).status == 200
+    saved = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert saved[1]["card"] == card
+
+
 async def test_a_card_snapshot_is_a_jpeg_at_the_output_size_without_a_stream_grab(client, env):
     import io
 

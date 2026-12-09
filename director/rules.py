@@ -39,7 +39,7 @@ MAX_URL_LENGTH = 2048
 MAX_CARD_TITLE = 60
 MAX_CARD_LABEL = 30
 MAX_CARD_FIELDS = 8
-IMAGE_DOMAIN = "image"
+IMAGE_DOMAINS = ("image", "camera")
 MAX_STATUS_VALUE = 64
 MAX_STATUS_PHASES = 32
 MAX_PROGRESS_DETAILS = 3
@@ -327,8 +327,8 @@ class Card(_Model):
     @field_validator("image_entity")
     @classmethod
     def _image_domain(cls, value: str | None) -> str | None:
-        if value is not None and value.split(".", 1)[0] != IMAGE_DOMAIN:
-            raise ValueError("must be an image.* entity")
+        if value is not None and value.split(".", 1)[0] not in IMAGE_DOMAINS:
+            raise ValueError("must be an image.* or camera.* entity")
         return value
 
 

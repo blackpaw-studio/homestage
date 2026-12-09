@@ -156,6 +156,15 @@ def test_card_title_and_labels_are_trimmed():
     assert (src.card.title, src.card.fields[0].label) == ("Delivery", "PIN")
 
 
+@pytest.mark.parametrize("layout_extra", [
+    {},
+    {"layout": "progress", "progress": {"end": 0}},
+])
+def test_a_camera_entity_is_a_valid_card_image(layout_extra):
+    src = SOURCE_PATCH.validate_python(card_source(image_entity="camera.p1s", **layout_extra))
+    assert src.card.image_entity == "camera.p1s"
+
+
 def test_card_optional_parts_default_to_none():
     src = SOURCE_PATCH.validate_python({"id": None, "name": "D", "kind": "card", "card": {"title": "D"}})
     assert src.card.fields == () and src.card.highlight_field is None
@@ -177,6 +186,8 @@ def test_card_optional_parts_default_to_none():
         card_source(highlight_field=-1),
         card_source(fields=[], highlight_field=0),
         card_source(image_entity="sensor.x"),
+        card_source(image_entity="camera."),
+        card_source(image_entity="Camera.P1S"),
         card_source(fields=[{**FIELD, "entity_id": "not-an-entity"}]),
         card_source(map={"tracker_entity": "Device.Courier"}),
         card_source(fields=[{**FIELD, "attribute": "Bad Name"}]),
