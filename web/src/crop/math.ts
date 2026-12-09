@@ -19,11 +19,14 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), h
 /** Floor to an even integer: a snapped value never exceeds the bound it was clamped to. */
 export const snapEven = (n: number): number => Math.floor(n / 2) * 2;
 
-/** Largest legal crop edge for the frame. */
-const maxSize = (frame: Frame): number => Math.max(MIN_CROP, snapEven(Math.min(frame.w, frame.h)));
+/** Largest legal crop edge for the frame: its shortest side, even. */
+const maxSize = (frame: Frame): number => snapEven(Math.min(frame.w, frame.h));
+
+/** Smallest legal crop edge: MIN_CROP, or the whole picture when that is smaller. */
+const minSize = (frame: Frame): number => Math.min(MIN_CROP, maxSize(frame));
 
 export function clampSquare(sq: Square, frame: Frame): Square {
-  const size = clamp(snapEven(sq.size), MIN_CROP, maxSize(frame));
+  const size = clamp(snapEven(sq.size), minSize(frame), maxSize(frame));
   return {
     size,
     x: clamp(snapEven(sq.x), 0, snapEven(frame.w - size)),
@@ -43,7 +46,7 @@ export function dragResize(sq: Square, corner: Corner, dx: number, dy: number, f
   const anchorX = west ? sq.x + sq.size : sq.x;
   const anchorY = north ? sq.y + sq.size : sq.y;
   const room = Math.min(west ? anchorX : frame.w - anchorX, north ? anchorY : frame.h - anchorY);
-  const size = clamp(snapEven(sq.size + grow), MIN_CROP, Math.max(MIN_CROP, snapEven(room)));
+  const size = clamp(snapEven(sq.size + grow), minSize(frame), Math.max(minSize(frame), Math.min(snapEven(room), maxSize(frame))));
   return clampSquare(
     { size, x: west ? anchorX - size : anchorX, y: north ? anchorY - size : anchorY },
     frame,
@@ -65,7 +68,7 @@ export const previewToSource = (sq: Square, scale: number): Square => ({
 
 /** Grow or shrink around the centre (keyboard: Alt + arrows). */
 export function growCentered(sq: Square, delta: number, frame: Frame): Square {
-  const size = clamp(snapEven(sq.size + delta), MIN_CROP, maxSize(frame));
+  const size = clamp(snapEven(sq.size + delta), minSize(frame), maxSize(frame));
   const half = (size - sq.size) / 2;
   return clampSquare({ size, x: sq.x - half, y: sq.y - half }, frame);
 }
@@ -80,7 +83,7 @@ export function fullHeight(frame: Frame): Square {
 export function validateCrop(sq: Square, frame: Frame | null): string | null {
   if (!frame) return 'The source frame size isn’t known yet. Grab a frame first.';
   if (![sq.x, sq.y, sq.size].every(Number.isInteger)) return 'Use whole pixels.';
-  if (sq.size < MIN_CROP) return `Size must be at least ${MIN_CROP} px.`;
+  if (sq.size < minSize(frame)) return `Size must be at least ${minSize(frame)} px.`;
   if (![sq.x, sq.y, sq.size].every((n) => n % 2 === 0)) return 'Use even numbers so the picture stays aligned.';
   if (sq.x < 0 || sq.y < 0) return 'The square must start inside the frame.';
   if (sq.x + sq.size > frame.w || sq.y + sq.size > frame.h) {

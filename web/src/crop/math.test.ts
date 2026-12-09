@@ -155,3 +155,32 @@ describe('minimum size', () => {
     expect(MIN_CROP).toBe(360);
   });
 });
+
+describe('pictures smaller than the minimum crop', () => {
+  const small = { w: 320, h: 241 };
+
+  it('fullHeight is the largest even square that fits, never negative and savable', () => {
+    const s = fullHeight(small);
+    expect(s).toEqual({ x: 40, y: 0, size: 240 });
+    expect(validateCrop(s, small)).toBeNull();
+  });
+
+  it('every clamp and drag stays inside the picture', () => {
+    for (const s of [
+      clampSquare({ x: 0, y: 0, size: 2 }, small),
+      clampSquare({ x: -40, y: -120, size: 360 }, small),
+      growCentered(fullHeight(small), 100, small),
+      growCentered(fullHeight(small), -500, small),
+      dragResize({ x: 40, y: 0, size: 240 }, 'se', 500, 500, small),
+      dragResize({ x: 40, y: 0, size: 240 }, 'nw', 500, 500, small),
+    ]) {
+      expect(inside(s, small)).toBe(true);
+      expect([s.x, s.y, s.size].every(isEven)).toBe(true);
+      expect(validateCrop(s, small)).toBeNull();
+    }
+  });
+
+  it('a picture at or above the minimum still floors at MIN_CROP', () => {
+    expect(clampSquare({ x: 0, y: 0, size: 2 }, { w: 360, h: 400 }).size).toBe(MIN_CROP);
+  });
+});
