@@ -22,7 +22,7 @@ def measure(s: str, size: float, weight: int) -> float:
 
 
 def content(**kw) -> PanelContent:
-    base = dict(clock="12:16", title="P1S", hero="Done 2:14 PM", details=("Stackable boxes", "Layer 61/270", "PLA"),
+    base = dict(clock="12:16", title="Printer", hero="Done 2:14 PM", details=("Stackable boxes", "Layer 61/270", "PLA"),
                 fraction=0.38, percent="38%", remaining="−1 h 58 min")
     return PanelContent(**{**base, **kw})
 
@@ -67,11 +67,11 @@ def test_the_rows_read_title_and_detail_percent_hero_bar_then_details_and_time()
     h, ops = layout_panel(content(), measure)
     assert h == PANEL_MAX_H
     by_text = {op.s: op for op in texts(ops)}
-    assert by_text["P1S"].color == TEXT and by_text[" · Stackable boxes"].color == TEXT2
+    assert by_text["Printer"].color == TEXT and by_text[" · Stackable boxes"].color == TEXT2
     assert by_text["38%"].color == GOLD and by_text["38%"].align == "right"
     assert by_text["Done 2:14 PM"].size == HERO_SIZE
     assert by_text["Layer 61/270 · PLA"].color == TEXT2 and by_text["−1 h 58 min"].align == "right"
-    row1, hero, row4 = by_text["P1S"].base, by_text["Done 2:14 PM"].base, by_text["Layer 61/270 · PLA"].base
+    row1, hero, row4 = by_text["Printer"].base, by_text["Done 2:14 PM"].base, by_text["Layer 61/270 · PLA"].base
     bars = [op for op in ops if isinstance(op, Rect)]
     assert row1 < hero < min(b.y for b in bars) < row4
     assert [b.fill for b in bars] == ["#ffffff", GOLD]
@@ -87,7 +87,7 @@ def test_without_an_end_there_is_no_hero_and_the_panel_is_shorter():
 
 def test_a_title_alone_is_the_smallest_panel():
     h, ops = layout_panel(content(hero=None, remaining=None, fraction=None, percent=None, details=()), measure)
-    assert [op.s for op in texts(ops)] == ["P1S"] and h < PANEL_MAX_H / 2
+    assert [op.s for op in texts(ops)] == ["Printer"] and h < PANEL_MAX_H / 2
 
 
 def _lum(rgb) -> float:
