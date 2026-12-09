@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 from PIL import Image
 
-from director.ha_camera import HaCamera
+from director.ha_camera import CameraStreamFailed, HaCamera
 from director.ha_image import MAX_IMAGE_BYTES
 from tests.fake_ha import TOKEN
 
@@ -26,12 +26,30 @@ class Server:
         self.requests: list[tuple[str, str | None]] = []
         self.status = 200
         self.body = png()
+        self.stream_status = 200
+        self.stream_type = "multipart/x-mixed-replace;boundary=frame"
+        self.stream_parts = [b"--frame\r\nContent-Type: image/jpeg\r\n\r\n", b"\xff\xd8jpeg-1\xff\xd9\r\n",
+                             b"--frame\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8jpeg-2\xff\xd9\r\n"]
 
     def app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/api/camera_proxy/{entity_id}", self._camera)
+        app.router.add_get("/api/camera_proxy_stream/{entity_id}", self._stream)
         app.router.add_get("/elsewhere", self._elsewhere)
         return app
+
+    async def _stream(self, request: web.Request) -> web.StreamResponse:
+        self.requests.append((f"stream:{request.match_info['entity_id']}", request.headers.get("Authorization")))
+        if self.stream_status == 302:
+            raise web.HTTPFound("/elsewhere")
+        if self.stream_status != 200:
+            return web.Response(status=self.stream_status, text=f"denied {request.headers.get('Authorization')}")
+        resp = web.StreamResponse(headers={"Content-Type": self.stream_type})
+        await resp.prepare(request)
+        for part in self.stream_parts:
+            await resp.write(part)
+        await resp.write_eof()
+        return resp
 
     async def _camera(self, request: web.Request) -> web.StreamResponse:
         self.requests.append((request.match_info["entity_id"], request.headers.get("Authorization")))
@@ -106,3 +124,56 @@ async def test_a_pixel_bomb_gives_none(env):
     server, camera = env
     server.body = png(size=(5000, 5000), color=(0, 0, 0))
     assert await camera.snapshot(PRINTER) is None
+
+
+# ---- the MJPEG stream -------------------------------------------------------------------------
+
+async def read_stream(camera, entity_id=PRINTER) -> bytes:
+    async with camera.stream(entity_id) as chunks:
+        return b"".join([chunk async for chunk in chunks])
+
+
+async def test_the_stream_passes_the_multipart_bytes_through_unchanged_with_the_bearer_token(env):
+    server, camera = env
+    assert await read_stream(camera) == b"".join(server.stream_parts)
+    assert server.requests == [(f"stream:{PRINTER}", f"Bearer {TOKEN}")]
+
+
+@pytest.mark.parametrize("status, word", [(401, "401"), (404, "404"), (500, "500"), (302, "302")])
+async def test_a_stream_that_does_not_open_raises_without_the_token_or_path(env, caplog, status, word):
+    server, camera = env
+    server.stream_status = status
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(CameraStreamFailed) as exc:
+        await read_stream(camera)
+    assert word in str(exc.value)
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("director"))  # not the test server's
+    for text in (str(exc.value), repr(exc.value), ours):
+        assert TOKEN not in text and "camera_proxy" not in text and "Bearer" not in text
+    assert [name for name, _ in server.requests] == [f"stream:{PRINTER}"]  # the redirect went nowhere
+
+
+async def test_a_stream_that_is_not_multipart_is_refused(env):
+    server, camera = env
+    server.stream_type = "text/html"
+    with pytest.raises(CameraStreamFailed):
+        await read_stream(camera)
+
+
+async def test_a_bad_entity_id_never_opens_a_stream(env):
+    server, camera = env
+    for bad in ("image.printer", "camera.Printer", "camera.a/../b"):
+        with pytest.raises(CameraStreamFailed):
+            await read_stream(camera, bad)
+    assert server.requests == []
+
+
+async def test_an_unreachable_home_assistant_raises_without_the_url(caplog):
+    session = aiohttp.ClientSession()
+    try:
+        camera = HaCamera(session, "http://127.0.0.1:9", TOKEN)
+        with pytest.raises(CameraStreamFailed) as exc:
+            await read_stream(camera)
+        assert "127.0.0.1" not in str(exc.value) and TOKEN not in caplog.text
+    finally:
+        await session.close()
