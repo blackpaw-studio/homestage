@@ -124,13 +124,14 @@ def span(seconds: float) -> str:
 
 
 MINUTE_UNIT = "min"
+MAX_MINUTES_LEFT = 7 * 24 * 60  # a week: more is a sentinel (4294967295 for "none"), and would overflow the date
 
 
 def minutes_left(entity: EntityData | None, attribute: str | None) -> float | None:
-    """A finite, non-negative number of minutes: a numeric state with no unit or `min`, or an attribute.
+    """A finite number of minutes from 0 to a week: a numeric state with no unit or `min`, or an attribute.
     Any other unit (seconds, hours) is not guessed at: None."""
     value = _number(entity, attribute)
-    if entity is None or value is None or value < 0:
+    if entity is None or value is None or not 0 <= value <= MAX_MINUTES_LEFT:
         return None
     unit = entity.attributes.get("unit_of_measurement") if attribute is None else None
     return value if unit is None or (isinstance(unit, str) and unit.strip() in ("", MINUTE_UNIT)) else None

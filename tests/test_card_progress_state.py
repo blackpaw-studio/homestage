@@ -107,3 +107,14 @@ def test_details_keep_their_order():
 def test_a_card_without_progress_roles_gives_no_content():
     plain = Card(title="x", fields=(CardField(label="a", entity_id="sensor.w_end"),))
     assert content(plain, ha(end=stamp(MIN))) is None
+
+
+def test_a_huge_minutes_left_gives_no_content_instead_of_overflowing_the_date():
+    assert content(card(), ha(end=ent("4294967295", unit_of_measurement="min"))) is None
+
+
+def test_a_minutes_left_sensor_resting_at_zero_does_not_invent_a_moving_finish_time():
+    resting = ha(end=ent("0", unit_of_measurement="min"))
+    first, later = content(card(), resting), content(card(), resting, NOW + 7 * MIN)
+    assert (first.done, first.remaining, first.fraction) == (True, "Done", 1.0)
+    assert first.hero == later.hero == "Done"  # the label alone: the moment it ended is not known

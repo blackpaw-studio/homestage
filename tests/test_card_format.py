@@ -155,7 +155,8 @@ def test_the_wall_clock_is_h_mm_in_the_directors_zone(utc, expected):
 
 @pytest.mark.parametrize("state, unit, expected", [("18", "min", 18.0), ("18", None, 18.0), ("7.5", "min", 7.5),
                                                    ("18", "s", None), ("18", "h", None), ("-3", "min", None),
-                                                   ("nan", "min", None), ("inf", None, None), ("abc", None, None),
+                                                   ("nan", "min", None), ("inf", None, None), ("4294967295", "min", None),
+                                                   ("10080", "min", 10080.0), ("10081", "min", None), ("abc", None, None),
                                                    ("unavailable", "min", None)])
 def test_minutes_left_reads_a_finite_number_of_minutes(state, unit, expected):
     attrs = {"unit_of_measurement": unit} if unit else {}

@@ -44,6 +44,8 @@ def progress_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> Progr
     if end is None:
         return None
     done = end <= now
+    # Minutes left at 0 say the cycle is over, not when it ended: that moment is "now" on every render.
+    moment_known = instant(*entity(roles.end)) is not None or not done
     start = instant(*entity(roles.start)) if roles.start is not None else None
     percent = percent_value(*entity(roles.percent)) if roles.percent is not None else None
     fraction = _fraction(now, start, end, percent)
@@ -51,7 +53,7 @@ def progress_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> Progr
     return ProgressContent(
         clock=wall_clock(now, tz),
         title=card.title,
-        hero=f"{card.fields[roles.end].label} {clock_time(end, tz)}",
+        hero=card.fields[roles.end].label + (f" {clock_time(end, tz)}" if moment_known else ""),
         details=details,
         fraction=1.0 if done else fraction,
         elapsed=_elapsed(now, start, end, percent, done) if (done or fraction is not None) else None,
