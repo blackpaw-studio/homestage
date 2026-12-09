@@ -172,6 +172,28 @@ AirPlay sender takes over, HomeStage leaves that activation alone until it would
 a state or Now Playing rule, that is midnight at the latest. A dropped connection is retried,
 as `retry` (or Settings) sets.
 
+**Take over or rotate.** A rule's mode decides what happens when several rules match at once.
+
+- **Take-over** (the default) is the behaviour above: the top matching rule owns the screen. Take-over
+  rules always win, wherever they sit in the list.
+- **Rotate** rules share the screen. When two or more rotating rules match and no take-over rule does,
+  each plays for one slot, in list order, then the next takes its turn, wrapping round. The slot
+  length is **Settings → Rotation interval** (1 to 60 minutes, 5 by default). A lone rotating rule
+  plays like any other rule.
+
+Rotation details:
+
+- A rule that stops matching, hits its cap or is dismissed hands over at once, and the next rule gets a
+  fresh slot. A rule that starts matching mid-slot waits its turn.
+- When a take-over rule, Play now or a skip ends, rotation carries on with the rule after the one last
+  shown, so rules lower in the list don't starve. A restart of HomeStage begins again from the top.
+- If someone stops the show on the HomeView, or another AirPlay sender takes over, only that rule
+  is dismissed for a stop. A cast-over, a receiver stop or a busy receiver dismisses every rotating
+  rule that matches at that moment, so rotation doesn't take the screen back.
+- Consecutive slots on the same source keep the session running; only a different source restarts it.
+- Rotation never changes a rule's own timing. Its hold and cap keep running from when it matched, even
+  while it waits its turn, so a rule can expire off screen.
+
 ### Now Playing
 
 A Now Playing source draws what a player is playing, and a Now Playing rule plays while it plays.

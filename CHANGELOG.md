@@ -8,6 +8,12 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
+- Rule rotation. A rule can be set to **Rotate with others**: when several rotating rules match at
+  once, they take turns on the screen, one slot each (Settings → Rotation interval, 1 to 60 minutes,
+  5 by default). Take-over rules, the default, still win wherever they sit in the list. Consecutive
+  slots on the same source keep playing without a restart. The dashboard shows "Rotating · 2 of 3 ·
+  next: …", and the Rules page marks rotating rules. A cast-over or receiver stop while rotating
+  dismisses every rotating rule that matches. Existing rules and settings files are unchanged.
 - A card's picture can be a Home Assistant `camera.*` entity as well as an `image.*` one. A camera's
   snapshot is refreshed every 5 seconds; it is kept for up to a minute if fetching fails, then
   dropped.
