@@ -12,7 +12,7 @@ services:
     command: ["--config", "/config/director.yaml"]
     # Variables are passed through from your shell or a .env file, and only when set.
     environment:
-      # Pairing credentials (README "Pairing"): a file path inside the container, or the value.
+      # Pairing credentials, only when `device` is set in the config (README "Managing the receiver from the config file"): a file path inside the container, or the value.
       - HOMEVIEW_CREDS_FILE
       - HOMEVIEW_CREDS
       # Optional: Home Assistant long-lived token and map tile API key.
