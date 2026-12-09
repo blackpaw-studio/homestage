@@ -205,7 +205,7 @@ test('an edit to a rule deleted elsewhere offers save-as-new and never brings ba
 
 interface CardFile {
   map_tiles: { url_template: string; attribution: string; api_key?: string | null };
-  sources: Array<{ id: string; kind?: string; card?: { title: string; fields: Array<{ label: string; entity_id: string }> } }>;
+  sources: Array<{ id: string; kind?: string; card?: { title: string; layout?: string; fields: Array<{ label: string; entity_id: string }>; progress?: { end: number; start: number | null; percent: number | null; details: number[] } } }>;
 }
 const savedCards = () => (JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as { settings: CardFile }).settings;
 
@@ -230,6 +230,33 @@ test('a new card source with one field saves, and the director draws its preview
   const card = savedCards().sources.find((s) => s.id === 'delivery');
   expect(card?.kind).toBe('card');
   expect(card?.card?.fields).toEqual([{ label: 'PIN', entity_id: 'sensor.delivery_pin', attribute: null }]);
+});
+
+test('a progress card needs its end field, saves its roles, and the director draws its preview', async ({ page }) => {
+  await page.goto('/#/sources/new');
+  await page.locator('#name').fill('Washer');
+  await page.getByRole('radio', { name: 'Card' }).check();
+  await page.locator('#card-title').fill('Laundry');
+  await page.locator('#card-layout').selectOption('progress');
+  await expect(page.locator('#g-large')).toHaveCount(0);
+  await page.getByLabel('Label of field 1').fill('Done');
+  await page.getByRole('button', { name: /Choose an entity/ }).click();
+  await page.getByRole('combobox', { name: 'Search Home Assistant entities' }).fill('pin');
+  await expect(page.getByRole('option', { name: /Delivery PIN/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Shows 4821')).toBeVisible();
+  await page.getByRole('button', { name: 'Save source' }).click();
+  await expect(page.locator('#progress-end')).toHaveAttribute('aria-invalid', 'true');
+
+  await page.locator('#progress-end').selectOption({ label: 'Done' });
+  await page.getByRole('button', { name: 'Add detail' }).click();
+  await page.getByRole('button', { name: 'Save source' }).click();
+  await expect(page).toHaveURL(/#\/sources\/washer$/);
+  const preview = page.getByRole('img', { name: /Preview of the saved card/ });
+  await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const card = savedCards().sources.find((src) => src.id === 'washer')?.card;
+  expect(card?.layout).toBe('progress');
+  expect(card?.progress).toEqual({ end: 0, start: null, percent: null, details: [0] });
 });
 
 test('while the card form has unsaved edits the preview says to save', async ({ page }) => {
