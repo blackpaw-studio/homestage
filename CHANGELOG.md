@@ -6,7 +6,7 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-08
 
 First public alpha.
 
