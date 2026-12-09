@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from director.ha import EntityData
 from director.map_tiles import MapTiles
-from director.rules import Card, CardField, CardMap, DeliveryCard, DeliveryRoles
+from director.rules import Card, CardField, CardMap, DeliveryCard, DeliveryRoles, ProgressRoles
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cards"
 NOW = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)  # 7:30 PM in New York
@@ -94,6 +94,29 @@ LAUNDRY = Card(
         ("Program", "sensor.washer_program"), ("Energy", "sensor.washer_energy"),
         ("Water", "sensor.washer_water"))),
 )
+
+# ---- the progress layout (option A) ---------------------------------------------------
+
+PROGRESS_ENTITIES = {
+    **MANY_ENTITIES,
+    "sensor.washer_start": ent((NOW - timedelta(minutes=32)).isoformat(), device_class="timestamp"),
+    "sensor.washer_percent": ent("40", unit_of_measurement="%"),
+}
+PROGRESS_FIELDS = tuple(CardField(label=label, entity_id=eid) for label, eid in (
+    ("Done", "sensor.washer_done"), ("Started", "sensor.washer_start"), ("Progress", "sensor.washer_percent"),
+    ("Cycle", "sensor.washer_state"), ("Program", "sensor.washer_program"), ("Temperature", "sensor.washer_temp"),
+    ("Time left", "sensor.washer_left")))
+_CYCLE, _PROGRAM, _TEMP = 3, 4, 5
+
+
+def progress_card(title: str = "Laundry", **roles: Any) -> Card:
+    return Card(title=title, fields=PROGRESS_FIELDS, layout="progress",
+                progress=ProgressRoles(**{"end": 0, "details": (_CYCLE, _PROGRAM, _TEMP), **roles}))
+
+
+def progress_scene(card: Card, entities: dict[str, EntityData] | None = None, now: datetime | None = None) -> Scene:
+    return Scene(card, FakeHaView(entities=entities or PROGRESS_ENTITIES), image=False, now=now)
+
 
 # Mirrors the live Seamless card (/api/settings "delivery" source and HA's sensor.seamless_*): no Courier field, and the PIN an ordinary field rather than the highlight tile.
 SEAMLESS_ENTITIES = {
@@ -207,6 +230,13 @@ SCENES: dict[str, Scene] = {
                                            restaurant="The Extraordinarily Long Named Neighbourhood Diner & Grill"),
     "delivery-no-eta": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"], eta=None),
     "delivery-waiting": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"], connected=False),
+    "progress-start-end": progress_scene(progress_card(start=1)),
+    "progress-percent": progress_scene(progress_card(percent=2)),
+    "progress-minutes": progress_scene(progress_card(end=6)),
+    "progress-finished": progress_scene(progress_card(start=1), now=NOW + timedelta(minutes=23)),
+    "progress-long-detail": progress_scene(progress_card(start=1), {
+        **PROGRESS_ENTITIES, "sensor.washer_program": ent("Delicates, Wool & Hand Wash, Extra Rinse and Gentle Spin")}),
+    "progress-monogram": progress_scene(progress_card("Dishwasher", percent=2)),
 }
 
 
