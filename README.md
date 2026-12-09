@@ -19,7 +19,7 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   an optional picture and an optional map of anything that has a location. The delivery layout was
   built for food-delivery orders. It follows the order through its phases, shows the courier on a
   live map, counts down the ETA and puts the door PIN up large. The progress layout tracks a
-  washer, an oven or a print job with its end time and a bar.
+  washer, an oven or a print job with its end time and a bar, optionally over a camera snapshot.
 - **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
   artwork, title, series and episode, an app icon and progress.
 - **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state or what the
@@ -150,7 +150,7 @@ A source is what plays. There are three kinds:
 | Kind | What it shows |
 | --- | --- |
 | Stream | An HLS or RTSP URL. Without a crop, the video is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. |
-| Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. **Progress** (a washer, an oven, a print job) gives fields the roles of end (a time, or minutes left), start, percent and up to three details, and draws the end time, a bar and the time left; label the end field "Done". |
+| Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` or `camera.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. **Progress** (a washer, an oven, a print job) gives fields the roles of end (a time, or minutes left), start, percent and up to three details, and draws the end time, a bar and the time left; label the end field "Done". A progress card can also take an `image.*` or `camera.*` entity as its backdrop, centre-cropped under a scrim. A camera's snapshot is fetched from Home Assistant every 5 seconds, a "Snapshot 7:29 PM" chip shows when the last one was taken, and if the camera stays unreachable for a minute the card goes back to the plain layout. |
 | Now Playing | What a paired Apple TV, or a Home Assistant `media_player`, is playing. See [Now Playing](#now-playing). |
 
 ### Rules

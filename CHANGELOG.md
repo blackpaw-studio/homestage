@@ -6,6 +6,15 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A card's picture can be a Home Assistant `camera.*` entity as well as an `image.*` one. A camera's
+  snapshot is refreshed every 5 seconds; it is kept for up to a minute if fetching fails, then
+  dropped.
+- A progress card with a picture or camera shows it full-bleed behind the card, under a scrim, with a
+  "Snapshot" chip giving the time of the last camera snapshot. Without a picture the card is
+  unchanged.
+
 ## [0.1.0] - 2026-12-09
 
 First public alpha.
