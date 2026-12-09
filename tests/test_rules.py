@@ -510,3 +510,61 @@ def test_an_ha_trigger_takes_app_names_but_an_apple_tv_trigger_still_takes_bundl
 def test_ha_trigger_app_names_are_bounded_printable_and_unique(apps):
     with pytest.raises(ValidationError):
         RulePatch.model_validate(rule({**HA_NP, "apps": apps}))
+
+
+# ---- stream sources: a camera entity and an overlay card -------------------------------------
+
+OVERLAY_CARD = {"title": "Print", "fields": [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}],
+                "layout": "progress", "progress": {"end": 0}}
+
+
+def stream(**fields) -> dict:
+    return {"id": None, "name": "Printer", "kind": "stream", "crop": None, **fields}
+
+
+def test_a_stream_takes_a_camera_entity_instead_of_a_url():
+    src = SOURCE_PATCH.validate_python(stream(camera_entity="camera.printer"))
+    assert isinstance(src, StreamSourcePatch)
+    assert (src.url, src.camera_entity, src.overlay) == (None, "camera.printer", None)
+
+
+def test_a_stream_takes_a_progress_overlay_card():
+    src = SOURCE_PATCH.validate_python(stream(camera_entity="camera.printer", overlay={"card": OVERLAY_CARD}))
+    assert src.overlay.card.layout == "progress" and src.overlay.card.title == "Print"
+
+
+@pytest.mark.parametrize("fields", [
+    {"url": "rtsp://cam/x", "camera_entity": "camera.printer"},  # both
+    {},  # neither
+    {"url": None, "camera_entity": None},
+    {"camera_entity": "image.printer"},  # not a camera
+    {"camera_entity": "camera.Printer"},
+    {"url": "rtsp://cam/x", "overlay": {"card": {**OVERLAY_CARD, "layout": "info", "progress": None}}},
+    {"url": "rtsp://cam/x", "overlay": {"card": {"title": "D", "layout": "delivery",
+                                                 "fields": OVERLAY_CARD["fields"] * 2,
+                                                 "delivery": {"roles": {"status": 0, "eta": 1}}}}},
+    {"url": "rtsp://cam/x", "overlay": {}},
+    {"url": "rtsp://cam/x", "overlay": {"card": OVERLAY_CARD, "extra": 1}},
+])
+def test_a_stream_needs_exactly_one_video_and_a_progress_overlay(fields):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(stream(**fields))
+    with pytest.raises(ValidationError):
+        SOURCE.validate_python({**stream(**fields), "id": "printer"})
+
+
+def test_a_camera_stream_with_an_overlay_serializes_only_what_is_set():
+    saved = SOURCE.validate_python({**stream(camera_entity="camera.printer", overlay={"card": OVERLAY_CARD}),
+                                    "id": "printer"})
+    data = source_to_dict(saved)
+    assert "url" not in data
+    assert data["camera_entity"] == "camera.printer"
+    assert data["overlay"]["card"]["layout"] == "progress" and data["overlay"]["card"]["title"] == "Print"
+    assert SOURCE.validate_python(data) == saved
+
+
+def test_a_url_stream_without_an_overlay_keeps_its_exact_shape():
+    saved = SOURCE.validate_python({"id": "cam", "name": "Cam", "url": "rtsp://cam/x",
+                                    "crop": {"x": 0, "y": 0, "w": 720, "h": 720}})
+    assert source_to_dict(saved) == {"id": "cam", "name": "Cam", "kind": "stream", "url": "rtsp://cam/x",
+                                     "crop": {"x": 0, "y": 0, "size": 720}}

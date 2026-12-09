@@ -63,6 +63,7 @@ CardTitle = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_le
 CardLabel = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CARD_LABEL)]
 AttributeName = Annotated[StrictStr, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 BundleId = Annotated[StrictStr, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")]
+CameraEntityId = Annotated[StrictStr, StringConstraints(pattern=r"^camera\.[a-z0-9_]+$", max_length=255)]
 MediaPlayerId = Annotated[StrictStr, StringConstraints(pattern=r"^media_player\.[a-z0-9_]+$", max_length=255)]
 # What an HA player's trigger matches: its app id or its app name, so any printable text, no control chars.
 AppKey = Annotated[StrictStr, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]{1,64}$")]
@@ -342,11 +343,44 @@ def is_camera_entity(entity_id: str | None) -> bool:
     return entity_id is not None and entity_id.split(".", 1)[0] == CAMERA_DOMAIN
 
 
-class StreamSourcePatch(_Model):
+class StreamOverlay(_Model):
+    """A progress card drawn as a frosted panel (and the clock) over a stream's video.
+
+    The card's `image_entity` is ignored: the video is the picture."""
+
+    card: Card
+
+    @field_validator("card")
+    @classmethod
+    def _progress_only(cls, value: Card) -> Card:
+        if value.layout != "progress":
+            raise ValueError("an overlay card must use the progress layout")
+        return value
+
+
+class _StreamVideo(_Model):
+    """Where a stream's video comes from: exactly one of a URL or an HA camera entity."""
+
+    url: StrictStr | None = None
+    camera_entity: CameraEntityId | None = None
+    overlay: StreamOverlay | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_video(self) -> "_StreamVideo":
+        if (self.url is None) == (self.camera_entity is None):
+            raise ValueError("needs exactly one of url or camera_entity")
+        return self
+
+    @property
+    def video_key(self) -> str:
+        """The URL, or the camera entity: what a stream's frame size is keyed by."""
+        return self.url if self.url is not None else self.camera_entity  # type: ignore[return-value]
+
+
+class StreamSourcePatch(_StreamVideo):
     id: SlugId | None = None
     name: Name
     kind: Literal["stream"] = "stream"
-    url: StrictStr
     crop: CropPatch | None = None
 
 
@@ -368,11 +402,10 @@ class NowPlayingSourcePatch(_Model):
     now_playing: NowPlaying
 
 
-class StreamSource(_Model):
+class StreamSource(_StreamVideo):
     id: SlugId
     name: Name
     kind: Literal["stream"] = "stream"
-    url: StrictStr
     crop: CropConfig | None = None
 
 
@@ -458,12 +491,15 @@ def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict
         return {"id": source.id, "name": source.name, "kind": "now_playing",
                 "now_playing": source.now_playing.key_dict()}
     crop = source.crop
+    video = {"url": source.url} if source.url is not None else {"camera_entity": source.camera_entity}
+    overlay = {} if source.overlay is None else {"overlay": {"card": card_to_dict(source.overlay.card)}}
     return {
         "id": source.id,
         "name": source.name,
         "kind": "stream",
-        "url": source.url,
+        **video,
         "crop": None if crop is None else {"x": crop.x, "y": crop.y, "size": crop.w},
+        **overlay,
     }
 
 

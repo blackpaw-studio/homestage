@@ -99,7 +99,8 @@ def settings_response(deps: ApiV2) -> dict[str, Any]:
             "output_size": None if cfg.output_size is None else {"w": cfg.output_size.w, "h": cfg.output_size.h},
             "location": {"lat": cfg.location.lat, "lon": cfg.location.lon, "tz": cfg.location.tz},
             "frame_sizes": {s.id: _frame_json(deps.snapshots.known_frame_size(s.url))
-                            if isinstance(s, StreamSource) else None for s in settings.sources},
+                            if isinstance(s, StreamSource) and s.url is not None else None
+                            for s in settings.sources},
             "ha": deps.ha.status,
             "ha_host": None if cfg.ha is None else urlsplit(cfg.ha.url).netloc,
             "map_tiles_default": _map_tiles_default(cfg),
@@ -161,7 +162,8 @@ async def _validated(deps: ApiV2, raw: Any, current: EffectiveSettings) -> Effec
     patch = parse_patch(raw)
     snapshots = deps.snapshots
     streams = stream_patches(patch)
-    frames: dict[str, FrameSize | None] = {s.url: snapshots.known_frame_size(s.url) for s in streams}
+    frames: dict[str, FrameSize | None] = {s.url: snapshots.known_frame_size(s.url) for s in streams
+                                           if s.url is not None}
     apple_tv_ids = deps.apple_tvs() if deps.apple_tvs is not None else frozenset()
     validate(patch, deps.cfg, frames, current, defer_frames=True, apple_tv_ids=apple_tv_ids)
     failed: set[str] = set()
@@ -179,8 +181,11 @@ async def _validated(deps: ApiV2, raw: Any, current: EffectiveSettings) -> Effec
             raise
         fields = dict(exc.fields)
         for i, src in enumerate(patch.sources):
-            if isinstance(src, StreamSourcePatch) and src.url in failed and f"sources.{i}.crop" in fields:
-                fields[f"sources.{i}.crop"] = PROBE_FAILED
+            if isinstance(src, StreamSourcePatch) and f"sources.{i}.crop" in fields:
+                if src.url in failed:
+                    fields[f"sources.{i}.crop"] = PROBE_FAILED
+                elif src.camera_entity in failed_pictures:
+                    fields[f"sources.{i}.crop"] = PICTURE_FAILED
             if (isinstance(src, CardSourcePatch) and src.card.image_entity in failed_pictures
                     and f"sources.{i}.card.image_crop" in fields):
                 fields[f"sources.{i}.card.image_crop"] = PICTURE_FAILED
@@ -208,6 +213,14 @@ async def _fetch_picture(deps: ApiV2, entity_id: str):
     except Exception as exc:  # a broken fetch is "could not read it", never a 500 on save
         _LOGGER.warning("picture for %s could not be read: %s", entity_id, type(exc).__name__)
         return None
+
+
+async def _camera_snapshot(deps: ApiV2, entity_id: str) -> web.Response:
+    """A camera stream's frame for the crop editor: the camera's current still, at its own size."""
+    picture = await _fetch_picture(deps, entity_id)
+    if picture is None:
+        return web.json_response({"error": "snapshot_failed"}, status=502)
+    return _jpeg(encode_jpeg(picture), picture.size)
 
 
 def _unknown_source() -> web.Response:
@@ -337,6 +350,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
             return await _replay_snapshot(deps, source, raw_at)
         if isinstance(source, (CardSource, NowPlayingSource)):
             return await _card_snapshot(deps, source)
+        if source.camera_entity is not None:
+            return await _camera_snapshot(deps, source.camera_entity)
         try:
             snap = await deps.snapshots.get(source.url)
         except GrabTimeout:

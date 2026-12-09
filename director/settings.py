@@ -90,7 +90,9 @@ class EffectiveSettings:
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
-        return frozenset((*rules, *cards, *self.ha_players()))
+        overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
+                    for e in card_entities(s.overlay.card, with_image=False))
+        return frozenset((*rules, *cards, *overlays, *self.ha_players()))
 
     def ha_players(self) -> frozenset[str]:
         """The HA media players any Now Playing source or rule names."""
@@ -107,9 +109,10 @@ class EffectiveSettings:
         return sources, rules
 
 
-def card_entities(card: Card) -> tuple[str, ...]:
-    """Every entity a card reads: its fields, its image and its map tracker."""
-    image = (card.image_entity,) if card.image_entity else ()
+def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
+    """Every entity a card reads: its fields, its image and its map tracker. An overlay card's image is
+    ignored (the video is its picture), so it is left out with `with_image=False`."""
+    image = (card.image_entity,) if card.image_entity and with_image else ()
     tracker = (card.map.tracker_entity,) if card.map else ()
     return (*(f.entity_id for f in card.fields), *image, *tracker)
 
@@ -255,7 +258,7 @@ def _changed(patch: StreamSourcePatch, current: EffectiveSettings) -> bool:
     crop = None if patch.crop is None else (patch.crop.x, patch.crop.y, patch.crop.size, patch.crop.size)
     if not isinstance(saved, StreamSource):
         return True
-    return saved.url != patch.url or _crop_key(saved.crop) != crop
+    return saved.video_key != patch.video_key or _crop_key(saved.crop) != crop
 
 
 def _card_crop_changed(card_patch: CardSourcePatch, patch_id: str | None, current: EffectiveSettings) -> bool:
@@ -272,7 +275,8 @@ def needs_frame_size(patch: SettingsPatch, current: EffectiveSettings | None) ->
     """
     if current is None:
         return frozenset()
-    return frozenset(s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current))
+    return frozenset(s.url for s in stream_patches(patch)
+                     if s.url is not None and s.crop is not None and _changed(s, current))
 
 
 def needs_picture_size(patch: SettingsPatch, current: EffectiveSettings | None) -> frozenset[str]:
@@ -280,9 +284,12 @@ def needs_picture_size(patch: SettingsPatch, current: EffectiveSettings | None) 
     picture's size. `current=None`: persisted state being reloaded, so none."""
     if current is None:
         return frozenset()
-    return frozenset(s.card.image_entity for s in patch.sources
-                     if isinstance(s, CardSourcePatch) and s.card.image_crop is not None
-                     and s.card.image_entity is not None and _card_crop_changed(s, s.id, current))
+    cards = (s.card.image_entity for s in patch.sources
+             if isinstance(s, CardSourcePatch) and s.card.image_crop is not None
+             and s.card.image_entity is not None and _card_crop_changed(s, s.id, current))
+    cameras = (s.camera_entity for s in stream_patches(patch)
+               if s.camera_entity is not None and s.crop is not None and _changed(s, current))
+    return frozenset((*cards, *cameras))
 
 
 def stream_patches(patch: SettingsPatch) -> tuple[StreamSourcePatch, ...]:
@@ -412,14 +419,15 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
                 errors[f"sources.{i}.now_playing.device_id"] = UNKNOWN_APPLE_TV
             sources.append(NowPlayingSource(id=sid, name=src.name, kind="now_playing", now_playing=src.now_playing))
             continue
-        if msg := _check_url(src.url):
+        if src.url is not None and (msg := _check_url(src.url)):
             errors[f"sources.{i}.url"] = msg
-        raw_frame = frames.get(src.url)
+        raw_frame = frames.get(src.video_key)
         frame = None if raw_frame is None else FrameSize(*raw_frame)
-        crop_errors = _check_crop(src, f"sources.{i}.crop", cfg, frame, src.url in wanted)
+        crop_errors = _check_crop(src, f"sources.{i}.crop", cfg, frame, src.video_key in wanted)
         errors.update(crop_errors)
         if not crop_errors:
-            sources.append(StreamSource(id=sid, name=src.name, url=src.url, crop=_crop_from_patch(src.crop)))
+            sources.append(StreamSource(id=sid, name=src.name, url=src.url, camera_entity=src.camera_entity,
+                                        crop=_crop_from_patch(src.crop), overlay=src.overlay))
     return sources
 
 
@@ -482,7 +490,7 @@ def validate(
 ) -> EffectiveSettings:
     """Cross-item checks on a parsed patch; collect every problem into one SettingsInvalid.
 
-    `frames` maps a stream's URL, or a card picture's entity id, to its known size. Raises SourceInUse (a 409, not a
+    `frames` maps a stream's URL or camera entity, or a card picture's entity id, to its known size. Raises SourceInUse (a 409, not a
     field error) when the patch drops a saved source that its own rules still use.
     `defer_frames` skips only the "frame size unknown" check, for a cheap pass before probing.
     `apple_tv_ids` are the paired Apple TVs a Now Playing source or trigger may name; None

@@ -721,3 +721,46 @@ def test_a_bad_ha_player_id_is_a_field_error_on_its_path():
 def test_an_apple_tv_trigger_app_error_keeps_its_path():
     assert set(errors(raw(rules=[rule(trigger={**NP_TRIGGER, "apps": ["Apple Music"]})]))) == {
         "rules.0.trigger.apps.0"}
+
+
+# ---- camera streams and overlays (a camera's frame is keyed by its entity id) -----------------
+
+OVERLAY = {"card": {"title": "Print", "layout": "progress", "progress": {"end": 0},
+                    "fields": [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None},
+                               {"label": "Layer", "entity_id": "sensor.print_layer", "attribute": "current"}]}}
+
+
+def camera_source(id=None, crop=None, **extra) -> dict:
+    return {"id": id, "name": "Printer", "kind": "stream", "camera_entity": "camera.printer", "crop": crop, **extra}
+
+
+def test_a_camera_stream_with_an_overlay_is_saved():
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), camera_source(overlay=OVERLAY)]))
+    printer = s.source("printer")
+    assert printer.camera_entity == "camera.printer" and printer.url is None
+    assert printer.overlay.card.title == "Print"
+
+
+def test_a_camera_streams_crop_is_checked_against_the_cameras_picture():
+    crop = {"x": 700, "y": 0, "size": 600}
+    fields = errors(raw(sources=[source("camera", crop=dict(CROP)), camera_source(crop=crop)]),
+                    frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    assert "1280x720" in fields["sources.1.crop"]
+    ok = check(raw(sources=[source("camera", crop=dict(CROP)), camera_source(crop={"x": 40, "y": 0, "size": 720})]),
+               frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    assert ok.source("printer").crop.w == 720
+
+
+def test_needs_picture_size_lists_a_camera_stream_whose_crop_changed():
+    from director.settings import from_config, needs_frame_size, needs_picture_size, parse_patch
+
+    patch = parse_patch(raw(sources=[source("camera", crop={"x": 200, "y": 0, "size": 1440}),
+                                     camera_source(crop={"x": 40, "y": 0, "size": 720})]))
+    current = from_config(make_cfg())
+    assert needs_picture_size(patch, current) == frozenset({"camera.printer"})
+    assert needs_frame_size(patch, current) == frozenset()
+
+
+def test_ha_entities_include_the_overlay_cards_entities():
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), camera_source(overlay=OVERLAY)]))
+    assert {"sensor.print_end", "sensor.print_layer"} <= s.ha_entities()

@@ -1063,3 +1063,53 @@ async def test_a_storefront_save_round_trips_and_a_bad_one_is_a_field_error(clie
     resp = await put(client, body(1, icon_storefront="GB"))
     assert resp.status == 422 and "icon_storefront" in (await resp.json())["fields"]
     assert env.saves == 1
+
+
+# ---- camera streams with an overlay ------------------------------------------------------------
+
+OVERLAY_CARD = {"title": "Print", "fields": PRINT_FIELDS, "highlight_field": None, "image_entity": None, "map": None,
+                "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []}}
+
+
+def camera_stream(**changes) -> dict:
+    return {"id": None, "name": "Printer", "kind": "stream", "camera_entity": "camera.printer", "crop": None,
+            "overlay": {"card": OVERLAY_CARD}, **changes}
+
+
+async def test_a_camera_stream_with_an_overlay_round_trips_without_a_stream_grab(client, env):
+    resp = await put(client, body(0, sources=[harbor(), camera_stream()]))
+    assert resp.status == 200, await resp.text()
+    saved = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert saved[1] == {**camera_stream(), "id": "printer"}
+    assert saved[0] == {"id": "camera", "name": "Camera", "kind": "stream", "url": CFG.source_url,
+                        "crop": {"x": 200, "y": 0, "size": 1440}}  # a URL stream keeps its exact shape
+    assert env.grabber.calls == []
+
+
+async def test_a_camera_streams_crop_is_checked_against_the_cameras_picture(client, env):
+    resp = await put(client, body(0, sources=[harbor(), camera_stream(crop={"x": 700, "y": 0, "size": 600})]))
+    assert resp.status == 422
+    assert "1280x720" in (await resp.json())["fields"]["sources.1.crop"]
+    assert env.pictures.requests == ["camera.printer"] and env.grabber.calls == []
+    ok = await put(client, body(0, sources=[harbor(), camera_stream(crop={"x": 40, "y": 0, "size": 720})]))
+    assert ok.status == 200, await ok.text()
+
+
+async def test_a_camera_streams_crop_reports_an_unavailable_picture(client, env):
+    env.pictures.picture = None
+    resp = await put(client, body(0, sources=[harbor(), camera_stream(crop={"x": 0, "y": 0, "size": 600})]))
+    assert resp.status == 422
+    assert "picture" in (await resp.json())["fields"]["sources.1.crop"]
+
+
+async def test_a_camera_streams_snapshot_is_the_cameras_still(client, env):
+    import io
+
+    assert (await put(client, body(0, sources=[harbor(), camera_stream()]))).status == 200
+    resp = await client.get("/api/snapshot?source_id=printer")
+    assert resp.status == 200 and resp.content_type == "image/jpeg"
+    assert (resp.headers["X-Source-Width"], resp.headers["X-Source-Height"]) == ("1280", "720")
+    assert Image.open(io.BytesIO(await resp.read())).size == (1280, 720)
+    assert env.grabber.calls == [] and env.pictures.requests[-1] == "camera.printer"
+    env.pictures.picture = None
+    assert (await client.get("/api/snapshot?source_id=printer")).status == 502
