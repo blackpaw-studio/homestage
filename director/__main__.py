@@ -41,6 +41,7 @@ from director.card.test_card import TestCardInfo, test_card_feed
 from director.config import DEFAULT_CLIENT_NAME, Config, ConfigError, SizeConfig, load_config
 from director.hls_server import HlsEndpoint, StartSite, build_hls_app
 from director.ha import HaClient, HaService, HaStates, NullHa
+from director.ha_camera import HaCamera
 from director.ha_image import HaImages, HaMediaArt
 from director.ha_now_playing import HaNowPlaying, NowPlayingHub
 from director.interfaces import host_addresses
@@ -202,6 +203,7 @@ class HaPictures:
 
     images: HaImages | None = None
     media_art: HaMediaArt | None = None
+    camera: HaCamera | None = None
 
 
 def build_ha_pictures(cfg: Config, clock: Clock, environ: Mapping[str, str], http: LazyHttp) -> HaPictures:
@@ -209,7 +211,8 @@ def build_ha_pictures(cfg: Config, clock: Clock, environ: Mapping[str, str], htt
     token = ha_token(cfg, environ)
     if cfg.ha is None or not token:
         return HaPictures()
-    return HaPictures(HaImages(http, cfg.ha.url, token, clock), HaMediaArt(http, cfg.ha.url, token, clock))
+    return HaPictures(HaImages(http, cfg.ha.url, token, clock), HaMediaArt(http, cfg.ha.url, token, clock),
+                      HaCamera(http, cfg.ha.url, token))
 
 
 class _NoMediaArt:
@@ -220,8 +223,9 @@ class _NoMediaArt:
 def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsStore,
                    environ: Mapping[str, str], http: LazyHttp, version: str,
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
-                   icons: IconSource | None = None, images: HaImages | None = None) -> CardKit:
-    """The card renderer and its sources; `images` comes from build_ha_pictures."""
+                   icons: IconSource | None = None, images: HaImages | None = None,
+                   camera: HaCamera | None = None) -> CardKit:
+    """The card renderer and its sources; `images` and `camera` come from build_ha_pictures."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     renderer = CardRenderer(card_size(cfg).w, cfg.location.zone)
 
@@ -233,7 +237,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing, renderer=lambda: NowPlayingRenderer(size, tz, icons),
         preview=NowPlayingRenderer(size, tz, icons))
-    return CardKit(renderer=renderer, ha=ha, images=images, tiles=tiles,
+    return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
@@ -323,7 +327,8 @@ def build_services(
                                   lambda: settings.current().ha_players(),
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
-    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images)
+    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
+                         pictures.camera)
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
                       output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                       card_feeds=kit.feed, card_size=card_size(cfg))

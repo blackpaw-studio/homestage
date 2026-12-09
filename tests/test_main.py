@@ -241,7 +241,7 @@ async def test_cards_are_wired_with_tiles_under_the_state_dir_and_the_yaml_key_e
                map_tiles={"key_env": "TILE_KEY"})
     services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN", "TILE_KEY": "SENTINEL-TILE-KEY"})
     kit = services.card_kit
-    assert kit.images is not None and kit.ha is services.ha
+    assert kit.images is not None and kit.camera is not None and kit.ha is services.ha
     assert kit.key_env == "TILE_KEY" and kit.api_key() == "SENTINEL-TILE-KEY"
     assert kit.tiles._root == tmp_path / "data" / "tiles"
     assert services.runner._remuxer._card_feeds == kit.feed
@@ -251,7 +251,7 @@ async def test_cards_are_wired_with_tiles_under_the_state_dir_and_the_yaml_key_e
 async def test_without_ha_cards_have_no_picture_source(tmp_path, monkeypatch):
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     services = _build(_cfg(tmp_path))
-    assert services.card_kit.images is None
+    assert services.card_kit.images is None and services.card_kit.camera is None
     assert services.card_kit.api_key() is None
     await services.close()
 

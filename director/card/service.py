@@ -15,7 +15,7 @@ from datetime import datetime
 
 from PIL import Image
 
-from director.card.feed import CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
+from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
 from director.card.render import HaView, RenderResult
 from director.card.test_card import TEST_CARD_ID
@@ -54,6 +54,7 @@ class CardKit:
     # Preview fetches that outlive their request; held so they finish instead of being collected.
     background: set[asyncio.Future] = field(default_factory=set, compare=False, repr=False)
     now_playing: NowPlayingKit | None = None
+    camera: Camera | None = None
 
     def _now_playing(self, source_id: str) -> tuple[NowPlayingSource, NowPlayingKit] | None:
         source = self.settings().source(source_id)

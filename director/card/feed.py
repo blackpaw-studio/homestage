@@ -60,6 +60,10 @@ class Images(Protocol):
     def get(self, entity_id: str, state_key: str) -> Awaitable[Image.Image | None]: ...
 
 
+class Camera(Protocol):
+    def snapshot(self, entity_id: str) -> Awaitable[Image.Image | None]: ...
+
+
 @dataclass(frozen=True)
 class FeedDeps:
     renderer: Renderer
