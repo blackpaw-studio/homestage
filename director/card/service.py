@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from PIL import Image
@@ -21,7 +21,7 @@ from director.card.render import HaView, RenderResult
 from director.card.test_card import TEST_CARD_ID
 from director.clock import Clock
 from director.map_tiles import resolve_key
-from director.rules import CardSource, NowPlayingSource, is_camera_entity
+from director.rules import CardSource, NowPlayingSource, StreamSource, is_camera_entity
 from director.settings import EffectiveSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +55,8 @@ class CardKit:
     background: set[asyncio.Future] = field(default_factory=set, compare=False, repr=False)
     now_playing: NowPlayingKit | None = None
     camera: Camera | None = None
+    # Draws a stream overlay's progress card as the panel's RGBA overlay (panel_render.PanelCardRenderer).
+    panel_renderer: Renderer | None = None
 
     def _now_playing(self, source_id: str) -> tuple[NowPlayingSource, NowPlayingKit] | None:
         source = self.settings().source(source_id)
@@ -99,6 +101,19 @@ class CardKit:
             return NowPlayingFeed(source.now_playing.key, NpFeedDeps(np.renderer(), np.live, self.clock))
         source, current = self._card(source_id)
         return CardFeed(source, self._deps(current))
+
+    def overlay_feed(self, source_id: str) -> CardFeed:
+        """A fresh feed of a stream's overlay panel, for one activation. Raises LookupError unless the
+        source is a saved stream with an overlay. The card's picture is dropped: the video is its picture."""
+        current = self.settings()
+        source = current.source(source_id)
+        if not isinstance(source, StreamSource) or source.overlay is None:
+            raise LookupError(f"no stream with an overlay {source_id!r}")
+        if self.panel_renderer is None:
+            raise LookupError("stream overlays are not wired")
+        card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})
+        panel = CardSource(id=source.id, name=source.name, kind="card", card=card)
+        return CardFeed(panel, replace(self._deps(current), renderer=self.panel_renderer))
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
               now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:

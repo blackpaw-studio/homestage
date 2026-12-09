@@ -156,3 +156,54 @@ async def test_an_ha_player_source_previews_by_its_entity_id():
                                              preview=NowPlayingRenderer(96, TZ)))
     await made.preview("kitchen")
     assert seen and set(seen) == {"media_player.kitchen_speaker"}
+
+
+# ---- a stream's overlay panel ---------------------------------------------------------------------
+
+from director.card.panel_render import OVERLAY_SIZE, PanelCardRenderer  # noqa: E402
+from director.rules import StreamOverlay  # noqa: E402
+from tests.card_scenes import PANEL_CARD, PRINT_ENTITIES  # noqa: E402
+
+
+class Cameras:
+    def __init__(self):
+        self.requests = []
+
+    async def snapshot(self, entity_id):
+        self.requests.append(entity_id)
+        return None
+
+
+def overlay_kit(card=PANEL_CARD) -> tuple[CardKit, Cameras]:
+    printer = StreamSource(id="printer", name="Printer", camera_entity="camera.printer",
+                           overlay=StreamOverlay(card=card))
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, CARD, printer), rules=())
+    cameras = Cameras()
+    return CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=PRINT_ENTITIES), images=None, tiles=None,
+                   clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={},
+                   camera=cameras, panel_renderer=PanelCardRenderer(TZ)), cameras
+
+
+async def test_an_overlay_feed_renders_the_panel_as_rgba_at_the_overlay_size():
+    kit_, _ = overlay_kit()
+    feed = kit_.overlay_feed("printer")
+    await feed.start()
+    try:
+        assert len(feed.frame_bytes()) == OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
+    finally:
+        await feed.stop()
+
+
+async def test_an_overlay_cards_image_is_ignored_the_video_is_its_picture():
+    kit_, cameras = overlay_kit(PANEL_CARD.model_copy(update={"image_entity": "camera.other"}))
+    feed = kit_.overlay_feed("printer")
+    await feed.start()
+    await feed.stop()
+    assert cameras.requests == []
+
+
+@pytest.mark.parametrize("source_id", ["delivery", "cam", "nope"])
+def test_only_a_stream_with_an_overlay_has_an_overlay_feed(source_id):
+    kit_, _ = overlay_kit()
+    with pytest.raises(LookupError):
+        kit_.overlay_feed(source_id)

@@ -768,3 +768,31 @@ async def test_an_ha_player_trigger_starts_from_the_hub_snapshot_keyed_by_entity
                           NpState("connected", "idle", app_id="ha.kitchen_speaker", app_name="Spotify"))
         await settle()
         assert h.state == "idle"
+
+
+# ---- what the remuxer plays for a stream: the copy/crop path, or the composite path ------------
+
+from director.config import CropConfig  # noqa: E402
+from director.remuxer import CompositeParams  # noqa: E402
+from director.rules import StreamOverlay  # noqa: E402
+from director.runner import remux_params  # noqa: E402
+
+PANEL = StreamOverlay(card=Card(title="Print", layout="progress", progress={"end": 0},
+                                fields=(CardField(label="Done", entity_id="sensor.print_end"),)))
+SQUARE = CropConfig(x=0, y=0, w=720, h=720)
+
+
+def test_a_plain_url_stream_keeps_the_copy_or_crop_path():
+    src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE)
+    assert remux_params(src) == StreamParams("rtsp://cam.lan/x", SQUARE)
+
+
+def test_a_url_stream_with_an_overlay_is_composited():
+    src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE, overlay=PANEL)
+    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE, overlay=True)
+
+
+@pytest.mark.parametrize("overlay", [None, PANEL])
+def test_a_camera_stream_is_composited_with_or_without_its_overlay(overlay):
+    src = StreamSource(id="printer", name="Printer", camera_entity="camera.printer", overlay=overlay)
+    assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None, overlay=overlay is not None)

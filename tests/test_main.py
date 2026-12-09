@@ -489,3 +489,17 @@ async def test_the_wired_api_answers_ha_players_before_the_static_catch_all(aioh
     resp = await client.get("/api/ha-players/media_player.den_tv")
     assert resp.status == 404 and await resp.json() == {"error": "not_found"}
     await services.close()
+
+
+async def test_camera_streams_reach_the_remuxer_only_through_the_ha_pictures_camera(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.ha_camera import HaCamera
+
+    (tmp_path / "data").mkdir()
+    cfg = _cfg(tmp_path, ha={"url": "http://ha.lan:8123", "token_env": "HA_TOKEN"})
+    services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN"})
+    streams = services.runner._remuxer._camera_streams
+    assert isinstance(streams.__self__, HaCamera) and streams.__self__ is services.card_kit.camera
+    assert services.runner._remuxer._overlay_feeds == services.card_kit.overlay_feed
+    bare = _build(_cfg(tmp_path))
+    assert bare.runner._remuxer._camera_streams is None

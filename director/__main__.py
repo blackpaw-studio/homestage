@@ -29,6 +29,7 @@ from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
+from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit
 from director.card.snapshots import CardSnapshots
 from director.card.tiles import TileCache, http_fetch
@@ -238,6 +239,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         live=now_playing, renderer=lambda: NowPlayingRenderer(size, tz, icons),
         preview=NowPlayingRenderer(size, tz, icons))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
+                   panel_renderer=PanelCardRenderer(cfg.location.zone),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
@@ -331,7 +333,8 @@ def build_services(
                          pictures.camera)
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
                       output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
-                      card_feeds=kit.feed, card_size=card_size(cfg))
+                      card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
+                      camera_streams=None if pictures.camera is None else pictures.camera.stream)
     runner = Runner(
         tz=cfg.location.zone,
         sender=SlotSender(slot),

@@ -13,6 +13,9 @@ clear pixels keep their colour (no dark or grey fringe where ffmpeg blends them 
 
 from __future__ import annotations
 
+from datetime import datetime, tzinfo
+from typing import Any
+
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from director.card.delivery_layout import CLOCK, FRAME
@@ -20,8 +23,9 @@ from director.card.fonts import load_font
 from director.card.layout import BG, TEXT, Op, Rect, Text
 from director.card.panel_layout import (
     HAIRLINE_ALPHA, PANEL_INSET, PANEL_MAX_H, PANEL_R, PANEL_TINT, PW, PX, layout_panel)
-from director.card.progress_state import PanelContent
-from director.card.render import _ANCHORS, _rgb, _scaled_alpha, measure, rounded_mask
+from director.card.progress_state import PanelContent, panel_content
+from director.card.render import _ANCHORS, HaView, RenderResult, _rgb, _scaled_alpha, measure, rounded_mask
+from director.rules import Card
 
 OVERLAY_SIZE = (FRAME, FRAME + PANEL_MAX_H)
 # The top scrim behind the clock: bg at 0.70 held to row 150, then easing to clear at row 300.
@@ -50,6 +54,19 @@ class PanelRenderer:
         cell.putalpha(strip)
         frame.paste(cell, (0, FRAME))  # a paste, not a composite: the strip's alpha is the mask itself
         return frame
+
+
+class PanelCardRenderer:
+    """A stream overlay's progress card as a CardFeed renderer: the panel's RGBA overlay frame. The
+    picture, tiles and motion a card renderer takes mean nothing here and are ignored."""
+
+    def __init__(self, tz: tzinfo) -> None:
+        self._tz = tz
+        self._panel = PanelRenderer()
+
+    def render(self, card: Card, ha: HaView, now: datetime, **_: Any) -> RenderResult:
+        content = panel_content(card, ha, now, self._tz)
+        return RenderResult(self._panel.render(content), content, ())
 
 
 def _composite(frame: Image.Image, mask: Image.Image, color: str | tuple[int, int, int],

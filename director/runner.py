@@ -41,7 +41,7 @@ from director.receiver_runtime import ReceiverNotReady
 from director.redact import redact_urls
 from director.now_playing_state import NpState
 from director.rules import CardSource, NowPlayingSource, Source, StreamSource
-from director.remuxer import CardParams, RemuxParams, StreamParams
+from director.remuxer import CardParams, CompositeParams, RemuxParams, StreamParams
 from director.sender import (
     CredentialsRejected,
     DeviceUnreachable,
@@ -640,7 +640,11 @@ def _receiver_status(state: m.State) -> str:
 
 
 def remux_params(source: Source) -> RemuxParams:
-    """What the remuxer plays for a source: a stream URL and crop, or a card to render (Now Playing is one)."""
+    """What the remuxer plays for a source: a stream URL and crop, a card to render (Now Playing is one),
+    or a composite (a camera entity's video, or any stream with an overlay panel)."""
     if isinstance(source, (CardSource, NowPlayingSource)):
         return CardParams(source.id)
-    return StreamParams(source.url, source.crop)
+    if source.overlay is not None or source.camera_entity is not None:
+        return CompositeParams(source.id, source.url, source.camera_entity, source.crop,
+                               overlay=source.overlay is not None)
+    return StreamParams(source.url, source.crop)  # type: ignore[arg-type]  # a stream without a camera has a URL
