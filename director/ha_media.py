@@ -57,7 +57,10 @@ def artwork_path(entity_id: str, picture: object) -> str | None:
     """This player's proxy path, without its query, when `picture` is exactly that; else None."""
     if not isinstance(picture, str) or not MEDIA_PLAYER.fullmatch(entity_id) or "\\" in picture:
         return None
-    parts = urlsplit(picture)
+    try:
+        parts = urlsplit(picture)
+    except ValueError:  # a malformed authority (an unclosed "[", say): not our proxy path
+        return None
     wanted = PROXY_PREFIX + entity_id
     if parts.scheme or parts.netloc or parts.path != wanted:
         return None

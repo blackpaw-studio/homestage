@@ -174,3 +174,9 @@ def test_a_bad_entity_id_never_yields_a_path():
 
 def test_a_rejected_picture_leaves_no_artwork_id():
     assert sample(entity_picture="https://cdn.example/art.jpg").artwork_id is None
+
+
+@pytest.mark.parametrize("picture", ["http://[bad/api/media_player_proxy/x", "//[::1/x", "http://h:99999999/x"])
+def test_a_malformed_url_is_rejected_not_raised(picture):
+    assert artwork_path(PLAYER, picture) is None
+    assert sample(entity_picture=picture).artwork_id is None
