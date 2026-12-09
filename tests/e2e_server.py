@@ -224,6 +224,7 @@ ENTITIES = (
     Entity("sensor.delivery_status", "Delivery status", "On the way"),
     Entity("sensor.delivery_pin", "Delivery PIN", "4821"),
     Entity("image.delivery_courier_photo", "Delivery courier photo", "2026-12-06T19:20:00+00:00"),
+    Entity("camera.workshop_printer", "Workshop printer camera", "idle"),
     Entity("device_tracker.delivery_courier", "Delivery courier", "not_home",
            ("courier_name", "friendly_name", "latitude", "longitude")),
 )

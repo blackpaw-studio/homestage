@@ -11,6 +11,7 @@ import { countChanges } from '../changes';
 import { CardForm } from '../components/CardForm';
 import { CardPreview } from '../components/CardPreview';
 import { CropEditor } from '../components/CropEditor';
+import { EntityPicker } from '../components/EntityPicker';
 import { BackendSeg, HaPlayerPick, useHaPlayer } from '../components/HaPlayerFields';
 import { AppleTvPicker, NowPlayingPreview } from '../components/NowPlayingSource';
 import { Button, Icon, Notice } from '../components/ui';
@@ -20,7 +21,7 @@ import { fmtTime } from '../format';
 import type { FrameState } from '../frames';
 import { useLiveEntities } from '../hooks';
 import { NEW_ID } from '../navigation';
-import { emptySource, setKind, sourceErrorsFromServer, streamKind, toDraft, toSourcePayload, validateSource, type SourceDraft } from '../sourceForm';
+import { emptySource, setKind, sourceErrorsFromServer, streamKind, toDraft, toSourcePayload, validateSource, type SourceDraft, type StreamVideo } from '../sourceForm';
 import { mapKeyMissing, tilesDraft } from '../tilesForm';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -36,6 +37,15 @@ export interface SourceEditorProps extends EditorProps {
 const FALLBACK_CROP: Square = { x: 0, y: 0, size: 1080 };
 const IDLE: FrameState = { phase: 'idle' };
 const URL_HINT = 'http, https, rtsp or rtsps. RTSP streams are pulled over TCP.';
+const CAMERA_HINT = 'Any Home Assistant camera, pulled through Home Assistant. A camera that only gives snapshots plays at a few frames a second.';
+const VIDEOS: readonly [StreamVideo, string][] = [['url', 'Stream URL'], ['camera', 'Camera entity']];
+
+/** What a stream's frame is grabbed from: its URL or its camera entity. */
+const videoKey = (d: SourceDraft): string => (d.video === 'camera' ? d.cameraEntity : d.url.trim());
+
+/** The overlay's errors as the card form names them (`overlay.card.title` → `card.title`). */
+const overlayErrors = (errors: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(errors).filter(([k]) => k.startsWith('overlay.')).map(([k, v]) => [k.slice('overlay.'.length), v]));
 const KINDS: ReadonlyArray<readonly [SourceKind, string, () => JSX.Element]> = [
   ['stream', 'Stream', Icon.video], ['card', 'Card', Icon.card], ['now_playing', 'Now Playing', Icon.nowPlaying],
 ];
@@ -106,7 +116,9 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
   const tz = loaded.info.location.tz;
   const changes = draft && original ? countChanges(original, draft) : 0;
   const lookups = useMemo(() => (draft?.kind === 'card' ? cardEntityIds(draft.card)
-    : draft?.kind === 'now_playing' && draft.npBackend === 'ha' && draft.entityId ? [draft.entityId] : []), [draft]);
+    : draft?.kind === 'now_playing' && draft.npBackend === 'ha' && draft.entityId ? [draft.entityId]
+      : draft?.kind === 'stream' ? [...(draft.video === 'camera' && draft.cameraEntity ? [draft.cameraEntity] : []),
+        ...(draft.overlayOn ? cardEntityIds(draft.overlay) : [])] : []), [draft]);
   const savedPlayer = original?.kind === 'now_playing' && original.id && original.npBackend === 'ha' ? original.entityId : '';
   const haPlayer = useHaPlayer(api, savedPlayer, saves);
   const { entities, record: recordPick } = useLiveEntities(api, lookups, status.ha, saves);
@@ -146,19 +158,25 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
   const errorCount = Object.keys(errors).length;
   const cropError = Object.entries(errors).filter(([k]) => k === 'crop' || k.startsWith('crop.')).map(([, v]) => v).join(' ') || null;
   const users = loaded.settings.rules.filter((r) => r.source_id === original.id);
+  const camera = draft.video === 'camera';
   const kind = streamKind(draft.url.trim());
-  const urlBad = draft.url.trim() !== '' && 'url' in validateSource({ ...draft, kind: 'stream' });
-  const urlChanged = isStream && draft.url.trim() !== original.url;
+  const videoErrors = validateSource({ ...draft, kind: 'stream' });
+  const videoBad = videoKey(draft) !== '' && ('url' in videoErrors || 'camera_entity' in videoErrors);
+  const videoChanged = isStream && (draft.video !== original.video || videoKey(draft) !== videoKey(original));
   const keyMissing = mapKeyMissing(tilesDraft(loaded.settings.map_tiles), loaded.info.map_key_from_env);
   const output = loaded.info.output_size;
   const set = (patch: Partial<SourceDraft>) => setDraft({ ...draft, ...patch });
 
-  const empty = urlBad
-    ? { title: 'Can’t grab a frame', body: 'Fix the stream URL first. The director only reads http, https, rtsp and rtsps.', meta: <span class="meta--error">No frame</span> }
+  const empty = videoBad
+    ? camera
+      ? { title: 'Can’t grab a frame', body: 'Pick a camera entity first.', meta: <span class="meta--error">No frame</span> }
+      : { title: 'Can’t grab a frame', body: 'Fix the stream URL first. The director only reads http, https, rtsp and rtsps.', meta: <span class="meta--error">No frame</span> }
     : !isStream
       ? { title: 'No frame yet', body: 'Save the source and the director grabs a frame from it so you can choose the square.', meta: 'Waiting for the first save' }
-      : urlChanged
-        ? { title: 'New stream URL', body: 'Save the source and the director grabs a frame from the new URL.', meta: 'Waiting for save' }
+      : videoChanged
+        ? camera
+          ? { title: 'New camera', body: 'Save the source and the director grabs a snapshot from the camera.', meta: 'Waiting for save' }
+          : { title: 'New stream URL', body: 'Save the source and the director grabs a frame from the new URL.', meta: 'Waiting for save' }
         : null;
 
   const apply = (payload: ReturnType<typeof toSourcePayload>) => (base: RulesSettings): RulesSettings => {
@@ -181,7 +199,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
       return;
     }
     const saved = res.settings.sources.find((s) => s.id === id) ?? payload;
-    if (saved.id && (saved.kind !== 'stream' || urlChanged || original.kind !== saved.kind)) {
+    if (saved.id && (saved.kind !== 'stream' || videoChanged || original.kind !== saved.kind)) {
       frames.drop(saved.id);
       if (saved.kind === 'stream') void frames.grab(saved.id);
     }
@@ -216,7 +234,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
   const savedCard = original.kind === 'card' && original.id ? original : null;
   const savedNowPlaying = original.kind === 'now_playing' && original.id ? original : null;
   const lede = isCard ? 'Name it, then choose what the card shows.'
-    : isNowPlaying ? 'Name it, then pick the Apple TV.' : 'Name it, paste the stream URL, then set the crop.';
+    : isNowPlaying ? 'Name it, then pick the Apple TV.' : 'Name it, choose its video, then set the crop.';
   return (
     <>
       <div class="page-head">
@@ -291,17 +309,38 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
             <>
               <section class="group" aria-labelledby="g-stream">
                 <h2 class="group__label" id="g-stream">Stream</h2>
-                <ul class="list surface">
-                  <li class="stack">
-                    <span style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--s-3)' }}>
-                      <label class="k" for="url">Stream URL</label>
-                      <span class="url-kind">{kind ? (kind.kind === 'RTSP' ? 'RTSP · TCP' : 'HLS') : ''}</span>
-                    </span>
-                    <input class="wide" id="url" type="url" inputmode="url" spellcheck={false} autocomplete="off" placeholder="https://… or rtsps://…"
-                      aria-describedby="url-msg" value={draft.url} aria-invalid={'url' in errors || undefined} onInput={(e) => set({ url: e.currentTarget.value })} />
+                <ul class="list surface" style={camera ? { overflow: 'visible' } : undefined}>
+                  <li class="kind-row">
+                    <div class="seg" role="radiogroup" aria-label="Video">
+                      {VIDEOS.map(([value, label]) => (
+                        <label key={value}>
+                          <input type="radio" name="video" value={value} checked={draft.video === value} onChange={() => set({ video: value })} />
+                          <span>{value === 'camera' ? Icon.photo() : Icon.net()}{label}</span>
+                        </label>
+                      ))}
+                    </div>
                   </li>
+                  {camera ? (
+                    <li class="stack">
+                      <span class="k" id="camera-label">Camera</span>
+                      <EntityPicker api={api} entity={entities[draft.cameraEntity] ?? null} entityId={draft.cameraEntity} domain="camera"
+                        invalid={'camera_entity' in errors} labelledBy="camera-label" placeholder="Pick a camera" showState={false}
+                        onPick={(e) => { recordPick(e); set({ cameraEntity: e.entity_id }); }} />
+                    </li>
+                  ) : (
+                    <li class="stack">
+                      <span style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--s-3)' }}>
+                        <label class="k" for="url">Stream URL</label>
+                        <span class="url-kind">{kind ? (kind.kind === 'RTSP' ? 'RTSP · TCP' : 'HLS') : ''}</span>
+                      </span>
+                      <input class="wide" id="url" type="url" inputmode="url" spellcheck={false} autocomplete="off" placeholder="https://… or rtsps://…"
+                        aria-describedby="url-msg" value={draft.url} aria-invalid={'url' in errors || undefined} onInput={(e) => set({ url: e.currentTarget.value })} />
+                    </li>
+                  )}
                 </ul>
-                <GroupFoot id="url-msg" error={errors.url ?? null}>{URL_HINT}</GroupFoot>
+                {camera
+                  ? <GroupFoot id="camera-msg" error={errors.camera_entity ?? null}>{CAMERA_HINT}</GroupFoot>
+                  : <GroupFoot id="url-msg" error={errors.url ?? null}>{URL_HINT}</GroupFoot>}
               </section>
 
               <section class="group" aria-labelledby="g-picture">
@@ -312,6 +351,25 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
                   onGrab={() => original.id && void frames.grab(original.id)} />
                 <GroupFoot error={cropError}>Rules that play this source use this crop from their next start.</GroupFoot>
               </section>
+
+              <section class="group" aria-labelledby="g-overlay">
+                <h2 class="group__label" id="g-overlay">Overlay card</h2>
+                <ul class="list surface">
+                  <li>
+                    <label class="k" for="overlay-on">Progress panel</label>
+                    <span class="switch">
+                      <input type="checkbox" role="switch" id="overlay-on" checked={draft.overlayOn}
+                        onChange={(e) => set({ overlayOn: e.currentTarget.checked })} />
+                      <span />
+                    </span>
+                  </li>
+                </ul>
+                <p class="group__foot">A frosted progress panel and the clock over the video, kept current from Home Assistant.</p>
+              </section>
+              {draft.overlayOn ? (
+                <CardForm api={api} card={draft.overlay} errors={overlayErrors(errors)} entities={entities} now={now} tz={tz}
+                  mapKeyMissing={false} panel onChange={(overlay) => set({ overlay })} onPicked={recordPick} />
+              ) : null}
             </>
           )}
 

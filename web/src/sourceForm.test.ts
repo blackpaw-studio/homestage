@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CardSource, NowPlayingSource, StreamSource } from './api';
+import type { Card, CardSource, NowPlayingSource, StreamSource } from './api';
 import { emptyCard } from './cardForm';
 import {
   MAX_SOURCES,
@@ -161,5 +161,64 @@ describe('a Now Playing source on an HA media player', () => {
     expect(validateSource({ ...draft, entityId: 'light.kitchen' })).toHaveProperty('now_playing.entity_id');
     expect(validateSource({ ...draft, entityId: 'media_player.den' })).toEqual({});
     expect(toSourcePayload({ ...draft, npBackend: 'apple_tv' })).toEqual(NP);
+  });
+});
+
+describe('a stream from a camera entity, with an overlay card', () => {
+  const PANEL: Card = {
+    title: 'Print', fields: [{ label: 'Done', entity_id: 'sensor.print_end', attribute: null }], highlight_field: null,
+    image_entity: null, map: null, layout: 'progress', progress: { end: 0, start: null, percent: null, details: [] },
+  };
+  const CAMERA: StreamSource = { id: 'printer', name: 'Printer', kind: 'stream', camera_entity: 'camera.printer', crop: null, overlay: { card: PANEL } };
+
+  it('round-trips a camera stream with its overlay and sends no URL', () => {
+    const draft = toDraft(CAMERA);
+    expect(draft.video).toBe('camera');
+    expect(draft.overlayOn).toBe(true);
+    expect(toSourcePayload(draft)).toEqual(CAMERA);
+    expect(toSourcePayload(draft)).not.toHaveProperty('url');
+  });
+
+  it('sends a URL stream without an overlay in its exact old shape', () => {
+    expect(toSourcePayload(SOURCE)).toEqual(STREAM);
+    expect(Object.keys(toSourcePayload(SOURCE)).sort()).toEqual(['crop', 'id', 'kind', 'name', 'url']);
+  });
+
+  it('sends only the chosen video: the camera, not a URL kept in the draft', () => {
+    const draft = { ...toDraft(CAMERA), url: 'rtsp://cam/x' };
+    expect(toSourcePayload(draft)).not.toHaveProperty('url');
+    expect(toSourcePayload({ ...draft, video: 'url' })).toMatchObject({ url: 'rtsp://cam/x' });
+    expect(toSourcePayload({ ...draft, video: 'url' })).not.toHaveProperty('camera_entity');
+  });
+
+  it('needs a camera.* entity and no URL when the video is a camera', () => {
+    const draft = { ...toDraft(CAMERA), url: '' };
+    expect(validateSource(draft)).toEqual({});
+    for (const camera of ['', 'image.printer', 'camera.Printer', 'camera.a b']) {
+      expect(validateSource({ ...draft, cameraEntity: camera })).toHaveProperty('camera_entity');
+    }
+    expect(validateSource({ ...draft, video: 'url' })).toHaveProperty('url');
+  });
+
+  it('checks the overlay card like a progress card, under overlay.card', () => {
+    const draft = toDraft(CAMERA);
+    expect(validateSource({ ...draft, overlay: { ...PANEL, title: ' ' } })).toHaveProperty(['overlay.card.title']);
+    expect(validateSource({ ...draft, overlay: { ...PANEL, progress: { ...PANEL.progress!, end: null } } }))
+      .toHaveProperty(['overlay.card.progress.end']);
+  });
+
+  it('keeps a switched-off overlay in the draft but neither checks nor sends it', () => {
+    const off = { ...toDraft(CAMERA), overlayOn: false, overlay: { ...PANEL, title: '' } };
+    expect(validateSource(off)).toEqual({});
+    expect(toSourcePayload(off)).not.toHaveProperty('overlay');
+    expect(toDraft(STREAM).overlayOn).toBe(false);
+    expect(toDraft(STREAM).overlay.layout).toBe('progress');  // a new overlay starts as a progress card
+  });
+
+  it('sends the overlay as a progress card without a picture', () => {
+    const draft = { ...toDraft(CAMERA), overlay: { ...PANEL, image_entity: 'camera.other', image_crop: { x: 0, y: 0, size: 2 } } };
+    const sent = toSourcePayload(draft);
+    expect(sent.kind === 'stream' && sent.overlay?.card).toMatchObject({ layout: 'progress', image_entity: null });
+    expect(sent.kind === 'stream' && sent.overlay?.card).not.toHaveProperty('image_crop');
   });
 });

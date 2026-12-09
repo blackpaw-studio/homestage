@@ -259,6 +259,39 @@ test('a progress card needs its end field, saves its roles, and the director dra
   expect(card?.progress).toEqual({ end: 0, start: null, percent: null, details: [0] });
 });
 
+test('a camera stream with an overlay card saves its camera and progress panel to disk', async ({ page }) => {
+  await page.goto('/#/sources/new');
+  await page.locator('#name').fill('Workshop');
+  await page.getByRole('radio', { name: 'Camera entity' }).check();
+  await expect(page.locator('#url')).toHaveCount(0);
+  await page.getByRole('button', { name: /Pick a camera/ }).click();
+  await page.getByRole('combobox', { name: 'Search Home Assistant entities' }).fill('workshop');
+  await expect(page.getByRole('option', { name: /Workshop printer camera/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.getByRole('switch', { name: 'Progress panel' }).check();
+  await expect(page.locator('#card-layout')).toHaveCount(0);  // an overlay is always a progress card
+  await expect(page.locator('#g-pic')).toHaveCount(0);  // and the video is its picture
+  await page.locator('#card-title').fill('Print');
+  await page.getByLabel('Label of field 1').fill('Done');
+  await page.getByRole('button', { name: /Choose an entity/ }).click();
+  await page.getByRole('combobox', { name: 'Search Home Assistant entities' }).fill('pin');
+  await expect(page.getByRole('option', { name: /Delivery PIN/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Shows 4821')).toBeVisible();
+  await page.getByRole('button', { name: 'Save source' }).click();
+  await expect(page.locator('#progress-end')).toHaveAttribute('aria-invalid', 'true');
+
+  await page.locator('#progress-end').selectOption({ label: 'Done' });
+  await page.getByRole('button', { name: 'Save source' }).click();
+  await expect(page).toHaveURL(/#\/sources\/workshop$/);
+  const stream = (JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as { settings: { sources: Array<Record<string, unknown>> } })
+    .settings.sources.find((s) => s.id === 'workshop');
+  expect(stream).toMatchObject({ kind: 'stream', camera_entity: 'camera.workshop_printer', crop: null });
+  expect(stream).not.toHaveProperty('url');
+  expect(stream?.overlay).toMatchObject({ card: { title: 'Print', layout: 'progress', image_entity: null,
+    progress: { end: 0, start: null, percent: null, details: [] } } });
+});
+
 test('while the card form has unsaved edits the preview says to save', async ({ page }) => {
   await page.goto('/#/sources/delivery');
   await expect(page.getByRole('img', { name: /Preview of the saved card/ })).toBeVisible();

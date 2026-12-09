@@ -3,7 +3,7 @@
 // was typed; only the chosen kind's parts are sent.
 import type { Card, CropSquare, Source, SourceKind } from './api';
 import { cropFieldErrors } from './crop/math';
-import { emptyCard, toCardPayload, validateCard } from './cardForm';
+import { emptyCard, setLayout, toCardPayload, validateCard } from './cardForm';
 import { nameError, scopedErrors, type FieldErrors } from './formRules';
 import { backendOf, validPlayerId, type Backend } from './haPlayerModel';
 
@@ -11,8 +11,15 @@ export interface SourceDraft {
   readonly id: string | null;
   readonly name: string;
   readonly kind: SourceKind;
+  /** Where a stream's video comes from; the draft keeps both, only the chosen one is sent. */
+  readonly video: StreamVideo;
   readonly url: string;
+  readonly cameraEntity: string;
   readonly crop: CropSquare | null;
+  /** Whether a stream carries its overlay card; the card is kept in the draft while it is off. */
+  readonly overlayOn: boolean;
+  /** The overlay: always a progress card, never with a picture (the video is its picture). */
+  readonly overlay: Card;
   readonly card: Card;
   /** Which player a Now Playing source draws: an Apple TV or an HA media player. */
   readonly npBackend: Backend;
@@ -22,12 +29,20 @@ export interface SourceDraft {
   readonly entityId: string;
 }
 
+export type StreamVideo = 'url' | 'camera';
+
 export const MAX_SOURCES = 20;
+export const CAMERA_ENTITY = /^camera\.[a-z0-9_]+$/;
+
+const emptyOverlay = (): Card => setLayout(emptyCard(), 'progress');
 export const MAX_URL_LENGTH = 2048;
 export const URL_SCHEMES: readonly string[] = ['http:', 'https:', 'rtsp:', 'rtsps:'];
 
 export const emptySource = (): SourceDraft =>
-  ({ id: null, name: '', kind: 'stream', url: '', crop: null, card: emptyCard(), npBackend: 'apple_tv', deviceId: '', entityId: '' });
+  ({
+    id: null, name: '', kind: 'stream', video: 'url', url: '', cameraEntity: '', crop: null, overlayOn: false,
+    overlay: emptyOverlay(), card: emptyCard(), npBackend: 'apple_tv', deviceId: '', entityId: '',
+  });
 
 export function toDraft(s: Source): SourceDraft {
   const base = { ...emptySource(), id: s.id, name: s.name };
@@ -37,7 +52,10 @@ export function toDraft(s: Source): SourceDraft {
       ...base, kind: 'now_playing', npBackend: backendOf(s.now_playing),
       deviceId: s.now_playing.device_id ?? '', entityId: s.now_playing.entity_id ?? '',
     };
-    case 'stream': return { ...base, kind: 'stream', url: s.url, crop: s.crop };
+    case 'stream': return {
+      ...base, kind: 'stream', video: s.camera_entity ? 'camera' : 'url', url: s.url ?? '', cameraEntity: s.camera_entity ?? '',
+      crop: s.crop, overlayOn: Boolean(s.overlay), overlay: s.overlay ? s.overlay.card : emptyOverlay(),
+    };
   }
 }
 
@@ -73,10 +91,21 @@ export function validateSource(s: SourceDraft): FieldErrors {
     }
     return s.deviceId ? errors : { ...errors, 'now_playing.device_id': 'Pick an Apple TV.' };
   }
-  const url = urlError(s.url.trim());
-  if (url) errors.url = url;
-  return s.crop ? { ...errors, ...cropFieldErrors(s.crop, 'crop') } : errors;
+  if (s.video === 'camera') {
+    if (!CAMERA_ENTITY.test(s.cameraEntity)) errors.camera_entity = 'Pick a camera entity.';
+  } else {
+    const url = urlError(s.url.trim());
+    if (url) errors.url = url;
+  }
+  const overlay = s.overlayOn ? scopeKeys(validateCard(overlayCard(s.overlay)), 'overlay.') : {};
+  return { ...errors, ...overlay, ...(s.crop ? cropFieldErrors(s.crop, 'crop') : {}) };
 }
+
+/** The overlay as the server takes it: a progress card with no picture. */
+const overlayCard = (card: Card): Card => ({ ...setLayout(card, 'progress'), image_entity: null, image_crop: null });
+
+const scopeKeys = (errors: FieldErrors, prefix: string): FieldErrors =>
+  Object.fromEntries(Object.entries(errors).map(([k, v]) => [`${prefix}${k}`, v]));
 
 export const validateSourceList = (sources: readonly unknown[]): FieldErrors =>
   sources.length > MAX_SOURCES ? { sources: `Up to ${MAX_SOURCES} sources.` } : {};
@@ -92,7 +121,12 @@ export function toSourcePayload(s: SourceDraft): Source {
       ...base, kind: 'now_playing',
       now_playing: s.npBackend === 'ha' ? { entity_id: s.entityId } : { device_id: s.deviceId },
     };
-    case 'stream': return { ...base, kind: 'stream', url: s.url.trim(), crop: s.crop };
+    case 'stream': return {
+      ...base, kind: 'stream',
+      ...(s.video === 'camera' ? { camera_entity: s.cameraEntity } : { url: s.url.trim() }),
+      crop: s.crop,
+      ...(s.overlayOn ? { overlay: { card: toCardPayload(overlayCard(s.overlay)) } } : {}),
+    };
   }
 }
 

@@ -30,7 +30,10 @@ function SourceMeta({ source, appleTvs, entities = {} }: {
     const name = player !== undefined ? entities[player]?.name ?? player : appleTvs.find((d) => d.id === id)?.name ?? id;
     return <>Now Playing · {name}</>;
   }
-  const kind = streamKind(source.url);
+  const overlay = source.overlay ? ' · panel' : '';
+  if (source.camera_entity) return <span class="mono">Camera · {source.camera_entity}{overlay}</span>;
+  const kind = streamKind(source.url ?? '');
+  if (overlay && kind) return <span class="mono">{kind.kind} · {kind.host}{overlay}</span>;
   return <span class="mono">{kind ? `${kind.kind} · ${kind.host}` : 'Unrecognised URL'}</span>;
 }
 

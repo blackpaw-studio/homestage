@@ -33,6 +33,8 @@ export interface CardFormProps {
   readonly mapKeyMissing: boolean;
   readonly onChange: (card: Card) => void;
   readonly onPicked: (entity: HaEntity) => void;
+  /** A stream's overlay panel: always the progress layout, and no picture (the video is its picture). */
+  readonly panel?: boolean;
 }
 
 const lead = (icon: JSX.Element) => <span class="lead">{icon}</span>;
@@ -56,6 +58,8 @@ const LAYOUT_FOOT: Readonly<Record<CardLayout, string>> = {
   progress: 'Progress is for a timer: when it ends, a bar for how far along it is and the time left. A washer, an oven, a print job.',
 };
 
+const PANEL_FOOT = 'A progress panel at the bottom of the video: when it ends, a bar and the time left.';
+
 export function CardForm(props: CardFormProps) {
   const { api, card, errors, entities, mapKeyMissing, onChange, onPicked } = props;
   const set = (patch: Partial<Card>) => onChange({ ...card, ...patch });
@@ -78,7 +82,7 @@ export function CardForm(props: CardFormProps) {
               aria-describedby="card-title-msg" aria-invalid={errors['card.title'] ? true : undefined} value={card.title}
               onInput={(e) => set({ title: e.currentTarget.value })} />
           </li>
-          <li>
+          {props.panel ? null : <li>
             <label class="k" for="card-layout">Layout</label>
             <select class="select" id="card-layout" value={layout}
               onChange={(e) => onChange(setLayout(card, e.currentTarget.value as CardLayout))}>
@@ -86,10 +90,10 @@ export function CardForm(props: CardFormProps) {
               <option value="delivery">Delivery</option>
               <option value="progress">Progress</option>
             </select>
-          </li>
+          </li>}
         </ul>
         {errors['card.title'] ? <GroupFoot id="card-title-msg" error={errors['card.title']} />
-          : <GroupFoot>{LAYOUT_FOOT[layout]}</GroupFoot>}
+          : <GroupFoot>{props.panel ? PANEL_FOOT : LAYOUT_FOOT[layout]}</GroupFoot>}
       </section>
 
       <CardFields {...props} />
@@ -187,7 +191,7 @@ export function CardForm(props: CardFormProps) {
         <GroupFoot error={errors['card.highlight_field'] ?? null}>One field gets a big slot that reads from across the room, like a PIN or a code.</GroupFoot>
       </section>}
 
-      {delivery ? null : <section class="group" aria-labelledby="g-pic">
+      {delivery || props.panel ? null : <section class="group" aria-labelledby="g-pic">
         <h2 class="group__label" id="g-pic">Picture</h2>
         <ul class="list surface">
           <li class="stack">
@@ -208,7 +212,7 @@ export function CardForm(props: CardFormProps) {
           : <>An <span class="mono">image.*</span> or <span class="mono">camera.*</span> entity, such as a courier photo. Left off while it has no picture.</>}</GroupFoot>
       </section>}
 
-      {progress && image ? <ImageCropGroup api={api} card={card} entityId={image} errors={errors} tz={props.tz} now={props.now}
+      {progress && image && !props.panel ? <ImageCropGroup api={api} card={card} entityId={image} errors={errors} tz={props.tz} now={props.now}
         onChange={(crop) => set({ image_crop: crop })} /> : null}
 
       {progress ? null : <section class="group" aria-labelledby="g-map">

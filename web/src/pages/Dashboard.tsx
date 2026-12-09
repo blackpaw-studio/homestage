@@ -260,7 +260,7 @@ function PlayMenu({ settings, frames, primary, disabled, busy, activeId, onPick 
               }}
             >
               <Thumb source={s} frames={frames} class="thumb thumb--sm" />
-              <span>{s.name}<small class="mono">{s.kind === 'stream' ? hostOf(s.url) : s.kind === 'card' ? 'Card' : 'Now Playing'}</small></span>
+              <span>{s.name}<small class="mono">{s.kind === 'stream' ? (s.camera_entity ?? hostOf(s.url ?? '')) : s.kind === 'card' ? 'Card' : 'Now Playing'}</small></span>
             </button>
           ))}
           <div class="menu__foot">Plays above every rule for 60 min, or until you stop it.</div>

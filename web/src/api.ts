@@ -77,14 +77,21 @@ export type TriggerType = Trigger['type'];
 
 export interface ActiveHours { readonly start: string; readonly end: string }
 
-/** `id` is null for an item the server hasn't saved yet; the server assigns a slug. */
+/** `id` is null for an item the server hasn't saved yet; the server assigns a slug.
+ *  The video is exactly one of `url` or `camera_entity` (a camera.* entity, pulled through Home
+ *  Assistant); the server sends only the one that is set. */
 export interface StreamSource {
   readonly id: string | null;
   readonly name: string;
   readonly kind: 'stream';
-  readonly url: string;
+  readonly url?: string;
+  readonly camera_entity?: string;
   readonly crop: CropSquare | null;
+  /** A progress card drawn as a frosted panel over the video; absent: none. */
+  readonly overlay?: StreamOverlay | null;
 }
+
+export interface StreamOverlay { readonly card: Card }
 
 /** One line on a card: the entity's state, or the named attribute. */
 export interface CardField {
