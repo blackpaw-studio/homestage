@@ -359,3 +359,17 @@ def test_hls_base_url_is_built_for_any_bind_ip():
     hls = HlsConfig(port=8765)
     assert hls.url_for("192.168.1.10") == "http://192.168.1.10:8765"
     assert hls.url_for("fd00::5") == "http://[fd00::5]:8765"
+
+
+def test_seamless_switch_is_off_by_default(tmp_path):
+    assert load_config(write(tmp_path, VALID)).hls.seamless_switch is False
+
+
+def test_seamless_switch_can_be_turned_on(tmp_path):
+    assert load_config(write(tmp_path, with_change("hls", "seamless_switch", True))).hls.seamless_switch is True
+
+
+def test_hls_still_rejects_unknown_keys(tmp_path):
+    with pytest.raises(ConfigError) as err:
+        load_config(write(tmp_path, with_change("hls", "seamless_switching", True)))
+    assert "hls.seamless_switching" in str(err.value)

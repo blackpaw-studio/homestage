@@ -121,6 +121,8 @@ class HlsConfig(_Frozen):
     bind_ip: str | None = None
     port: Port = 8765
     out_dir: str = "/hls"
+    # One AirPlay session across source changes: new sources are spliced into the live playlist.
+    seamless_switch: bool = False
 
     # The HomeView fetches the playlist from this address, so it must be specific.
     @field_validator("bind_ip")
