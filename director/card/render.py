@@ -115,7 +115,8 @@ class CardRenderer:
 
             progress = progress_content(card, ha, now, self._tz)
             if progress is not None:  # no usable end: the info layout below, never an error card
-                return self._progress.render(progress, image, image_at, is_camera_entity(card.image_entity))
+                return self._progress.render(progress, image, image_at, is_camera_entity(card.image_entity),
+                                             card.image_crop)
         values = [field_value(ha.entity(f.entity_id), f.attribute, now, self._tz) for f in card.fields]
         timed = [is_instant(ha.entity(f.entity_id), f.attribute) for f in card.fields]
         tracker = coords(ha.entity(card.map.tracker_entity)) if card.map is not None else None

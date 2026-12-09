@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from director.ha import EntityData
 from director.map_tiles import MapTiles
-from director.rules import Card, CardField, CardMap, DeliveryCard, DeliveryRoles, ProgressRoles
+from director.rules import Card, CardField, CardMap, CropPatch, DeliveryCard, DeliveryRoles, ProgressRoles
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cards"
 NOW = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)  # 7:30 PM in New York
@@ -130,9 +130,9 @@ PRINT_FIELDS = tuple(CardField(label=label, entity_id=eid) for label, eid in (
     ("Layer", "sensor.printer_layer")))
 
 
-def print_scene(image_entity: str, image_at: datetime | None) -> Scene:
+def print_scene(image_entity: str, image_at: datetime | None, image_crop: CropPatch | None = None) -> Scene:
     card = Card(title="Printer", fields=PRINT_FIELDS, layout="progress", image_entity=image_entity,
-                progress=ProgressRoles(end=0, start=1, details=(2, 3)))
+                image_crop=image_crop, progress=ProgressRoles(end=0, start=1, details=(2, 3)))
     return Scene(card, FakeHaView(entities=PRINT_ENTITIES), picture="chamber-normal.png", image_at=image_at)
 
 
@@ -259,6 +259,8 @@ SCENES: dict[str, Scene] = {
     "progress-monogram": progress_scene(progress_card("Dishwasher", percent=2)),
     "progress-image": print_scene("image.printer_snapshot", None),
     "progress-camera": print_scene("camera.printer", NOW - timedelta(minutes=1)),
+    # A bottom-anchored 400 px square of the 960x540 chamber, centred on the part: the print shows above the block.
+    "progress-camera-crop": print_scene("camera.printer", NOW - timedelta(minutes=1), CropPatch(x=280, y=140, size=400)),
 }
 
 

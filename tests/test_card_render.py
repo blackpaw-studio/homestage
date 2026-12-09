@@ -236,3 +236,93 @@ def test_a_camera_card_whose_picture_was_dropped_renders_exactly_like_a_card_wit
 
 def test_the_card_without_a_picture_is_not_changed_by_having_an_image_entity():
     assert _with_picture(_photo_card("image.cam"), None).tobytes() == _with_picture(_photo_card(None), None).tobytes()
+
+
+# ---- the photo scrim keeps the grey text readable ---------------------------------------------------
+
+def _linear(v: int) -> float:
+    c = v / 255
+    return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _luminance(rgb) -> float:
+    r, g, b = (_linear(v) for v in rgb[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _worst_text2_contrast(picture, crop=None) -> float:
+    """TEXT2 against the brightest backdrop pixel behind each of its runs on the progress layout."""
+    from director.card.layout import TEXT2, Text
+    from director.card.progress_layout import layout_progress
+    from director.card.progress_render import photo_backdrop
+    from director.card.progress_state import progress_content
+    from tests.card_scenes import PRINT_ENTITIES, PRINT_FIELDS, FakeHaView
+    from director.rules import Card, ProgressRoles
+
+    card = Card(title="Printer", fields=PRINT_FIELDS, layout="progress", image_entity="camera.printer",
+                progress=ProgressRoles(end=0, start=1, details=(2, 3)))
+    content = progress_content(card, FakeHaView(entities=PRINT_ENTITIES), NOW, TZ)
+    back = photo_backdrop(picture, SIZE, crop)
+    lum_text2 = _luminance(tuple(int(TEXT2[i:i + 2], 16) for i in (1, 3, 5)))
+    worst, runs = float("inf"), 0
+    for op in layout_progress(content, measure):
+        if not (isinstance(op, Text) and op.color == TEXT2):
+            continue
+        runs += 1
+        width = measure(op.s, op.size, op.weight)
+        x0 = round(op.x - width) if op.align == "right" else round(op.x)
+        box = (max(0, x0), round(op.base - op.size * 0.73), min(SIZE, x0 + round(width)), round(op.base + op.size * 0.22))
+        raw = back.crop(box).tobytes()
+        brightest = max(_luminance(px) for px in zip(raw[0::3], raw[1::3], raw[2::3]))
+        worst = min(worst, (lum_text2 + 0.05) / (brightest + 0.05))
+    assert runs == 3  # the title, the rest of the details and the time left
+    return worst
+
+
+def _fixture(name: str) -> Image.Image:
+    from tests.card_scenes import FIXTURES
+
+    return Image.open(FIXTURES.parent / name).convert("RGBA")
+
+
+@pytest.mark.parametrize("picture", ["chamber-normal.png", "chamber-bright.png", "white"])
+@pytest.mark.parametrize("crop", [None, "bottom"])
+def test_the_grey_text_keeps_4_5_to_1_over_the_brightest_pixel_behind_it(picture, crop):
+    from director.rules import CropPatch
+
+    image = Image.new("RGBA", (960, 540), (255, 255, 255, 255)) if picture == "white" else _fixture(picture)
+    box = CropPatch(x=280, y=140, size=400) if crop else None
+    assert _worst_text2_contrast(image, box) >= 4.5
+
+
+# ---- an image crop replaces the centred cover crop --------------------------------------------------
+
+def _halves() -> Image.Image:
+    """200x100: red on the left half, blue on the right, so the centred square is half of each."""
+    img = Image.new("RGBA", (200, 100), (0, 0, 220, 255))
+    img.paste(Image.new("RGBA", (100, 100), RED + (255,)), (0, 0))
+    return img
+
+
+@pytest.mark.parametrize("entity", ["image.cam", "camera.printer"])
+def test_an_image_crop_picks_which_square_of_the_picture_fills_the_card(entity):
+    from director.rules import CropPatch
+
+    centred = _with_picture(_photo_card(entity), _halves())
+    cropped = _with_picture(_photo_card(entity, image_crop=CropPatch(x=0, y=0, size=100)), _halves())
+    assert centred.getpixel((800, 270))[2] > 200  # the centred square's right half is blue
+    assert cropped.getpixel((800, 270)) == RED  # the crop is all red
+
+
+def test_an_image_crop_that_does_not_fit_the_picture_falls_back_to_the_centred_crop():
+    from director.rules import CropPatch
+
+    too_big = _photo_card("camera.printer", image_crop=CropPatch(x=0, y=0, size=400))
+    assert _with_picture(too_big, _halves()).tobytes() == _with_picture(_photo_card("camera.printer"), _halves()).tobytes()
+
+
+def test_an_image_crop_does_nothing_while_there_is_no_picture():
+    from director.rules import CropPatch
+
+    cropped = _photo_card("camera.printer", image_crop=CropPatch(x=0, y=0, size=100))
+    assert _with_picture(cropped, None).tobytes() == _with_picture(_photo_card(None), None).tobytes()
