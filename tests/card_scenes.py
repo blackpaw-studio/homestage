@@ -264,6 +264,54 @@ SCENES: dict[str, Scene] = {
 }
 
 
+# ---- the live-video panel (2B) over the drawn chamber ------------------------------------------
+
+@dataclass(frozen=True)
+class PanelScene:
+    card: Card
+    ha: FakeHaView
+    picture: str  # a drawn chamber fixture: the video frame under the panel
+
+
+@dataclass(frozen=True)
+class PanelFrame:
+    image: Image.Image
+
+
+PANEL_CARD = Card(title="Printer", fields=PRINT_FIELDS, layout="progress",
+                  progress=ProgressRoles(end=0, start=1, details=(2, 3)))
+PANEL_SCENES: dict[str, PanelScene] = {
+    "panel-dark": PanelScene(PANEL_CARD, FakeHaView(entities=PRINT_ENTITIES), "chamber-dark.png"),
+    "panel-bright": PanelScene(PANEL_CARD, FakeHaView(entities=PRINT_ENTITIES), "chamber-bright.png"),
+    "panel-no-end": PanelScene(PANEL_CARD, FakeHaView(entities={**PRINT_ENTITIES, "sensor.printer_end": ent("unavailable")}),
+                               "chamber-normal.png"),
+}
+
+
+def simulate_frost(video: Image.Image, overlay: Image.Image) -> Image.Image:
+    """What ffmpeg's composite looks like, drawn with Pillow: the video's centred square at the frame size,
+    its panel box blurred and clipped by the strip's alpha, then the overlay on top. It stands for the
+    design only; ffmpeg's yuv420 output is not pixel-identical."""
+    from PIL import ImageFilter
+
+    from director.card.panel_layout import FROST_SIGMA, PH, PW, PX, PY
+    from director.card.render import _square
+
+    base = _square(video).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
+    blurred = base.crop((PX, PY, PX + PW, PY + PH)).filter(ImageFilter.GaussianBlur(FROST_SIGMA))
+    base.paste(blurred, (PX, PY), overlay.crop((0, SIZE, PW, SIZE + PH)).getchannel("A"))
+    return Image.alpha_composite(base.convert("RGBA"), overlay.crop((0, 0, SIZE, SIZE))).convert("RGB")
+
+
+def render_panel_scene(scene: PanelScene) -> PanelFrame:
+    from director.card.panel_render import PanelRenderer
+    from director.card.progress_state import panel_content
+
+    overlay = PanelRenderer().render(panel_content(scene.card, scene.ha, NOW, TZ))
+    video = Image.open(FIXTURES.parent / scene.picture).convert("RGB")
+    return PanelFrame(simulate_frost(video, overlay))
+
+
 def baseline_path(name: str) -> Path:
     return FIXTURES / f"{name}.png"
 

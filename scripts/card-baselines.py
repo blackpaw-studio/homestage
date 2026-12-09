@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tests.card_scenes import SCENES, baseline_path, render_scene  # noqa: E402
+from tests.card_scenes import PANEL_SCENES, SCENES, baseline_path, render_panel_scene, render_scene  # noqa: E402
 from tests.np_scenes import NP_SCENES, render_np_scene  # noqa: E402
 
 
@@ -33,6 +33,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--only", default="", help="only the scenes whose name starts with one of these (comma-separated)")
     args = parser.parse_args(argv)
     renders = {**{name: (render_scene, scene) for name, scene in SCENES.items()},
+               **{name: (render_panel_scene, scene) for name, scene in PANEL_SCENES.items()},
                **{name: (render_np_scene, scene) for name, scene in NP_SCENES.items()}}
     for name, (render, scene) in sorted(renders.items()):
         if not name.startswith(tuple(args.only.split(","))):

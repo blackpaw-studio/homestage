@@ -15,6 +15,7 @@ from tests.card_scenes import (
     COURIER,
     HOME,
     NOW,
+    PANEL_SCENES,
     SCENES,
     SIZE,
     TILES,
@@ -22,6 +23,7 @@ from tests.card_scenes import (
     baseline_path,
     fake_tile,
     photo,
+    render_panel_scene,
     render_scene,
 )
 
@@ -36,6 +38,15 @@ def render(name: str) -> Image.Image:
 @pytest.mark.parametrize("name", sorted(SCENES))
 def test_frames_match_their_pinned_baselines(name):
     frame = render(name)
+    expected = Image.open(baseline_path(name)).convert("RGB")
+    assert frame.size == (SIZE, SIZE) and frame.mode == "RGB"
+    diff = ImageChops.difference(frame, expected).getbbox()
+    assert diff is None, f"{name} differs from its baseline in {diff}"
+
+
+@pytest.mark.parametrize("name", sorted(PANEL_SCENES))
+def test_panel_frames_match_their_pinned_baselines(name):
+    frame = render_panel_scene(PANEL_SCENES[name]).image
     expected = Image.open(baseline_path(name)).convert("RGB")
     assert frame.size == (SIZE, SIZE) and frame.mode == "RGB"
     diff = ImageChops.difference(frame, expected).getbbox()
