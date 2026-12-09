@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test';
 import path from 'node:path';
 
-/** Config for `npm run shots` (README screenshots): the e2e fake backends, re-addressed by
+/** Config for `npm run shots` (README screenshots), run on this machine's own Chromium so the text renders in
+ *  macOS fonts (the package script unsets PW_TEST_CONNECT_*, which would send it to the Linux remote server): the e2e fake backends, re-addressed by
  *  scripts/readme-ui-server.py, on their own ports and data dirs so a normal e2e run is unaffected. */
 export const SHOTS_PORT = 8893;
 export const SHOTS_SETUP_PORT = 8895;

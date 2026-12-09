@@ -4,7 +4,8 @@ import path from 'node:path';
 import { SHOTS_SETUP_PORT } from '../playwright.shots.config';
 
 // Regenerates the README's UI screenshots: `npm run shots` (see web/package.json). Output goes to
-// SHOTS_OUT (default ../docs/images). Same viewport and crops as the committed images: 1280 × 820 at 2×
+// SHOTS_OUT (default ../docs/images). Run locally, never against the remote browser server: macOS fonts are the
+// look the README shows, and a PW_TEST_CONNECT_WS_ENDPOINT in the environment would switch to Linux fonts. Same viewport and crops as the committed images: 1280 × 820 at 2×
 // for the dashboard and card source, a 1280 × 520 crop for the rules list, 700 × 780 for the wizard.
 const OUT = process.env.SHOTS_OUT ?? path.resolve(import.meta.dirname, '../../docs/images');
 interface Settings { sources: unknown[]; rules: unknown[]; [key: string]: unknown }
@@ -86,9 +87,9 @@ test('a progress card source with its preview', async ({ page }) => {
   await page.goto('/#/sources/new');
   await page.locator('#name').fill('Washer');
   await page.getByRole('radio', { name: 'Card' }).check();
-  await page.locator('#card-title').fill('Laundry');
+  await page.locator('#card-title').fill('Washer');
   await page.locator('#card-layout').selectOption('progress');
-  const fields = [['Done', 'finish'], ['Cycle', 'cycle'], ['Program', 'program']];
+  const fields = [['Done', 'finish'], ['Started', 'start'], ['Cycle', 'cycle'], ['Program', 'program']];
   for (const [n, [label, key]] of fields.entries()) {
     if (n > 0) await page.getByRole('button', { name: 'Add field' }).click();
     await page.getByLabel(`Label of field ${n + 1}`).fill(label);
@@ -98,6 +99,7 @@ test('a progress card source with its preview', async ({ page }) => {
     await page.keyboard.press('Enter');
   }
   await page.locator('#progress-end').selectOption({ label: 'Done' });
+  await page.locator('#progress-start').selectOption({ label: 'Started' });
   for (const [n, label] of ['Cycle', 'Program'].entries()) {
     await page.getByRole('button', { name: 'Add detail' }).click();
     await page.locator(`#progress-detail-${n}`).selectOption({ label });
