@@ -149,6 +149,16 @@ class CardKit:
         template, key = current.map_tiles.url_template, self.api_key()
         return [tiles.get(template, *ref, key) for ref in missing]
 
+    async def picture(self, entity_id: str) -> Image.Image | None:
+        """The current picture of an image.* or camera.* entity, for sizing a crop and for the crop
+        editor; None when it can't be fetched. The entity need not be in HA's state table."""
+        if is_camera_entity(entity_id):
+            return None if self.camera is None else await self.camera.snapshot(entity_id)
+        entity = self.ha.entity(entity_id)
+        if self.images is None:
+            return None
+        return await self.images.get(entity_id, entity.state if entity is not None else "")
+
     def _picture_fetch(self, source: CardSource) -> Awaitable[Image.Image | None] | None:
         entity_id = source.card.image_entity
         entity = None if entity_id is None else self.ha.entity(entity_id)

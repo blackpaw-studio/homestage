@@ -28,12 +28,13 @@ from director.settings import (
     SettingsInvalid,
     SourceInUse,
     needs_frame_size,
+    needs_picture_size,
     parse_patch,
     stream_patches,
     to_dict,
     validate,
 )
-from director.rules import CardSource, NowPlayingSource, Source, StreamSource, StreamSourcePatch
+from director.rules import CardSource, CardSourcePatch, NowPlayingSource, Source, StreamSource, StreamSourcePatch
 from director.settings_store import SettingsStore, StaleVersion
 from director.snapshot import GrabFailed, GrabTimeout, SnapshotCache
 from director.receiver_runtime import ReceiverNotReady, ReceiverRuntime
@@ -46,6 +47,8 @@ _JSON = "application/json"
 MAX_QUERY_LENGTH = 100
 DOMAIN_RE = re.compile(r"^[a-z_]{1,64}$")
 PROBE_FAILED = "could not read a frame from the source to check the crop"
+PICTURE_FAILED = "could not read the picture from Home Assistant to check the crop"
+PICTURE_ENTITY_RE = re.compile(r"^(image|camera)\.[a-z0-9_]+$")
 # Fields /api/status adds to the v1 ones; passed through serialize-style from control.status().
 STATUS_V2_FIELDS = (
     "enabled", "sunset_today", "sunset_tomorrow", "retry_at", "session_started_at",
@@ -168,16 +171,43 @@ async def _validated(deps: ApiV2, raw: Any, current: EffectiveSettings) -> Effec
                 frames[url] = await snapshots.frame_size(url)
             except GrabFailed:
                 failed.add(url)
+    failed_pictures = await _measure_pictures(deps, sorted(needs_picture_size(patch, current)), frames)
     try:
         return validate(patch, deps.cfg, frames, current, apple_tv_ids=apple_tv_ids)
     except SettingsInvalid as exc:
-        if not failed:
+        if not failed and not failed_pictures:
             raise
         fields = dict(exc.fields)
         for i, src in enumerate(patch.sources):
             if isinstance(src, StreamSourcePatch) and src.url in failed and f"sources.{i}.crop" in fields:
                 fields[f"sources.{i}.crop"] = PROBE_FAILED
+            if (isinstance(src, CardSourcePatch) and src.card.image_entity in failed_pictures
+                    and f"sources.{i}.card.image_crop" in fields):
+                fields[f"sources.{i}.card.image_crop"] = PICTURE_FAILED
         raise SettingsInvalid(fields) from None
+
+
+async def _measure_pictures(deps: ApiV2, entity_ids: list[str], frames: dict) -> set[str]:
+    """Fetch each card picture whose crop is being checked and record its size in `frames`, keyed by
+    entity id. Returns the entities whose picture could not be read."""
+    failed: set[str] = set()
+    for entity_id in entity_ids:
+        picture = await _fetch_picture(deps, entity_id)
+        if picture is None:
+            failed.add(entity_id)
+        else:
+            frames[entity_id] = picture.size
+    return failed
+
+
+async def _fetch_picture(deps: ApiV2, entity_id: str):
+    if deps.card_kit is None or not PICTURE_ENTITY_RE.fullmatch(entity_id):
+        return None
+    try:
+        return await deps.card_kit.picture(entity_id)
+    except Exception as exc:  # a broken fetch is "could not read it", never a 500 on save
+        _LOGGER.warning("picture for %s could not be read: %s", entity_id, type(exc).__name__)
+        return None
 
 
 def _unknown_source() -> web.Response:
@@ -286,6 +316,16 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
             deps.after_save()
         return web.json_response(settings_response(deps))
 
+    async def get_picture(request: web.Request) -> web.Response:
+        """The current picture of an image.* or camera.* entity as a JPEG, for the card crop editor."""
+        entity_id = request.query.get("entity_id", "")
+        if not PICTURE_ENTITY_RE.fullmatch(entity_id):
+            return web.json_response({"error": "bad_entity"}, status=400)
+        picture = await _fetch_picture(deps, entity_id)
+        if picture is None:
+            return web.json_response({"error": "picture_failed"}, status=502)
+        return _jpeg(encode_jpeg(picture), picture.size)
+
     async def get_snapshot(request: web.Request) -> web.Response:
         source = _snapshot_source(deps, request)
         if isinstance(source, web.Response):
@@ -364,6 +404,7 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
     app.router.add_get("/api/cards/{source_id}/moments", get_moments)
     app.router.add_get("/api/cards/{source_id}/changes", get_changes)
     app.router.add_get("/api/ha/entities", get_entities)
+    app.router.add_get("/api/ha/picture", get_picture)
     app.router.add_get("/api/status", get_status)
     app.router.add_post("/resume", post_resume)
     app.router.add_get("/{tail:.*}", static_handler(deps.web_root))

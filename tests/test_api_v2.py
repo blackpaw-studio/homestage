@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+from PIL import Image
 
 from director.api import STATUS_FIELDS, build_api_app
 from director.api_v2 import ApiV2, install_v2
@@ -111,6 +112,22 @@ class FakeLive:
         return lambda: None
 
 
+class FakePictures:
+    """Stands in for HaImages and HaCamera: one picture (or None, a failed fetch) for any entity."""
+
+    def __init__(self) -> None:
+        self.picture = Image.new("RGB", (1280, 720), (30, 60, 90))
+        self.requests: list[str] = []
+
+    async def get(self, entity_id, state_key):
+        self.requests.append(entity_id)
+        return self.picture
+
+    async def snapshot(self, entity_id):
+        self.requests.append(entity_id)
+        return self.picture
+
+
 class Env:
     def __init__(self, tmp_path, web_root=None) -> None:
         self.control = V2Control()
@@ -124,6 +141,7 @@ class Env:
         self.cfg = CFG
         self.apple_tv_ids = frozenset({"living-room"})
         self.saves = 0
+        self.pictures = FakePictures()
 
     def _saved(self) -> None:
         self.saves += 1
@@ -140,7 +158,7 @@ class Env:
         from director.card.service import NowPlayingKit
 
         tz = self.cfg.location.zone
-        kit = CardKit(renderer=CardRenderer(1088, tz), ha=self.ha, images=None, tiles=None,
+        kit = CardKit(renderer=CardRenderer(1088, tz), ha=self.ha, images=self.pictures, camera=self.pictures, tiles=None,
                       clock=clock, settings=self.store.current,
                       key_env=None if self.cfg.map_tiles is None else self.cfg.map_tiles.key_env,
                       environ=self.environ,
@@ -480,18 +498,64 @@ async def test_a_progress_card_with_a_camera_image_round_trips(client, env):
     assert saved[1]["card"] == card
 
 
+PRINT_FIELDS = [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}]
+
+
+def print_card(**changes) -> dict:
+    return {"title": "Print", "fields": PRINT_FIELDS, "highlight_field": None, "image_entity": "image.printer_still",
+            "map": None, "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []},
+            **changes}
+
+
 async def test_an_image_crop_round_trips_and_a_card_without_one_serialises_as_before(client, env):
-    fields = [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}]
-    base = {"title": "Print", "fields": fields, "highlight_field": None, "image_entity": "image.printer_still",
-            "map": None, "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []}}
-    cropped = {**base, "image_crop": {"x": 40, "y": 20, "size": 600}}
+    cropped = print_card(image_crop={"x": 40, "y": 20, "size": 600})
     sources = [harbor(), {**CARD_SOURCE, "name": "Cropped", "card": cropped},
-               {**CARD_SOURCE, "name": "Plain", "card": base}]
+               {**CARD_SOURCE, "name": "Plain", "card": print_card()}]
     resp = await put(client, body(0, sources=sources))
     assert resp.status == 200, await resp.text()
     saved = (await (await client.get("/api/settings")).json())["settings"]["sources"]
     assert saved[1]["card"] == cropped
-    assert saved[2]["card"] == base and "image_crop" not in saved[2]["card"]
+    assert saved[2]["card"] == print_card() and "image_crop" not in saved[2]["card"]
+    assert env.grabber.calls == []  # a picture is measured through HA, never grabbed like a stream URL
+
+
+async def test_an_image_crop_is_checked_against_the_pictures_size(client, env):
+    for entity in ("image.printer_still", "camera.printer"):
+        card = print_card(image_entity=entity, image_crop={"x": 700, "y": 0, "size": 600})
+        resp = await put(client, body(0, sources=[harbor(), {**CARD_SOURCE, "name": "Print", "card": card}]))
+        assert resp.status == 422
+        assert "1280x720" in (await resp.json())["fields"]["sources.1.card.image_crop"]
+        assert env.pictures.requests[-1] == entity
+
+
+async def test_an_image_crop_cannot_be_checked_while_the_picture_is_unavailable(client, env):
+    env.pictures.picture = None
+    card = print_card(image_crop={"x": 0, "y": 0, "size": 600})
+    resp = await put(client, body(0, sources=[harbor(), {**CARD_SOURCE, "name": "Print", "card": card}]))
+    assert resp.status == 422
+    assert "picture" in (await resp.json())["fields"]["sources.1.card.image_crop"]
+
+
+async def test_the_picture_endpoint_serves_a_jpeg_with_its_source_size(client, env):
+    import io
+
+    for entity in ("image.printer_still", "camera.printer"):
+        resp = await client.get(f"/api/ha/picture?entity_id={entity}")
+        assert resp.status == 200 and resp.content_type == "image/jpeg"
+        assert (resp.headers["X-Source-Width"], resp.headers["X-Source-Height"]) == ("1280", "720")
+        assert resp.headers["Cache-Control"] == "no-store"
+        assert Image.open(io.BytesIO(await resp.read())).size == (1280, 720)
+
+
+@pytest.mark.parametrize("query", ["", "?entity_id=sensor.x", "?entity_id=camera.Bad", "?entity_id=camera.a/b"])
+async def test_the_picture_endpoint_takes_only_image_and_camera_entities(client, env, query):
+    resp = await client.get(f"/api/ha/picture{query}")
+    assert resp.status == 400 and env.pictures.requests == []
+
+
+async def test_the_picture_endpoint_reports_an_unavailable_picture(client, env):
+    env.pictures.picture = None
+    assert (await client.get("/api/ha/picture?entity_id=camera.printer")).status == 502
 
 
 async def test_a_card_snapshot_is_a_jpeg_at_the_output_size_without_a_stream_grab(client, env):

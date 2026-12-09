@@ -266,19 +266,23 @@ def _card_crop_changed(card_patch: CardSourcePatch, patch_id: str | None, curren
 
 
 def needs_frame_size(patch: SettingsPatch, current: EffectiveSettings | None) -> frozenset[str]:
-    """What must be measured before saving: the URLs of cropped streams whose URL or crop changed, and
-    the entity ids of cropped card pictures whose crop or entity changed. Only those are checked against
-    a frame.
+    """URLs of cropped sources whose URL or crop changed: only those are checked against a frame.
 
     `current=None` means persisted state being reloaded, not an edit, so nothing needs a frame.
     """
     if current is None:
         return frozenset()
-    streams = {s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current)}
-    pictures = {s.card.image_entity for s in patch.sources
-                if isinstance(s, CardSourcePatch) and s.card.image_crop is not None and s.card.image_entity
-                and _card_crop_changed(s, s.id, current)}
-    return frozenset(streams | pictures)
+    return frozenset(s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current))
+
+
+def needs_picture_size(patch: SettingsPatch, current: EffectiveSettings | None) -> frozenset[str]:
+    """Entity ids of the card pictures whose crop (or entity) changed and so must be checked against the
+    picture's size. `current=None`: persisted state being reloaded, so none."""
+    if current is None:
+        return frozenset()
+    return frozenset(s.card.image_entity for s in patch.sources
+                     if isinstance(s, CardSourcePatch) and s.card.image_crop is not None
+                     and s.card.image_entity is not None and _card_crop_changed(s, s.id, current))
 
 
 def stream_patches(patch: SettingsPatch) -> tuple[StreamSourcePatch, ...]:
@@ -393,7 +397,7 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
                    defer_frames: bool = False, apple_tv_ids: frozenset[str] | None = None) -> list[Source]:
     known = None if current is None else frozenset(s.id for s in current.sources)
     ids = _assign_ids(patch.sources, known, frozenset({NEW_ID}), "sources", errors)
-    wanted = frozenset() if defer_frames else needs_frame_size(patch, current)
+    wanted = frozenset() if defer_frames else needs_frame_size(patch, current) | needs_picture_size(patch, current)
     sources = []
     for i, (src, sid) in enumerate(zip(patch.sources, ids)):
         if isinstance(src, CardSourcePatch):
@@ -478,7 +482,7 @@ def validate(
 ) -> EffectiveSettings:
     """Cross-item checks on a parsed patch; collect every problem into one SettingsInvalid.
 
-    `frames` maps a source URL to its known frame size. Raises SourceInUse (a 409, not a
+    `frames` maps a stream's URL, or a card picture's entity id, to its known size. Raises SourceInUse (a 409, not a
     field error) when the patch drops a saved source that its own rules still use.
     `defer_frames` skips only the "frame size unknown" check, for a cheap pass before probing.
     `apple_tv_ids` are the paired Apple TVs a Now Playing source or trigger may name; None

@@ -398,18 +398,19 @@ def test_a_saved_image_crop_is_not_checked_again_without_a_picture():
     assert check(again, frames={CAM_URL: FRAME}, current=saved).source("print").card.image_crop.size == 600
 
 
-def test_needs_frame_size_lists_the_entity_of_a_changed_image_crop_only():
-    from director.settings import needs_frame_size, parse_patch
+def test_needs_picture_size_lists_the_entity_of_a_changed_image_crop_only():
+    from director.settings import needs_frame_size, needs_picture_size, parse_patch
 
     saved = check(print_patch({"x": 40, "y": 20, "size": 600}), frames={CAM_URL: FRAME, "camera.printer": PICTURE})
     same = print_patch({"x": 40, "y": 20, "size": 600})
     same["sources"][1]["id"] = "print"
     moved = print_patch({"x": 42, "y": 20, "size": 600})
     moved["sources"][1]["id"] = "print"
-    assert needs_frame_size(parse_patch(same), saved) == frozenset()
-    assert needs_frame_size(parse_patch(moved), saved) == frozenset({"camera.printer"})
-    assert needs_frame_size(parse_patch(print_patch(None)), saved) == frozenset()  # no crop, nothing to measure
-    assert needs_frame_size(parse_patch(moved), None) == frozenset()
+    assert needs_picture_size(parse_patch(same), saved) == frozenset()
+    assert needs_picture_size(parse_patch(moved), saved) == frozenset({"camera.printer"})
+    assert needs_picture_size(parse_patch(print_patch(None)), saved) == frozenset()  # no crop, nothing to measure
+    assert needs_picture_size(parse_patch(moved), None) == frozenset()
+    assert needs_frame_size(parse_patch(moved), saved) == frozenset()  # a picture is not a stream URL
 
 
 def test_card_field_errors_carry_the_full_path():
