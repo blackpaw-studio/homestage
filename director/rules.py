@@ -40,6 +40,7 @@ MAX_CARD_TITLE = 60
 MAX_CARD_LABEL = 30
 MAX_CARD_FIELDS = 8
 IMAGE_DOMAINS = ("image", "camera")
+CAMERA_DOMAIN = "camera"
 MAX_STATUS_VALUE = 64
 MAX_STATUS_PHASES = 32
 MAX_PROGRESS_DETAILS = 3
@@ -330,6 +331,10 @@ class Card(_Model):
         if value is not None and value.split(".", 1)[0] not in IMAGE_DOMAINS:
             raise ValueError("must be an image.* or camera.* entity")
         return value
+
+
+def is_camera_entity(entity_id: str | None) -> bool:
+    return entity_id is not None and entity_id.split(".", 1)[0] == CAMERA_DOMAIN
 
 
 class StreamSourcePatch(_Model):

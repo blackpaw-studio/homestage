@@ -9,9 +9,11 @@ this module draws the clock, the title, the hero and detail lines, the bar and i
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, tzinfo
 
 from director.card.delivery_layout import BOLD, CLOCK, FRAME, MARGIN, SEMIBOLD, SEP, STAGE
-from director.card.layout import GOLD, TEXT, TEXT2, Measure, Op, Rect, Text, ellipsize
+from director.card.format import clock_time
+from director.card.layout import BG, GOLD, TEXT, TEXT2, Measure, Op, Rect, Text, ellipsize
 from director.card.np_layout import BAR_Y, TIMES, TRACK_ALPHA, WHITE
 from director.card.progress_state import ProgressContent
 
@@ -30,6 +32,13 @@ ICON_X = MARGIN
 ICON_TOP = HERO_BASE - round(HERO_LADDER[0] * CAP) - HERO_TO_DETAIL - ICON_SIDE  # sized for the largest hero
 ICON_TITLE_GAP = 32
 TITLE_BASE = ICON_TOP + ICON_SIDE / 2 + DETAIL_SIZE * 0.36  # the title's middle on the icon's
+
+
+CHIP_Y = 380  # clear of the icon row below it (ICON_TOP)
+CHIP_H = 48
+CHIP_SIZE = 26
+CHIP_PAD = 18
+CHIP_ALPHA = 0.62
 
 
 def layout_progress(c: ProgressContent, measure: Measure) -> tuple[Op, ...]:
@@ -74,3 +83,12 @@ def _bar(c: ProgressContent, measure: Measure) -> list[Op]:
             ops.append(Text(MARGIN, base, size, weight, TEXT, c.elapsed))
     ops.append(Text(RIGHT, base, size, weight, TEXT2, c.remaining, "right"))
     return ops
+
+
+def snapshot_chip(at: datetime, tz: tzinfo, measure: Measure) -> tuple[Op, ...]:
+    """A translucent chip on the right margin: "Snapshot 7:29 PM", the local time of the camera still."""
+    text = f"Snapshot {clock_time(at, tz)}"
+    w = measure(text, CHIP_SIZE, SEMIBOLD) + 2 * CHIP_PAD
+    x = RIGHT - w
+    return (Rect(x, CHIP_Y, w, CHIP_H, CHIP_H / 2, BG, CHIP_ALPHA),
+            Text(x + CHIP_PAD, CHIP_Y + CHIP_H / 2 + CHIP_SIZE * 0.36, CHIP_SIZE, SEMIBOLD, TEXT, text))

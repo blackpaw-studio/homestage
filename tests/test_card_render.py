@@ -183,3 +183,56 @@ def test_the_icon_colour_follows_the_title_and_is_stable():
 
     assert corner("Laundry") == corner("Laundry")
     assert corner("Laundry") != corner("Dishwasher")
+
+
+# ---- a camera or image behind the progress layout -------------------------------------------------
+
+def _photo_card(entity: str | None, **update):
+    return _progress_card(image_entity=entity, **update)
+
+
+def _with_picture(card, picture, image_at=None) -> Image.Image:
+    from datetime import timedelta
+
+    from tests.card_scenes import FakeHaView, ent
+
+    live = {"sensor.w_end": ent((NOW + timedelta(minutes=18)).isoformat(), device_class="timestamp"),
+            "sensor.w_start": ent((NOW - timedelta(minutes=32)).isoformat(), device_class="timestamp"),
+            "sensor.w_cycle": ent("Rinse")}
+    return CardRenderer(SIZE, TZ).render(card, FakeHaView(connected=True, entities=live), NOW, image=picture,
+                                         tile=lambda z, x, y: None, map_tiles=TILES, api_key=None,
+                                         image_at=image_at).image
+
+
+RED = (200, 30, 30)
+
+
+def test_a_progress_card_with_a_picture_fills_the_frame_with_it():
+    frame = _with_picture(_photo_card("image.cam"), Image.new("RGBA", (1920, 1080), RED))
+    assert frame.getpixel((200, 270)) == RED  # between the two scrims, clear of every text
+
+
+def test_the_scrims_darken_the_picture_behind_the_clock_and_the_progress_block():
+    frame = _with_picture(_photo_card("image.cam"), Image.new("RGBA", (64, 64), (255, 255, 255)))
+    middle, top, bottom = (frame.getpixel(p)[0] for p in ((60, 270), (60, 4), (60, 1084)))
+    assert top < middle and bottom < middle and bottom < 80
+
+
+def test_a_camera_card_shows_the_snapshot_chip_and_an_image_card_does_not():
+    from datetime import timedelta
+
+    picture, taken = Image.new("RGBA", (64, 64), RED), NOW - timedelta(seconds=3)
+    camera = _with_picture(_photo_card("camera.p1s"), picture, taken)
+    image = _with_picture(_photo_card("image.cam"), picture, taken)
+    plain = _with_picture(_photo_card("camera.p1s"), picture, None)
+    assert image.tobytes() == plain.tobytes()  # no chip without a camera, or without a fetch time
+    assert camera.tobytes() != plain.tobytes()
+
+
+def test_a_camera_card_whose_picture_was_dropped_renders_exactly_like_a_card_without_one():
+    assert (_with_picture(_photo_card("camera.p1s"), None).tobytes()
+            == _with_picture(_photo_card(None), None).tobytes())
+
+
+def test_the_card_without_a_picture_is_not_changed_by_having_an_image_entity():
+    assert _with_picture(_photo_card("image.cam"), None).tobytes() == _with_picture(_photo_card(None), None).tobytes()

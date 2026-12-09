@@ -21,7 +21,7 @@ from director.card.render import HaView, RenderResult
 from director.card.test_card import TEST_CARD_ID
 from director.clock import Clock
 from director.map_tiles import resolve_key
-from director.rules import CardSource, NowPlayingSource
+from director.rules import CardSource, NowPlayingSource, is_camera_entity
 from director.settings import EffectiveSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -74,7 +74,8 @@ class CardKit:
     def _deps(self, current: EffectiveSettings) -> FeedDeps:
         tiles = current.map_tiles
         return FeedDeps(renderer=self.renderer, ha=self.ha, images=self.images, tiles=self.tiles,
-                        clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ))
+                        clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ),
+                        camera=self.camera)
 
     def api_key(self) -> str | None:
         return resolve_key(self.settings().map_tiles, self.key_env, self.environ)
@@ -100,17 +101,18 @@ class CardKit:
         return CardFeed(source, self._deps(current))
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
-              now: datetime | None = None) -> RenderResult:
+              now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:
         """One frame of a saved card from the current HA state and cached tiles (no fetching).
 
-        `view` and `now` replace the live HA state and the clock, for replaying a past moment."""
+        `view` and `now` replace the live HA state and the clock, for replaying a past moment.
+        `image_at` is when a camera still was taken."""
         source, current = self._card(source_id)
         deps = self._deps(current)
         template, key, tiles = deps.map_tiles.url_template, deps.api_key, self.tiles
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
         return self.renderer.render(source.card, self.ha if view is None else view,
                                     self.clock.now() if now is None else now, image=image, tile=lookup,
-                                    map_tiles=deps.map_tiles, api_key=key)
+                                    map_tiles=deps.map_tiles, api_key=key, image_at=image_at)
 
     async def preview(self, source_id: str, *, view: HaView | None = None, now: datetime | None = None,
                       picture: Image.Image | None = None, skip_picture_fetch: bool = False) -> Image.Image:
@@ -136,7 +138,9 @@ class CardKit:
         if not fetches:
             return first.image
         fetched = await self._gather_until_timeout(fetches, fetch)
-        return self.frame(source_id, fetched if fetched is not None else picture, view=view, now=now).image
+        taken = self.clock.now() if fetched is not None and is_camera_entity(source.card.image_entity) else None
+        return self.frame(source_id, fetched if fetched is not None else picture, view=view, now=now,
+                          image_at=taken).image
 
     def _tile_fetches(self, current: EffectiveSettings, missing) -> list[Awaitable[object]]:
         tiles = self.tiles
@@ -148,9 +152,11 @@ class CardKit:
     def _picture_fetch(self, source: CardSource) -> Awaitable[Image.Image | None] | None:
         entity_id = source.card.image_entity
         entity = None if entity_id is None else self.ha.entity(entity_id)
-        if self.images is None or entity is None:
+        if entity is None:
             return None
-        return self.images.get(entity_id, entity.state)
+        if is_camera_entity(entity_id):
+            return None if self.camera is None else self.camera.snapshot(entity_id)
+        return None if self.images is None else self.images.get(entity_id, entity.state)
 
     async def _gather_until_timeout(self, fetches: list[Awaitable[object]],
                                     picture: Awaitable[Image.Image | None] | None) -> Image.Image | None:

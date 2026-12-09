@@ -13,10 +13,13 @@ T0 = datetime(2026, 12, 9, 19, 29, tzinfo=timezone.utc)
 class Fetch:
     def __init__(self) -> None:
         self.ok = True
+        self.raises = False
         self.calls = 0
 
     async def __call__(self) -> Image.Image | None:
         self.calls += 1
+        if self.raises:
+            raise RuntimeError("boom")
         return Image.new("RGBA", (8, 8)) if self.ok else None
 
 
@@ -79,3 +82,13 @@ async def test_the_kept_image_keeps_the_time_of_its_own_fetch_through_failures()
     await clock.advance(30)
     await poll.tick()
     assert poll.current.at == T0
+
+
+async def test_a_fetch_that_raises_counts_as_a_failure_and_still_ages_out_the_image():
+    poll, fetch, clock = make()
+    await poll.tick()
+    fetch.raises = True
+    await clock.advance(CAMERA_STALE_S - 1)
+    assert await poll.tick() is False and poll.current is not None
+    await clock.advance(1)
+    assert await poll.tick() is True and poll.current is None

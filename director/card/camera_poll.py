@@ -8,6 +8,8 @@ caller's: the feed runs it every CAMERA_REFRESH_S.
 
 from __future__ import annotations
 
+import logging
+
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,6 +17,8 @@ from datetime import datetime
 from PIL import Image
 
 from director.clock import Clock
+
+_LOGGER = logging.getLogger(__name__)
 
 CAMERA_REFRESH_S = 5.0
 CAMERA_STALE_S = 60.0
@@ -35,7 +39,11 @@ class CameraPoll:
 
     async def tick(self) -> bool:
         """Fetch once. True when `current` changed: a new image, or the old one dropped."""
-        image = await self._fetch()
+        try:
+            image = await self._fetch()
+        except Exception as exc:  # a broken fetch is a failed one: the image still ages out
+            _LOGGER.warning("camera still failed: %s", type(exc).__name__)
+            image = None
         if image is not None:
             self._last_ok = self._clock.monotonic()
             self.current = Snapshot(image, self._clock.now())

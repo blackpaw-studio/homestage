@@ -60,12 +60,12 @@ class FakeRenderer:
     fail: Exception | None = None
     animate_frames: int = 0  # how many more renders report `animating`
 
-    def render(self, card, ha, now, *, image, tile, map_tiles, api_key, motion=None):
+    def render(self, card, ha, now, *, image, tile, map_tiles, api_key, motion=None, image_at=None):
         if self.fail is not None:
             raise self.fail
         tiles = [tile(*t) for t in self.missing]
         self.calls.append({"now": now, "connected": ha.connected, "image": image, "tiles": tiles,
-                           "pin": ha.entity("sensor.pin"), "motion": motion})
+                           "pin": ha.entity("sensor.pin"), "motion": motion, "image_at": image_at})
         missing = tuple(t for t, img in zip(self.missing, tiles) if img is None)
         animating = self.animate_frames > 0
         self.animate_frames = max(0, self.animate_frames - 1)
@@ -336,3 +336,82 @@ async def test_once_settled_it_stops_rendering(env):
     await clock.advance(REFRESH_S - MIN_RENDER_INTERVAL_S * 2 - 1)
     assert len(renderer.calls) == settled
 
+
+
+# ---- camera stills ------------------------------------------------------------------------------
+
+CAMERA_SOURCE = CardSource(id="print", name="Print", kind="card", card=Card(
+    title="Print", fields=(CardField(label="Done", entity_id="sensor.pin"),), image_entity="camera.printer"))
+
+
+class FakeCamera:
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
+        self.ok = True
+        self.fetched_at: list[float] = []
+        self.gate: asyncio.Event | None = None
+        self.running = 0
+        self.max_running = 0
+
+    async def snapshot(self, entity_id):
+        assert entity_id == "camera.printer"
+        self.fetched_at.append(self.clock.monotonic())
+        self.running += 1
+        self.max_running = max(self.max_running, self.running)
+        try:
+            if self.gate is not None:
+                await self.gate.wait()
+            return Image.new("RGB", (8, 8), (len(self.fetched_at), 0, 0)) if self.ok else None
+        finally:
+            self.running -= 1
+
+
+@pytest.fixture
+async def camera_env():
+    clock, ha, renderer, images = FakeClock(T0), FakeHa(), FakeRenderer(), FakeImages()
+    camera = FakeCamera(clock)
+    ha.data = {**ha.data, "camera.printer": ent("idle")}
+    deps = FeedDeps(renderer=renderer, ha=ha, images=images, tiles=None, clock=clock,
+                    map_tiles=MapTiles(TEMPLATE, "a"), api_key=None, camera=camera)
+    feed = CardFeed(CAMERA_SOURCE, deps)
+    yield feed, clock, renderer, camera, images
+    await feed.stop()
+
+
+async def test_a_camera_card_fetches_a_still_every_five_seconds_and_renders_each(camera_env):
+    feed, clock, renderer, camera, images = camera_env
+    await feed.start()
+    await clock.advance(10)
+    assert camera.fetched_at == [0.0, 5.0, 10.0]
+    assert images.requests == []  # a camera never goes through the state-keyed image path
+    assert renderer.calls[0]["image"] is None  # the first frame does not wait for the still
+    last = renderer.calls[-1]
+    assert last["image"].getpixel((0, 0))[0] == 3 and last["image_at"] == clock.now()
+
+
+async def test_a_slow_fetch_is_never_overlapped(camera_env):
+    feed, clock, _, camera, _ = camera_env
+    camera.gate = asyncio.Event()
+    await feed.start()
+    await clock.advance(30)
+    assert camera.max_running == 1 and len(camera.fetched_at) == 1
+
+
+async def test_after_a_minute_of_failures_the_card_renders_without_the_image(camera_env):
+    feed, clock, renderer, camera, _ = camera_env
+    await feed.start()
+    await clock.advance(5)
+    assert renderer.calls[-1]["image"] is not None
+    camera.ok = False
+    await clock.advance(59)
+    assert renderer.calls[-1]["image"] is not None  # still inside the keep window
+    await clock.advance(6)
+    assert renderer.calls[-1]["image"] is None and renderer.calls[-1]["image_at"] is None
+
+
+async def test_an_image_card_never_polls(env):
+    feed, clock, _, _, _, images = env
+    images.gate.set()
+    await feed.start()
+    await clock.advance(20)
+    assert images.requests == [("image.courier", "t1")]

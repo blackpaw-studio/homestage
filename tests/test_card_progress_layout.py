@@ -1,11 +1,14 @@
 """The progress layout's invariants, on a fake measure (every glyph is half its size wide)."""
 
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from director.card.delivery_layout import FRAME, MARGIN, STAGE
 from director.card.layout import GOLD, TEXT, TEXT2, Rect, Text
 from director.card.np_layout import BAR_Y, TIMES
-from director.card.progress_layout import HERO_BASE, ICON_SIDE, ICON_TOP, layout_progress
+from director.card.progress_layout import HERO_BASE, ICON_SIDE, ICON_TOP, layout_progress, snapshot_chip
 from director.card.progress_state import ProgressContent
 
 RIGHT = FRAME - MARGIN
@@ -112,3 +115,25 @@ def test_the_clock_is_centred_and_the_title_sits_beside_the_icon():
     title = [o for o in ops if isinstance(o, Text) and o.color == TEXT2 and o.size == 56 and o.base < 700][0]
     assert title.x >= MARGIN + ICON_SIDE and extent(title) <= RIGHT
     assert ICON_TOP + ICON_SIDE < 760  # the icon row sits above the hero's baseline
+
+
+# ---- the snapshot chip -------------------------------------------------------------------------
+
+TAKEN = datetime(2026, 12, 6, 0, 29, tzinfo=timezone.utc)  # 7:29 PM in New York
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def test_the_snapshot_chip_names_the_local_time_of_the_fetch():
+    ops = snapshot_chip(TAKEN, NEW_YORK, measure)
+    assert [o.s for o in ops if isinstance(o, Text)] == ["Snapshot 7:29 PM"]
+
+
+@pytest.mark.parametrize("at", [TAKEN, datetime(2026, 12, 6, 12, 5, tzinfo=timezone.utc)])
+def test_the_snapshot_chip_sits_on_the_right_margin_clear_of_the_icon_row_and_holds_its_text(at):
+    ops = snapshot_chip(at, NEW_YORK, measure)
+    (pill,) = [o for o in ops if isinstance(o, Rect)]
+    (label,) = [o for o in ops if isinstance(o, Text)]
+    assert pill.x + pill.w == RIGHT
+    assert pill.y + pill.h < ICON_TOP
+    assert pill.x <= label.x and extent(label) <= pill.x + pill.w
+    assert pill.y <= label.base - label.size * 0.73 and label.base <= pill.y + pill.h

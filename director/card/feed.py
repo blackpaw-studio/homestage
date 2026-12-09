@@ -22,10 +22,11 @@ from typing import Any, Protocol
 from PIL import Image
 
 from director.card import CARD_FPS
+from director.card.camera_poll import CAMERA_REFRESH_S, CameraPoll
 from director.card.render import HaView, RenderResult
 from director.clock import Clock
 from director.map_tiles import MapTiles
-from director.rules import CardSource
+from director.rules import CardSource, is_camera_entity
 from director.settings import card_entities
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ MIN_RENDER_INTERVAL_S = 1.0 / CARD_FPS
 class Renderer(Protocol):
     def render(self, card: Any, ha: HaView, now: Any, *, image: Image.Image | None,
                tile: Callable[[int, int, int], Image.Image | None], map_tiles: MapTiles,
-               api_key: str | None, motion: Any = None) -> RenderResult: ...
+               api_key: str | None, motion: Any = None, image_at: datetime | None = None) -> RenderResult: ...
 
 
 class ListenableHa(HaView, Protocol):
@@ -73,6 +74,7 @@ class FeedDeps:
     clock: Clock
     map_tiles: MapTiles
     api_key: str | None
+    camera: Camera | None = None
 
 
 class CardFeed:
@@ -86,6 +88,7 @@ class CardFeed:
         self._seen: object = None
         self._image: Image.Image | None = None
         self._image_key: str | None = None
+        self._poll = self._camera_poll(source)
         self._wanted_tiles: set[tuple[int, int, int]] = set()
         self._tasks: set[asyncio.Task] = set()
         self._loop_task: asyncio.Task | None = None
@@ -111,6 +114,8 @@ class CardFeed:
             raise self._error
         self._remove_listener = self._deps.ha.add_listener(self._on_ha)
         self._loop_task = asyncio.create_task(self._loop())
+        if self._poll is not None:
+            self._spawn(self._poll_camera(self._poll))
 
     async def stop(self) -> None:
         if self._remove_listener is not None:
@@ -148,6 +153,22 @@ class CardFeed:
     async def _wait_dirty(self, timeout: float) -> None:
         await wait_dirty(self._dirty, self._deps.clock, timeout)
 
+    def _camera_poll(self, source: CardSource) -> CameraPoll | None:
+        camera, entity_id = self._deps.camera, source.card.image_entity
+        if camera is None or entity_id is None or not is_camera_entity(entity_id):
+            return None
+        return CameraPoll(lambda: camera.snapshot(entity_id), self._deps.clock)
+
+    async def _poll_camera(self, poll: CameraPoll) -> None:
+        """A still every CAMERA_REFRESH_S from the start of the last fetch. One fetch at a time:
+        the next starts only when this one is done."""
+        clock = self._deps.clock
+        while True:
+            started = clock.monotonic()
+            if await poll.tick():
+                self._dirty.set()
+            await clock.sleep(CAMERA_REFRESH_S - (clock.monotonic() - started))
+
     # ---- rendering ------------------------------------------------------------------------------
 
     def _render(self) -> None:
@@ -157,9 +178,12 @@ class CardFeed:
         tiles = deps.tiles
         key = deps.api_key
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
+        snap = None if self._poll is None else self._poll.current
         try:
-            result = deps.renderer.render(self._card, deps.ha, deps.clock.now(), image=self._image, tile=lookup,
-                                          map_tiles=deps.map_tiles, api_key=deps.api_key, motion=self._motion)
+            result = deps.renderer.render(self._card, deps.ha, deps.clock.now(),
+                                          image=self._image if snap is None else snap.image, tile=lookup,
+                                          map_tiles=deps.map_tiles, api_key=deps.api_key, motion=self._motion,
+                                          image_at=None if snap is None else snap.at)
         except Exception as exc:  # the feeder turns this into the session's failure
             _LOGGER.error("card render failed: %s", type(exc).__name__)
             self._error = exc
@@ -191,6 +215,8 @@ class CardFeed:
 
     def _fetch_image(self) -> None:
         images, entity_id = self._deps.images, self._card.image_entity
+        if is_camera_entity(entity_id):
+            return  # a camera's still comes from the poll, not from its state changing
         entity = self._deps.ha.entity(entity_id) if entity_id else None
         if images is None or entity is None or entity.state == self._image_key:
             return

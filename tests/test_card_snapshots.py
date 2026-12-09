@@ -117,9 +117,11 @@ class KitHa:
 class KitRenderer:
     def __init__(self) -> None:
         self.calls: list[dict] = []
+        self.stamps: list = []
 
-    def render(self, card, ha, now, *, image, tile, map_tiles, api_key, motion=None):
+    def render(self, card, ha, now, *, image, tile, map_tiles, api_key, motion=None, image_at=None):
         got = tile(15, 1, 2)
+        self.stamps.append(image_at)
         self.calls.append({"image": image, "tile": got})
         missing = () if got is not None else ((15, 1, 2),)
         return RenderResult(Image.new("RGB", (8, 8)), None, missing)
@@ -188,3 +190,28 @@ async def test_preview_of_a_stream_or_missing_source_raises_lookup_error():
     with pytest.raises(LookupError):
         await kit.preview("nope")
 
+
+
+class KitCamera:
+    def __init__(self) -> None:
+        self.requests: list[str] = []
+        self.picture = Image.new("RGB", (4, 4))
+
+    async def snapshot(self, entity_id):
+        self.requests.append(entity_id)
+        return self.picture
+
+
+async def test_preview_of_a_camera_card_fetches_a_still_through_the_camera_and_stamps_it():
+    ha = KitHa()
+    ha.entity = lambda entity_id: EntityData("idle", MappingProxyType({}))
+    camera, images, clock, renderer = KitCamera(), KitImages(), FakeClock(T0), KitRenderer()
+    card = CardSource(id="print", name="Print", kind="card", card=Card(
+        title="Print", fields=(CardField(label="Done", entity_id="sensor.pin"),), image_entity="camera.printer"))
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(card,), rules=(),
+                                 map_tiles=MapTiles(TEMPLATE, "a"))
+    kit = CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=None, clock=clock,
+                  settings=lambda: settings, key_env=None, environ={})
+    await kit.preview("print")
+    assert camera.requests == ["camera.printer"] and images.requests == []
+    assert renderer.calls[-1]["image"] is camera.picture and renderer.stamps[-1] == clock.now()
