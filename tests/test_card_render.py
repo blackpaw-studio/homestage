@@ -123,3 +123,63 @@ def test_the_clock_reads_the_injected_now_in_the_directors_zone():
     assert clock_at(NOW) == "7:30"
     assert clock_at(NOW + timedelta(seconds=59)) == "7:30"
     assert clock_at(NOW + timedelta(seconds=60)) == "7:31"
+
+
+# ---- the progress layout --------------------------------------------------------------------------
+
+def _progress_card(title="Laundry", **update):
+    from director.rules import Card, CardField, ProgressRoles
+
+    return Card(title=title, layout="progress",
+                fields=(CardField(label="Done", entity_id="sensor.w_end"),
+                        CardField(label="Started", entity_id="sensor.w_start"),
+                        CardField(label="Cycle", entity_id="sensor.w_cycle")),
+                progress=ProgressRoles(end=0, start=1, details=(2,))).model_copy(update=update)
+
+
+def _progress_frame(card, entities=None, connected=True) -> Image.Image:
+    from datetime import timedelta
+
+    from tests.card_scenes import FakeHaView, ent
+
+    live = {"sensor.w_end": ent((NOW + timedelta(minutes=18)).isoformat(), device_class="timestamp"),
+            "sensor.w_start": ent((NOW - timedelta(minutes=32)).isoformat(), device_class="timestamp"),
+            "sensor.w_cycle": ent("Rinse")}
+    ha = FakeHaView(connected=connected, entities=live if entities is None else entities)
+    return CardRenderer(SIZE, TZ).render(card, ha, NOW, image=None, tile=lambda z, x, y: None, map_tiles=TILES,
+                                         api_key=None).image
+
+
+def _info_twin(card):
+    return card.model_copy(update={"layout": "info", "progress": None})
+
+
+def test_a_progress_card_with_no_end_renders_exactly_like_the_info_layout():
+    from tests.card_scenes import ent
+
+    card = _progress_card()
+    gone = {"sensor.w_end": ent("unavailable"), "sensor.w_cycle": ent("Rinse")}
+    assert _progress_frame(card, gone).tobytes() == _progress_frame(_info_twin(card), gone).tobytes()
+
+
+def test_a_progress_card_while_home_assistant_is_down_renders_exactly_like_the_info_layout():
+    card = _progress_card()
+    assert (_progress_frame(card, connected=False).tobytes()
+            == _progress_frame(_info_twin(card), connected=False).tobytes())
+
+
+def test_a_live_progress_card_is_not_the_info_layout():
+    card = _progress_card()
+    assert _progress_frame(card).tobytes() != _progress_frame(_info_twin(card)).tobytes()
+
+
+def test_the_icon_colour_follows_the_title_and_is_stable():
+    from director.card.progress_layout import ICON_SIDE, ICON_TOP
+
+    def corner(title):
+        frame = _progress_frame(_progress_card(title))
+        k = SIZE / 1088
+        return frame.getpixel((round((64 + 12) * k), round((ICON_TOP + ICON_SIDE / 2) * k)))
+
+    assert corner("Laundry") == corner("Laundry")
+    assert corner("Laundry") != corner("Dishwasher")

@@ -66,7 +66,7 @@ class HaView(Protocol):
 @dataclass(frozen=True)
 class RenderResult:
     image: Image.Image
-    content: Any  # CardContent, or DeliveryContent for a delivery card
+    content: Any  # CardContent, DeliveryContent for a delivery card, ProgressContent for a progress card
     missing_tiles: tuple[tuple[int, int, int], ...]  # (z, x, y) the map wanted but the lookup lacked
     motion: Any = None  # delivery_render.Motion: pass it back to the next render to ease and crossfade
     animating: bool = False  # the next frame will differ even if nothing else changes
@@ -93,11 +93,13 @@ def coords(entity: EntityData | None) -> LatLon | None:
 class CardRenderer:
     def __init__(self, size: int, tz: tzinfo) -> None:
         from director.card.delivery_render import DeliveryRenderer
+        from director.card.progress_render import ProgressRenderer
 
         self._size = size
         self._k = size / DESIGN
         self._tz = tz
         self._delivery = DeliveryRenderer(size, tz)
+        self._progress = ProgressRenderer(size)
 
     def render(self, card: Card, ha: HaView, now: datetime, *, image: Image.Image | None, tile: TileLookup,
                map_tiles: MapTiles, api_key: str | None, motion: Any = None) -> RenderResult:
@@ -106,6 +108,12 @@ class CardRenderer:
         if card.layout == "delivery" and ha.connected:
             return self._delivery.render(card, ha, now, tile=tile, map_tiles=map_tiles, api_key=api_key,
                                          motion=motion)
+        if card.layout == "progress" and ha.connected:
+            from director.card.progress_state import progress_content
+
+            progress = progress_content(card, ha, now, self._tz)
+            if progress is not None:  # no usable end: the info layout below, never an error card
+                return self._progress.render(progress)
         values = [field_value(ha.entity(f.entity_id), f.attribute, now, self._tz) for f in card.fields]
         timed = [is_instant(ha.entity(f.entity_id), f.attribute) for f in card.fields]
         tracker = coords(ha.entity(card.map.tracker_entity)) if card.map is not None else None
