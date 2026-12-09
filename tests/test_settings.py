@@ -355,6 +355,63 @@ def test_needs_frame_size_ignores_cards():
     assert needs_frame_size(patch, from_config(make_cfg())) == frozenset()
 
 
+# ---- a progress card's image crop (frames are keyed by the picture's entity id) ---------------
+
+PRINT_CARD = {"title": "Print", "fields": [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}],
+              "highlight_field": None, "image_entity": "camera.printer", "map": None,
+              "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []}}
+PICTURE = (1280, 720)
+
+
+def print_patch(crop, **overrides) -> dict:
+    card = {**PRINT_CARD, "image_crop": crop, **overrides}
+    return raw(sources=[source("camera", crop=dict(CROP)), card_source(None, "Print", card)])
+
+
+def test_an_image_crop_that_fits_the_picture_is_saved():
+    s = check(print_patch({"x": 40, "y": 20, "size": 600}), frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    assert s.source("print").card.image_crop.size == 600
+
+
+@pytest.mark.parametrize("crop, path, word", [
+    ({"x": 41, "y": 20, "size": 600}, "sources.1.card.image_crop.x", "even"),
+    ({"x": 40, "y": -2, "size": 600}, "sources.1.card.image_crop.y", "negative"),
+    ({"x": 40, "y": 20, "size": 599}, "sources.1.card.image_crop.size", "even"),
+    ({"x": 40, "y": 20, "size": 0}, "sources.1.card.image_crop.size", "positive"),
+    ({"x": 700, "y": 0, "size": 600}, "sources.1.card.image_crop", "1280x720"),
+    ({"x": 0, "y": 122, "size": 600}, "sources.1.card.image_crop", "1280x720"),
+])
+def test_a_bad_image_crop_names_its_field(crop, path, word):
+    fields = errors(print_patch(crop), frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    assert word in fields[path]
+
+
+def test_an_image_crop_needs_the_pictures_size_when_it_or_the_entity_changed():
+    fields = errors(print_patch({"x": 40, "y": 20, "size": 600}), frames={CAM_URL: FRAME})
+    assert "frame size unknown" in fields["sources.1.card.image_crop"]
+
+
+def test_a_saved_image_crop_is_not_checked_again_without_a_picture():
+    saved = check(print_patch({"x": 40, "y": 20, "size": 600}), frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    again = print_patch({"x": 40, "y": 20, "size": 600})
+    again["sources"][1]["id"] = "print"
+    assert check(again, frames={CAM_URL: FRAME}, current=saved).source("print").card.image_crop.size == 600
+
+
+def test_needs_frame_size_lists_the_entity_of_a_changed_image_crop_only():
+    from director.settings import needs_frame_size, parse_patch
+
+    saved = check(print_patch({"x": 40, "y": 20, "size": 600}), frames={CAM_URL: FRAME, "camera.printer": PICTURE})
+    same = print_patch({"x": 40, "y": 20, "size": 600})
+    same["sources"][1]["id"] = "print"
+    moved = print_patch({"x": 42, "y": 20, "size": 600})
+    moved["sources"][1]["id"] = "print"
+    assert needs_frame_size(parse_patch(same), saved) == frozenset()
+    assert needs_frame_size(parse_patch(moved), saved) == frozenset({"camera.printer"})
+    assert needs_frame_size(parse_patch(print_patch(None)), saved) == frozenset()  # no crop, nothing to measure
+    assert needs_frame_size(parse_patch(moved), None) == frozenset()
+
+
 def test_card_field_errors_carry_the_full_path():
     bad = {**CARD, "fields": [CARD["fields"][0], {**CARD["fields"][1], "entity_id": "nope"}]}
     fields = errors(raw(sources=[source("camera", crop=dict(CROP)), card_source(card=bad)]))

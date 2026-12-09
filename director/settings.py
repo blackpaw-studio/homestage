@@ -258,14 +258,27 @@ def _changed(patch: StreamSourcePatch, current: EffectiveSettings) -> bool:
     return saved.url != patch.url or _crop_key(saved.crop) != crop
 
 
+def _card_crop_changed(card_patch: CardSourcePatch, patch_id: str | None, current: EffectiveSettings) -> bool:
+    saved = None if patch_id is None else current.source(patch_id)
+    if not isinstance(saved, CardSource):
+        return True
+    return (saved.card.image_crop, saved.card.image_entity) != (card_patch.card.image_crop, card_patch.card.image_entity)
+
+
 def needs_frame_size(patch: SettingsPatch, current: EffectiveSettings | None) -> frozenset[str]:
-    """URLs of cropped sources whose URL or crop changed: only those are checked against a frame.
+    """What must be measured before saving: the URLs of cropped streams whose URL or crop changed, and
+    the entity ids of cropped card pictures whose crop or entity changed. Only those are checked against
+    a frame.
 
     `current=None` means persisted state being reloaded, not an edit, so nothing needs a frame.
     """
     if current is None:
         return frozenset()
-    return frozenset(s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current))
+    streams = {s.url for s in stream_patches(patch) if s.crop is not None and _changed(s, current)}
+    pictures = {s.card.image_entity for s in patch.sources
+                if isinstance(s, CardSourcePatch) and s.card.image_crop is not None and s.card.image_entity
+                and _card_crop_changed(s, s.id, current)}
+    return frozenset(streams | pictures)
 
 
 def stream_patches(patch: SettingsPatch) -> tuple[StreamSourcePatch, ...]:
@@ -311,6 +324,11 @@ def _check_crop(src: StreamSourcePatch, prefix: str, cfg: Config, frame: FrameSi
         return {}
     if cfg.output_size is None:
         return {prefix: "a crop needs output_size in the director config"}
+    return _check_crop_in_frame(crop, prefix, frame, needs_frame)
+
+
+def _check_crop_in_frame(crop: CropPatch, prefix: str, frame: FrameSize | None, needs_frame: bool) -> dict[str, str]:
+    """The crop's own fields, then that it fits a frame (unknown frames only matter when `needs_frame`)."""
     errors = _check_crop_fields(crop, prefix)
     if errors:
         return errors
@@ -319,6 +337,16 @@ def _check_crop(src: StreamSourcePatch, prefix: str, cfg: Config, frame: FrameSi
     if crop.x + crop.size > frame.w or crop.y + crop.size > frame.h:
         return {prefix: f"must fit inside the {frame.w}x{frame.h} source frame"}
     return {}
+
+
+def _check_card_crop(card: Card, prefix: str, frames: Mapping[str, FrameSize | tuple[int, int] | None],
+                     wanted: frozenset[str]) -> dict[str, str]:
+    """A card picture's crop, against the picture's size (`frames` is keyed by its entity id)."""
+    if card.image_crop is None or card.image_entity is None:
+        return {}
+    raw_frame = frames.get(card.image_entity)
+    frame = None if raw_frame is None else FrameSize(*raw_frame)
+    return _check_crop_in_frame(card.image_crop, prefix, frame, card.image_entity in wanted)
 
 
 def _assign_ids(
@@ -369,7 +397,10 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
     sources = []
     for i, (src, sid) in enumerate(zip(patch.sources, ids)):
         if isinstance(src, CardSourcePatch):
-            sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card))
+            crop_errors = _check_card_crop(src.card, f"sources.{i}.card.image_crop", frames, wanted)
+            errors.update(crop_errors)
+            if not crop_errors:
+                sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card))
             continue
         if isinstance(src, NowPlayingSourcePatch):
             device_id = src.now_playing.device_id

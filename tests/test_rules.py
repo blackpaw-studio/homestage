@@ -165,6 +165,28 @@ def test_a_camera_entity_is_a_valid_card_image(layout_extra):
     assert src.card.image_entity == "camera.printer"
 
 
+PROGRESS_CARD = {"layout": "progress", "progress": {"end": 0}, "image_entity": "camera.printer", "map": None,
+                 "highlight_field": None}
+
+
+def test_a_progress_card_takes_an_image_crop_of_the_stream_crop_shape():
+    src = SOURCE_PATCH.validate_python(card_source(**PROGRESS_CARD, image_crop={"x": 20, "y": 10, "size": 600}))
+    assert (src.card.image_crop.x, src.card.image_crop.y, src.card.image_crop.size) == (20, 10, 600)
+    assert SOURCE_PATCH.validate_python(card_source(**PROGRESS_CARD)).card.image_crop is None
+
+
+@pytest.mark.parametrize("overrides", [
+    {**PROGRESS_CARD, "image_entity": None, "image_crop": {"x": 0, "y": 0, "size": 100}},  # nothing to crop
+    {"image_crop": {"x": 0, "y": 0, "size": 100}},  # an info card draws its photo in a tile, uncropped
+    {**PROGRESS_CARD, "image_crop": {"x": 0, "y": 0}},
+    {**PROGRESS_CARD, "image_crop": {"x": 0, "y": 0, "size": 100, "w": 3}},
+    {**PROGRESS_CARD, "image_crop": {"x": 0.5, "y": 0, "size": 100}},
+])
+def test_an_image_crop_needs_a_progress_card_with_an_image_and_the_crop_shape(overrides):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(card_source(**overrides))
+
+
 def test_card_optional_parts_default_to_none():
     src = SOURCE_PATCH.validate_python({"id": None, "name": "D", "kind": "card", "card": {"title": "D"}})
     assert src.card.fields == () and src.card.highlight_field is None

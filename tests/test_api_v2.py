@@ -480,6 +480,20 @@ async def test_a_progress_card_with_a_camera_image_round_trips(client, env):
     assert saved[1]["card"] == card
 
 
+async def test_an_image_crop_round_trips_and_a_card_without_one_serialises_as_before(client, env):
+    fields = [{"label": "Done", "entity_id": "sensor.print_end", "attribute": None}]
+    base = {"title": "Print", "fields": fields, "highlight_field": None, "image_entity": "image.printer_still",
+            "map": None, "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": []}}
+    cropped = {**base, "image_crop": {"x": 40, "y": 20, "size": 600}}
+    sources = [harbor(), {**CARD_SOURCE, "name": "Cropped", "card": cropped},
+               {**CARD_SOURCE, "name": "Plain", "card": base}]
+    resp = await put(client, body(0, sources=sources))
+    assert resp.status == 200, await resp.text()
+    saved = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert saved[1]["card"] == cropped
+    assert saved[2]["card"] == base and "image_crop" not in saved[2]["card"]
+
+
 async def test_a_card_snapshot_is_a_jpeg_at_the_output_size_without_a_stream_grab(client, env):
     import io
 

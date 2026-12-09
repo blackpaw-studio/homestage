@@ -296,6 +296,9 @@ class Card(_Model):
     fields: tuple[CardField, ...] = Field(default=(), max_length=MAX_CARD_FIELDS)
     highlight_field: StrictInt | None = None
     image_entity: EntityId | None = None
+    # Which square of the picture a progress card shows, in the picture's pixels (like a stream's crop).
+    # None: the centred cover crop.
+    image_crop: CropPatch | None = None
     map: CardMap | None = None
     layout: Literal["info", "delivery", "progress"] = "info"
     delivery: DeliveryCard | None = None
@@ -308,6 +311,8 @@ class Card(_Model):
                 raise ValueError(f"a {layout} card needs its {layout} roles")
             if self.layout != layout and roles is not None:
                 raise ValueError(f"only a {layout} card takes {layout} roles")
+        if self.image_crop is not None and (self.image_entity is None or self.layout != "progress"):
+            raise ValueError("an image crop needs a progress card with an image")
         if self.delivery is not None and any(not 0 <= i < len(self.fields) for i in self.delivery.roles.indices()):
             raise ValueError("every delivery role must point at one of the fields")
         if self.progress is not None:
@@ -436,6 +441,8 @@ def card_to_dict(card: Card) -> dict:
     """An info card keeps the shape it had before layouts existed: no `layout`, `delivery` or `progress`
     keys. Any other card carries only its own layout's block."""
     data = card.model_dump(mode="json")
+    if card.image_crop is None:
+        del data["image_crop"]  # cards saved before crops existed keep their shape
     if card.layout == "info":
         del data["layout"]
     for layout in ("delivery", "progress"):
