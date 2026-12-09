@@ -118,24 +118,24 @@ def progress_scene(card: Card, entities: dict[str, EntityData] | None = None, no
     return Scene(card, FakeHaView(entities=entities or PROGRESS_ENTITIES), image=False, now=now)
 
 
-# Mirrors the live Seamless card (/api/settings "delivery" source and HA's sensor.seamless_*): no Courier field, and the PIN an ordinary field rather than the highlight tile.
-SEAMLESS_ENTITIES = {
-    "sensor.seamless_order_status": ent("heading_to_store"),
-    "sensor.seamless_eta": ent((NOW + timedelta(minutes=16)).isoformat(), device_class="timestamp"),
-    "sensor.seamless_restaurant": ent("Court Square Diner"),
-    "sensor.seamless_dropoff_pin": ent("31"),
-    "device_tracker.seamless_courier": ent("not_home", latitude=COURIER[0], longitude=COURIER[1]),
-    "image.seamless_courier_photo": ent("2026-12-06T00:20:00+00:00"),
+# Mirrors the live delivery-app card (/api/settings "delivery" source and HA's sensor.delivery_*): no Courier field, and the PIN an ordinary field rather than the highlight tile.
+APP_ENTITIES = {
+    "sensor.delivery_order_status": ent("heading_to_store"),
+    "sensor.delivery_eta": ent((NOW + timedelta(minutes=16)).isoformat(), device_class="timestamp"),
+    "sensor.delivery_restaurant": ent("Corner Noodle Bar"),
+    "sensor.delivery_dropoff_pin": ent("31"),
+    "device_tracker.delivery_courier": ent("not_home", latitude=COURIER[0], longitude=COURIER[1]),
+    "image.delivery_courier_photo": ent("2026-12-06T00:20:00+00:00"),
 }
-SEAMLESS = Card(
-    title="Your Seamless order",
-    fields=tuple(CardField(label=label, entity_id=f"sensor.seamless_{key}") for label, key in (
+APP_CARD = Card(
+    title="Your Dashbird order",
+    fields=tuple(CardField(label=label, entity_id=f"sensor.delivery_{key}") for label, key in (
         ("Status", "order_status"), ("ETA", "eta"), ("From", "restaurant"), ("PIN", "dropoff_pin"))),
-    image_entity="image.seamless_courier_photo",
-    map=CardMap(tracker_entity="device_tracker.seamless_courier"),
+    image_entity="image.delivery_courier_photo",
+    map=CardMap(tracker_entity="device_tracker.delivery_courier"),
 )
-SEAMLESS_LONG_NAME = {**SEAMLESS_ENTITIES,
-                      "sensor.seamless_restaurant": ent("Court Square Diner (Long Island City)")}
+APP_LONG_NAME = {**APP_ENTITIES,
+                      "sensor.delivery_restaurant": ent("Corner Noodle Bar (Harbor Heights)")}
 
 
 # ---- the delivery layout (direction C), on the mockup's synthetic positions ----------
@@ -150,25 +150,25 @@ STATUS_PHASES = {"confirmed": "preparing", "in_the_works": "preparing", "heading
                  "picking_up_order": "preparing", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
                  "dropoff_arrived": "at_door", "delivered": "at_door", "fulfilled": "at_door",
                  "completed": "at_door"}
-SEAMLESS_DELIVERY = Card(
-    title="Your Seamless order",
-    fields=SEAMLESS.fields,
-    map=CardMap(tracker_entity="device_tracker.seamless_courier"),
+DELIVERY_APP = Card(
+    title="Your Dashbird order",
+    fields=APP_CARD.fields,
+    map=CardMap(tracker_entity="device_tracker.delivery_courier"),
     layout="delivery",
     delivery=DeliveryCard(roles=DeliveryRoles(status=0, eta=1, origin=2, pin=3), status_phases=STATUS_PHASES),
 )
 MAPBOX = MapTiles(url_template="https://tiles.example/{z}/{x}/{y}@2x.png", attribution="© Mapbox © OpenStreetMap")
 
 
-def delivery_entities(status: str, courier: tuple[float, float] | None, *, restaurant: str = "Court Square Diner",
+def delivery_entities(status: str, courier: tuple[float, float] | None, *, restaurant: str = "Corner Noodle Bar",
                       eta: datetime | None = D_ETA, pin: str | None = "31") -> dict[str, EntityData]:
     tracker = ent("not_home", latitude=courier[0], longitude=courier[1]) if courier else ent("not_home")
     return {
-        "sensor.seamless_order_status": ent(status, device_class="enum"),
-        "sensor.seamless_eta": ent(eta.isoformat() if eta else "unknown", device_class="timestamp"),
-        "sensor.seamless_restaurant": ent(restaurant, latitude=D_STORE[0], longitude=D_STORE[1]),
-        "sensor.seamless_dropoff_pin": ent(pin or "unknown"),
-        "device_tracker.seamless_courier": tracker,
+        "sensor.delivery_order_status": ent(status, device_class="enum"),
+        "sensor.delivery_eta": ent(eta.isoformat() if eta else "unknown", device_class="timestamp"),
+        "sensor.delivery_restaurant": ent(restaurant, latitude=D_STORE[0], longitude=D_STORE[1]),
+        "sensor.delivery_dropoff_pin": ent(pin or "unknown"),
+        "device_tracker.delivery_courier": tracker,
     }
 
 
@@ -203,7 +203,7 @@ def delivery_scene(key: str, status: str, courier: tuple[float, float] | None, *
     fade_from = kw.pop("fade_from", None)
     ha = FakeHaView(home=kw.pop("home", D_HOME), connected=kw.pop("connected", True),
                     entities=delivery_entities(status, courier, **kw))
-    return Scene(SEAMLESS_DELIVERY, ha, image=False, tiles=tiles, now=D_NOW[key], map_tiles=map_tiles, retina=True,
+    return Scene(DELIVERY_APP, ha, image=False, tiles=tiles, now=D_NOW[key], map_tiles=map_tiles, retina=True,
                  fade_from=fade_from)
 
 
@@ -215,10 +215,10 @@ SCENES: dict[str, Scene] = {
     "nomap-highlight": Scene(DELIVERY.model_copy(update={"map": None}), FakeHaView(entities=DELIVERY_ENTITIES)),
     "waiting": Scene(DELIVERY, FakeHaView(connected=False)),
     "replay-map-photo": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), replay_at=NOW),
-    "seamless-map": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_ENTITIES)),
-    "seamless-nomap": Scene(SEAMLESS.model_copy(update={"map": None}), FakeHaView(entities=SEAMLESS_ENTITIES)),
-    "seamless-long-name": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_LONG_NAME)),
-    "seamless-no-photo": Scene(SEAMLESS, FakeHaView(entities=SEAMLESS_ENTITIES), image=False),
+    "app-map": Scene(APP_CARD, FakeHaView(entities=APP_ENTITIES)),
+    "app-nomap": Scene(APP_CARD.model_copy(update={"map": None}), FakeHaView(entities=APP_ENTITIES)),
+    "app-long-name": Scene(APP_CARD, FakeHaView(entities=APP_LONG_NAME)),
+    "app-no-photo": Scene(APP_CARD, FakeHaView(entities=APP_ENTITIES), image=False),
     "delivery-prep": delivery_scene("prep", "picking_up_order", None),
     "delivery-otw": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"]),
     "delivery-near": delivery_scene("near", "out_for_delivery", D_COURIER["near"]),

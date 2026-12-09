@@ -85,7 +85,7 @@ class Params:
     slot: Slot
 
 
-# Text first (Seamless legibility pass): the lead line is the most legible thing, then the
+# Text first (delivery legibility pass): the lead line is the most legible thing, then the
 # highlight value, then field values; the title sits below the values.
 MAP = Params(
     margin=72,

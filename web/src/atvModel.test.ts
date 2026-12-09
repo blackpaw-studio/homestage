@@ -50,7 +50,7 @@ describe('what’s playing', () => {
   });
 
   it('falls back to the app when nothing names the item, and to the app id without a name', () => {
-    expect(plain(nowLine(playing({ series: null, title: null, app_name: 'Orpheus+' })).parts)).toBe('Playing in Orpheus+');
+    expect(plain(nowLine(playing({ series: null, title: null, app_name: 'Example+' })).parts)).toBe('Playing in Example+');
     expect(plain(nowLine(playing({ app_name: null })).parts)).toBe('Playing Severance · com.apple.TVWatchList');
     expect(plain(nowLine(playing({ series: null, title: null, app_name: null, app_id: null })).parts)).toBe('Playing');
   });

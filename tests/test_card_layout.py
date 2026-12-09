@@ -222,7 +222,7 @@ def test_the_clock_never_changes_the_title_size_as_the_minutes_change():
     assert len(sizes) == 1
 
 
-LONG = "Court Square Diner (Long Island City)"
+LONG = "Corner Noodle Bar (Harbor Heights)"
 
 
 @pytest.mark.parametrize("variant", [True, False])
@@ -232,7 +232,7 @@ def test_a_long_value_shrinks_or_ellipsizes_and_never_leaves_its_row(variant, va
               FieldView("From", value), FieldView("Courier", "Angela"))
     ops = layout_card(content(fields=fields, lead=1, map=variant), measure)
     texts = [op for op in ops if isinstance(op, Text)]
-    shown = next(op for op in texts if op.weight == 600 and op.s.startswith("Court"))
+    shown = next(op for op in texts if op.weight == 600 and op.s.startswith(value[:6]))
     assert shown.s == value or shown.s.endswith("…")
     # A long value ellipsizes instead of dragging every field down a step.
     short = layout_card(content(fields=(*fields[:3], FieldView("From", "Diner"), fields[4]), lead=1, map=variant),

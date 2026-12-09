@@ -79,19 +79,19 @@ describe('previewReadout', () => {
 });
 
 describe('momentLabel', () => {
-  const moment = { rule_id: 'r', rule_name: 'Seamless delivery', start: '2026-12-05T23:41:00Z', end: '2026-12-06T00:28:00Z' };
+  const moment = { rule_id: 'r', rule_name: 'Dashbird delivery', start: '2026-12-05T23:41:00Z', end: '2026-12-06T00:28:00Z' };
 
   it('names the day, the span and the rule', () => {
-    expect(momentLabel(moment, TZ)).toBe('Sat Dec 5 · 6:41 – 7:28 PM · Seamless delivery');
+    expect(momentLabel(moment, TZ)).toBe('Sat Dec 5 · 6:41 – 7:28 PM · Dashbird delivery');
   });
 
   it('reads an in-progress moment as running until now', () => {
-    expect(momentLabel({ ...moment, end: null }, TZ)).toBe('Sat Dec 5 · 6:41 PM – now · Seamless delivery');
+    expect(momentLabel({ ...moment, end: null }, TZ)).toBe('Sat Dec 5 · 6:41 PM – now · Dashbird delivery');
   });
 
   it('names both days when a moment crosses midnight', () => {
     expect(momentLabel({ ...moment, end: '2026-12-06T05:10:00Z' }, TZ))
-      .toBe('Sat Dec 5 6:41 PM – Sun Dec 6 12:10 AM · Seamless delivery');
+      .toBe('Sat Dec 5 6:41 PM – Sun Dec 6 12:10 AM · Dashbird delivery');
   });
 });
 

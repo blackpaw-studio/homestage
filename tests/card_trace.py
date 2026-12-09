@@ -22,13 +22,13 @@ from director.card.delivery_render import fade_scrim, fade_t, map_points, read_i
 from director.card.feed import CardFeed, FeedDeps
 from director.card.render import CardRenderer
 from director.rules import CardSource
-from tests.card_scenes import D_ETA, D_HOME, MAPBOX, SEAMLESS_DELIVERY, TZ, delivery_entities, fake_tile
+from tests.card_scenes import D_ETA, D_HOME, MAPBOX, DELIVERY_APP, TZ, delivery_entities, fake_tile
 from tests.fakes import FakeClock
 
 SIZE = 544  # half the real frame keeps the trace fast: 1 px here is 2 px at 1088 (the 1088 check is in
 # tests/test_card_delivery_render.py); the core is 15 px across
 GPS_EVERY_S = 5.0
-QUIET_GPS_S = 30.0  # HA's Seamless tracker updates about this often
+QUIET_GPS_S = 30.0  # HA's delivery tracker updates about this often
 QUIET_LEG_END_M = 2400.0
 SPEED_M_S = 30.0  # brisk, so the scripted approach stays short
 START_M = 3600.0
@@ -124,7 +124,7 @@ class TracingRenderer:
 
 
 def _courier(ha: ScriptedHa):
-    e = ha.entity("device_tracker.seamless_courier")
+    e = ha.entity("device_tracker.delivery_courier")
     return (e.attributes["latitude"], e.attributes["longitude"]) if e and "latitude" in e.attributes else None
 
 
@@ -161,7 +161,7 @@ async def run_trace(start: datetime) -> Trace:
     renderer = TracingRenderer(clock, ha)
     deps = FeedDeps(renderer=renderer, ha=ha, images=None, tiles=WarmTiles(), clock=clock, map_tiles=MAPBOX,
                     api_key=None)
-    feed = CardFeed(CardSource(id="delivery", name="Delivery", kind="card", card=SEAMLESS_DELIVERY), deps)
+    feed = CardFeed(CardSource(id="delivery", name="Delivery", kind="card", card=DELIVERY_APP), deps)
     await feed.start()
 
     async def step(seconds: float) -> None:
@@ -171,18 +171,18 @@ async def run_trace(start: datetime) -> Trace:
 
     try:
         await step(10)
-        ha.set({"sensor.seamless_order_status": delivery_entities("out_for_delivery", None)[
-            "sensor.seamless_order_status"]})
+        ha.set({"sensor.delivery_order_status": delivery_entities("out_for_delivery", None)[
+            "sensor.delivery_order_status"]})
         await step(GPS_EVERY_S)
         metres = START_M
         while metres > 0:
             every = QUIET_GPS_S if metres > QUIET_LEG_END_M else GPS_EVERY_S
             metres = max(0.0, metres - SPEED_M_S * GPS_EVERY_S)
             lat, lon = at_distance(metres)
-            ha.set({"device_tracker.seamless_courier": _tracker(lat, lon)})
+            ha.set({"device_tracker.delivery_courier": _tracker(lat, lon)})
             await step(every)
-        ha.set({"sensor.seamless_order_status": delivery_entities("dropoff_arrived", None)[
-            "sensor.seamless_order_status"]})
+        ha.set({"sensor.delivery_order_status": delivery_entities("dropoff_arrived", None)[
+            "sensor.delivery_order_status"]})
         await _until_settled(renderer, step)
         settled_at, last = clock.monotonic(), renderer.frames[-1]
         to_minute = 60 - last.now.second - last.now.microsecond / 1e6

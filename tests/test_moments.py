@@ -85,7 +85,7 @@ def test_records_after_until_are_ignored():
     assert moments([rec(0, "off"), rec(400, "on")]) == ()
 
 
-def rule(id, source="seamless", entity=ENTITY, enabled=True, active_hours=None, trigger=None):
+def rule(id, source="delivery", entity=ENTITY, enabled=True, active_hours=None, trigger=None):
     return Rule.model_validate({
         "id": id, "name": id.title(), "enabled": enabled, "source_id": source, "active_hours": active_hours,
         "trigger": trigger or {"type": "ha_state", "entity_id": entity, "match": {"equals": "on"},
@@ -93,7 +93,7 @@ def rule(id, source="seamless", entity=ENTITY, enabled=True, active_hours=None, 
 
 
 def card(rules, records, limit=50, until=UNTIL):
-    return card_moments(rules, "seamless", records, until, TZ, limit=limit)
+    return card_moments(rules, "delivery", records, until, TZ, limit=limit)
 
 
 def test_card_moments_merge_rules_newest_first_and_name_the_rule():

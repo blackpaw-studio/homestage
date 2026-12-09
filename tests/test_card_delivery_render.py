@@ -127,7 +127,7 @@ def test_missing_tiles_cover_the_view_and_a_settled_frame_is_not_animating():
 
 
 def test_info_cards_return_no_motion():
-    result = render_scene(SCENES["seamless-map"])
+    result = render_scene(SCENES["app-map"])
     assert result.motion is None and result.animating is False
 
 

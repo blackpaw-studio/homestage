@@ -65,7 +65,7 @@ def animating(renderer: CardRenderer, name: str, key: str, frames: int) -> list[
     motion, now, out = None, s.now, []
     for i in range(frames + 1):
         lat = lat0 + (i * STEP_M / M_PER_DEG) * (1 if D_HOME[0] > lat0 else -1)
-        ha = replace(s.ha, entities={**s.ha.entities, "device_tracker.seamless_courier":
+        ha = replace(s.ha, entities={**s.ha.entities, "device_tracker.delivery_courier":
                                      ent("not_home", latitude=lat, longitude=lon)})
         t = time.perf_counter()
         result = renderer.render(s.card, ha, now, motion=motion, **kw)

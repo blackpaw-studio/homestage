@@ -79,7 +79,7 @@ function progressReadout(card: Card): string {
 
 const dayLabel = (iso: string, tz: string) => fmtDay(iso, tz).replace(',', '');
 
-/** "Fri Dec 5 · 6:41 – 7:28 PM · Seamless delivery"; a moment still going reads "… 6:41 PM – now". */
+/** "Fri Dec 5 · 6:41 – 7:28 PM · Dashbird delivery"; a moment still going reads "… 6:41 PM – now". */
 export function momentLabel(moment: Moment, tz: string): string {
   const { start, end } = moment;
   const day = dayLabel(start, tz);

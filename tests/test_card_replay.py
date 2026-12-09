@@ -31,7 +31,7 @@ TILES = MapTiles("https://t.example/{z}/{x}/{y}.png", "© T")
 CARD = CardSource(id="delivery", name="Delivery", kind="card", card=DELIVERY)
 CAM = StreamSource(id="cam", name="Cam", url="https://cam.example/x.m3u8")
 STATUS = "sensor.delivery_status"
-RULE = Rule.model_validate({"id": "r", "name": "Seamless", "enabled": True, "source_id": "delivery",
+RULE = Rule.model_validate({"id": "r", "name": "Dashbird", "enabled": True, "source_id": "delivery",
                             "trigger": {"type": "ha_state", "entity_id": STATUS, "match": {"equals": "on"},
                                         "hold_after_min": 0, "max_min": None}})
 
@@ -289,7 +289,7 @@ async def test_an_unknown_source_and_a_stream_source_are_told_apart(env):
 async def test_moments_come_from_the_rules_triggers_over_recorded_states(env):
     got = await env.replay.moments("delivery")
     assert [(m.rule_id, m.rule_name, m.start, m.end) for m in got.moments] == [
-        ("r", "Seamless", T - timedelta(minutes=30), T + timedelta(minutes=20))]
+        ("r", "Dashbird", T - timedelta(minutes=30), T + timedelta(minutes=20))]
     assert env.history.calls == [((STATUS,), False)]  # only the trigger entity, states only
 
 
@@ -342,7 +342,7 @@ from pathlib import Path  # noqa: E402
 
 from director.card.camera import FRAME, project, target_camera  # noqa: E402
 from director.card.delivery_render import scrim_mask  # noqa: E402
-from tests.card_scenes import D_HOME, SEAMLESS_DELIVERY, ent  # noqa: E402
+from tests.card_scenes import D_HOME, DELIVERY_APP, ent  # noqa: E402
 
 ORDER = json.loads((Path(__file__).parent / "fixtures/cards/order-sample.json").read_text())
 BEARING = math.radians(200)  # synthetic: the courier comes from the south-south-west of a synthetic home
@@ -364,11 +364,11 @@ def order_records() -> dict[str, tuple[HistoryRecord, ...]]:
         HistoryRecord(datetime.fromisoformat(t), "not_home",
                       {"latitude": placed(d)[0], "longitude": placed(d)[1]} if d is not None else {})
         for t, d in ORDER["courier_m"])
-    return {"sensor.seamless_order_status": series(ORDER["status"], device_class="enum"),
-            "sensor.seamless_eta": series(ORDER["eta"], device_class="timestamp"),
-            "sensor.seamless_restaurant": series(ORDER["restaurant"]),
-            "sensor.seamless_dropoff_pin": series(ORDER["pin"]),
-            "device_tracker.seamless_courier": tracker}
+    return {"sensor.delivery_order_status": series(ORDER["status"], device_class="enum"),
+            "sensor.delivery_eta": series(ORDER["eta"], device_class="timestamp"),
+            "sensor.delivery_restaurant": series(ORDER["restaurant"]),
+            "sensor.delivery_dropoff_pin": series(ORDER["pin"]),
+            "device_tracker.delivery_courier": tracker}
 
 
 def courier_at(at: datetime) -> tuple[float, float]:
@@ -396,7 +396,7 @@ def gold_core(image, cx, cy, door, r=6):
     ("2026-11-22T00:25:20+00:00", "at_door"),  # out_for_delivery, 95 m: distance alone
 ])
 async def test_a_recorded_order_replays_its_phase_and_courier_position(at, phase):
-    card = CardSource(id="delivery", name="Delivery", kind="card", card=SEAMLESS_DELIVERY)
+    card = CardSource(id="delivery", name="Delivery", kind="card", card=DELIVERY_APP)
     env = Env(ha=Ha(home=D_HOME, entities={}), records=order_records(), rules=(), card=card,
               renderer=CardRenderer(REPLAY_SIZE, TZ))
     moment = datetime.fromisoformat(at)

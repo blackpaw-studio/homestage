@@ -194,11 +194,11 @@ describe('the Now Playing trigger', () => {
   });
 
   it('keeps a chosen app that is no longer installed, named from what played when it can be', () => {
-    const chips = appChips(['com.a', 'com.gone', 'com.seen'], [app('com.a', 'Apple TV+')], [app('com.seen', 'Orpheus+')]);
+    const chips = appChips(['com.a', 'com.gone', 'com.seen'], [app('com.a', 'Apple TV+')], [app('com.seen', 'Example+')]);
     expect(chips).toEqual([
       { bundle_id: 'com.a', name: 'Apple TV+', missing: false, unseen: true },
       { bundle_id: 'com.gone', name: 'com.gone', missing: true, unseen: true },
-      { bundle_id: 'com.seen', name: 'Orpheus+', missing: false, unseen: false },
+      { bundle_id: 'com.seen', name: 'Example+', missing: false, unseen: false },
     ]);
   });
 
@@ -207,10 +207,10 @@ describe('the Now Playing trigger', () => {
   });
 
   it('lists recently playing apps first, then the rest, filtered by name or bundle id', () => {
-    const installed = [app('com.disney', 'Disney+'), app('com.plex', 'Plex'), app('com.orpheus-prime', 'Orpheus')];
-    const recent = [app('com.orpheus', 'Orpheus+'), app('com.plex', 'Plex')];
+    const installed = [app('com.disney', 'Disney+'), app('com.plex', 'Plex'), app('com.example-prime', 'Example')];
+    const recent = [app('com.example', 'Example+'), app('com.plex', 'Plex')];
     expect(appOptions(installed, recent, '')).toEqual({ recent, installed: [installed[0], installed[2]] });
-    expect(appOptions(installed, recent, 'ORPH')).toEqual({ recent: [recent[0]], installed: [installed[2]] });
+    expect(appOptions(installed, recent, 'EXAM')).toEqual({ recent: [recent[0]], installed: [installed[2]] });
     expect(appOptions(installed, recent, 'com.dis')).toEqual({ recent: [], installed: [installed[0]] });
     expect(appOptions(null, recent, ' plex ')).toEqual({ recent: [recent[1]], installed: [] });
   });

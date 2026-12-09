@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.card_scenes import (  # noqa: E402
-    D_COURIER, D_HOME, D_NOW, D_STORE, MAPBOX, SCENES, SEAMLESS_DELIVERY, TZ, FakeHaView, delivery_entities, ent,
+    D_COURIER, D_HOME, D_NOW, D_STORE, MAPBOX, SCENES, DELIVERY_APP, TZ, FakeHaView, delivery_entities, ent,
     render_scene,
 )
 from tests.np_scenes import NP_SCENES, render_np_scene  # noqa: E402
@@ -84,10 +84,10 @@ def delivery_card(tile: Tile, key: str = "near", status: str = "out_for_delivery
 
     position = None if courier is None else moved(D_COURIER[courier])
     entities = {**delivery_entities(status, position),
-                "sensor.seamless_restaurant": ent(ORIGIN, latitude=moved(D_STORE)[0], longitude=moved(D_STORE)[1])}
+                "sensor.delivery_restaurant": ent(ORIGIN, latitude=moved(D_STORE)[0], longitude=moved(D_STORE)[1])}
     ha = FakeHaView(home=ANCHOR, entities=entities)
     renderer = CardRenderer(1088, TZ)
-    return renderer.render(SEAMLESS_DELIVERY, ha, D_NOW[key], image=None, tile=tile, map_tiles=MAPBOX,
+    return renderer.render(DELIVERY_APP, ha, D_NOW[key], image=None, tile=tile, map_tiles=MAPBOX,
                            api_key=None).image
 
 

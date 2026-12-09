@@ -7,8 +7,8 @@ const TZ = 'America/New_York';
 const NOW = new Date('2026-12-06T12:00:00Z');
 const MIN = 60_000;
 const iso = (offsetMin: number, base = NOW) => new Date(base.getTime() + offsetMin * MIN).toISOString();
-const MOMENT: Moment = { rule_id: 'r', rule_name: 'Seamless', start: iso(-300), end: iso(-250) };
-const LIVE: Moment = { rule_id: 'r', rule_name: 'Seamless', start: iso(-30), end: null };
+const MOMENT: Moment = { rule_id: 'r', rule_name: 'Dashbird', start: iso(-300), end: iso(-250) };
+const LIVE: Moment = { rule_id: 'r', rule_name: 'Dashbird', start: iso(-30), end: null };
 
 interface Pending<T> { resolve(v: T): void; reject(e: unknown): void; signal?: AbortSignal; args: unknown[] }
 

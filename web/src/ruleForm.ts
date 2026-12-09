@@ -160,7 +160,7 @@ export interface AppChip {
   readonly name: string;
   /** Not in the installed list (and not seen playing): "Not on this Apple TV now". */
   readonly missing: boolean;
-  /** Never seen playing, so it may not be the id the Apple TV reports (the orpheus vs orpheus-prime case). */
+  /** Never seen playing, so it may not be the id the Apple TV reports (the example vs example-prime case). */
   readonly unseen: boolean;
 }
 

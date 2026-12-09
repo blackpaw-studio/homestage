@@ -19,9 +19,9 @@ SPEC = json.loads((Path(__file__).parent / "fixtures/cards/type-spec-c.json").re
 ATTRIBUTION = "© Mapbox © OpenStreetMap"
 # the mockup's data
 SAMPLE = {
-    "prep": DeliveryContent(clock="7:10", phase="preparing", detail="Court Square Diner", minutes=36,
+    "prep": DeliveryContent(clock="7:10", phase="preparing", detail="Corner Noodle Bar", minutes=36,
                             eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
-    "otw": DeliveryContent(clock="7:30", phase="on_the_way", detail="From Court Square Diner", minutes=16,
+    "otw": DeliveryContent(clock="7:30", phase="on_the_way", detail="From Corner Noodle Bar", minutes=16,
                            eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
     "near": DeliveryContent(clock="7:42", phase="nearby", detail="0.9 km away", minutes=4, eta="7:46 PM",
                             pin="31", attribution=ATTRIBUTION),
