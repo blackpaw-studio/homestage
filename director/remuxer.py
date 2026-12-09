@@ -18,9 +18,12 @@ clipped by the mask strip under the overlay, then the overlay laid on top.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import os
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -31,6 +34,7 @@ from director.card.panel_render import OVERLAY_SIZE
 from director.clock import Clock, SystemClock
 from director.config import CropConfig, SizeConfig
 from director.ffmpeg_args import ffmpeg_input_args
+from director.ha_camera import CameraStreamFailed
 from director.redact import redact_urls
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,7 +68,19 @@ class CardParams:
     source_id: str
 
 
-RemuxParams = StreamParams | CardParams
+@dataclass(frozen=True)
+class CompositeParams:
+    """A stream re-encoded by the composite path: a camera entity's MJPEG or a URL, and with `overlay`
+    the source's progress panel, whose frames come from `overlay_feeds`."""
+
+    source_id: str
+    url: str | None
+    camera_entity: str | None
+    crop: CropConfig | None
+    overlay: bool
+
+
+RemuxParams = StreamParams | CardParams | CompositeParams
 
 
 class CardFeedLike(Protocol):
@@ -76,6 +92,8 @@ class CardFeedLike(Protocol):
 
 
 CardFeeds = Callable[[str], CardFeedLike]
+# A camera entity's MJPEG as raw byte chunks (HaCamera.stream); opening it raises on failure.
+CameraStreams = Callable[[str], AbstractAsyncContextManager[AsyncIterator[bytes]]]
 
 
 _HLS_OUT = [
@@ -191,6 +209,18 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     ]
 
 
+async def _pipe_writer(fd: int) -> asyncio.StreamWriter:
+    """An asyncio writer (with drain's flow control) for the write end of a pipe; it owns the fd."""
+    loop = asyncio.get_running_loop()
+    pipe = os.fdopen(fd, "wb", 0)
+    try:
+        transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, pipe)
+    except BaseException:
+        pipe.close()
+        raise
+    return asyncio.StreamWriter(transport, protocol, None, loop)
+
+
 def listed_segments(out_dir: Path) -> tuple[str, ...]:
     """Media segment URIs in the current playlist (empty if none yet)."""
     try:
@@ -227,7 +257,13 @@ class Remuxer:
         card_feeds: CardFeeds | None = None,
         card_size: SizeConfig = CARD_SIZE_DEFAULT,
         card_fps: int = CARD_FPS,
+        overlay_feeds: CardFeeds | None = None,
+        camera_streams: CameraStreams | None = None,
     ) -> None:
+        self._overlay_feeds = overlay_feeds
+        self._camera_streams = camera_streams
+        self._overlay: asyncio.StreamWriter | None = None
+        self._camera: contextlib.AsyncExitStack | None = None
         self._output_size = output_size
         self._threads = threads
         self._card_feeds = card_feeds
@@ -255,14 +291,84 @@ class Remuxer:
     async def start(self, params: RemuxParams) -> str:
         """Start ffmpeg on `params`' source; return the playlist URL once enough segments exist."""
         await self.stop()
+        if isinstance(params, CompositeParams):
+            return await self._start_composite(params)
         if isinstance(params, CardParams):
-            self._feed = await self._start_feed(params.source_id)
+            self._feed = await self._start_feed(params.source_id, self._card_feeds)
             argv, stdin = card_argv(self._card_size, self._card_fps, self._threads), asyncio.subprocess.PIPE
         else:
             argv = ffmpeg_argv(params.source_url, params.crop, self._output_size, self._threads)
             stdin = asyncio.subprocess.DEVNULL
+        await self._spawn_ffmpeg(argv, stdin)
+        if self._feed is not None:
+            frame = self._card_size.w * self._card_size.h * 3
+            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._proc.stdin, frame)))
+        return await self._ready()
+
+    async def _start_composite(self, params: CompositeParams) -> str:
+        """Open the camera (if any) and the overlay feed (if any) before ffmpeg, so a bad camera or a
+        broken card is a start failure; then hand ffmpeg the overlay pipe's read end by its fd."""
+        try:
+            chunks = None if params.camera_entity is None else await self._open_camera(params.camera_entity)
+            if params.overlay:
+                self._feed = await self._start_feed(params.source_id, self._overlay_feeds)
+        except BaseException:
+            await self.stop()
+            raise
+        video = CameraIn() if params.camera_entity is not None else UrlIn(params.url or "")
+        stdin = asyncio.subprocess.PIPE if chunks is not None else asyncio.subprocess.DEVNULL
+        if not params.overlay:
+            await self._spawn_ffmpeg(composite_argv(video, params.crop, None, self._card_fps, self._threads), stdin)
+        else:
+            read_fd, write_fd = os.pipe()
+            try:
+                argv = composite_argv(video, params.crop, read_fd, self._card_fps, self._threads)
+                await self._spawn_ffmpeg(argv, stdin, pass_fds=(read_fd,), on_fail=lambda: os.close(write_fd))
+            finally:
+                os.close(read_fd)  # the child has its own copy; the parent keeps only the write end
+            try:
+                self._overlay = await _pipe_writer(write_fd)
+            except BaseException:
+                await self.stop()
+                raise
+            frame = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
+            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._overlay, frame)))
+        if chunks is not None:
+            self._tasks.append(asyncio.create_task(self._pump_camera(chunks, self._proc.stdin)))
+        return await self._ready()
+
+    async def _open_camera(self, entity_id: str) -> AsyncIterator[bytes]:
+        if self._camera_streams is None:
+            raise RemuxStartFailed("camera sources need Home Assistant, and none is configured")
+        stack = contextlib.AsyncExitStack()
+        try:
+            chunks = await stack.enter_async_context(self._camera_streams(entity_id))
+        except Exception as exc:
+            await stack.aclose()
+            # CameraStreamFailed's message names only the status, never the URL or token.
+            reason = str(exc) if isinstance(exc, CameraStreamFailed) else f"camera stream: {type(exc).__name__}"
+            raise RemuxStartFailed(reason) from None
+        self._camera = stack
+        return chunks
+
+    async def _pump_camera(self, chunks: AsyncIterator[bytes], stdin: Any) -> None:
+        """Copy the camera's bytes into ffmpeg's stdin. When the stream ends or breaks, stop writing but
+        leave stdin open: the stall rule decides, as it does for any source that stops sending."""
+        try:
+            async for chunk in chunks:
+                stdin.write(chunk)
+                await stdin.drain()
+            _LOGGER.warning("camera stream ended")
+        except (BrokenPipeError, ConnectionResetError):
+            return  # ffmpeg is gone; the monitor reports its exit
+        except Exception as exc:
+            _LOGGER.warning("camera stream broke: %s", type(exc).__name__)
+
+    async def _spawn_ffmpeg(self, argv: list[str], stdin: Any, pass_fds: tuple[int, ...] = (),
+                            on_fail: Callable[[], None] | None = None) -> None:
         empty_dir(self._out_dir)
         self.failed = asyncio.get_running_loop().create_future()
+        extra = {"pass_fds": pass_fds} if pass_fds else {}
         try:
             self._proc = await self._spawn(
                 *argv,
@@ -270,14 +376,17 @@ class Remuxer:
                 stdin=stdin,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
+                **extra,
             )
         except BaseException:
+            if on_fail is not None:
+                on_fail()
             await self.stop()
             raise
         if getattr(self._proc, "stderr", None) is not None:
             self._tasks.append(asyncio.create_task(self._log_stderr(self._proc.stderr)))
-        if self._feed is not None:
-            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._proc.stdin)))
+
+    async def _ready(self) -> str:
         try:
             await self._wait_ready()
         except BaseException:
@@ -287,12 +396,12 @@ class Remuxer:
         _LOGGER.info("remux ready: %d segments", len(listed_segments(self._out_dir)))
         return f"{self._base_url().rstrip('/')}/{PLAYLIST}"
 
-    async def _start_feed(self, source_id: str) -> CardFeedLike:
-        if self._card_feeds is None:
+    async def _start_feed(self, source_id: str, feeds: CardFeeds | None) -> CardFeedLike:
+        if feeds is None:
             raise RemuxStartFailed("card sources need a card renderer, and none is configured")
         feed: CardFeedLike | None = None
         try:
-            feed = self._card_feeds(source_id)
+            feed = feeds(source_id)
             await feed.start()
         except Exception as exc:
             if feed is not None:
@@ -300,10 +409,9 @@ class Remuxer:
             raise RemuxStartFailed(f"card feed failed to start: {type(exc).__name__}") from exc
         return feed
 
-    async def _feed_frames(self, feed: CardFeedLike, stdin: Any) -> None:
-        """Write the feed's latest frame every 1/fps on the clock, on a drift-free schedule."""
+    async def _feed_frames(self, feed: CardFeedLike, stdin: Any, expected: int) -> None:
+        """Write the feed's latest frame (`expected` bytes) every 1/fps on the clock, on a drift-free schedule."""
         interval = 1.0 / self._card_fps
-        expected = self._card_size.w * self._card_size.h * 3
         next_at = self._clock.monotonic()
         try:
             while True:
@@ -385,6 +493,12 @@ class Remuxer:
         stdin = getattr(proc, "stdin", None)
         if stdin is not None and not stdin.is_closing():
             stdin.close()
+        overlay, self._overlay = self._overlay, None
+        if overlay is not None:
+            overlay.close()
+        camera, self._camera = self._camera, None
+        if camera is not None:
+            await camera.aclose()
         feed, self._feed = self._feed, None
         if feed is not None:
             await feed.stop()

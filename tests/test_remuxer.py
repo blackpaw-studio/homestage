@@ -10,6 +10,7 @@ from director.remuxer import (
     CAMERA_FPS,
     CameraIn,
     CardParams,
+    CompositeParams,
     UrlIn,
     composite_argv,
     Remuxer,
@@ -498,3 +499,204 @@ def test_a_camera_argv_never_names_home_assistant_or_a_credential(overlay_fd):
     text = " ".join(composite_argv(CameraIn(), None, overlay_fd=overlay_fd, overlay_fps=2, threads=2))
     for word in ("http", "Authorization", "Bearer", "camera_proxy", "-headers", "token"):
         assert word not in text
+
+
+# ---- the composite path at runtime: the camera pump and the overlay pipe ------------------------
+
+import os  # noqa: E402
+import threading  # noqa: E402
+from contextlib import asynccontextmanager  # noqa: E402
+
+from director.card.panel_render import OVERLAY_SIZE  # noqa: E402
+from director.ha_camera import CameraStreamFailed  # noqa: E402
+from tests.fake_ha import TOKEN  # noqa: E402
+
+OVERLAY_BYTES = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
+CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, overlay=True)
+CHUNKS = (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n", b"\xff\xd8one\xff\xd9\r\n", b"\xff\xd8two")
+
+
+class FakeCameras:
+    """Stands in for HaCamera.stream: the chunks, then held open until `end` (or ended at once)."""
+
+    def __init__(self, chunks=CHUNKS, fail: Exception | None = None) -> None:
+        self.chunks, self.fail = chunks, fail
+        self.opened: list[str] = []
+        self.closed = 0
+        self.ended = asyncio.Event()
+
+    @asynccontextmanager
+    async def __call__(self, entity_id: str):
+        self.opened.append(entity_id)
+        if self.fail is not None:
+            raise self.fail
+        try:
+            yield self._chunks()
+        finally:
+            self.closed += 1
+
+    async def _chunks(self):
+        for chunk in self.chunks:
+            yield chunk
+        await self.ended.wait()
+
+
+class PipeReader:
+    """The child's end of the overlay pipe, drained on a thread so the remuxer's writes never block."""
+
+    def __init__(self, fd: int) -> None:
+        self.data = bytearray()
+        self.eof = threading.Event()
+        self._fd = os.dup(fd)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            while chunk := os.read(self._fd, 1 << 20):
+                self.data += chunk
+        finally:
+            os.close(self._fd)
+            self.eof.set()
+
+
+async def until(predicate, timeout_s: float = 5.0) -> None:
+    """Real time: the overlay pipe is a real pipe, so its bytes move on the event loop's own IO."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while not predicate():
+        assert loop.time() < deadline, "timed out"
+        await asyncio.sleep(0.005)
+
+
+def composite_remuxer(tmp_path, clock, spawn, feed=None, cameras=None, **kw):
+    feed = feed or overlay_feed()
+    return Remuxer(str(tmp_path), BASE, spawn=spawn, clock=clock, ready_timeout_s=30, stall_timeout_s=20,
+                   poll_s=0.5, kill_grace_s=5, card_fps=2, overlay_feeds=lambda source_id: feed,
+                   camera_streams=cameras or FakeCameras(), **kw)
+
+
+def overlay_feed() -> FakeFeed:
+    feed = FakeFeed()
+    feed.size = OVERLAY_BYTES
+    return feed
+
+
+async def composite_started(tmp_path, clock, spawn, params=CAMERA, **kw):
+    """Started, with the child's end of the overlay pipe (if any) drained like ffmpeg would."""
+    rmx = composite_remuxer(tmp_path, clock, spawn, **kw)
+    task = asyncio.create_task(rmx.start(params))
+    await settle()
+    proc = spawn.last
+    proc.reader = PipeReader(next(iter(proc.fds.values()))) if proc.fds else None
+    proc.write_segments(2)
+    await clock.advance(1)
+    return rmx, await task
+
+
+async def test_a_camera_overlay_start_hands_ffmpeg_the_overlay_pipe_by_its_fd(tmp_path, clock):
+    spawn = FakeSpawn()
+    rmx, url = await composite_started(tmp_path, clock, spawn)
+    (fd,) = spawn.kwargs[-1]["pass_fds"]
+    assert list(spawn.last.argv) == composite_argv(CameraIn(), None, overlay_fd=fd, overlay_fps=2, threads=None)
+    assert spawn.kwargs[-1]["stdin"] == asyncio.subprocess.PIPE and url == f"{BASE}/index.m3u8"
+    await rmx.stop()
+
+
+def open_fds() -> int:
+    return len(os.listdir("/dev/fd"))
+
+
+async def test_the_overlay_feeder_writes_whole_rgba_frames_and_stop_closes_the_pipe(tmp_path, clock):
+    spawn = FakeSpawn()
+    before = open_fds()
+    rmx, _ = await composite_started(tmp_path, clock, spawn)
+    reader = spawn.last.reader
+    await clock.advance(1)
+    await until(lambda: len(reader.data) >= 2 * OVERLAY_BYTES)
+    await rmx.stop()
+    await until(reader.eof.is_set)  # every write end is closed
+    await until(lambda: open_fds() == before)  # and neither end of the pipe leaked in the parent
+    assert len(reader.data) % OVERLAY_BYTES == 0 and len(reader.data) >= 2 * OVERLAY_BYTES
+
+
+async def test_camera_chunks_reach_ffmpeg_stdin_unchanged(tmp_path, clock):
+    spawn, cameras = FakeSpawn(), FakeCameras()
+    rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=cameras)
+    assert b"".join(spawn.last.stdin.writes) == b"".join(CHUNKS) and cameras.opened == ["camera.printer"]
+    await rmx.stop()
+    assert cameras.closed == 1 and spawn.last.stdin.closed
+
+
+async def test_an_overlay_feed_error_fails_the_session_and_kills_ffmpeg(tmp_path, clock):
+    spawn, feed = FakeSpawn(), overlay_feed()
+    rmx, _ = await composite_started(tmp_path, clock, spawn, feed=feed)
+    feed.error = RuntimeError("render broke")
+    await clock.advance(1)
+    await until(rmx.failed.done)
+    assert "feed failed" in rmx.failed.result() and "KILL" in spawn.last.signals
+    await rmx.stop()
+    assert feed.stopped == 1
+
+
+async def test_a_wrong_sized_overlay_frame_fails_the_session(tmp_path, clock):
+    spawn, feed = FakeSpawn(), overlay_feed()
+    rmx, _ = await composite_started(tmp_path, clock, spawn, feed=feed)
+    feed.size = OVERLAY_BYTES - 4
+    await clock.advance(1)
+    await until(rmx.failed.done)
+    assert "frame" in rmx.failed.result()
+    await rmx.stop()
+
+
+async def test_a_camera_stream_that_ends_leaves_stdin_open_for_the_stall_rule(tmp_path, clock):
+    spawn, cameras = FakeSpawn(), FakeCameras()
+    cameras.ended.set()
+    rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=cameras)
+    assert not spawn.last.stdin.closed and not rmx.failed.done()
+    await clock.advance(21)
+    assert rmx.failed.result() == "no new segment for 20 s" and "KILL" in spawn.last.signals
+    await rmx.stop()
+
+
+async def test_a_camera_stream_that_does_not_open_is_a_start_failure_without_spawning(tmp_path, clock, caplog):
+    spawn, feed = FakeSpawn(), overlay_feed()
+    cameras = FakeCameras(fail=CameraStreamFailed("camera stream: HTTP 401"))
+    rmx = composite_remuxer(tmp_path, clock, spawn, feed=feed, cameras=cameras)
+    with pytest.raises(RemuxStartFailed) as exc:
+        await rmx.start(CAMERA)
+    assert str(exc.value) == "camera stream: HTTP 401" and spawn.processes == [] and feed.started == 0
+    assert TOKEN not in str(exc.value) and TOKEN not in caplog.text
+
+
+async def test_a_url_overlay_reads_no_camera_and_has_no_stdin_pipe(tmp_path, clock):
+    spawn, cameras = FakeSpawn(), FakeCameras()
+    params = CompositeParams("cam", url="rtsp://cam.lan/x", camera_entity=None, crop=None, overlay=True)
+    rmx, _ = await composite_started(tmp_path, clock, spawn, params=params, cameras=cameras)
+    (fd,) = spawn.kwargs[-1]["pass_fds"]
+    assert list(spawn.last.argv) == composite_argv(UrlIn("rtsp://cam.lan/x"), None, fd, 2, None)
+    assert spawn.kwargs[-1]["stdin"] == asyncio.subprocess.DEVNULL and cameras.opened == []
+    await rmx.stop()
+
+
+async def test_a_camera_without_an_overlay_passes_no_pipe_and_starts_no_feed(tmp_path, clock):
+    spawn, feed = FakeSpawn(), overlay_feed()
+    params = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, overlay=False)
+    rmx, _ = await composite_started(tmp_path, clock, spawn, params=params, feed=feed)
+    assert "pass_fds" not in spawn.kwargs[-1] or spawn.kwargs[-1]["pass_fds"] == ()
+    assert list(spawn.last.argv) == composite_argv(CameraIn(), None, None, 2, None) and feed.started == 0
+    await rmx.stop()
+
+
+async def test_ffmpeg_exiting_before_ready_closes_the_camera_and_the_overlay_pipe(tmp_path, clock):
+    spawn, cameras, feed = FakeSpawn(), FakeCameras(), overlay_feed()
+    rmx = composite_remuxer(tmp_path, clock, spawn, feed=feed, cameras=cameras)
+    task = asyncio.create_task(rmx.start(CAMERA))
+    await settle()
+    (fd,) = spawn.kwargs[-1]["pass_fds"]
+    reader = PipeReader(spawn.last.fds[fd])
+    spawn.last.exit(1)
+    await clock.advance(1)
+    with pytest.raises(RemuxStartFailed):
+        await task
+    await until(reader.eof.is_set)
+    assert cameras.closed == 1 and feed.stopped == 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import heapq
 import itertools
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -90,7 +91,8 @@ class FakeStdin:
 class FakeProcess:
     """Looks enough like asyncio.subprocess.Process; writes HLS output on cue."""
 
-    def __init__(self, argv: tuple[str, ...], cwd: str, ignore_term: bool = False, stdin: bool = False) -> None:
+    def __init__(self, argv: tuple[str, ...], cwd: str, ignore_term: bool = False, stdin: bool = False,
+                 pass_fds: tuple[int, ...] = ()) -> None:
         self.argv = argv
         self.cwd = Path(cwd)
         self.ignore_term = ignore_term
@@ -100,6 +102,8 @@ class FakeProcess:
         self.stdin = FakeStdin() if stdin else None
         self._exited = asyncio.get_running_loop().create_future()
         self._segments = 0
+        # The child's own copies of the fds it was passed, by the parent's fd number; closed when it exits.
+        self.fds = {fd: os.dup(fd) for fd in pass_fds}
 
     def write_segments(self, count: int = 1) -> None:
         (self.cwd / "init.mp4").write_bytes(b"init")
@@ -115,6 +119,8 @@ class FakeProcess:
         if self.returncode is None:
             self.returncode = code
             self._exited.set_result(code)
+            for fd in self.fds.values():
+                os.close(fd)
 
     def terminate(self) -> None:
         self.signals.append("TERM")
@@ -139,7 +145,8 @@ class FakeSpawn:
 
     async def __call__(self, *argv: str, **kwargs) -> FakeProcess:
         proc = FakeProcess(argv, kwargs["cwd"], self.ignore_term,
-                           stdin=kwargs.get("stdin") == asyncio.subprocess.PIPE)
+                           stdin=kwargs.get("stdin") == asyncio.subprocess.PIPE,
+                           pass_fds=tuple(kwargs.get("pass_fds", ())))
         self.processes.append(proc)
         self.kwargs.append(kwargs)
         return proc
