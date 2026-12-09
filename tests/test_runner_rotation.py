@@ -6,6 +6,7 @@ from director.end_reason import EndReason
 from director.evaluator import Suppression
 from director.settings import EffectiveSettings
 from director.state_store import StateStore
+from tests.fakes import FakeSender
 from tests.test_runner import FRI, HARBOR, RETRY, SKY, Harness, at, rule
 
 DAY = {"type": "schedule", "days": ["fri"], "start": "10:00", "end": "23:00"}
@@ -74,17 +75,27 @@ async def test_the_interval_setting_sets_the_slot_length(tmp_path):
         assert h.playing == ("b", "sky")
 
 
-async def test_stopping_a_rotated_show_suppresses_that_rule_and_rotation_moves_on(tmp_path):
+async def test_stopping_a_rotated_show_dismisses_the_whole_rotation(tmp_path):
     async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), rot("c", "camera")) as h:
         await h.stop()
         await h.clock.advance(1)
-        assert h.playing == ("b", "sky")
+        assert h.state == "idle" and h.sender.calls == 1
         saved = StateStore(tmp_path / "state.json").load()
-        assert [s.rule_id for s in saved.suppressions] == ["a"]
+        assert {s.rule_id for s in saved.suppressions} == {"a", "b", "c"}
+        h.assert_no_resources()
         await h.clock.advance(SLOT)
-        assert h.playing == ("c", "camera")
-        await h.clock.advance(SLOT)
-        assert h.playing == ("b", "sky")  # a stays skipped
+        assert h.state == "idle"
+
+
+async def test_exhausted_retries_dismiss_only_the_failing_rotation_slot(tmp_path):
+    from director.sender import DeviceUnreachable
+
+    sender = FakeSender([DeviceUnreachable("no route")] * 4)
+    async with Harness(tmp_path, sender=sender, value=rsettings(rot("a", "camera"), rot("b", "sky"), rot("c", "camera")),
+                       start=START) as h:
+        await h.clock.advance(15 + 60 + 180 + 1)
+        saved = StateStore(tmp_path / "state.json").load()
+        assert {s.rule_id for s in saved.suppressions} == {"a"}
 
 
 async def test_a_rule_joining_mid_slot_waits_and_a_same_source_join_does_not_restart(tmp_path):

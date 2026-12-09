@@ -289,19 +289,16 @@ ROTATING = replace(SLOT_A, rotation=RotationInfo(1, 2, "b", NOW + timedelta(minu
 
 
 @pytest.mark.parametrize("state, event", [
+    (Playing(ROTATING, 0, NOW), Stop()),
     (Playing(ROTATING, 0, NOW), SessionEnded(EndReason.TAKEN_OVER)),
     (Playing(ROTATING, 0, NOW), SessionEnded(EndReason.RECEIVER_STOPPED)),
     (Starting(ROTATING, 0), StartFailed(StartFailure.BUSY)),
     (Starting(ROTATING, 0), StartFailed(StartFailure.RECEIVER_STOPPED)),
 ])
-def test_a_rotating_show_taken_over_dismisses_the_whole_rotation(state, event):
+def test_a_rotating_show_stopped_or_taken_over_dismisses_the_whole_rotation(state, event):
     assert run(state, event) == (Idle(), (StopSession(), Suppress(ROTATING, whole_rotation=True)))
 
 
-@pytest.mark.parametrize("state, event", [
-    (Playing(ROTATING, 0, NOW), Stop()),
-    (Starting(ROTATING, 3), StartFailed(StartFailure.UNREACHABLE)),
-])
-def test_a_stop_or_exhausted_retries_dismiss_only_the_rotating_rule(state, event):
-    _, actions = run(state, event)
+def test_exhausted_retries_dismiss_only_the_rotating_rule():
+    _, actions = run(Starting(ROTATING, 3), StartFailed(StartFailure.UNREACHABLE))
     assert Suppress(ROTATING) in actions and Suppress(ROTATING, whole_rotation=True) not in actions

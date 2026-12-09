@@ -187,9 +187,10 @@ Rotation details:
   fresh slot. A rule that starts matching mid-slot waits its turn.
 - When a take-over rule, Play now or a skip ends, rotation carries on with the rule after the one last
   shown, so rules lower in the list don't starve. A restart of HomeStage begins again from the top.
-- If someone stops the show on the HomeView, or another AirPlay sender takes over, only that rule
-  is dismissed for a stop. A cast-over, a receiver stop or a busy receiver dismisses every rotating
-  rule that matches at that moment, so rotation doesn't take the screen back.
+- If someone stops the show (on the HomeView or with Stop on the dashboard), another AirPlay sender
+  takes over, or the receiver is busy, every rotating rule that matches at that moment is dismissed,
+  so rotation doesn't take the screen back. A rule whose retries run out is the exception: only that
+  rule is dismissed, and rotation moves on.
 - Consecutive slots on the same source keep the session running; only a different source restarts it.
 - Rotation never changes a rule's own timing. Its hold and cap keep running from when it matched, even
   while it waits its turn, so a rule can expire off screen.

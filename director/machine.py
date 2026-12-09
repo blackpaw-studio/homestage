@@ -206,7 +206,7 @@ def _dismissal(desired: Desired, taken_over: bool) -> Action:
 
 
 def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
-    """Idle after dismissing `desired`; `taken_over` (a cast-over, receiver stop or busy start) also
+    """Idle after dismissing `desired`; `taken_over` (a cast-over, receiver stop, busy start or HomeStage's own Stop) also
     dismisses the rest of a rotation."""
     return Idle(), (StopSession(), _dismissal(desired, taken_over))
 
@@ -294,7 +294,7 @@ def transition(state: State, event: Event, ctx: Context) -> Transition:
         case SkipToday():
             return Idle(), (SetSkip(),)
         case Stop() if isinstance(state, ACTIVE):
-            return _dismiss(state.desired)
+            return _dismiss(state.desired, taken_over=True)
     if isinstance(state, ACTIVE):
         return _on_active(state, event, ctx)
     return state, ()
