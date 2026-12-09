@@ -31,7 +31,7 @@ PIN shows up once the courier is close.
 
 ![The delivery card in its four phases](docs/images/cards-delivery.png)
 
-![Now Playing for a TV episode, an info card with a map and a PIN, and Now Playing without artwork](docs/images/cards-more.png)
+![Now Playing for a TV episode with artwork, a progress card for a dishwasher with its end time, and Now Playing without artwork](docs/images/cards-more.png)
 
 The dashboard shows the camera preview, the next show and the rules coming up:
 
@@ -44,9 +44,9 @@ Rules run in priority order:
 
 ![Rules list in priority order](docs/images/ui-rules.png)
 
-A card source previews the card exactly as the HomeView will show it:
+A card source previews the card exactly as the HomeView will show it, here a progress card for a washer:
 
-![Card source editor with the rendered card preview](docs/images/ui-card-source.png)
+![Card source editor with the progress layout and the rendered card preview](docs/images/ui-card-source.png)
 
 The setup wizard finds and pairs the HomeView:
 
@@ -54,8 +54,10 @@ The setup wizard finds and pairs the HomeView:
 
 </details>
 
-Every image is synthetic: the cards are the test suite's render baselines, drawn on procedural map
-tiles, and the UI shots come from the e2e test server's fake devices.
+Every image is synthetic: the cards come from the real renderer with invented data (the delivery
+maps are public streets in downtown Portland, Oregon, and the "home" pin is a street corner), and
+the UI shots come from the e2e test server's fake devices. `scripts/readme-cards.py` and
+`npm run shots` in `web/` regenerate them.
 
 ## Requirements
 

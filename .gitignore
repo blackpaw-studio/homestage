@@ -2,3 +2,5 @@
 secrets/
 *.fifo
 __pycache__/
+.shots-data/
+.shots-data-setup/
