@@ -14,6 +14,7 @@ import {
   removeDetail,
   removeField,
   setField,
+  setImage,
   setLayout,
   setProgressDetail,
   setProgressRole,
@@ -314,6 +315,36 @@ describe('the picture entity', () => {
 
   it.each(['sensor.photo', 'cameras.printer', 'camera', 'Camera.Printer'])('rejects %s with a message naming both kinds', (id) => {
     expect(validateCard({ ...PROGRESS, image_entity: id })['card.image_entity']).toBe('Pick an image or camera entity.');
+  });
+});
+
+describe('image_crop', () => {
+  const CROPPED: Card = { ...PROGRESS, image_entity: 'camera.printer', image_crop: { x: 40, y: 20, size: 600 } };
+
+  it('is sent for a progress card with a picture, and for nothing else', () => {
+    expect(toCardPayload(CROPPED).image_crop).toEqual({ x: 40, y: 20, size: 600 });
+    expect('image_crop' in toCardPayload({ ...CROPPED, image_entity: null })).toBe(false);
+    expect('image_crop' in toCardPayload(setLayout(CROPPED, 'info'))).toBe(false);
+    expect('image_crop' in toCardPayload(PROGRESS)).toBe(false);
+    expect('image_crop' in toCardPayload({ ...PROGRESS, image_crop: null })).toBe(false);
+  });
+
+  it('is dropped with the picture when the card turns into a delivery card', () => {
+    expect(setLayout(CROPPED, 'delivery').image_crop).toBeNull();
+  });
+
+  it('follows the picture: a different entity or none clears it, the same one keeps it', () => {
+    expect(setImage(CROPPED, 'camera.printer').image_crop).toEqual(CROPPED.image_crop);
+    expect(setImage(CROPPED, 'camera.other')).toMatchObject({ image_entity: 'camera.other', image_crop: null });
+    expect(setImage(CROPPED, null)).toMatchObject({ image_entity: null, image_crop: null });
+    expect('image_crop' in setImage(PROGRESS, 'camera.printer')).toBe(false); // nothing to clear: no new key, no phantom change
+  });
+
+  it('is checked for whole, even, non-negative pixels under its own paths', () => {
+    expect(validateCard(CROPPED)).toEqual({});
+    const bad = validateCard({ ...CROPPED, image_crop: { x: 41, y: -2, size: 0 } });
+    expect(Object.keys(bad).sort()).toEqual(['card.image_crop.size', 'card.image_crop.x', 'card.image_crop.y']);
+    expect(validateCard({ ...CROPPED, image_crop: { x: 0, y: 0, size: 601 } })['card.image_crop.size']).toBe('Must be even.');
   });
 });
 

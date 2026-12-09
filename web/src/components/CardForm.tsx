@@ -9,6 +9,7 @@ import {
   addDetail,
   moveDetail,
   removeDetail,
+  setImage,
   setLayout,
   setProgressDetail,
   setProgressRole,
@@ -17,6 +18,7 @@ import {
 import type { ProgressRole } from '../cardForm';
 import type { FieldErrors } from '../formRules';
 import { GroupFoot } from '../pages/common';
+import { ImageCropGroup } from './ImageCropGroup';
 import { CardFields } from './CardFields';
 import { EntityPicker } from './EntityPicker';
 import { Icon } from './ui';
@@ -195,9 +197,9 @@ export function CardForm(props: CardFormProps) {
                 invalid={Boolean(errors['card.image_entity'])} labelledBy="pic-label" placeholder="None" lead={lead(Icon.photoPlain())} showState={false}
                 onPick={(e) => {
                   onPicked(e);
-                  set({ image_entity: e.entity_id });
+                  onChange(setImage(card, e.entity_id));
                 }} />
-              {image ? <button class="icon-btn" type="button" aria-label="Clear image" onClick={() => set({ image_entity: null })}>{Icon.x()}</button> : null}
+              {image ? <button class="icon-btn" type="button" aria-label="Clear image" onClick={() => onChange(setImage(card, null))}>{Icon.x()}</button> : null}
             </div>
           </li>
         </ul>
@@ -205,6 +207,9 @@ export function CardForm(props: CardFormProps) {
           ? <>A <span class="mono">camera.*</span> or <span class="mono">image.*</span> entity behind the card. A camera refreshes every few seconds and shows when its last snapshot was taken.</>
           : <>An <span class="mono">image.*</span> or <span class="mono">camera.*</span> entity, such as a courier photo. Left off while it has no picture.</>}</GroupFoot>
       </section>}
+
+      {progress && image ? <ImageCropGroup api={api} card={card} entityId={image} errors={errors} tz={props.tz} now={props.now}
+        onChange={(crop) => set({ image_crop: crop })} /> : null}
 
       {progress ? null : <section class="group" aria-labelledby="g-map">
         <h2 class="group__label" id="g-map">Map</h2>

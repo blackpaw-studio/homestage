@@ -2,6 +2,7 @@
 // The draft carries every kind's parts, so switching Stream ↔ Card ↔ Now Playing never loses what
 // was typed; only the chosen kind's parts are sent.
 import type { Card, CropSquare, Source, SourceKind } from './api';
+import { cropFieldErrors } from './crop/math';
 import { emptyCard, toCardPayload, validateCard } from './cardForm';
 import { nameError, scopedErrors, type FieldErrors } from './formRules';
 import { backendOf, validPlayerId, type Backend } from './haPlayerModel';
@@ -58,19 +59,6 @@ function urlError(url: string): string | null {
   return parsed.hostname ? null : 'The URL needs a host.';
 }
 
-/** 4:2:0 chroma needs even offsets and an even, positive side. */
-function cropErrors(crop: CropSquare): Record<string, string> {
-  const errors: Record<string, string> = {};
-  for (const key of ['x', 'y'] as const) {
-    const v = crop[key];
-    if (!Number.isInteger(v) || v < 0) errors[`crop.${key}`] = 'Must be a whole number, not negative.';
-    else if (v % 2) errors[`crop.${key}`] = 'Must be even.';
-  }
-  if (!Number.isInteger(crop.size) || crop.size <= 0) errors['crop.size'] = 'Must be a positive whole number.';
-  else if (crop.size % 2) errors['crop.size'] = 'Must be even.';
-  return errors;
-}
-
 /** Keys are `name`, then `url` and `crop.x|y|size` for a stream, `card.*` for a card or
  * `now_playing.device_id` or `now_playing.entity_id` for Now Playing. Frame fit and the device's existence are checked by the
  * server. Empty means valid. */
@@ -87,7 +75,7 @@ export function validateSource(s: SourceDraft): FieldErrors {
   }
   const url = urlError(s.url.trim());
   if (url) errors.url = url;
-  return s.crop ? { ...errors, ...cropErrors(s.crop) } : errors;
+  return s.crop ? { ...errors, ...cropFieldErrors(s.crop, 'crop') } : errors;
 }
 
 export const validateSourceList = (sources: readonly unknown[]): FieldErrors =>

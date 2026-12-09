@@ -14,6 +14,9 @@ All notable changes to HomeStage are listed here. The format follows
 - A progress card with a picture or camera shows it full-bleed behind the card, under a scrim, with a
   "Snapshot" chip giving the time of the last camera snapshot. Without a picture the card is
   unchanged.
+- A progress card's picture can be cropped to a square you choose, with the same crop editor a stream
+  uses, over a snapshot of the card's image or camera entity. The bottom scrim is darker and starts
+  lower, so the grey text stays readable over a bright picture.
 
 ## [0.1.0] - 2026-12-09
 

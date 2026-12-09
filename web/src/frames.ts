@@ -1,6 +1,6 @@
 // One frame per source, grabbed on first use and shared by every thumbnail, hero and editor.
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, type Api, type Size } from './api';
+import { ApiError, type Api, type Size, type Snapshot } from './api';
 
 export type FrameState =
   | { readonly phase: 'idle' }
@@ -22,7 +22,13 @@ const IDLE: FrameState = { phase: 'idle' };
 const sizeOf = (f: FrameState | undefined): Size | null =>
   !f ? null : f.phase === 'ready' ? f.size : f.phase === 'loading' || f.phase === 'failed' ? f.lastSize : null;
 
-export function useFrames(api: Api): Frames {
+/** One frame per source id, grabbed with the Api's source snapshot. */
+export const useFrames = (api: Api): Frames => useFramesWith(api, (id) => api.snapshot(id));
+
+/** One picture per image.* or camera.* entity id, for choosing a card's crop. */
+export const usePictures = (api: Api): Frames => useFramesWith(api, (id) => api.pictureSnapshot(id));
+
+function useFramesWith(api: Api, load: (id: string) => Promise<Snapshot>): Frames {
   const [frames, setFrames] = useState<Readonly<Record<string, FrameState>>>({});
   const live = useRef<Record<string, FrameState>>({});
   const urls = useRef<Record<string, string>>({});
@@ -35,7 +41,7 @@ export function useFrames(api: Api): Frames {
   const grab = useCallback(async (id: string) => {
     put(id, { phase: 'loading', lastSize: sizeOf(live.current[id]) });
     try {
-      const snap = await api.snapshot(id);
+      const snap = await load(id);
       const url = URL.createObjectURL(snap.blob);
       const old = urls.current[id];
       if (old) URL.revokeObjectURL(old);
@@ -50,7 +56,7 @@ export function useFrames(api: Api): Frames {
         lastSize: sizeOf(live.current[id]),
       });
     }
-  }, [api, put]);
+  }, [api, put]); // `load` always closes over `api`, so it changes only with it
 
   const ensure = useCallback((id: string) => {
     if ((live.current[id] ?? IDLE).phase === 'idle') void grab(id);

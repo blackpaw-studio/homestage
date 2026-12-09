@@ -125,6 +125,8 @@ export interface Card {
   /** Index into `fields` of the one shown large, or null. */
   readonly highlight_field: number | null;
   readonly image_entity: string | null;
+  /** A progress card's picture is cropped to this square of it, in the picture's pixels; absent or null: centred. */
+  readonly image_crop?: CropSquare | null;
   readonly map: CardMap | null;
   /** Absent on an info card (the server omits it). */
   readonly layout?: CardLayout;
@@ -476,6 +478,7 @@ export type Fetch = typeof fetch;
 const ERROR_TEXT: Readonly<Record<string, string>> = {
   save_failed: 'The settings file couldn’t be written.',
   snapshot_failed: 'The source didn’t return a picture.',
+  picture_failed: 'Home Assistant didn’t return a picture for that entity.',
   snapshot_timeout: 'The source didn’t answer in time.',
   unsupported_media_type: 'The request wasn’t JSON.',
   bad_json: 'The request couldn’t be read.',
@@ -540,6 +543,8 @@ export interface Api {
   putRulesSettings(settingsVersion: number, settings: RulesSettings): Promise<RulesSettingsResponse>;
   /** With `at` (an ISO instant), a replay of the card as it looked then. */
   snapshot(sourceId: string, signal?: AbortSignal, at?: string): Promise<Snapshot>;
+  /** The current picture of an image.* or camera.* entity, for choosing a card's crop. */
+  pictureSnapshot(entityId: string, signal?: AbortSignal): Promise<Snapshot>;
   /** When a card's ha_state rules would have shown it in the last 30 days, newest first. */
   cardMoments(sourceId: string, signal?: AbortSignal): Promise<MomentsResponse>;
   /** Instants in [start, end] (at most 24 h) at which anything the card reads changed. */
@@ -649,6 +654,8 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
 
     snapshot: (sourceId, signal, at) =>
       fetchSnapshot(`/api/snapshot?source_id=${encodeURIComponent(sourceId)}${at ? `&at=${encodeURIComponent(at)}` : ''}`, signal),
+
+    pictureSnapshot: (entityId, signal) => fetchSnapshot(`/api/ha/picture?entity_id=${encodeURIComponent(entityId)}`, signal),
 
     cardMoments: async (sourceId, signal) =>
       readJson<MomentsResponse>(await fetchFn(`/api/cards/${encodeURIComponent(sourceId)}/moments`, { signal, cache: 'no-store' })),

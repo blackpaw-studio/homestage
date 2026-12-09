@@ -1,6 +1,7 @@
 // Pure card-form logic: the draft card, field list edits that keep the highlight and delivery roles on their fields,
 // validation mirrored from director/rules.py (Card, CardField, CardMap), and the save payload.
 import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles, ProgressRoles } from './api';
+import { cropFieldErrors } from './crop/math';
 import type { FieldErrors } from './formRules';
 
 export const MAX_CARD_TITLE = 60;
@@ -69,11 +70,19 @@ export function setLayout(card: Card, layout: CardLayout): Card {
   if (layout === 'delivery') {
     if (card.layout === 'delivery' && card.delivery) return card;
     const delivery = card.delivery ?? { roles: noRoles(), status_phases: {} };
-    return { ...card, layout: 'delivery', delivery, highlight_field: null, image_entity: null };
+    return { ...card, ...noCrop(card), layout: 'delivery', delivery, highlight_field: null, image_entity: null };
   }
   if (card.layout === 'progress' && card.progress) return card;
   return { ...card, layout: 'progress', progress: card.progress ?? noProgress(), highlight_field: null, map: null };
 }
+
+/** Pick (or clear) the card's picture. A crop belongs to one picture, so a different entity or none drops it. */
+export function setImage(card: Card, entityId: string | null): Card {
+  return entityId === card.image_entity ? card : { ...card, ...noCrop(card), image_entity: entityId };
+}
+
+/** Clears a held crop but leaves a card that never had one alone, so picking a picture is one unsaved change. */
+const noCrop = (card: Card): Pick<Card, 'image_crop'> | Record<string, never> => (card.image_crop ? { image_crop: null } : {});
 
 export function setRole(card: Card, role: DeliveryRole, index: number | null): Card {
   const d = card.delivery;
@@ -161,6 +170,7 @@ export function validateCard(card: Card): FieldErrors {
   if (card.image_entity !== null && !(ENTITY_ID.test(card.image_entity) && IMAGE_DOMAINS.some((d) => card.image_entity?.startsWith(`${d}.`)))) {
     out['card.image_entity'] = 'Pick an image or camera entity.';
   }
+  if (cropApplies(card) && card.image_crop) Object.assign(out, cropFieldErrors(card.image_crop, 'card.image_crop'));
   if (card.map !== null && !ENTITY_ID.test(card.map.tracker_entity)) {
     out['card.map.tracker_entity'] = 'Pick an entity with a location.';
   }
@@ -206,6 +216,9 @@ function progressErrors(card: Card): Record<string, string> {
   return out;
 }
 
+/** Only a progress card with a picture is cropped; on any other draft a held crop is never checked or sent. */
+export const cropApplies = (card: Card): boolean => card.layout === 'progress' && card.image_entity !== null;
+
 /** Trimmed, blank rows dropped, the roles re-pointed at their fields (or null if a row was blank). Only the
  *  active layout's block is sent; an info card keeps the shape it had before layouts existed. */
 export function toCardPayload(card: Card): Card {
@@ -214,7 +227,7 @@ export function toCardPayload(card: Card): Card {
     const at = kept.findIndex(({ i }) => i === old);
     return at < 0 ? null : at;
   });
-  const { layout: _layout, delivery: _delivery, progress: _progress, ...base } = card;
+  const { layout: _layout, delivery: _delivery, progress: _progress, image_crop: _crop, ...base } = card;
   const layoutBlock =
     card.layout === 'delivery' ? { layout: 'delivery' as const, delivery: repointed.delivery ?? null }
       : card.layout === 'progress' ? { layout: 'progress' as const, progress: repointed.progress ?? null }
@@ -224,6 +237,7 @@ export function toCardPayload(card: Card): Card {
     title: card.title.trim(),
     fields: kept.map(({ f }) => ({ label: f.label.trim(), entity_id: f.entity_id.trim(), attribute: f.attribute || null })),
     highlight_field: repointed.highlight_field,
+    ...(cropApplies(card) && card.image_crop ? { image_crop: card.image_crop } : {}),
     ...layoutBlock,
   };
 }

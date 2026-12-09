@@ -96,6 +96,25 @@ describe('snapshot', () => {
   });
 });
 
+describe('pictureSnapshot', () => {
+  it('asks for the entity by id and returns the blob with its source size', async () => {
+    let url = '';
+    const api = createApi(async (input) => {
+      url = String(input);
+      return new Response('jpegbytes', { headers: { 'X-Source-Width': '1280', 'X-Source-Height': '720' } });
+    });
+    const snap = await api.pictureSnapshot('camera.printer');
+    expect(url).toBe('/api/ha/picture?entity_id=camera.printer');
+    expect([snap.sourceWidth, snap.sourceHeight]).toEqual([1280, 720]);
+  });
+
+  it('explains a picture Home Assistant would not give', async () => {
+    const api = createApi(async () => json(502, { error: 'picture_failed' }));
+    expect(((await api.pictureSnapshot('camera.printer').catch((e: unknown) => e)) as Error).message)
+      .toBe('Home Assistant didn’t return a picture for that entity.');
+  });
+});
+
 describe('restartNow', () => {
   it('stops then plays, in order', async () => {
     const calls: string[] = [];

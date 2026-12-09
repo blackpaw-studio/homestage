@@ -88,3 +88,16 @@ export function validateCrop(sq: Square, frame: Frame | null): string | null {
   }
   return null;
 }
+
+/** The crop's own fields, keyed `<prefix>.x|y|size`: 4:2:0 chroma needs even offsets and an even, positive side. */
+export function cropFieldErrors(crop: Square, prefix: string): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const key of ['x', 'y'] as const) {
+    const v = crop[key];
+    if (!Number.isInteger(v) || v < 0) errors[`${prefix}.${key}`] = 'Must be a whole number, not negative.';
+    else if (v % 2) errors[`${prefix}.${key}`] = 'Must be even.';
+  }
+  if (!Number.isInteger(crop.size) || crop.size <= 0) errors[`${prefix}.size`] = 'Must be a positive whole number.';
+  else if (crop.size % 2) errors[`${prefix}.size`] = 'Must be even.';
+  return errors;
+}

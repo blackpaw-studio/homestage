@@ -35,9 +35,11 @@ export interface CropEditorProps {
   readonly onChange: (crop: Square) => void;
   readonly onReset: () => void;
   readonly onGrab: () => void;
+  /** What to try when grabbing fails; the default is about a stream URL. */
+  readonly failedHint?: string;
 }
 
-export function CropEditor({ frame, size, crop, output, tz, now, canReset, invalid, empty, onChange, onReset, onGrab }: CropEditorProps) {
+export function CropEditor({ frame, size, crop, output, tz, now, canReset, invalid, empty, onChange, onReset, onGrab, failedHint = 'Check the stream URL above, then try again.' }: CropEditorProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const sqRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -132,7 +134,7 @@ export function CropEditor({ frame, size, crop, output, tz, now, canReset, inval
                 {Icon.photo()}
                 <h2>Couldn’t grab a frame</h2>
                 <p>
-                  {frame.timedOut ? 'The source didn’t answer within 15 seconds.' : frame.message} Check the stream URL above, then try again.
+                  {frame.timedOut ? 'The source didn’t answer within 15 seconds.' : frame.message} {failedHint}
                   {size ? ` You can still type a crop; it’s checked against the last known frame size, ${size.w} × ${size.h}.` : ''}
                 </p>
                 <Button small primary icon="refresh" label="Try again" onClick={onGrab} />
