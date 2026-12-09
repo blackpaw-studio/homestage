@@ -90,7 +90,13 @@ class EffectiveSettings:
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
-        return frozenset((*rules, *cards))
+        return frozenset((*rules, *cards, *self.ha_players()))
+
+    def ha_players(self) -> frozenset[str]:
+        """The HA media players any Now Playing source or rule names."""
+        sources = (s.now_playing.entity_id for s in self.sources if isinstance(s, NowPlayingSource))
+        rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, NowPlayingTrigger))
+        return frozenset(e for e in (*sources, *rules) if e is not None)
 
     def uses_apple_tv(self, device_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """(source names, rule names) that name this Apple TV: what blocks removing it."""
@@ -366,7 +372,8 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
             sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card))
             continue
         if isinstance(src, NowPlayingSourcePatch):
-            if apple_tv_ids is not None and src.now_playing.device_id not in apple_tv_ids:
+            device_id = src.now_playing.device_id
+            if apple_tv_ids is not None and device_id is not None and device_id not in apple_tv_ids:
                 errors[f"sources.{i}.now_playing.device_id"] = UNKNOWN_APPLE_TV
             sources.append(NowPlayingSource(id=sid, name=src.name, kind="now_playing", now_playing=src.now_playing))
             continue
@@ -420,7 +427,8 @@ def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: Effe
     rules = []
     for i, (rule, rid) in enumerate(zip(patch.rules, ids)):
         trigger = rule.trigger
-        if isinstance(trigger, NowPlayingTrigger) and apple_tv_ids is not None and trigger.device_id not in apple_tv_ids:
+        if (isinstance(trigger, NowPlayingTrigger) and apple_tv_ids is not None and trigger.device_id is not None
+                and trigger.device_id not in apple_tv_ids):
             errors[f"rules.{i}.trigger.device_id"] = UNKNOWN_APPLE_TV
         if rule.source_id not in source_ids:
             errors[f"rules.{i}.source_id"] = "unknown source: save the source first"

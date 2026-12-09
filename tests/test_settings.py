@@ -617,3 +617,49 @@ def test_a_storefront_that_is_not_a_string_is_a_field_error():
 def test_a_null_storefront_keeps_the_current_one():
     cur = check(raw(icon_storefront="jp"))
     assert check(raw(icon_storefront=None), current=cur).icon_storefront == "jp"
+
+
+# ---- Now Playing from a Home Assistant media player -----------------------------------------
+
+HA_NP_SOURCE = {"id": None, "name": "Kitchen now", "kind": "now_playing",
+                "now_playing": {"entity_id": "media_player.kitchen_speaker"}}
+HA_NP_TRIGGER = {"type": "now_playing", "entity_id": "media_player.den_tv", "apps": ["Spotify"],
+                 "hold_after_min": 5, "max_min": None}
+
+
+def test_an_apple_tv_settings_file_reserializes_byte_identically():
+    import json
+
+    from director.settings import parse_patch, to_file_dict, validate
+
+    patch = raw(sources=[source("camera"), {**NP_SOURCE, "id": "tv-now"}],
+                rules=[rule("tv", name="TV", source_id="tv-now", trigger=NP_TRIGGER)])
+    saved = to_file_dict(validate(parse_patch(patch), make_cfg(), {}, None))
+    assert json.dumps(saved["sources"][1]) == json.dumps({**NP_SOURCE, "id": "tv-now"})
+    assert json.dumps(saved["rules"][0]["trigger"]) == json.dumps(NP_TRIGGER)
+
+
+def test_an_ha_player_saves_without_apple_tvs_or_ha_and_joins_the_tracked_entities():
+    saved = check_np(raw(sources=[source("camera"), HA_NP_SOURCE],
+                         rules=[rule(name="Den", source_id="kitchen-now", trigger=HA_NP_TRIGGER)]),
+                     apple_tv_ids=frozenset())
+    assert saved.source("kitchen-now").now_playing.entity_id == "media_player.kitchen_speaker"
+    assert {"media_player.kitchen_speaker", "media_player.den_tv"} <= saved.ha_entities()
+
+
+def test_uses_apple_tv_ignores_ha_players():
+    saved = check_np(raw(sources=[source("camera"), HA_NP_SOURCE, NP_SOURCE],
+                         rules=[rule(name="Den", source_id="camera", trigger=HA_NP_TRIGGER)]))
+    assert saved.uses_apple_tv("living-room") == (("TV now",), ())
+
+
+def test_a_bad_ha_player_id_is_a_field_error_on_its_path():
+    assert set(errors(raw(sources=[{**HA_NP_SOURCE, "now_playing": {"entity_id": "light.x"}}]))) == {
+        "sources.0.now_playing.entity_id"}
+    assert set(errors(raw(rules=[rule(trigger={**HA_NP_TRIGGER, "entity_id": "media_player.X"})]))) == {
+        "rules.0.trigger.entity_id"}
+
+
+def test_an_apple_tv_trigger_app_error_keeps_its_path():
+    assert set(errors(raw(rules=[rule(trigger={**NP_TRIGGER, "apps": ["Apple Music"]})]))) == {
+        "rules.0.trigger.apps.0"}

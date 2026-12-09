@@ -410,3 +410,70 @@ def test_a_now_playing_source_parses_and_round_trips():
 def test_invalid_now_playing_sources_are_rejected(payload):
     with pytest.raises(ValidationError):
         SOURCE_PATCH.validate_python(payload)
+
+
+# ---- Now Playing from a Home Assistant media player -----------------------------------------
+
+HA_NP = {"type": "now_playing", "entity_id": "media_player.kitchen_speaker", "apps": ["Apple Music"],
+         "hold_after_min": 5, "max_min": None}
+HA_NP_SOURCE = {"id": "kitchen-now", "name": "Kitchen now", "kind": "now_playing",
+                "now_playing": {"entity_id": "media_player.kitchen_speaker"}}
+
+
+def test_an_apple_tv_trigger_and_source_serialize_byte_identically():
+    import json
+
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(NP))
+    assert json.dumps(trigger_to_dict(parsed.trigger)) == json.dumps(NP)
+    assert json.dumps(source_to_dict(SOURCE.validate_python(NP_SOURCE))) == json.dumps(NP_SOURCE)
+
+
+def test_an_ha_trigger_and_source_parse_and_round_trip_with_only_their_key():
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(HA_NP))
+    assert parsed.trigger.key == "media_player.kitchen_speaker" and parsed.trigger.device_id is None
+    assert trigger_to_dict(parsed.trigger) == HA_NP
+    saved = SOURCE.validate_python(HA_NP_SOURCE)
+    assert saved.now_playing.key == "media_player.kitchen_speaker"
+    assert source_to_dict(saved) == HA_NP_SOURCE
+    assert RulePatch.model_validate(rule(NP)).trigger.key == "living-room"
+
+
+@pytest.mark.parametrize("np", [{"device_id": "den", "entity_id": "media_player.den"}, {}])
+def test_a_now_playing_source_needs_exactly_one_of_device_and_entity(np):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({**HA_NP_SOURCE, "id": None, "now_playing": np})
+
+
+@pytest.mark.parametrize("keys", [{"device_id": "den", "entity_id": "media_player.den"}, {}])
+def test_a_now_playing_trigger_needs_exactly_one_of_device_and_entity(keys):
+    trigger = {k: v for k, v in HA_NP.items() if k != "entity_id"}
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule({**trigger, **keys}))
+
+
+@pytest.mark.parametrize("entity_id", ["light.x", "media_player.X", "media_player.a/../b", "media_player.",
+                                       "media_player.a b", "media_player." + "a" * 250, 7])
+def test_bad_media_player_ids_are_rejected(entity_id):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule({**HA_NP, "entity_id": entity_id}))
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({**HA_NP_SOURCE, "now_playing": {"entity_id": entity_id}})
+
+
+def test_an_ha_trigger_takes_app_names_but_an_apple_tv_trigger_still_takes_bundle_ids_only():
+    assert RulePatch.model_validate(rule(HA_NP)).trigger.apps == ("Apple Music",)
+    with pytest.raises(ValidationError) as exc:
+        RulePatch.model_validate(rule({**NP, "apps": ["com.netflix.Netflix", "Apple Music"]}))
+    [err] = exc.value.errors()
+    assert err["loc"][-2:] == ("apps", 1) and err["type"] == "string_pattern_mismatch"
+
+
+@pytest.mark.parametrize("apps", [["a\nb"], [""], ["x" * 65], ["Spotify", "Spotify"],
+                                  [f"App {i}" for i in range(51)]])
+def test_ha_trigger_app_names_are_bounded_printable_and_unique(apps):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule({**HA_NP, "apps": apps}))

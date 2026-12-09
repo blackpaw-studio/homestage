@@ -62,6 +62,9 @@ CardTitle = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_le
 CardLabel = Annotated[StrictStr, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CARD_LABEL)]
 AttributeName = Annotated[StrictStr, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 BundleId = Annotated[StrictStr, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")]
+MediaPlayerId = Annotated[StrictStr, StringConstraints(pattern=r"^media_player\.[a-z0-9_]+$", max_length=255)]
+# What an HA player's trigger matches: its app id or its app name, so any printable text, no control chars.
+AppKey = Annotated[StrictStr, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]{1,64}$")]
 
 
 def parse_hhmm(value: str) -> time:
@@ -152,12 +155,40 @@ class HaStateTrigger(_Model):
     max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
 
 
-class NowPlayingTrigger(_Model):
-    """Matches while the Apple TV plays, in one of `apps` (MRP app ids) or any app when empty."""
+class _PlayerKey(_Model):
+    """Exactly one of an Apple TV (`device_id`) or a Home Assistant media player (`entity_id`)."""
+
+    device_id: SlugId | None = None
+    entity_id: MediaPlayerId | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_player(self) -> "_PlayerKey":
+        if (self.device_id is None) == (self.entity_id is None):
+            raise ValueError("needs exactly one of device_id (an Apple TV) or entity_id (an HA media player)")
+        return self
+
+    @property
+    def key(self) -> str:
+        """The player's id: the Apple TV slug or the HA entity id (they cannot collide: slugs have no dots)."""
+        return self.device_id if self.device_id is not None else self.entity_id  # type: ignore[return-value]
+
+    def key_dict(self) -> dict[str, str]:
+        """Only the key that is set, so an Apple TV keeps the shape it had before HA players existed."""
+        return {"device_id": self.device_id} if self.device_id is not None else {"entity_id": self.entity_id}
+
+
+class _AppleTvApps(_Model):
+    apps: tuple[BundleId, ...]
+
+
+class NowPlayingTrigger(_PlayerKey):
+    """Matches while the player plays, in one of `apps` or any app when empty.
+
+    For an Apple TV, `apps` are MRP bundle ids; for an HA player, its app id or app name.
+    """
 
     type: Literal["now_playing"]
-    device_id: SlugId
-    apps: tuple[BundleId, ...] = Field(default=(), max_length=MAX_TRIGGER_APPS)
+    apps: tuple[AppKey, ...] = Field(default=(), max_length=MAX_TRIGGER_APPS)
     hold_after_min: Annotated[StrictInt, Field(ge=0, le=MAX_HOLD_MIN)] = DEFAULT_HOLD_MIN
     max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
 
@@ -167,6 +198,13 @@ class NowPlayingTrigger(_Model):
         if len(set(value)) != len(value):
             raise ValueError("apps must not repeat")
         return value
+
+    @model_validator(mode="after")
+    def _apple_tv_apps_are_bundle_ids(self) -> "NowPlayingTrigger":
+        if self.device_id is not None:
+            # Raised as a nested ValidationError, so the error keeps its `apps.<i>` path and pattern message.
+            _AppleTvApps(apps=self.apps)
+        return self
 
 
 # The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
@@ -309,8 +347,8 @@ class CardSourcePatch(_Model):
     card: Card
 
 
-class NowPlaying(_Model):
-    device_id: SlugId
+class NowPlaying(_PlayerKey):
+    """The player a Now Playing source draws: an Apple TV or an HA media player."""
 
 
 class NowPlayingSourcePatch(_Model):
@@ -336,7 +374,7 @@ class CardSource(_Model):
 
 
 class NowPlayingSource(_Model):
-    """Drawn by the director from what an Apple TV plays: no URL and no crop."""
+    """Drawn by the director from what an Apple TV or HA media player plays: no URL and no crop."""
 
     id: SlugId
     name: Name
@@ -367,11 +405,12 @@ Source = Annotated[
 
 
 def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger) -> dict:
+    if isinstance(trigger, NowPlayingTrigger):
+        return {"type": trigger.type, **trigger.key_dict(), "apps": list(trigger.apps),
+                "hold_after_min": trigger.hold_after_min, "max_min": trigger.max_min}
     data = trigger.model_dump()
     if isinstance(trigger, ScheduleTrigger):
         data["days"] = list(trigger.days)
-    if isinstance(trigger, NowPlayingTrigger):
-        data["apps"] = list(trigger.apps)
     if isinstance(trigger, HaStateTrigger):
         data["match"] = trigger.match.to_dict()
     return data
@@ -405,7 +444,7 @@ def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict
         return {"id": source.id, "name": source.name, "kind": "card", "card": card_to_dict(source.card)}
     if isinstance(source, NowPlayingSource):
         return {"id": source.id, "name": source.name, "kind": "now_playing",
-                "now_playing": {"device_id": source.now_playing.device_id}}
+                "now_playing": source.now_playing.key_dict()}
     crop = source.crop
     return {
         "id": source.id,
