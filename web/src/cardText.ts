@@ -56,6 +56,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** One sentence under the preview: when it was drawn and what the layout holds. */
 export function previewReadout(card: Card, ctx: ReadoutContext): string {
+  if (card.layout === 'progress') return `Live from Home Assistant at ${fmtTime(ctx.at.toISOString(), ctx.tz)}. ${progressReadout(card)}`;
   const parts: string[] = [];
   const keyNote = card.map && ctx.mapKeyMissing ? ' Add a map key in Settings to show maps.' : '';
   if (card.map && !keyNote) parts.push(`Follows ${card.map.tracker_entity} on the map`);
@@ -65,6 +66,15 @@ export function previewReadout(card: Card, ctx: ReadoutContext): string {
   if (rest > 0) parts.push(large ? plural(rest, 'more field', 'more fields') : plural(rest, 'field', 'fields'));
   const body = parts.length ? ` ${parts.join(', ')}.` : '';
   return `Live from Home Assistant at ${fmtTime(ctx.at.toISOString(), ctx.tz)}.${body}${keyNote}`;
+}
+
+function progressReadout(card: Card): string {
+  const p = card.progress;
+  const end = p?.end == null ? undefined : card.fields[p.end];
+  if (!p || !end?.label) return 'Pick the end field.';
+  const bar = p.start !== null || p.percent !== null ? ' with a bar' : '';
+  const details = p.details.length ? `, ${plural(p.details.length, 'detail', 'details')}` : '';
+  return `Counts down to ${end.label}${bar}${details}.`;
 }
 
 const dayLabel = (iso: string, tz: string) => fmtDay(iso, tz).replace(',', '');

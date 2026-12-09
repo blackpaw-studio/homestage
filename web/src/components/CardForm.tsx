@@ -1,8 +1,20 @@
 // The Card kind of the source editor: title, layout, fields,
-// the highlighted field (info) or the delivery roles, an image.* picture (info) and the entity the map follows.
+// the highlighted field (info), the delivery or progress roles, an image.* picture (info) and the entity the map follows (not progress).
 import type { JSX } from 'preact';
 import type { Api, Card, CardLayout, DeliveryRole, HaEntity } from '../api';
-import { IMAGE_DOMAIN, MAX_CARD_TITLE, setLayout, setRole } from '../cardForm';
+import {
+  IMAGE_DOMAIN,
+  MAX_CARD_TITLE,
+  MAX_PROGRESS_DETAILS,
+  addDetail,
+  moveDetail,
+  removeDetail,
+  setLayout,
+  setProgressDetail,
+  setProgressRole,
+  setRole,
+} from '../cardForm';
+import type { ProgressRole } from '../cardForm';
 import type { FieldErrors } from '../formRules';
 import { GroupFoot } from '../pages/common';
 import { CardFields } from './CardFields';
@@ -30,13 +42,29 @@ const ROLE_ROWS: readonly { role: DeliveryRole; label: string; optional: boolean
   { role: 'pin', label: 'PIN', optional: true },
 ];
 
+const PROGRESS_ROWS: readonly { role: ProgressRole; label: string; none: string }[] = [
+  { role: 'end', label: 'End', none: 'Pick a field' },
+  { role: 'start', label: 'Start', none: 'None' },
+  { role: 'percent', label: 'Percent', none: 'None' },
+];
+
+const LAYOUT_FOOT: Readonly<Record<CardLayout, string>> = {
+  info: 'Info shows the fields, largest first.',
+  delivery: 'Delivery follows the order through its phases: the countdown, the map, then the PIN at the door.',
+  progress: 'Progress is for a timer: when it ends, a bar for how far along it is and the time left. A washer, an oven, a print job.',
+};
+
 export function CardForm(props: CardFormProps) {
   const { api, card, errors, entities, mapKeyMissing, onChange, onPicked } = props;
   const set = (patch: Partial<Card>) => onChange({ ...card, ...patch });
   const image = card.image_entity;
   const tracker = card.map?.tracker_entity ?? '';
   const labels = card.fields.map((f, i) => ({ i, label: f.label.trim() })).filter((f) => f.label);
-  const delivery = card.layout === 'delivery';
+  const layout: CardLayout = card.layout ?? 'info';
+  const delivery = layout === 'delivery';
+  const progress = layout === 'progress';
+  const details = card.progress?.details ?? [];
+  const usedDetails = new Set(details);
   return (
     <>
       <section class="group" aria-labelledby="g-card">
@@ -50,15 +78,16 @@ export function CardForm(props: CardFormProps) {
           </li>
           <li>
             <label class="k" for="card-layout">Layout</label>
-            <select class="select" id="card-layout" value={delivery ? 'delivery' : 'info'}
+            <select class="select" id="card-layout" value={layout}
               onChange={(e) => onChange(setLayout(card, e.currentTarget.value as CardLayout))}>
               <option value="info">Info</option>
               <option value="delivery">Delivery</option>
+              <option value="progress">Progress</option>
             </select>
           </li>
         </ul>
         {errors['card.title'] ? <GroupFoot id="card-title-msg" error={errors['card.title']} />
-          : <GroupFoot>{delivery ? 'Delivery follows the order through its phases: the countdown, the map, then the PIN at the door.' : 'Info shows the fields, largest first.'}</GroupFoot>}
+          : <GroupFoot>{LAYOUT_FOOT[layout]}</GroupFoot>}
       </section>
 
       <CardFields {...props} />
@@ -89,7 +118,58 @@ export function CardForm(props: CardFormProps) {
         </section>
       ) : null}
 
-      {delivery ? null : <section class="group" aria-labelledby="g-large">
+      {progress ? (
+        <section class="group" aria-labelledby="g-progress">
+          <h2 class="group__label" id="g-progress">Progress</h2>
+          <ul class="list surface">
+            {PROGRESS_ROWS.map(({ role, label, none }) => {
+              const value = card.progress?.[role] ?? null;
+              const error = errors[`card.progress.${role}`];
+              return (
+                <li key={role}>
+                  <label class="k" for={`progress-${role}`}>{label}</label>
+                  <select class="select" id={`progress-${role}`} aria-invalid={error ? true : undefined}
+                    value={value === null ? '' : String(value)}
+                    onChange={(e) => onChange(setProgressRole(card, role, e.currentTarget.value === '' ? null : Number(e.currentTarget.value)))}>
+                    <option value="">{none}</option>
+                    {labels.map((f) => <option key={f.i} value={String(f.i)}>{f.label}</option>)}
+                  </select>
+                </li>
+              );
+            })}
+          </ul>
+          <GroupFoot error={PROGRESS_ROWS.map(({ role }) => errors[`card.progress.${role}`]).find(Boolean) ?? null}>
+            End is a time, or minutes left. The card reads “label time”, so name that field “Done”, not “Time left”. Start or Percent adds the bar.
+          </GroupFoot>
+          <h2 class="group__label" id="g-details">Details</h2>
+          <ul class="list surface">
+            {details.map((index, n) => {
+              const error = errors[`card.progress.details.${n}`];
+              return (
+                <li key={n}>
+                  <label class="k" for={`progress-detail-${n}`}>Detail {n + 1}</label>
+                  <select class="select" id={`progress-detail-${n}`} aria-invalid={error ? true : undefined} value={String(index)}
+                    onChange={(e) => onChange(setProgressDetail(card, n, Number(e.currentTarget.value)))}>
+                    {labels.map((f) => <option key={f.i} value={String(f.i)} disabled={usedDetails.has(f.i) && f.i !== index}>{f.label}</option>)}
+                  </select>
+                  <button class="icon-btn" type="button" aria-label={`Move detail ${n + 1} up`} disabled={n === 0} onClick={() => onChange(moveDetail(card, n, n - 1))}>{Icon.up()}</button>
+                  <button class="icon-btn" type="button" aria-label={`Move detail ${n + 1} down`} disabled={n === details.length - 1} onClick={() => onChange(moveDetail(card, n, n + 1))}>{Icon.down()}</button>
+                  <button class="icon-btn icon-btn--danger" type="button" aria-label={`Remove detail ${n + 1}`} onClick={() => onChange(removeDetail(card, n))}>{Icon.trash()}</button>
+                </li>
+              );
+            })}
+            <li>
+              <button class="btn btn--small" type="button" disabled={details.length >= MAX_PROGRESS_DETAILS || labels.every((f) => usedDetails.has(f.i))}
+                onClick={() => onChange(addDetail(card, labels.find((f) => !usedDetails.has(f.i))?.i ?? -1))}>{Icon.plus()}Add detail</button>
+            </li>
+          </ul>
+          <GroupFoot error={Object.entries(errors).find(([k]) => k.startsWith('card.progress.details.'))?.[1] ?? null}>
+            Up to {MAX_PROGRESS_DETAILS}, on one line under the time: the first in white, the rest in grey.
+          </GroupFoot>
+        </section>
+      ) : null}
+
+      {delivery || progress ? null : <section class="group" aria-labelledby="g-large">
         <h2 class="group__label" id="g-large">Highlight</h2>
         <ul class="list surface">
           <li>
@@ -105,7 +185,7 @@ export function CardForm(props: CardFormProps) {
         <GroupFoot error={errors['card.highlight_field'] ?? null}>One field gets a big slot that reads from across the room, like a PIN or a code.</GroupFoot>
       </section>}
 
-      {delivery ? null : <section class="group" aria-labelledby="g-pic">
+      {delivery || progress ? null : <section class="group" aria-labelledby="g-pic">
         <h2 class="group__label" id="g-pic">Picture</h2>
         <ul class="list surface">
           <li class="stack">
@@ -124,7 +204,7 @@ export function CardForm(props: CardFormProps) {
         <GroupFoot error={errors['card.image_entity'] ?? null}>An <span class="mono">image.*</span> entity, such as a courier photo. Left off while it has no picture.</GroupFoot>
       </section>}
 
-      <section class="group" aria-labelledby="g-map">
+      {progress ? null : <section class="group" aria-labelledby="g-map">
         <h2 class="group__label" id="g-map">Map</h2>
         <ul class="list surface">
           <li class="stack">
@@ -142,7 +222,7 @@ export function CardForm(props: CardFormProps) {
           </li>
         </ul>
         <GroupFoot error={errors['card.map.tracker_entity'] ?? null}>Anything with a location: a device tracker, a person or a zone. The map fits it and home, and steps aside while it has no location.</GroupFoot>
-      </section>
+      </section>}
     </>
   );
 }

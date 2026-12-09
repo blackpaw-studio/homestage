@@ -60,6 +60,18 @@ describe('previewReadout', () => {
     expect(previewReadout(card, { at: NOW, tz: TZ, mapKeyMissing: true })).toContain('Add a map key in Settings to show maps.');
   });
 
+  it('describes a progress card by what it shows, not by its field count', () => {
+    const progress: Card = { ...card, highlight_field: null, map: null, layout: 'progress',
+      fields: [...card.fields, { label: 'Started', entity_id: 's.d', attribute: null }],
+      progress: { end: 1, start: 3, percent: null, details: [0, 2] } };
+    expect(previewReadout(progress, { at: NOW, tz: TZ, mapKeyMissing: false }))
+      .toBe('Live from Home Assistant at 7:30 PM. Counts down to ETA with a bar, 2 details.');
+    expect(previewReadout({ ...progress, progress: { end: 1, start: null, percent: null, details: [0] } }, { at: NOW, tz: TZ, mapKeyMissing: false }))
+      .toBe('Live from Home Assistant at 7:30 PM. Counts down to ETA, 1 detail.');
+    expect(previewReadout({ ...progress, progress: { end: null, start: null, percent: null, details: [] } }, { at: NOW, tz: TZ, mapKeyMissing: false }))
+      .toBe('Live from Home Assistant at 7:30 PM. Pick the end field.');
+  });
+
   it('handles a card with no extras', () => {
     expect(previewReadout({ ...card, fields: [card.fields[0]!], highlight_field: null, map: null }, { at: NOW, tz: TZ, mapKeyMissing: true }))
       .toBe('Live from Home Assistant at 7:30 PM. 1 field.');

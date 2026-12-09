@@ -90,7 +90,7 @@ export interface CardField {
 
 export interface CardMap { readonly tracker_entity: string }
 
-export type CardLayout = 'info' | 'delivery';
+export type CardLayout = 'info' | 'delivery' | 'progress';
 export type DeliveryPhase = 'preparing' | 'on_the_way' | 'nearby' | 'at_door';
 export type DeliveryRole = 'status' | 'eta' | 'origin' | 'pin';
 
@@ -104,6 +104,16 @@ export interface DeliveryCard {
   readonly status_phases: Readonly<Record<string, DeliveryPhase>>;
 }
 
+/** Which field plays each part on the progress card, by index into `fields`. The server needs
+ *  `end`; a draft may hold null while the user picks. */
+export interface ProgressRoles {
+  readonly end: number | null;
+  readonly start: number | null;
+  readonly percent: number | null;
+  /** At most three, in order, never repeating a field. */
+  readonly details: readonly number[];
+}
+
 export interface Card {
   readonly title: string;
   readonly fields: readonly CardField[];
@@ -114,6 +124,7 @@ export interface Card {
   /** Absent on an info card (the server omits it). */
   readonly layout?: CardLayout;
   readonly delivery?: DeliveryCard | null;
+  readonly progress?: ProgressRoles | null;
 }
 
 /** Drawn by the director from Home Assistant; no URL and no crop. */

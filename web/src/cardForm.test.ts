@@ -2,15 +2,21 @@ import { describe, expect, it } from 'vitest';
 import type { Card } from './api';
 import {
   MAX_CARD_FIELDS,
+  MAX_PROGRESS_DETAILS,
+  addDetail,
   addField,
   cardEntityIds,
   cardSummary,
   emptyCard,
   emptyField,
+  moveDetail,
   moveField,
+  removeDetail,
   removeField,
   setField,
   setLayout,
+  setProgressDetail,
+  setProgressRole,
   setRole,
   toCardPayload,
   validateCard,
@@ -253,5 +259,124 @@ describe('setLayout keeps the delivery block while the draft is Info', () => {
   it('does not validate held delivery roles on an Info card', () => {
     const held = setLayout({ ...DELIVERY, delivery: { ...DELIVERY.delivery!, roles: { status: null, eta: null, origin: null, pin: null } } }, 'info');
     expect(Object.keys(validateCard(held)).filter((k) => k.startsWith('card.delivery'))).toEqual([]);
+  });
+});
+
+// ---- the progress layout ------------------------------------------------------------------------
+
+const PROGRESS: Card = {
+  title: 'Laundry',
+  fields: [field('Done'), field('Started'), field('Progress'), field('Cycle'), field('Program')],
+  highlight_field: null,
+  image_entity: null,
+  map: null,
+  layout: 'progress',
+  progress: { end: 0, start: 1, percent: 2, details: [3, 4] },
+};
+const NO_PROGRESS = { end: null, start: null, percent: null, details: [] };
+
+describe('setLayout, three ways', () => {
+  it('turns a card into a progress card with no roles yet, dropping highlight, picture and map', () => {
+    const out = setLayout(CARD, 'progress');
+    expect(out).toMatchObject({ layout: 'progress', highlight_field: null, image_entity: null, map: null });
+    expect(out.progress).toEqual(NO_PROGRESS);
+  });
+
+  it('keeps the inactive blocks on the draft so switching back restores them', () => {
+    expect(setLayout(setLayout(PROGRESS, 'info'), 'progress').progress).toEqual(PROGRESS.progress);
+    const viaDelivery = setLayout(setLayout(PROGRESS, 'delivery'), 'progress');
+    expect(viaDelivery.progress).toEqual(PROGRESS.progress);
+    expect(setLayout(viaDelivery, 'delivery').delivery).toEqual({ roles: { status: null, eta: null, origin: null, pin: null }, status_phases: {} });
+  });
+
+  it('is a no-op when the layout is already chosen', () => {
+    expect(setLayout(PROGRESS, 'progress')).toBe(PROGRESS);
+  });
+});
+
+describe('progress roles follow their fields', () => {
+  it('shift down when an earlier field is deleted', () => {
+    expect(removeField(PROGRESS, 0).progress).toEqual({ end: null, start: 0, percent: 1, details: [2, 3] });
+  });
+
+  it('drop a deleted detail and null a deleted end', () => {
+    expect(removeField(PROGRESS, 3).progress?.details).toEqual([3]);
+    expect(removeField(PROGRESS, 0).progress?.end).toBeNull();
+  });
+
+  it('move with their field when fields are reordered', () => {
+    expect(moveField(PROGRESS, 4, 0).progress).toEqual({ end: 1, start: 2, percent: 3, details: [4, 0] });
+  });
+
+  it('set from the role selects', () => {
+    expect(setProgressRole(PROGRESS, 'start', null).progress?.start).toBeNull();
+    expect(setProgressRole(PROGRESS, 'percent', 4).progress?.percent).toBe(4);
+  });
+});
+
+describe('progress details', () => {
+  it('add up to three, never the same field twice', () => {
+    const one = addDetail(setLayout(CARD, 'progress'), 1);
+    expect(addDetail(one, 1).progress?.details).toEqual([1]);
+    const full = addDetail(addDetail(addDetail(one, 0), 2), 3);
+    expect(full.progress?.details).toEqual([1, 0, 2]);
+    expect(full.progress?.details).toHaveLength(MAX_PROGRESS_DETAILS);
+  });
+
+  it('re-point one, refusing a field another detail already holds', () => {
+    expect(setProgressDetail(PROGRESS, 0, 2).progress?.details).toEqual([2, 4]);
+    expect(setProgressDetail(PROGRESS, 0, 4)).toBe(PROGRESS);
+  });
+
+  it('remove by position and reorder', () => {
+    expect(removeDetail(PROGRESS, 0).progress?.details).toEqual([4]);
+    expect(moveDetail(PROGRESS, 0, 1).progress?.details).toEqual([4, 3]);
+    expect(moveDetail(PROGRESS, 0, 5)).toBe(PROGRESS);
+  });
+});
+
+describe('validateCard, progress', () => {
+  it('needs the end field', () => {
+    expect(validateCard({ ...PROGRESS, progress: NO_PROGRESS })['card.progress.end']).toBeTruthy();
+  });
+
+  it('rejects a role or detail on a blank row', () => {
+    const blank = { ...PROGRESS, fields: [...PROGRESS.fields.slice(0, 4), emptyField()] };
+    expect(validateCard(blank)['card.progress.details.1']).toBeTruthy();
+    expect(validateCard({ ...blank, progress: { ...PROGRESS.progress!, start: 4 } })['card.progress.start']).toBeTruthy();
+  });
+
+  it('accepts a complete progress card', () => {
+    expect(validateCard(PROGRESS)).toEqual({});
+  });
+
+  it('does not validate held progress roles on another layout', () => {
+    const held = setLayout({ ...PROGRESS, progress: NO_PROGRESS }, 'info');
+    expect(Object.keys(validateCard(held)).filter((k) => k.startsWith('card.progress'))).toEqual([]);
+  });
+});
+
+describe('toCardPayload, one block per layout', () => {
+  it('sends the progress block, re-pointed past dropped blank rows', () => {
+    const draft = { ...PROGRESS, fields: [emptyField(), ...PROGRESS.fields],
+      progress: { end: 1, start: 2, percent: 3, details: [4, 5] } };
+    const out = toCardPayload(draft);
+    expect(out.layout).toBe('progress');
+    expect(out.progress).toEqual(PROGRESS.progress);
+    expect('delivery' in out).toBe(false);
+    expect(toCardPayload(out)).toEqual(out);
+  });
+
+  it('never sends a held block for another layout', () => {
+    for (const layout of ['info', 'delivery'] as const) {
+      const out = toCardPayload(setLayout(PROGRESS, layout));
+      expect('progress' in out).toBe(false);
+    }
+    expect('delivery' in toCardPayload(PROGRESS)).toBe(false);
+  });
+
+  it('leaves info and delivery payloads exactly as before', () => {
+    expect(Object.keys(toCardPayload(CARD)).sort()).toEqual(['fields', 'highlight_field', 'image_entity', 'map', 'title']);
+    expect(toCardPayload(DELIVERY)).toEqual({ ...DELIVERY, title: DELIVERY.title });
   });
 });

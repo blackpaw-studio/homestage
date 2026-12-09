@@ -1,11 +1,12 @@
 // Pure card-form logic: the draft card, field list edits that keep the highlight and delivery roles on their fields,
 // validation mirrored from director/rules.py (Card, CardField, CardMap), and the save payload.
-import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles } from './api';
+import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles, ProgressRoles } from './api';
 import type { FieldErrors } from './formRules';
 
 export const MAX_CARD_TITLE = 60;
 export const MAX_CARD_LABEL = 30;
 export const MAX_CARD_FIELDS = 8;
+export const MAX_PROGRESS_DETAILS = 3;
 export const IMAGE_DOMAIN = 'image';
 
 export const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
@@ -30,12 +31,28 @@ export const ROLES: readonly DeliveryRole[] = ['status', 'eta', 'origin', 'pin']
 const REQUIRED_ROLES: readonly DeliveryRole[] = ['status', 'eta'];
 const noRoles = (): DeliveryRoles => ({ status: null, eta: null, origin: null, pin: null });
 
-/** Every field index the card points at (highlight and delivery roles) re-pointed by `remap`. */
-function remapIndices(card: Card, remap: (i: number) => number | null): Pick<Card, 'highlight_field' | 'delivery'> {
+export type ProgressRole = 'end' | 'start' | 'percent';
+const noProgress = (): ProgressRoles => ({ end: null, start: null, percent: null, details: [] });
+
+/** Every field index the card points at (highlight, delivery and progress roles) re-pointed by `remap`;
+ *  a progress detail whose field is gone is dropped. */
+function remapIndices(card: Card, remap: (i: number) => number | null): Pick<Card, 'highlight_field' | 'delivery' | 'progress'> {
   const h = card.highlight_field;
   const d = card.delivery;
+  const p = card.progress;
   const roles = d ? Object.fromEntries(ROLES.map((r) => [r, d.roles[r] === null ? null : remap(d.roles[r])])) as DeliveryRoles : null;
-  return { highlight_field: h === null ? null : remap(h), ...(d && roles ? { delivery: { ...d, roles } } : {}) };
+  const pick = (i: number | null) => (i === null ? null : remap(i));
+  const progress: ProgressRoles | null = p ? {
+    end: pick(p.end),
+    start: pick(p.start),
+    percent: pick(p.percent),
+    details: p.details.map(remap).filter((i): i is number => i !== null),
+  } : null;
+  return {
+    highlight_field: h === null ? null : remap(h),
+    ...(d && roles ? { delivery: { ...d, roles } } : {}),
+    ...(progress ? { progress } : {}),
+  };
 }
 
 export function removeField(card: Card, index: number): Card {
@@ -43,19 +60,57 @@ export function removeField(card: Card, index: number): Card {
   return { ...card, fields: card.fields.filter((_, i) => i !== index), ...shifted };
 }
 
-/** Switch the layout. A delivery card has no highlight tile or picture; a new one starts with no roles.
- *  Switching to Info keeps the delivery block on the draft (never saved for Info, see toCardPayload),
- *  so switching back restores its roles and status mapping. */
+/** Switch the layout. Delivery and progress cards have no highlight tile or picture, and a progress card no map;
+ *  a new one starts with no roles. Switching away keeps the other layouts' blocks on the draft (never saved for
+ *  another layout, see toCardPayload), so switching back restores their roles. */
 export function setLayout(card: Card, layout: CardLayout): Card {
   if (layout === 'info') return { ...card, layout: 'info' };
-  if (card.layout === 'delivery' && card.delivery) return card;
-  const delivery = card.delivery ?? { roles: noRoles(), status_phases: {} };
-  return { ...card, layout: 'delivery', delivery, highlight_field: null, image_entity: null };
+  if (layout === 'delivery') {
+    if (card.layout === 'delivery' && card.delivery) return card;
+    const delivery = card.delivery ?? { roles: noRoles(), status_phases: {} };
+    return { ...card, layout: 'delivery', delivery, highlight_field: null, image_entity: null };
+  }
+  if (card.layout === 'progress' && card.progress) return card;
+  return { ...card, layout: 'progress', progress: card.progress ?? noProgress(), highlight_field: null, image_entity: null, map: null };
 }
 
 export function setRole(card: Card, role: DeliveryRole, index: number | null): Card {
   const d = card.delivery;
   return d ? { ...card, delivery: { ...d, roles: { ...d.roles, [role]: index } } } : card;
+}
+
+export function setProgressRole(card: Card, role: ProgressRole, index: number | null): Card {
+  const p = card.progress;
+  return p ? { ...card, progress: { ...p, [role]: index } } : card;
+}
+
+/** Append a detail: at most MAX_PROGRESS_DETAILS, never a field twice. */
+export function addDetail(card: Card, index: number): Card {
+  const p = card.progress;
+  if (!p || index < 0 || p.details.length >= MAX_PROGRESS_DETAILS || p.details.includes(index)) return card;
+  return { ...card, progress: { ...p, details: [...p.details, index] } };
+}
+
+/** Point detail `position` at another field; a field that is already a detail is refused. */
+export function setProgressDetail(card: Card, position: number, index: number): Card {
+  const p = card.progress;
+  if (!p || position < 0 || position >= p.details.length || p.details.some((d, i) => d === index && i !== position)) return card;
+  return { ...card, progress: { ...p, details: p.details.map((d, i) => (i === position ? index : d)) } };
+}
+
+export function removeDetail(card: Card, position: number): Card {
+  const p = card.progress;
+  return p ? { ...card, progress: { ...p, details: p.details.filter((_, i) => i !== position) } } : card;
+}
+
+export function moveDetail(card: Card, from: number, to: number): Card {
+  const p = card.progress;
+  const n = p?.details.length ?? 0;
+  if (!p || from === to || from < 0 || to < 0 || from >= n || to >= n) return card;
+  const moving = p.details[from];
+  if (moving === undefined) return card;
+  const rest = p.details.filter((_, i) => i !== from);
+  return { ...card, progress: { ...p, details: [...rest.slice(0, to), moving, ...rest.slice(to)] } };
 }
 
 /** Where index `i` lands after moving `from` to `to`. */
@@ -109,6 +164,7 @@ export function validateCard(card: Card): FieldErrors {
     out['card.map.tracker_entity'] = 'Pick an entity with a location.';
   }
   if (card.layout === 'delivery') Object.assign(out, roleErrors(card));
+  if (card.layout === 'progress') Object.assign(out, progressErrors(card));
   return out;
 }
 
@@ -129,21 +185,45 @@ function roleErrors(card: Card): Record<string, string> {
   return out;
 }
 
-/** Trimmed, blank rows dropped, the highlight re-pointed at its field (or null if its row was blank). */
+const usable = (card: Card, i: number | null): boolean => {
+  const f = i === null ? undefined : card.fields[i];
+  return f !== undefined && !isBlankField(f);
+};
+
+function progressErrors(card: Card): Record<string, string> {
+  const out: Record<string, string> = {};
+  const p = card.progress ?? noProgress();
+  if (p.end === null) out['card.progress.end'] = 'Pick the end field.';
+  else if (!usable(card, p.end)) out['card.progress.end'] = 'Pick one of the fields.';
+  for (const role of ['start', 'percent'] as const) {
+    if (p[role] !== null && !usable(card, p[role])) out[`card.progress.${role}`] = 'Pick one of the fields.';
+  }
+  p.details.forEach((i, n) => {
+    if (!usable(card, i)) out[`card.progress.details.${n}`] = 'Pick one of the fields.';
+    else if (p.details.indexOf(i) !== n) out[`card.progress.details.${n}`] = 'That field is already a detail.';
+  });
+  return out;
+}
+
+/** Trimmed, blank rows dropped, the roles re-pointed at their fields (or null if a row was blank). Only the
+ *  active layout's block is sent; an info card keeps the shape it had before layouts existed. */
 export function toCardPayload(card: Card): Card {
   const kept = card.fields.map((f, i) => ({ f, i })).filter(({ f }) => !isBlankField(f));
   const repointed = remapIndices(card, (old) => {
     const at = kept.findIndex(({ i }) => i === old);
     return at < 0 ? null : at;
   });
-  const { layout: _layout, delivery: _delivery, ...base } = card;
-  const delivery = card.layout === 'delivery' ? { layout: 'delivery' as const, delivery: repointed.delivery ?? null } : {};
+  const { layout: _layout, delivery: _delivery, progress: _progress, ...base } = card;
+  const layoutBlock =
+    card.layout === 'delivery' ? { layout: 'delivery' as const, delivery: repointed.delivery ?? null }
+      : card.layout === 'progress' ? { layout: 'progress' as const, progress: repointed.progress ?? null }
+        : {};
   return {
     ...base,
     title: card.title.trim(),
     fields: kept.map(({ f }) => ({ label: f.label.trim(), entity_id: f.entity_id.trim(), attribute: f.attribute || null })),
     highlight_field: repointed.highlight_field,
-    ...delivery,
+    ...layoutBlock,
   };
 }
 
