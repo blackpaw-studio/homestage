@@ -3,6 +3,9 @@
 Pure: the card, a HA view and "now" in; `ProgressContent` (already formatted strings) out, or
 None when the end field gives no moment, so the card falls back to the info layout. The end is
 a timestamp, or a number of minutes left read from `now`.
+
+`panel_content` is the same card as the live-video panel says it. It is never None: the video
+plays on, so without an end the panel keeps what it has (title, details, a percent's bar).
 """
 
 from __future__ import annotations
@@ -30,6 +33,37 @@ class ProgressContent:
     elapsed: str | None  # "32 min", under the bar's left; None without a fraction
     remaining: str  # "−18 min", or "Done"
     done: bool
+
+
+@dataclass(frozen=True)
+class PanelContent:
+    clock: str
+    title: str
+    hero: str | None  # "Done 2:14 PM"; None without an end
+    details: tuple[str, ...]  # the first sits after the title, the rest on the bottom row
+    fraction: float | None  # None: no bar
+    percent: str | None  # "38%": the percent field, else the fraction; gold at the top right
+    remaining: str | None  # "−1 h 58 min" or "Done"; None without an end
+
+
+def panel_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> PanelContent:
+    roles = card.progress
+    if roles is None:
+        raise ValueError("a panel needs a progress card")
+
+    def entity(i: int):
+        return ha.entity(card.fields[i].entity_id), card.fields[i].attribute
+
+    details = tuple(v for i in roles.details if (v := field_value(*entity(i), now, tz)) is not None)
+    full = progress_content(card, ha, now, tz)
+    if full is not None:
+        fraction = full.fraction
+        hero, remaining = full.hero, full.remaining
+    else:
+        percent = percent_value(*entity(roles.percent)) if roles.percent is not None else None
+        fraction, hero, remaining = None if percent is None else percent / 100, None, None
+    return PanelContent(clock=wall_clock(now, tz), title=card.title, hero=hero, details=details, fraction=fraction,
+                        percent=None if fraction is None else f"{round(fraction * 100)}%", remaining=remaining)
 
 
 def progress_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> ProgressContent | None:

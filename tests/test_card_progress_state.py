@@ -118,3 +118,42 @@ def test_a_minutes_left_sensor_resting_at_zero_does_not_invent_a_moving_finish_t
     first, later = content(card(), resting), content(card(), resting, NOW + 7 * MIN)
     assert (first.done, first.remaining, first.fraction) == (True, "Done", 1.0)
     assert first.hero == later.hero == "Done"  # the label alone: the moment it ended is not known
+
+
+# ---- the live-video panel's content: never None, every part optional --------------------------
+
+from director.card.progress_state import panel_content  # noqa: E402
+
+
+def panel(c: Card, view: FakeHaView, now=NOW):
+    return panel_content(c, view, now, NY)
+
+
+def test_the_panel_has_the_progress_cards_hero_remaining_time_and_details():
+    got = panel(card(start=1, details=(3, 4)), ha(end=stamp(18 * MIN), start=stamp(-32 * MIN),
+                                                    cycle=ent("Rinse"), program=ent("Cottons")))
+    assert (got.clock, got.title, got.hero, got.remaining) == ("7:30", "Laundry", "Done 7:48 PM", "−18 min")
+    assert got.details == ("Rinse", "Cottons")
+    assert got.fraction == pytest.approx(32 / 50) and got.percent == "64%"
+
+
+def test_the_panels_percent_is_the_percent_field_rounded():
+    got = panel(card(percent=2), ha(end=stamp(18 * MIN), percent=ent("37.6")))
+    assert (got.percent, got.fraction) == ("38%", pytest.approx(0.376))
+
+
+def test_a_panel_without_an_end_keeps_the_title_details_and_bar():
+    got = panel(card(percent=2, details=(3,)), ha(end=ent("unavailable"), percent=ent("40"), cycle=ent("Rinse")))
+    assert (got.hero, got.remaining) == (None, None)
+    assert got.fraction == pytest.approx(0.4) and got.percent == "40%" and got.details == ("Rinse",)
+
+
+def test_a_panel_with_no_home_assistant_is_its_title_alone():
+    got = panel(card(start=1, percent=2, details=(3,)), FakeHaView(entities={}, connected=False))
+    assert got.title == "Laundry"
+    assert (got.hero, got.remaining, got.fraction, got.percent, got.details) == (None, None, None, None, ())
+
+
+def test_a_finished_panel_is_full_and_done():
+    got = panel(card(start=1), ha(end=stamp(-2 * MIN), start=stamp(-50 * MIN)))
+    assert (got.fraction, got.percent, got.remaining) == (1.0, "100%", "Done")
