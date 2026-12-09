@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to HomeStage are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/). While it is 0.x, anything can change between releases.
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+First public alpha.
+
+### Added
+
+- Plays HLS or RTSP camera streams on an Apple HomeView over AirPlay 2, copied as-is or re-encoded
+  to a square crop for the 1088 × 1088 screen. The crop is set by dragging on a live snapshot.
+- Info cards drawn from Home Assistant: up to 8 fields (entity states or attributes), an optional
+  `image.*` picture and an optional map of anything with a location.
+- A delivery card layout that follows an order through its phases (preparing, on the way, nearby,
+  at the door), with the courier on a live map, an ETA countdown and the door PIN shown large.
+- A progress card layout for a washer, an oven or a print job, with its end time, a bar and the
+  time left.
+- Now Playing cards from a paired Apple TV or from any Home Assistant `media_player`: artwork,
+  title, series and episode, app icon and progress, with Live and Paused states.
+- App icons looked up by bundle id in the iTunes Search API and cached on disk, with a colour
+  monogram fallback, an App Store country setting and PNG or JPEG uploads to replace an icon.
+- Rules with four triggers: sun (sunrise, sunset, golden hour, with offsets), weekly schedule, Home
+  Assistant state, and Now Playing (any app, or chosen apps). Rules run in priority order and can be
+  limited to active hours. When none matches, HomeStage stops and the HomeView's own face returns.
+- A web UI with a setup wizard that finds and pairs the HomeView, a dashboard with Play now and Skip
+  today, editors for rules and sources, and a card preview that can replay a past activation from
+  Home Assistant history.
+- Map tiles from a provider you configure, with a write-only key.
+- A Docker image for `linux/amd64` and `linux/arm64` and a compose file with host networking.
+- `--check-config` to validate a config file and exit.
+- A patched pyatv 0.18.0 (see `patches/`), because stock pyatv can't drive a HomeView.
+
+### Known limitations
+
+- The web UI and API have no authentication. Keep them on a trusted LAN.
+- The pyatv patch is applied to the installed package, so installs from source go through
+  `./setup.sh`.
+
+[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...HEAD
+[0.1.0]: https://github.com/blackpaw-studio/homestage/releases/tag/v0.1.0-alpha

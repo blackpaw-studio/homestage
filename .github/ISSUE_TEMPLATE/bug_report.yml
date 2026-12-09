@@ -1,0 +1,72 @@
+name: Bug report
+description: Something doesn't work as the README says it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        HomeStage is alpha software. Before you file, check the README and the existing issues.
+        **Redact secrets from everything you paste**: the Home Assistant token, pairing credentials,
+        map keys and any URL that carries a key. Remove public addresses you don't want to share.
+  - type: input
+    id: version
+    attributes:
+      label: HomeStage version
+      description: Shown under Settings in the web UI, and as `version` in `/api/status`. An image build shows its git sha.
+      placeholder: 0.1.0 (or the image tag / sha)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run it
+      options:
+        - Docker (compose)
+        - Docker (docker run)
+        - From source
+    validations:
+      required: true
+  - type: input
+    id: homeview
+    attributes:
+      label: HomeView model and OS
+      description: The HomeView hardware and the software version it reports.
+      placeholder: e.g. HomeView (model), tvOS or homeOS version
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the source and rule involved (stream, card or Now Playing; sun, schedule, state or Now Playing trigger).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: check-config
+    attributes:
+      label: "`--check-config` output"
+      description: |
+        Run `docker compose run --rm director --config /config/director.yaml --check-config`
+        (or `.venv/bin/python -m director --config config/director.yaml --check-config` from source).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (redacted)
+      description: The relevant lines from `docker compose logs director`, around the time it went wrong.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Home Assistant version, Apple TV model, network layout (is the HomeView on another subnet?), screenshots.

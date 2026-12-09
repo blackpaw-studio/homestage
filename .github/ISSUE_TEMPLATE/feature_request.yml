@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest something HomeStage should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation first, such as "I want the HomeView to show X when Y happens".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like HomeStage to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today, or what else did you consider?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Stream sources
+        - Cards (info, delivery, progress)
+        - Now Playing
+        - Rules and triggers
+        - Web UI
+        - Setup and pairing
+        - Docker and install
+        - Other
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'm willing to open a pull request for this.
