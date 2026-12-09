@@ -8,7 +8,7 @@ import pytest
 from director.card.delivery_layout import FRAME, MARGIN, STAGE
 from director.card.layout import GOLD, TEXT, TEXT2, Rect, Text
 from director.card.np_layout import BAR_Y, TIMES
-from director.card.progress_layout import HERO_BASE, ICON_SIDE, ICON_TOP, layout_progress, snapshot_chip
+from director.card.progress_layout import HEADER_H, HEADER_TOP, HERO_BASE, layout_progress, snapshot_chip
 from director.card.progress_state import ProgressContent
 
 RIGHT = FRAME - MARGIN
@@ -108,13 +108,13 @@ def test_done_fills_the_whole_track_and_the_right_label_says_done():
     assert texts(ops)["Done"].align == "right"
 
 
-def test_the_clock_is_centred_and_the_title_sits_beside_the_icon():
+def test_the_clock_is_centred_and_the_title_stands_alone_from_the_left_margin():
     ops = layout_progress(content(title=LONG), measure)
     clock = texts(ops)["7:30"]
     assert (clock.x, clock.align) == (FRAME / 2, "center")
     title = [o for o in ops if isinstance(o, Text) and o.color == TEXT2 and o.size == 56 and o.base < 700][0]
-    assert title.x >= MARGIN + ICON_SIDE and extent(title) <= RIGHT
-    assert ICON_TOP + ICON_SIDE < 760  # the icon row sits above the hero's baseline
+    assert title.x == MARGIN and extent(title) <= RIGHT
+    assert HEADER_TOP + HEADER_H < 760  # the header row sits above the hero's baseline
 
 
 # ---- the snapshot chip -------------------------------------------------------------------------
@@ -129,11 +129,17 @@ def test_the_snapshot_chip_names_the_local_time_of_the_fetch():
 
 
 @pytest.mark.parametrize("at", [TAKEN, datetime(2026, 12, 6, 12, 5, tzinfo=timezone.utc)])
-def test_the_snapshot_chip_sits_on_the_right_margin_clear_of_the_icon_row_and_holds_its_text(at):
+def test_the_snapshot_chip_sits_on_the_right_margin_clear_of_the_header_row_and_holds_its_text(at):
     ops = snapshot_chip(at, NEW_YORK, measure)
     (pill,) = [o for o in ops if isinstance(o, Rect)]
     (label,) = [o for o in ops if isinstance(o, Text)]
     assert pill.x + pill.w == RIGHT
-    assert pill.y + pill.h < ICON_TOP
+    assert pill.y + pill.h < HEADER_TOP
     assert pill.x <= label.x and extent(label) <= pill.x + pill.w
     assert pill.y <= label.base - label.size * 0.73 and label.base <= pill.y + pill.h
+
+
+def test_the_layout_never_emits_an_icon():
+    from director.card.np_layout import Icon
+
+    assert not [o for o in layout_progress(content(), measure) if isinstance(o, Icon)]

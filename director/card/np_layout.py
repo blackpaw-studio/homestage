@@ -145,7 +145,7 @@ class Bleed:
 
 @dataclass(frozen=True)
 class Icon:
-    """The app's icon (or its monogram) in a rounded square, with a hairline."""
+    """The app's real icon in a rounded square, with a hairline. Emitted only when the app has one."""
     x: float
     y: float
     side: float
@@ -172,6 +172,7 @@ class ArtInfo:
 
 @dataclass(frozen=True)
 class IconInfo:
+    """Present only when the app has a real icon; its absence draws no icon and no tinted glow."""
     glow: str  # the no-art glow's colour, taken from the icon shown (np_icon.glow_color)
 
 
@@ -384,11 +385,13 @@ def detail_ops(runs: list[Run], px: int, x: float, base: float, measure: Measure
 
 def app_row(np: NpMedia, x: float, bottom: float, side: float, name_px: float, gap: float, max_w: float,
             measure: Measure, cap: Cap) -> list[NpOp]:
-    """The icon with its bottom on `bottom`, the name in text2 centred on it."""
-    nx = x + side + gap
+    """The icon (when the app has one) with its bottom on `bottom`, the name in text2 centred on the row.
+    With no icon the name stands alone from `x`, on the same baseline, so the block does not move."""
+    has_icon = np.icon is not None
+    nx = x + side + gap if has_icon else x
     name = ellipsize(np.app, name_px, SEMIBOLD, max_w - (nx - x), measure)
-    return [Icon(x, bottom - side, side),
-            text(name, name_px, SEMIBOLD, TEXT2, nx, bottom - side / 2 + cap(name_px, SEMIBOLD) / 2)]
+    label = text(name, name_px, SEMIBOLD, TEXT2, nx, bottom - side / 2 + cap(name_px, SEMIBOLD) / 2)
+    return [Icon(x, bottom - side, side), label] if has_icon else [label]
 
 
 def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], float, float]:
@@ -430,7 +433,7 @@ def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
 
 
 def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
-    """The icon's glow, then the icon row, hero and detail as one block centred under the clock."""
+    """The icon's glow (neutral without an icon), then the app row, hero and detail as one block centred under the clock."""
     n = NOART
     hero, detail = hero_and_detail(np)
     hpx, lines = fit_title(hero, n.one, n.two, measure)

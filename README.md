@@ -191,15 +191,15 @@ no artwork, the card glows in the colour of the app's icon. The clock at the top
 with the delivery and progress cards.
 
 **App icons.** Each card shows the app that is playing. HomeStage looks the icon up by bundle id
-in the iTunes Search API, and caches it on disk. A bundle id without an icon gets a monogram, the
-app's initial on a colour fixed by its id.
+in the iTunes Search API, and caches it on disk. A bundle id without an icon shows the app's name alone, with
+no tile, over a neutral glow.
 
 - **Settings → Icon lookup** sets the App Store country (two letters, `us` by default) that apps
   are looked up in.
 - **Settings → App icons** lists the apps your players have reported. Upload a PNG or JPEG
   (64 to 2048 px, up to 1 MiB) to replace an icon, or remove the upload to go back to the lookup.
   A Home Assistant player that doesn't report a bundle id (`app_id`) is listed under its own name
-  and takes an upload or the monogram. It is never looked up.
+  and takes an upload. It is never looked up.
 
 ### Home Assistant
 

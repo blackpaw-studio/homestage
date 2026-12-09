@@ -23,7 +23,7 @@ SECONDS_PER_MIN = 60
 @dataclass(frozen=True)
 class ProgressContent:
     clock: str  # "7:30"
-    title: str  # the card's title, grey beside the icon; the icon monogram is drawn from it too
+    title: str  # the card's title, grey, alone at the left margin
     hero: str  # "Done 7:48 PM": the end field's label, then the end as a local time
     details: tuple[str, ...]  # formatted, hidden values dropped; at most 3
     fraction: float | None  # 0..1, None when neither percent nor start gives one (no bar)

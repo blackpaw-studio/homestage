@@ -7,17 +7,7 @@ export const MAX_ICON_BYTES = 1024 * 1024;
 const STOREFRONT = /^[a-z]{2}$/;
 
 export const sourceLabel = (source: AppIconSource): string =>
-  source === 'upload' ? 'Uploaded' : source === 'itunes' ? 'App Store' : 'No icon yet · the card shows a monogram';
-
-const isAlnum = (ch: string): boolean => /^[\p{L}\p{N}]$/u.test(ch);
-
-/** The card's monogram letter (director/card/np_icon.py): the name's first letter or digit, else
- * the bundle id's last part's, else "?". */
-export function monogramGlyph(name: string | null, bundleId: string): string {
-  const last = bundleId.split('.').pop() ?? '';
-  const ch = [...(name ?? ''), ...last].find(isAlnum);
-  return ch ? ch.toUpperCase() : '?';
-}
+  source === 'upload' ? 'Uploaded' : source === 'itunes' ? 'App Store' : 'No icon yet · the card shows the name alone';
 
 export const storefrontError = (value: string): string | null =>
   STOREFRONT.test(value) ? null : 'Use a two-letter country code, like us or gb.';

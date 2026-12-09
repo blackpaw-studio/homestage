@@ -173,16 +173,20 @@ def test_a_live_progress_card_is_not_the_info_layout():
     assert _progress_frame(card).tobytes() != _progress_frame(_info_twin(card)).tobytes()
 
 
-def test_the_icon_colour_follows_the_title_and_is_stable():
-    from director.card.progress_layout import ICON_SIDE, ICON_TOP
+def test_a_progress_card_without_a_picture_has_no_icon_tile_and_a_neutral_glow():
+    from director.card.progress_layout import HEADER_TOP
 
-    def corner(title):
+    def spread(title):
         frame = _progress_frame(_progress_card(title))
         k = SIZE / 1088
-        return frame.getpixel((round((64 + 12) * k), round((ICON_TOP + ICON_SIDE / 2) * k)))
+        # the header row's top band: where the icon tile was, above the title's cap height
+        pixels = [frame.getpixel((round(x * k), round((HEADER_TOP + 8) * k))) for x in range(64, 200, 8)]
+        return max(max(p) - min(p) for p in pixels)
 
-    assert corner("Laundry") == corner("Laundry")
-    assert corner("Laundry") != corner("Dishwasher")
+    assert spread("Laundry") <= 4 and spread("Dishwasher") <= 4  # grey for every title: no tinted tile, no tinted glow
+    assert _progress_frame(_progress_card("Laundry")).tobytes() == _progress_frame(_progress_card("Laundry")).tobytes()
+    same_colours = {_progress_frame(_progress_card(t)).getpixel((20, 20)) for t in ("Laundry", "Dishwasher", "Oven")}
+    assert len(same_colours) == 1  # the title no longer picks a colour
 
 
 # ---- a camera or image behind the progress layout -------------------------------------------------

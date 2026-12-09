@@ -2,8 +2,8 @@
 
 Pure: `ProgressContent` (already formatted strings) in, a flat tuple of draw ops out. Same
 conventions as the delivery layout: the renderer scales every number by size / 1088 and
-rounds once. The icon and the glow are the renderer's (it paints them at the box below);
-this module draws the clock, the title, the hero and detail lines, the bar and its times.
+rounds once. The glow is the renderer's; this module draws the clock, the title (alone, from the left
+margin: there is no icon), the hero and detail lines, the bar and its times.
 """
 
 from __future__ import annotations
@@ -27,14 +27,12 @@ CAP = 0.73  # the face's cap height as a share of its size
 HERO_TO_DETAIL = 40
 DETAIL_SIZE = 56
 DETAIL_BASE = HERO_BASE + HERO_TO_DETAIL + round(DETAIL_SIZE * CAP)
-ICON_SIDE = 136
-ICON_X = MARGIN
-ICON_TOP = HERO_BASE - round(HERO_LADDER[0] * CAP) - HERO_TO_DETAIL - ICON_SIDE  # sized for the largest hero
-ICON_TITLE_GAP = 32
-TITLE_BASE = ICON_TOP + ICON_SIDE / 2 + DETAIL_SIZE * 0.36  # the title's middle on the icon's
+HEADER_H = 136  # the header row: the title alone, in a row as tall as the hero's ladder allows
+HEADER_TOP = HERO_BASE - round(HERO_LADDER[0] * CAP) - HERO_TO_DETAIL - HEADER_H  # sized for the largest hero
+TITLE_BASE = HEADER_TOP + HEADER_H / 2 + DETAIL_SIZE * 0.36  # the title's middle on the row's
 
 
-CHIP_Y = 380  # clear of the icon row below it (ICON_TOP)
+CHIP_Y = 380  # clear of the header row below it (HEADER_TOP)
 CHIP_H = 48
 CHIP_SIZE = 26
 CHIP_PAD = 18
@@ -48,8 +46,7 @@ def layout_progress(c: ProgressContent, measure: Measure) -> tuple[Op, ...]:
 
 
 def _title(c: ProgressContent, measure: Measure) -> Text:
-    x = ICON_X + ICON_SIDE + ICON_TITLE_GAP
-    return Text(x, TITLE_BASE, DETAIL_SIZE, SEMIBOLD, TEXT2, ellipsize(c.title, DETAIL_SIZE, SEMIBOLD, RIGHT - x, measure))
+    return Text(MARGIN, TITLE_BASE, DETAIL_SIZE, SEMIBOLD, TEXT2, ellipsize(c.title, DETAIL_SIZE, SEMIBOLD, WIDTH, measure))
 
 
 def _hero(hero: str, measure: Measure) -> Text:

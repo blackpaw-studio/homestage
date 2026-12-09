@@ -3,7 +3,7 @@
 // save bar. Styling, so a TDD exception; the words and checks come from appIconsModel.ts.
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, appIconUrl, type Api, type AppIcon } from '../api';
-import { monogramGlyph, sourceLabel, tooLargeError } from '../appIconsModel';
+import { sourceLabel, tooLargeError } from '../appIconsModel';
 import { Icon } from './ui';
 
 export interface AppIconsGroupProps {
@@ -33,7 +33,7 @@ function Row({ app, version, busy, problem, onFile, onRemove }: RowProps) {
     <li class={`atv-row app-icon-row${problem ? ' is-error' : ''}`} aria-busy={busy || undefined}>
       {app.source
         ? <img class="tile app-icon" src={appIconUrl(app.bundle_id, version)} alt={`${name} icon`} width={44} height={44} />
-        : <span class="tile app-icon app-icon--mono" aria-hidden="true">{monogramGlyph(app.name, app.bundle_id)}</span>}
+        : <span class="tile app-icon app-icon--none" aria-hidden="true" />}
       <span class="atv-row__body"><b>{name}</b><span class="mono">{app.bundle_id}</span></span>
       <span class="app-icon-row__source">{sourceLabel(app.source)}</span>
       <span class="atv-row__actions">

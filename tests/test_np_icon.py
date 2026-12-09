@@ -1,14 +1,13 @@
-"""The Now Playing card's app icon: the monogram fallback, the glow colour, and how an icon is painted."""
+"""The Now Playing card's app icon: the glow colour, and how an icon is painted."""
 
 from __future__ import annotations
 
 import colorsys
-import hashlib
 
 import pytest
 from PIL import Image
 
-from director.card.np_icon import MONO_HUES, glow_color, monogram, monogram_glyph, paint_icon
+from director.card.np_icon import glow_color, paint_icon
 
 
 def hue_of(rgb: tuple[int, int, int]) -> float:
@@ -17,33 +16,6 @@ def hue_of(rgb: tuple[int, int, int]) -> float:
 
 def hex_rgb(color: str) -> tuple[int, int, int]:
     return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
-
-
-@pytest.mark.parametrize(("name", "bundle", "glyph"), [
-    ("Example+", "com.example.player", "E"),
-    ("+ber", "com.example.player", "B"),
-    ("9 Network", "com.example.nine", "9"),
-    ("", "com.example.player", "P"),
-    ("+++", "com.example.player", "P"),
-    (None, "com.example.-x", "X"),
-    (None, None, "?"),
-    ("", "", "?"),
-])
-def test_the_monogram_glyph_is_the_names_first_alphanumeric_else_the_bundles_last_part(name, bundle, glyph):
-    assert monogram_glyph(name, bundle) == glyph
-
-
-def test_the_monogram_hue_is_fixed_by_the_bundle_id():
-    bundle = "com.example.player"
-    expected = MONO_HUES[int(hashlib.sha1(bundle.encode()).hexdigest(), 16) % len(MONO_HUES)]
-    icon = monogram("Example+", bundle)
-    assert icon.size == (1024, 1024) and icon.mode == "RGB"
-    corner = icon.getpixel((40, 512))  # the gradient, away from the glyph
-    assert abs(hue_of(corner) - hue_of(hex_rgb(expected))) < 0.02
-    assert monogram("Example+", bundle) is icon  # cached: the same object, so the card's layer cache holds
-    other = next(b for b in (f"com.example.app{i}" for i in range(50))
-                 if MONO_HUES[int(hashlib.sha1(b.encode()).hexdigest(), 16) % 8] != expected)
-    assert abs(hue_of(monogram("Example+", other).getpixel((40, 512))) - hue_of(corner)) > 0.02
 
 
 def test_the_glow_takes_the_icons_hue_and_a_grey_icon_gives_a_neutral_glow():

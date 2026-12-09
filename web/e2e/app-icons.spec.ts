@@ -22,14 +22,14 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/#/settings');
 });
 
-test('an app in the App Store shows its icon; one that isn’t shows the monogram note', async ({ page }) => {
+test('an app in the App Store shows its icon; one that isn’t shows the no-icon note', async ({ page }) => {
   const player = row(page, 'com.example.player');
   await expect(player).toContainText('App Store');
   await loaded(player.getByRole('img', { name: 'Example+ icon' }));
   await expect(row(page, 'com.example.radio')).toContainText('No icon yet');
 });
 
-test('an upload shows at once and is stored; Remove brings the monogram back', async ({ page }) => {
+test('an upload shows at once and is stored; Remove brings the no-icon note back', async ({ page }) => {
   const radio = row(page, 'com.example.radio');
   await radio.getByLabel('Upload the icon for Example Radio').setInputFiles({ name: 'radio.png', mimeType: 'image/png', buffer: ICON });
   await expect(radio).toContainText('Uploaded');

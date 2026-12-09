@@ -195,7 +195,7 @@ export interface RulesSettings {
   readonly icon_storefront: string;
 }
 
-/** Where an app's shown icon comes from: an upload wins over the App Store; null shows a monogram. */
+/** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
 export type AppIconSource = 'upload' | 'itunes' | null;
 
 export interface AppIcon {
@@ -594,7 +594,7 @@ export interface Api {
   appIcons(): Promise<readonly AppIcon[]>;
   /** The file's bytes as they are; the director decides the type from them (PNG or JPEG). */
   uploadAppIcon(bundleId: string, file: Blob): Promise<AppIconChange>;
-  /** Removes the upload; the App Store icon or the monogram shows again. */
+  /** Removes the upload; the App Store icon shows again, or none. */
   deleteAppIcon(bundleId: string): Promise<AppIconChange>;
 }
 

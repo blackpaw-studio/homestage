@@ -24,7 +24,7 @@ from director.card.delivery_render import row_mask
 from director.card.fonts import load_font
 from director.card.format import wall_clock
 from director.card.layout import BG, js_round
-from director.card.np_icon import glow_color, monogram, paint_glow, paint_icon
+from director.card.np_icon import glow_color, paint_glow, paint_icon
 from director.card.np_layout import (
     FRAME,
     Art,
@@ -56,11 +56,9 @@ SIDE_STEPS, SIDE_EASE = 256, 1.4  # the poster's left fade: a 256-step ramp, eas
 IconSource = Callable[[str | None], Image.Image | None]  # bundle id -> its icon, from memory or disk only
 
 
-def icon_image(icons: IconSource | None, app_id: str | None, app_name: str | None) -> Image.Image:
-    """The app's icon, else its monogram: from the app's own name (not the card's "Apple TV"
-    fallback), else its bundle id."""
-    image = icons(app_id) if icons is not None and app_id else None
-    return image if image is not None else monogram(app_name, app_id)
+def icon_image(icons: IconSource | None, app_id: str | None) -> Image.Image | None:
+    """The app's real icon, or None: with none, the card draws no icon at all."""
+    return icons(app_id) if icons is not None and app_id else None
 
 
 def metrics(k: float) -> tuple[Measure, Cap]:
@@ -190,8 +188,9 @@ class NowPlayingRenderer:
         content = content_for(state, now, wall_clock(now, self._tz), device, art)
         icon = None
         if isinstance(content, NpMedia):
-            icon = icon_image(self._icons, state.app_id, state.app_name)
-            content = replace(content, icon=IconInfo(self._glow_of(icon)))
+            icon = icon_image(self._icons, state.app_id)
+            if icon is not None:
+                content = replace(content, icon=IconInfo(self._glow_of(icon)))
         ops = layout_now_playing(content, self._measure, self._cap)
         layer = self._static(ops.static, artwork, icon)
         image = self._with_moving(layer, ops.moving) if ops.moving else layer.small.copy()

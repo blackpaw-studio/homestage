@@ -98,37 +98,31 @@ def test_a_portrait_poster_shows_at_the_right_edge_and_fades_into_the_wash_on_it
     assert max(abs(a - b) for a, b in zip(left, wash)) < 6
 
 
-def test_the_resolved_icon_is_drawn_and_a_missing_one_falls_back_to_the_monogram() -> None:
+def test_the_resolved_icon_is_drawn_and_a_missing_one_draws_nothing() -> None:
     red = Image.new("RGB", (512, 512), (220, 30, 30))
     icons: dict[str, Image.Image] = {}
     renderer = NowPlayingRenderer(SIZE, TZ, icons=icons.get)
     bare = replace(NP_SCENES["np-noart"].state, app_id="com.example.player", app_name="Example+")
     first = renderer.render(bare, NOW, artwork=None, device=DEVICE)
-    icon = next(op for op in layout_now_playing(first.content, *metrics(2.0)).static if type(op).__name__ == "Icon")
-    middle = (round(icon.x + icon.side / 2), round(icon.y + icon.side * 0.15))  # above the glyph
-    assert first.image.getpixel(middle) != (220, 30, 30)  # the monogram
+    assert not [op for op in layout_now_playing(first.content, *metrics(2.0)).static if type(op).__name__ == "Icon"]
     assert ImageChops.difference(first.image, reference(first, None, icons=icons.get)).getbbox() is None
     icons["com.example.player"] = red  # the lookup finished: the next frame shows the icon
     second = renderer.render(bare, NOW, artwork=None, device=DEVICE)
+    icon = next(op for op in layout_now_playing(second.content, *metrics(2.0)).static if type(op).__name__ == "Icon")
+    middle = (round(icon.x + icon.side / 2), round(icon.y + icon.side / 2))
     assert second.image.getpixel(middle) == (220, 30, 30)
+    assert first.image.getpixel(middle) != (220, 30, 30)  # nothing was drawn there before
     assert ImageChops.difference(second.image, reference(second, None, icons=icons.get)).getbbox() is None
     r, g, b = second.image.getpixel((150, 300))  # the glow behind the icon takes its hue
     assert r > g + 8 and r > b + 8
-
-
-def test_an_app_without_a_name_gets_its_bundle_ids_monogram_not_the_fallback_names() -> None:
-    from director.card.np_icon import monogram
-
-    unnamed = replace(NP_SCENES["np-noart"].state, app_id="com.example.player", app_name=None)
-    result = NowPlayingRenderer(SIZE, TZ).render(unnamed, NOW, artwork=None, device=DEVICE)
-    expected = paint(layout_now_playing(result.content, *metrics(2.0)), None, SIZE, icon=monogram(None, "com.example.player"))
-    assert ImageChops.difference(result.image, expected).getbbox() is None  # "P", not "A" from "Apple TV"
+    spread = max(first.image.getpixel((150, 300))) - min(first.image.getpixel((150, 300)))
+    assert spread <= 6  # with no icon the glow is neutral grey
 
 
 def reference(result, artwork: Image.Image | None, size: int = SIZE, icons=None) -> Image.Image:
     """The whole frame painted in one pass, with no cache."""
     content = result.content
-    icon = icon_image(icons, content.app_id, content.app) if isinstance(content, NpMedia) else None
+    icon = icon_image(icons, content.app_id) if isinstance(content, NpMedia) else None
     return paint(layout_now_playing(result.content, *metrics(2 * size / FRAME)), artwork, size, icon=icon)
 
 

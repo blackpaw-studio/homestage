@@ -1,4 +1,4 @@
-"""Which icon an app shows: its upload, else its cached iTunes icon, else none (the card draws a monogram).
+"""Which icon an app shows: its upload, else its cached iTunes icon, else none (the card draws no icon).
 
 `icon_for` runs at render time, so it never awaits and never touches the network: it reads
 memory, else the disk, and queues a prefetch when the lookup cache is due. Prefetches run one

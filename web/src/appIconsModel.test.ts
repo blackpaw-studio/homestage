@@ -1,24 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ICON_BYTES, monogramGlyph, sourceLabel, storefrontError, tooLargeError } from './appIconsModel';
+import { MAX_ICON_BYTES, sourceLabel, storefrontError, tooLargeError } from './appIconsModel';
 
 describe('sourceLabel', () => {
   it('says where the shown icon comes from', () => {
     expect(sourceLabel('upload')).toBe('Uploaded');
     expect(sourceLabel('itunes')).toBe('App Store');
-    expect(sourceLabel(null)).toBe('No icon yet · the card shows a monogram');
-  });
-});
-
-describe('monogramGlyph', () => {
-  it.each([
-    ['Example+', 'com.example.player', 'E'],
-    ['+ber', 'com.example.player', 'B'],
-    ['9 Network', 'com.example.nine', '9'],
-    ['', 'com.example.player', 'P'],
-    [null, 'com.example.-x', 'X'],
-    [null, '', '?'],
-  ])('%s / %s → %s, as the card draws it', (name, bundle, glyph) => {
-    expect(monogramGlyph(name, bundle)).toBe(glyph);
+    expect(sourceLabel(null)).toBe('No icon yet · the card shows the name alone');
   });
 });
 

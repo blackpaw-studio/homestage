@@ -30,7 +30,7 @@ DEVICE = "Living Room"
 class NpScene:
     state: NpState
     art: str | None = None  # tests/fixtures/np/art-<art>.png
-    icon: str | None = None  # tests/fixtures/np/icon-<icon>.png; None: the app has no icon (a monogram)
+    icon: str | None = None  # tests/fixtures/np/icon-<icon>.png; None: the app has no icon (none is drawn)
     device: str = DEVICE  # the player's name, shown when it is idle or down
 
     def artwork(self) -> Image.Image | None:
@@ -92,7 +92,7 @@ NP_SCENES |= {
                                 artwork_hash="still"), "still", "example"),
 }
 
-# An HA media player (a Sonos-like speaker): no bundle id, so a synthetic key and the monogram.
+# An HA media player (a Sonos-like speaker): no bundle id, so a synthetic key and no icon.
 NP_SCENES |= {
     "np-ha-music": NpScene(NpState(status="connected", play_state="playing", app_id="ha.kitchen_speaker",
                                    app_name="Kitchen Speaker", title="Tidewater", artist="The Harbor Lights",

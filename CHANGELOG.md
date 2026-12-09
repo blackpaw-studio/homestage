@@ -34,8 +34,9 @@ First public alpha.
   time left.
 - Now Playing cards from a paired Apple TV or from any Home Assistant `media_player`: artwork,
   title, series and episode, app icon and progress, with Live and Paused states.
-- App icons looked up by bundle id in the iTunes Search API and cached on disk, with a colour
-  monogram fallback, an App Store country setting and PNG or JPEG uploads to replace an icon.
+- App icons looked up by bundle id in the iTunes Search API and cached on disk, with an App Store
+  country setting and PNG or JPEG uploads to replace an icon. An app without one shows its name
+  alone.
 - Rules with four triggers: sun (sunrise, sunset, golden hour, with offsets), weekly schedule, Home
   Assistant state, and Now Playing (any app, or chosen apps). Rules run in priority order and can be
   limited to active hours. When none matches, HomeStage stops and the HomeView's own face returns.

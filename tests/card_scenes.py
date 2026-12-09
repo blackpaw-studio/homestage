@@ -256,7 +256,7 @@ SCENES: dict[str, Scene] = {
     "progress-finished": progress_scene(progress_card(start=1), now=NOW + timedelta(minutes=23)),
     "progress-long-detail": progress_scene(progress_card(start=1), {
         **PROGRESS_ENTITIES, "sensor.washer_program": ent("Delicates, Wool & Hand Wash, Extra Rinse and Gentle Spin")}),
-    "progress-monogram": progress_scene(progress_card("Dishwasher", percent=2)),
+    "progress-plain": progress_scene(progress_card("Dishwasher", percent=2)),
     "progress-image": print_scene("image.printer_snapshot", None),
     "progress-camera": print_scene("camera.printer", NOW - timedelta(minutes=1)),
     # A bottom-anchored 400 px square of the 960x540 chamber, centred on the part: the print shows above the block.

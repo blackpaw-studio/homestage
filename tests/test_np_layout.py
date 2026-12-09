@@ -344,12 +344,23 @@ def test_no_art_hero_ladders_are_152_136_120_then_two_lines_of_120_108_96() -> N
     assert len(hero_lines) == 2 and sizes <= {120, 108, 96}
 
 
-def test_a_missing_icon_still_gets_an_icon_slot_and_a_neutral_glow() -> None:
-    content = NpMedia(**{**STATES["noart"].__dict__, "icon": None})
-    ops = static_of(content)
+def test_a_missing_icon_draws_no_icon_op_and_the_name_stands_alone_at_the_margin() -> None:
+    for state in ("noart", "tv"):
+        content = NpMedia(**{**STATES[state].__dict__, "icon": None})
+        ops = static_of(content)
+        assert not [op for op in ops if isinstance(op, Icon)]
+        assert not [op for op in ops if isinstance(op, Rect)]  # v2's grey tile is gone too
+        name = next(op for op in ops if isinstance(op, Text) and op.s == content.app)
+        assert name.x == MARGIN
+
+
+def test_a_missing_icon_keeps_the_rows_height_and_a_neutral_glow_without_art() -> None:
+    plain = NpMedia(**{**STATES["noart"].__dict__, "icon": None})
+    with_icon = NpMedia(**{**STATES["noart"].__dict__, "icon": BLUE})
+    ops = static_of(plain)
     assert isinstance(ops[0], Glow) and len({ops[0].color[1:3], ops[0].color[3:5], ops[0].color[5:7]}) == 1
-    assert len([op for op in ops if isinstance(op, Icon)]) == 1
-    assert not [op for op in ops if isinstance(op, Rect)]  # v2's grey tile is gone
+    name = next(op for op in ops if isinstance(op, Text) and op.s == plain.app)
+    assert name.base == icon_and_name(with_icon)[1].base  # the block does not move when the icon is missing
 
 
 def test_with_art_there_is_no_glow() -> None:

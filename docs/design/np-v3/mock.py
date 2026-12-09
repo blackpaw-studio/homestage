@@ -12,7 +12,6 @@ writes v3-<state>.png, v2-<state>.png and contact.png into OUT_DIR.
 from __future__ import annotations
 
 import colorsys
-import hashlib
 import io
 import math
 import sys
@@ -68,7 +67,7 @@ NOART_DETAIL = (64, 56, 48)  # v2 noart subtitle ladder, kept
 NOART_GAP_HERO = 64
 GLOW = dict(lightness=0.24, saturation=0.5, cx=0.18, cy=0.30, radius=1.05, alpha=0.95)
 
-MONO_HUES = ("#5e5ce6", "#0a84ff", "#30b0c7", "#30d158", "#ff9f0a", "#ff6b4a", "#ff375f", "#bf5af2")
+NEUTRAL_GLOW = "#3d3d3d"  # the glow of an app with no real icon
 
 measure, cap = metrics(SS)
 
@@ -169,19 +168,6 @@ def ring_glyph(d: ImageDraw.ImageDraw, s: int) -> None:
     d.rectangle([px - pw / 2, py - pl, px + pw / 2, py + pl], fill=(255, 214, 120))
 
 
-def monogram(app: str, bundle: str) -> Image.Image:
-    """The fallback icon: the app's initial on a gradient whose hue is stable per bundle id."""
-    hue = MONO_HUES[int(hashlib.sha1(bundle.encode()).hexdigest(), 16) % len(MONO_HUES)]
-    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in _rgb(hue)))
-    top = colorsys.hls_to_rgb(h, min(0.62, l + 0.08), s)
-    bottom = colorsys.hls_to_rgb(h, max(0.30, l - 0.14), s)
-    hexs = ["#" + "".join(f"{round(c * 255):02x}" for c in rgb) for rgb in (top, bottom)]
-    icon = vgrad((1024, 1024), *hexs)
-    letter = next((ch for ch in app if ch.isalnum()), "?").upper()
-    ImageDraw.Draw(icon).text((512, 512), letter, font=load_font(SEMIBOLD, 540), fill=(255, 255, 255), anchor="mm")
-    return icon
-
-
 def movie_still() -> Image.Image:
     """A synthetic 16:9 still: dusk skyline."""
     w, h = 1920, 1080
@@ -229,11 +215,14 @@ class Canvas:
         self.img = Image.blend(Image.new("RGB", self.img.size, _rgb(tint(art))),
                                small.resize(self.img.size, Image.BICUBIC), WASH_MIX)
 
-    def glow(self, source: Image.Image) -> None:
-        """No artwork: the icon's colour as a soft light from behind the icon, falling to the background."""
-        r, g, b = source.convert("RGB").resize((1, 1), Image.LANCZOS).getpixel((0, 0))
-        h, _, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
-        rgb = colorsys.hls_to_rgb(h, GLOW["lightness"], min(s, GLOW["saturation"]))
+    def glow(self, source: Image.Image | None) -> None:
+        """No artwork: the icon's colour (neutral grey with no icon) as a soft light from behind the icon."""
+        if source is None:
+            rgb = tuple(c / 255 for c in _rgb(NEUTRAL_GLOW))
+        else:
+            r, g, b = source.convert("RGB").resize((1, 1), Image.LANCZOS).getpixel((0, 0))
+            h, _, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+            rgb = colorsys.hls_to_rgb(h, GLOW["lightness"], min(s, GLOW["saturation"]))
         n = 256
         cx, cy, rad = GLOW["cx"] * n, GLOW["cy"] * n, GLOW["radius"] * n
         mask = Image.new("L", (n, n))
@@ -305,13 +294,11 @@ def progress(c: Canvas, it: Item) -> None:
     c.text(b, TIMES.size, TIMES.weight, TEXT2, FRAME - MARGIN, TIMES.base, "right")
 
 
-def icon_for(it: Item) -> Image.Image:
-    return it.icon if it.icon is not None else monogram(it.app, it.bundle)
-
-
 def app_row(c: Canvas, it: Item, x: float, bottom: float, side: float, name_px: float, max_w: float) -> None:
-    c.icon(icon_for(it), x, bottom - side, side)
-    nx = x + side + (APP_GAP if side < 100 else NOART_GAP)
+    nx = x
+    if it.icon is not None:  # an app with no real icon shows its name alone, from the margin
+        c.icon(it.icon, x, bottom - side, side)
+        nx = x + side + (APP_GAP if side < 100 else NOART_GAP)
     c.text(np_ellipsize(it.app, name_px, SEMIBOLD, max_w - (nx - x), measure), name_px, SEMIBOLD, TEXT2, nx,
            bottom - side / 2 + cap(name_px, SEMIBOLD) / 2)
 
@@ -377,7 +364,7 @@ def card_art(it: Item, framed: bool = False) -> Image.Image:
 
 def card_noart(it: Item) -> Image.Image:
     c = Canvas()
-    c.glow(icon_for(it))
+    c.glow(it.icon)
     hero, detail = hero_and_detail(it)
     hpx, lines = fit_hero(hero, NOART_ONE, NOART_TWO)
     lead = round(hpx * HERO_LEAD)

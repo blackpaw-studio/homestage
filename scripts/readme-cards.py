@@ -122,7 +122,7 @@ IMAGES: dict[str, tuple[Layout, Callable[[Tile], list[Image.Image]]]] = {
     "cards-delivery": (COMPACT, lambda tile: [delivery_card(tile, key, status, courier)
                                               for key, status, courier in PHASES]),
     "cards-more": (WIDE, lambda tile: [render_np_scene(NP_SCENES["np-poster"]).image,
-                                       render_scene(SCENES["progress-monogram"]).image,
+                                       render_scene(SCENES["progress-plain"]).image,
                                        render_np_scene(NP_SCENES["np-noart"]).image]),
 }
 
