@@ -7,6 +7,7 @@ orchestrator's sign-off and a look at every frame first.
     uv run --frozen python scripts/card-baselines.py --out <dir>   # render to <dir> to inspect
     uv run --frozen python scripts/card-baselines.py --write       # overwrite tests/fixtures/cards/*.png
     uv run --frozen python scripts/card-baselines.py --write --only np-   # just the named ones
+    uv run --frozen python scripts/card-baselines.py --write --only progress-image,progress-camera
 
 The frames depend on the exact Pillow (and its bundled FreeType) pinned in uv.lock.
 """
@@ -29,12 +30,12 @@ def main(argv: list[str]) -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="render the frames into this directory")
     target.add_argument("--write", action="store_true", help="overwrite the pinned baselines")
-    parser.add_argument("--only", default="", help="only the scenes whose name starts with this")
+    parser.add_argument("--only", default="", help="only the scenes whose name starts with one of these (comma-separated)")
     args = parser.parse_args(argv)
     renders = {**{name: (render_scene, scene) for name, scene in SCENES.items()},
                **{name: (render_np_scene, scene) for name, scene in NP_SCENES.items()}}
     for name, (render, scene) in sorted(renders.items()):
-        if not name.startswith(args.only):
+        if not name.startswith(tuple(args.only.split(","))):
             continue
         path = baseline_path(name) if args.write else args.out / f"{name}.png"
         path.parent.mkdir(parents=True, exist_ok=True)

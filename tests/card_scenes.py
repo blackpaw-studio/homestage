@@ -118,6 +118,24 @@ def progress_scene(card: Card, entities: dict[str, EntityData] | None = None, no
     return Scene(card, FakeHaView(entities=entities or PROGRESS_ENTITIES), image=False, now=now)
 
 
+# A synthetic print job behind a snapshot: the drawn chamber from scripts/chamber-fixture.py.
+PRINT_ENTITIES = {
+    "sensor.printer_end": ent((NOW + timedelta(minutes=118)).isoformat(), device_class="timestamp"),
+    "sensor.printer_start": ent((NOW - timedelta(minutes=72)).isoformat(), device_class="timestamp"),
+    "sensor.printer_task": ent("Stackable boxes"),
+    "sensor.printer_layer": ent("Layer 61/270"),
+}
+PRINT_FIELDS = tuple(CardField(label=label, entity_id=eid) for label, eid in (
+    ("Done", "sensor.printer_end"), ("Started", "sensor.printer_start"), ("Task", "sensor.printer_task"),
+    ("Layer", "sensor.printer_layer")))
+
+
+def print_scene(image_entity: str, image_at: datetime | None) -> Scene:
+    card = Card(title="Printer", fields=PRINT_FIELDS, layout="progress", image_entity=image_entity,
+                progress=ProgressRoles(end=0, start=1, details=(2, 3)))
+    return Scene(card, FakeHaView(entities=PRINT_ENTITIES), picture="chamber-normal.png", image_at=image_at)
+
+
 # Mirrors the live delivery-app card (/api/settings "delivery" source and HA's sensor.delivery_*): no Courier field, and the PIN an ordinary field rather than the highlight tile.
 APP_ENTITIES = {
     "sensor.delivery_order_status": ent("heading_to_store"),
@@ -195,6 +213,8 @@ class Scene:
     map_tiles: MapTiles = TILES
     retina: bool = False  # @2x tiles (512 px)
     fade_from: str | None = None  # a delivery frame halfway through a crossfade from this phase
+    picture: str | None = None  # a drawn chamber fixture (tests/fixtures/<name>) instead of the default photo
+    image_at: datetime | None = None  # when a camera still was taken (the "Snapshot" chip)
 
 
 def delivery_scene(key: str, status: str, courier: tuple[float, float] | None, **kw: Any) -> Scene:
@@ -237,11 +257,19 @@ SCENES: dict[str, Scene] = {
     "progress-long-detail": progress_scene(progress_card(start=1), {
         **PROGRESS_ENTITIES, "sensor.washer_program": ent("Delicates, Wool & Hand Wash, Extra Rinse and Gentle Spin")}),
     "progress-monogram": progress_scene(progress_card("Dishwasher", percent=2)),
+    "progress-image": print_scene("image.printer_snapshot", None),
+    "progress-camera": print_scene("camera.printer", NOW - timedelta(minutes=1)),
 }
 
 
 def baseline_path(name: str) -> Path:
     return FIXTURES / f"{name}.png"
+
+
+def _picture(scene: Scene) -> Image.Image:
+    if scene.picture is None:
+        return photo()
+    return Image.open(FIXTURES.parent / scene.picture).convert("RGBA")
 
 
 def render_scene(scene: Scene, size: int = SIZE):
@@ -258,7 +286,7 @@ def render_scene(scene: Scene, size: int = SIZE):
     draw_tile = fake_tile_2x if scene.retina else fake_tile
     tile = (lambda z, x, y: draw_tile(z, x, y)) if scene.tiles else (lambda z, x, y: None)
     replay = scene.replay_at is not None
-    picture = photo_placeholder(PLACEHOLDER_PX) if replay else photo() if scene.image else None
+    picture = photo_placeholder(PLACEHOLDER_PX) if replay else _picture(scene) if scene.image else None
     now = scene.replay_at or scene.now or NOW
     renderer = CardRenderer(size, TZ)
     motion = None
@@ -269,5 +297,5 @@ def render_scene(scene: Scene, size: int = SIZE):
                                   api_key=None).motion
         motion = replace(settled, fade=Fade(scene.fade_from, now - timedelta(seconds=CROSSFADE_S / 2)))
     result = renderer.render(scene.card, scene.ha, now, image=picture, tile=tile, map_tiles=scene.map_tiles,
-                             api_key=None, motion=motion)
+                             api_key=None, motion=motion, image_at=scene.image_at)
     return replace(result, image=replay_tag(result.image, scene.replay_at, TZ)) if replay else result

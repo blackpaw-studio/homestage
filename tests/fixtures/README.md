@@ -10,6 +10,9 @@
   `docs/design/np-v3/mock.py`).
 - `cards/`: pinned render baselines (regenerate with `scripts/card-baselines.py`).
   Their map tiles are drawn procedurally by `tests/card_scenes.py`; no provider imagery.
+- `chamber-{normal,dark,bright}.png`: a drawn 3D-printer chamber, the stand-in camera frame for the
+  snapshot-card baselines (`progress-image`, `progress-camera`). Regenerate with
+  `scripts/chamber-fixture.py`; its noise is seeded, so the output is reproducible. No photographs.
 - `frame_320x180.jpg`: a generated test pattern.
 
 There is no real dismissal or takeover capture; tests that need those shapes build
