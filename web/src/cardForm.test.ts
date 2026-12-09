@@ -276,9 +276,9 @@ const PROGRESS: Card = {
 const NO_PROGRESS = { end: null, start: null, percent: null, details: [] };
 
 describe('setLayout, three ways', () => {
-  it('turns a card into a progress card with no roles yet, dropping highlight, picture and map', () => {
+  it('turns a card into a progress card with no roles yet, dropping highlight and map but keeping the picture', () => {
     const out = setLayout(CARD, 'progress');
-    expect(out).toMatchObject({ layout: 'progress', highlight_field: null, image_entity: null, map: null });
+    expect(out).toMatchObject({ layout: 'progress', highlight_field: null, image_entity: 'image.courier_photo', map: null });
     expect(out.progress).toEqual(NO_PROGRESS);
   });
 
@@ -291,6 +291,29 @@ describe('setLayout, three ways', () => {
 
   it('is a no-op when the layout is already chosen', () => {
     expect(setLayout(PROGRESS, 'progress')).toBe(PROGRESS);
+  });
+});
+
+describe('a progress card keeps its picture or camera', () => {
+  it('survives switching layouts, except into delivery', () => {
+    const withCamera: Card = { ...PROGRESS, image_entity: 'camera.printer' };
+    expect(setLayout(setLayout(withCamera, 'info'), 'progress').image_entity).toBe('camera.printer');
+    expect(setLayout(withCamera, 'delivery').image_entity).toBeNull();
+  });
+
+  it('is sent with the progress payload', () => {
+    expect(toCardPayload({ ...PROGRESS, image_entity: 'camera.printer' })).toMatchObject({ layout: 'progress', image_entity: 'camera.printer' });
+  });
+});
+
+describe('the picture entity', () => {
+  it.each(['image.courier_photo', 'camera.printer'])('accepts %s', (id) => {
+    expect(validateCard({ ...CARD, image_entity: id })).toEqual({});
+    expect(validateCard({ ...PROGRESS, image_entity: id })).toEqual({});
+  });
+
+  it.each(['sensor.photo', 'cameras.printer', 'camera', 'Camera.Printer'])('rejects %s with a message naming both kinds', (id) => {
+    expect(validateCard({ ...PROGRESS, image_entity: id })['card.image_entity']).toBe('Pick an image or camera entity.');
   });
 });
 

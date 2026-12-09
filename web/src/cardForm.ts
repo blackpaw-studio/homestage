@@ -7,7 +7,8 @@ export const MAX_CARD_TITLE = 60;
 export const MAX_CARD_LABEL = 30;
 export const MAX_CARD_FIELDS = 8;
 export const MAX_PROGRESS_DETAILS = 3;
-export const IMAGE_DOMAIN = 'image';
+/** Entity domains a card's picture may come from: a still image, or a camera (its snapshot, refreshed every few seconds). */
+export const IMAGE_DOMAINS = ['image', 'camera'] as const;
 
 export const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 const ATTRIBUTE = /^[a-z0-9_]{1,64}$/;
@@ -60,8 +61,8 @@ export function removeField(card: Card, index: number): Card {
   return { ...card, fields: card.fields.filter((_, i) => i !== index), ...shifted };
 }
 
-/** Switch the layout. Delivery and progress cards have no highlight tile or picture, and a progress card no map;
- *  a new one starts with no roles. Switching away keeps the other layouts' blocks on the draft (never saved for
+/** Switch the layout. Delivery cards have no highlight tile or picture, and progress cards no highlight tile or map
+ *  (a progress card's picture or camera is its backdrop, so it is kept); a new one starts with no roles. Switching away keeps the other layouts' blocks on the draft (never saved for
  *  another layout, see toCardPayload), so switching back restores their roles. */
 export function setLayout(card: Card, layout: CardLayout): Card {
   if (layout === 'info') return { ...card, layout: 'info' };
@@ -71,7 +72,7 @@ export function setLayout(card: Card, layout: CardLayout): Card {
     return { ...card, layout: 'delivery', delivery, highlight_field: null, image_entity: null };
   }
   if (card.layout === 'progress' && card.progress) return card;
-  return { ...card, layout: 'progress', progress: card.progress ?? noProgress(), highlight_field: null, image_entity: null, map: null };
+  return { ...card, layout: 'progress', progress: card.progress ?? noProgress(), highlight_field: null, map: null };
 }
 
 export function setRole(card: Card, role: DeliveryRole, index: number | null): Card {
@@ -157,8 +158,8 @@ export function validateCard(card: Card): FieldErrors {
   if (h !== null && (!highlighted || isBlankField(highlighted))) {
     out['card.highlight_field'] = 'Pick one of the fields.';
   }
-  if (card.image_entity !== null && (!ENTITY_ID.test(card.image_entity) || !card.image_entity.startsWith(`${IMAGE_DOMAIN}.`))) {
-    out['card.image_entity'] = 'Pick an image entity, like image.courier_photo.';
+  if (card.image_entity !== null && !(ENTITY_ID.test(card.image_entity) && IMAGE_DOMAINS.some((d) => card.image_entity?.startsWith(`${d}.`)))) {
+    out['card.image_entity'] = 'Pick an image or camera entity.';
   }
   if (card.map !== null && !ENTITY_ID.test(card.map.tracker_entity)) {
     out['card.map.tracker_entity'] = 'Pick an entity with a location.';

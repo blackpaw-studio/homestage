@@ -3,6 +3,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { Api, HaEntity } from '../api';
+import { searchDomains } from '../entitySearch';
 import { Icon } from './ui';
 
 const SEARCH_DELAY_MS = 150;
@@ -15,8 +16,8 @@ export interface EntityPickerProps {
   readonly invalid: boolean;
   readonly labelledBy: string;
   readonly onPick: (entity: HaEntity) => void;
-  /** Only this domain's entities (filtered on the server), e.g. "image". */
-  readonly domain?: string;
+  /** Only these domains' entities (filtered on the server), e.g. "image" or ["image", "camera"]. */
+  readonly domain?: string | readonly string[];
   /** Shown before the name on the closed button: a thumbnail or an icon tile. */
   readonly lead?: ComponentChildren;
   /** The closed button's text with nothing picked. */
@@ -35,6 +36,8 @@ function Hi({ text, q }: { readonly text: string; readonly q: string }) {
 }
 
 export function EntityPicker({ api, entity, entityId, invalid, labelledBy, onPick, domain, lead, placeholder = 'Pick an entity', showState = true }: EntityPickerProps) {
+  const domains = typeof domain === 'string' ? [domain] : domain ?? [];
+  const domainKey = domains.join(',');
   const uid = useId();
   const pickedId = `${uid}-picked`;
   const listId = `${uid}-list`;
@@ -52,7 +55,7 @@ export function EntityPicker({ api, entity, entityId, invalid, labelledBy, onPic
     const ctl = new AbortController();
     setSearch({ phase: 'loading' });
     const timer = setTimeout(() => {
-      api.haEntities(q.trim(), ctl.signal, domain).then(
+      searchDomains((d) => api.haEntities(q.trim(), ctl.signal, d), domains).then(
         (items) => {
           setSearch({ phase: 'ready', items });
           setActive(0);
@@ -64,7 +67,7 @@ export function EntityPicker({ api, entity, entityId, invalid, labelledBy, onPic
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [api, open, q, domain]);
+  }, [api, open, q, domainKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +90,7 @@ export function EntityPicker({ api, entity, entityId, invalid, labelledBy, onPic
     close();
   };
   const typed = q.trim();
-  const inDomain = (id: string) => !domain || id.startsWith(`${domain}.`);
+  const inDomain = (id: string) => domains.length === 0 || domains.some((d) => id.startsWith(`${d}.`));
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();

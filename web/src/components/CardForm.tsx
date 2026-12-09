@@ -1,9 +1,9 @@
 // The Card kind of the source editor: title, layout, fields,
-// the highlighted field (info), the delivery or progress roles, an image.* picture (info) and the entity the map follows (not progress).
+// the highlighted field (info), the delivery or progress roles, an image.* or camera.* picture (info and progress) and the entity the map follows (not progress).
 import type { JSX } from 'preact';
 import type { Api, Card, CardLayout, DeliveryRole, HaEntity } from '../api';
 import {
-  IMAGE_DOMAIN,
+  IMAGE_DOMAINS,
   MAX_CARD_TITLE,
   MAX_PROGRESS_DETAILS,
   addDetail,
@@ -185,13 +185,13 @@ export function CardForm(props: CardFormProps) {
         <GroupFoot error={errors['card.highlight_field'] ?? null}>One field gets a big slot that reads from across the room, like a PIN or a code.</GroupFoot>
       </section>}
 
-      {delivery || progress ? null : <section class="group" aria-labelledby="g-pic">
+      {delivery ? null : <section class="group" aria-labelledby="g-pic">
         <h2 class="group__label" id="g-pic">Picture</h2>
         <ul class="list surface">
           <li class="stack">
             <span class="k" id="pic-label">Image entity</span>
             <div class="combo__row">
-              <EntityPicker api={api} entity={image ? entities[image] ?? null : null} entityId={image ?? ''} domain={IMAGE_DOMAIN}
+              <EntityPicker api={api} entity={image ? entities[image] ?? null : null} entityId={image ?? ''} domain={IMAGE_DOMAINS}
                 invalid={Boolean(errors['card.image_entity'])} labelledBy="pic-label" placeholder="None" lead={lead(Icon.photoPlain())} showState={false}
                 onPick={(e) => {
                   onPicked(e);
@@ -201,7 +201,9 @@ export function CardForm(props: CardFormProps) {
             </div>
           </li>
         </ul>
-        <GroupFoot error={errors['card.image_entity'] ?? null}>An <span class="mono">image.*</span> entity, such as a courier photo. Left off while it has no picture.</GroupFoot>
+        <GroupFoot error={errors['card.image_entity'] ?? null}>{progress
+          ? <>A <span class="mono">camera.*</span> or <span class="mono">image.*</span> entity behind the card. A camera refreshes every few seconds and shows when its last snapshot was taken.</>
+          : <>An <span class="mono">image.*</span> or <span class="mono">camera.*</span> entity, such as a courier photo. Left off while it has no picture.</>}</GroupFoot>
       </section>}
 
       {progress ? null : <section class="group" aria-labelledby="g-map">
