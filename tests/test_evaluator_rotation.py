@@ -287,3 +287,24 @@ def test_the_cursor_is_idempotent_at_the_same_instant(name):
         once = rotation_cursor(now, i)
         assert rotation_cursor(now, replace(i, rotation=once)) == once
         assert desired(now, i) == desired(now, replace(i, rotation=once))
+
+
+# ---- dismissing the whole rotation ------------------------------------------------------------
+
+
+def test_rotation_suppressions_cover_every_eligible_rotate_rule_with_its_own_span():
+    from director.evaluator import rotation_suppressions
+
+    i = inputs(mk("a"), mk("b", "10:00", "11:00", source_id="y"), mk("c", "10:30", "12:00", source_id="z"))
+    i, d = step(i, t(10, 5))  # c is not eligible yet
+    got = rotation_suppressions(d, i, t(10, 5))
+    assert got == (Suppression("a", t(10), t(12)), Suppression("b", t(10), t(11)))
+
+
+def test_rotation_suppressions_always_include_the_dismissed_rule():
+    from director.evaluator import rotation_suppressions
+
+    i = inputs(mk("a"), mk("b", source_id="y"))
+    i, d = step(i, t(10, 0))
+    blocked = replace(i, skip_until=t(10, 30))  # nothing eligible, but the shown rule is still dismissed
+    assert rotation_suppressions(d, blocked, t(10, 1)) == (Suppression("a", t(10), t(12)),)

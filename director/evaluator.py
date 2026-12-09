@@ -612,6 +612,19 @@ def suppression_for(d: Desired, i: Inputs, now: datetime) -> Suppression | None:
     return Suppression(rule.id, start, expires)
 
 
+def rotation_suppressions(d: Desired, i: Inputs, now: datetime) -> tuple[Suppression, ...]:
+    """Dismissing a rotating show dismisses the whole rotation: `d`'s rule and every rotate rule eligible
+    now, each for its normal span."""
+    now = _utc(now)
+    shown = [d, *(Desired(rule.id, rule.source_id, start, until)
+                  for rule, start, until in _eligible_rules(now, i) if rule.mode == "rotate")]
+    first_of_each: dict[str, Desired] = {}
+    for x in shown:
+        first_of_each.setdefault(x.rule_id, x)  # d wins over its own eligible entry
+    records = (suppression_for(x, i, now) for x in first_of_each.values())
+    return tuple(r for r in records if r is not None)
+
+
 def _timed_next(rule: Rule, now: datetime, floor: datetime, i: Inputs) -> tuple[datetime, Window] | None:
     trigger = rule.trigger
     assert not isinstance(trigger, HELD)

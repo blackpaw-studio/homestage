@@ -7,7 +7,7 @@ import pytest
 
 from director.config import RetryConfig
 from director.end_reason import EndReason
-from director.evaluator import MANUAL, Desired
+from director.evaluator import MANUAL, Desired, RotationInfo
 from director.machine import (
     ClearManual,
     Context,
@@ -281,3 +281,27 @@ def test_a_continuing_slot_is_not_an_ended_show_but_a_source_change_is():
     assert show_end_reason(Starting(SLOT_A, 0), DesiredChanged(SLOT_B_SAME)) is None
     assert show_end_reason(Playing(SLOT_A, 0, NOW), DesiredChanged(SLOT_B_OTHER)) is EndReason.WINDOW_CLOSED
     assert show_end_reason(Playing(SLOT_A, 0, NOW), DesiredChanged(None)) is EndReason.WINDOW_CLOSED
+
+
+# ---- rotation: a cast-over, receiver stop or busy start dismisses the whole rotation ------------
+
+ROTATING = replace(SLOT_A, rotation=RotationInfo(1, 2, "b", NOW + timedelta(minutes=5)))
+
+
+@pytest.mark.parametrize("state, event", [
+    (Playing(ROTATING, 0, NOW), SessionEnded(EndReason.TAKEN_OVER)),
+    (Playing(ROTATING, 0, NOW), SessionEnded(EndReason.RECEIVER_STOPPED)),
+    (Starting(ROTATING, 0), StartFailed(StartFailure.BUSY)),
+    (Starting(ROTATING, 0), StartFailed(StartFailure.RECEIVER_STOPPED)),
+])
+def test_a_rotating_show_taken_over_dismisses_the_whole_rotation(state, event):
+    assert run(state, event) == (Idle(), (StopSession(), Suppress(ROTATING, whole_rotation=True)))
+
+
+@pytest.mark.parametrize("state, event", [
+    (Playing(ROTATING, 0, NOW), Stop()),
+    (Starting(ROTATING, 3), StartFailed(StartFailure.UNREACHABLE)),
+])
+def test_a_stop_or_exhausted_retries_dismiss_only_the_rotating_rule(state, event):
+    _, actions = run(state, event)
+    assert Suppress(ROTATING) in actions and Suppress(ROTATING, whole_rotation=True) not in actions

@@ -36,6 +36,7 @@ from director.evaluator import (
     next_local_midnight,
     next_wake,
     rotation_cursor,
+    rotation_suppressions,
     rule_outlook,
     suppression_for,
 )
@@ -538,8 +539,8 @@ class Runner:
                 await self._teardown()
             case m.ScheduleRetry(delay=delay):
                 _LOGGER.info("retrying in %.0f s", delay)
-            case m.Suppress(desired=want):
-                self._suppress(want, now)
+            case m.Suppress(desired=want, whole_rotation=whole):
+                self._suppress(want, now, whole)
             case m.ClearManual():
                 self._manual = None
             case m.SetSkip():
@@ -550,13 +551,16 @@ class Runner:
                 self._error_at = now
                 _LOGGER.error("halted: %s", redact_urls(message))
 
-    def _suppress(self, want: Desired, now: datetime) -> None:
-        record = suppression_for(want, self._inputs(), now)
-        if record is None:
-            return
-        _LOGGER.info("suppressed rule %s until %s", record.rule_id, record.expires_at.isoformat())
-        self._persisted = replace(self._persisted, suppressions=(*self._persisted.suppressions, record))
-        self._dirty = True
+    def _suppress(self, want: Desired, now: datetime, whole_rotation: bool = False) -> None:
+        inputs = self._inputs()
+        found = (rotation_suppressions(want, inputs, now) if whole_rotation
+                 else (suppression_for(want, inputs, now),))
+        records = tuple(r for r in found if r is not None)
+        for record in records:
+            _LOGGER.info("suppressed rule %s until %s", record.rule_id, record.expires_at.isoformat())
+        if records:
+            self._persisted = replace(self._persisted, suppressions=(*self._persisted.suppressions, *records))
+            self._dirty = True
 
     def _persist(self) -> None:
         self._dirty = False

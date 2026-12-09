@@ -158,9 +158,11 @@ class ScheduleRetry:
 
 @dataclass(frozen=True)
 class Suppress:
-    """Dismiss this rule activation until it would have ended."""
+    """Dismiss this rule activation until it would have ended. `whole_rotation` also dismisses every
+    other rotate rule eligible now: someone took the screen, so rotation must not take it back."""
 
     desired: Desired
+    whole_rotation: bool = False
 
 
 @dataclass(frozen=True)
@@ -197,12 +199,16 @@ _DISMISS_REASONS = (EndReason.RECEIVER_STOPPED, EndReason.TAKEN_OVER)
 _DISMISS_START_FAILURES = (StartFailure.BUSY, StartFailure.RECEIVER_STOPPED)
 
 
-def _dismissal(desired: Desired) -> Action:
-    return ClearManual() if desired.rule_id == MANUAL else Suppress(desired)
+def _dismissal(desired: Desired, taken_over: bool) -> Action:
+    if desired.rule_id == MANUAL:
+        return ClearManual()
+    return Suppress(desired, whole_rotation=taken_over and desired.rotation is not None)
 
 
-def _dismiss(desired: Desired) -> Transition:
-    return Idle(), (StopSession(), _dismissal(desired))
+def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
+    """Idle after dismissing `desired`; `taken_over` (a cast-over, receiver stop or busy start) also
+    dismisses the rest of a rotation."""
+    return Idle(), (StopSession(), _dismissal(desired, taken_over))
 
 
 def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
@@ -236,11 +242,11 @@ def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context)
         case Starting(), SessionStarted():
             return Playing(state.desired, state.attempt, ctx.now), ()
         case Starting(), StartFailed(kind=kind) if kind in _DISMISS_START_FAILURES:
-            return _dismiss(state.desired)
+            return _dismiss(state.desired, taken_over=True)
         case Starting(), StartFailed():
             return _retry_or_dismiss(state, ctx)
         case Playing(), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
-            return _dismiss(state.desired)
+            return _dismiss(state.desired, taken_over=True)
         case Playing(), SessionEnded():
             return _retry_or_dismiss(state, ctx)
         case Retrying(), RetryDue():

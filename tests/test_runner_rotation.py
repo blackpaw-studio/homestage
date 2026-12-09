@@ -96,3 +96,34 @@ async def test_a_rule_joining_mid_slot_waits_and_a_same_source_join_does_not_res
         assert h.sender.calls == 1 and h.status()["current"]["rule_id"] == "a"
         await h.clock.advance(SLOT)
         assert h.status()["current"]["rule_id"] == "b" and h.sender.calls == 1
+
+
+async def test_a_cast_over_dismisses_every_rotate_rule_so_the_receiver_is_left_alone(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), rot("c", "camera")) as h:
+        h.sender.sessions[-1].end(EndReason.TAKEN_OVER)
+        await h.clock.advance(1)
+        assert h.state == "idle" and h.sender.calls == 1
+        saved = StateStore(tmp_path / "state.json").load()
+        assert {s.rule_id for s in saved.suppressions} == {"a", "b", "c"}
+        assert all(s.expires_at == at(FRI, 23) for s in saved.suppressions)
+        h.assert_no_resources()
+        await h.clock.advance(SLOT)
+        assert h.state == "idle"
+
+
+async def test_a_receiver_stop_dismisses_the_whole_rotation_too(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
+        h.sender.sessions[-1].end(EndReason.RECEIVER_STOPPED)
+        await h.clock.advance(1)
+        assert h.state == "idle"
+        saved = StateStore(tmp_path / "state.json").load()
+        assert {s.rule_id for s in saved.suppressions} == {"a", "b"}
+
+
+async def test_a_rotation_dismissed_by_a_cast_over_plays_again_after_resume(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
+        h.sender.sessions[-1].end(EndReason.TAKEN_OVER)
+        await h.clock.advance(1)
+        await h.runner.resume()
+        await h.clock.advance(1)
+        assert h.state == "playing"
