@@ -26,6 +26,7 @@ from director.evaluator import (
     Desired,
     Inputs,
     Manual,
+    Rotation,
     Suppression,
     HELD,
     advance_held,
@@ -34,6 +35,7 @@ from director.evaluator import (
     next_fire,
     next_local_midnight,
     next_wake,
+    rotation_cursor,
     rule_outlook,
     suppression_for,
 )
@@ -175,6 +177,7 @@ class Runner:
         self._ha_history: dict = {}
         self._persisted = Persisted()
         self._manual: Manual | None = None
+        self._rotation: Rotation | None = None  # in memory only: a restart begins at the top
         self._last_end_reason: str | None = None
         self._error: str | None = None
         self._error_at: datetime | None = None
@@ -199,7 +202,7 @@ class Runner:
     def _inputs(self) -> Inputs:
         p = self._persisted
         return Inputs(self._settings(), self._sun, self._tz, self._ha_history, p.suppressions, p.skip_until,
-                      self._manual)
+                      self._manual, self._rotation)
 
     def _playing(self) -> Desired | None:
         return self._state.desired if isinstance(self._state, m.ACTIVE) else None
@@ -218,6 +221,8 @@ class Runner:
             track = self._ha_history.get(trigger)
             kind = "sensor" if track is None or track.cleared_at is None else "hold"
             cap = None if trigger.max_min is None else d.start + timedelta(minutes=trigger.max_min)
+        if d.rotation is not None:
+            kind = "rotation"
         return {
             "rule_id": d.rule_id,
             "rule_name": MANUAL_NAME if d.rule_id == MANUAL else (rule.name if rule else d.rule_id),
@@ -225,10 +230,13 @@ class Runner:
             "source_name": source.name if source else d.source_id,
             "start": d.start,
             "until": d.until,
-            # window: a sun/schedule end; sensor: while the HA entity or Apple TV still matches
+            # window: a sun/schedule end; rotation: this rotate rule's slot end; sensor: while the HA entity or Apple TV still matches
             # (until is the cap or null); hold: it cleared and plays out its hold; manual: Play now.
             "until_kind": kind,
             "max_until": cap,
+            "rotation": None if d.rotation is None else {
+                "index": d.rotation.index, "count": d.rotation.count,
+                "next_rule_id": d.rotation.next_rule_id, "slot_ends_at": d.rotation.slot_end},
         }
 
     def _sun_day(self, day) -> dict[str, Any]:
@@ -402,6 +410,8 @@ class Runner:
         matches = held_matches(self._ha.states(), self._ha.connected, self._now_playing.snapshot())
         self._ha_history = advance_held(self._ha_history, rules, matches, now)
         self._prune(now)
+        # Stored at the same `now` desired() is evaluated with (see _apply_due), so the cursor is stable.
+        self._rotation = rotation_cursor(now, self._inputs())
 
     def _due_event(self, now: datetime) -> Any | None:
         state = self._state

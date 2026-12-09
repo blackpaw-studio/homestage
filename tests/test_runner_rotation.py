@@ -1,0 +1,98 @@
+"""Rule rotation through the runner: one session start per source change, none on the same source."""
+
+from datetime import timedelta
+
+from director.end_reason import EndReason
+from director.evaluator import Suppression
+from director.settings import EffectiveSettings
+from director.state_store import StateStore
+from tests.test_runner import FRI, HARBOR, RETRY, SKY, Harness, at, rule
+
+DAY = {"type": "schedule", "days": ["fri"], "start": "10:00", "end": "23:00"}
+START = at(FRI, 12)
+SLOT = 5 * 60
+
+
+def rot(id, source_id="camera", **kw):
+    return rule(id, DAY, source_id=source_id, mode="rotate", **kw)
+
+
+def rsettings(*rules, interval=5) -> EffectiveSettings:
+    return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules,
+                             rotate_interval_min=interval)
+
+
+def harness(tmp_path, *rules, **kw) -> Harness:
+    return Harness(tmp_path, value=rsettings(*rules, **kw), start=START)
+
+
+async def test_a_switch_to_another_source_is_one_stop_and_one_start_at_the_slot_end(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
+        assert h.playing == ("a", "camera")
+        await h.clock.advance(SLOT - 1)
+        assert h.playing == ("a", "camera") and h.sender.calls == 1  # no 60 s poll: only next_wake fires
+        await h.clock.advance(1)
+        assert h.playing == ("b", "sky")
+        assert h.urls() == [HARBOR.url, SKY.url]
+        assert h.sender.calls == 2 and h.sender.sessions[0].stops == 1
+        assert len(h.sender.open_sessions) == 1
+
+
+async def test_consecutive_slots_on_the_same_source_never_restart_the_session(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "camera")) as h:
+        seen = [h.status()["current"]["rule_id"]]
+        for _ in range(3):
+            await h.clock.advance(SLOT)
+            seen.append(h.status()["current"]["rule_id"])
+        assert seen == ["a", "b", "a", "b"]
+        assert h.sender.calls == 1 and h.remuxer.starts == 1 and h.sender.sessions[0].stops == 0
+        assert h.state == "playing"
+        assert h.status()["last_show"] is None
+
+
+async def test_status_while_rotating_names_the_position_and_the_slot_end(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), rot("c", "camera")) as h:
+        await h.clock.advance(SLOT)
+        cur = h.status()["current"]
+        assert cur["rule_id"] == "b" and cur["until_kind"] == "rotation"
+        assert cur["rotation"] == {"index": 2, "count": 3, "next_rule_id": "c",
+                                   "slot_ends_at": START + timedelta(seconds=2 * SLOT)}
+        assert cur["until"] == START + timedelta(seconds=2 * SLOT)
+
+
+async def test_a_plain_show_reports_no_rotation(tmp_path):
+    async with harness(tmp_path, rot("a")) as h:
+        cur = h.status()["current"]
+        assert cur["rotation"] is None and cur["until_kind"] == "window"
+
+
+async def test_the_interval_setting_sets_the_slot_length(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), interval=2) as h:
+        await h.clock.advance(119)
+        assert h.playing == ("a", "camera")
+        await h.clock.advance(1)
+        assert h.playing == ("b", "sky")
+
+
+async def test_stopping_a_rotated_show_suppresses_that_rule_and_rotation_moves_on(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), rot("c", "camera")) as h:
+        await h.stop()
+        await h.clock.advance(1)
+        assert h.playing == ("b", "sky")
+        saved = StateStore(tmp_path / "state.json").load()
+        assert [s.rule_id for s in saved.suppressions] == ["a"]
+        await h.clock.advance(SLOT)
+        assert h.playing == ("c", "camera")
+        await h.clock.advance(SLOT)
+        assert h.playing == ("b", "sky")  # a stays skipped
+
+
+async def test_a_rule_joining_mid_slot_waits_and_a_same_source_join_does_not_restart(tmp_path):
+    async with harness(tmp_path, rot("a", "camera")) as h:
+        h.settings.value = rsettings(rot("a", "camera"), rot("b", "camera"))
+        h.runner.settings_changed()
+        await h.clock.advance(1)
+        assert h.status()["current"]["rotation"]["count"] == 2
+        assert h.sender.calls == 1 and h.status()["current"]["rule_id"] == "a"
+        await h.clock.advance(SLOT)
+        assert h.status()["current"]["rule_id"] == "b" and h.sender.calls == 1
