@@ -4,7 +4,7 @@
 AirPlay: a camera stream at sunset, a delivery tracker while dinner is on its way, what the Apple TV
 is playing. When no rule matches, HomeStage stops, and the HomeView's own face comes back.
 
-![Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a Home Assistant info card](docs/images/hero.png)
+![Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a laundry progress card with its end time](docs/images/hero.png)
 
 ## What it does
 
@@ -141,7 +141,7 @@ A source is what plays. There are three kinds:
 | Kind | What it shows |
 | --- | --- |
 | Stream | An HLS or RTSP URL. Without a crop, the video is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. |
-| Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. |
+| Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. **Progress** (a washer, an oven, a print job) gives fields the roles of end (a time, or minutes left), start, percent and up to three details, and draws the end time, a bar and the time left; label the end field "Done". |
 | Now Playing | What a paired Apple TV is playing. Add the Apple TV under Settings → Apple TVs, which pairs it with two on-screen codes. |
 
 ### Rules
