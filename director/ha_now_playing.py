@@ -21,6 +21,7 @@ from typing import Protocol
 
 from PIL import Image
 
+from director.app_icons import upload_only
 from director.clock import Clock
 from director.ha import EntityData
 from director.ha_media import app_key, app_label, to_event
@@ -174,7 +175,7 @@ class HaNowPlaying:
         if apps and apps[-1] == seen:
             return
         self._apps[entity_id] = (*(a for a in apps if a != seen), seen)[-MAX_SEEN_APPS:]
-        if self._on_app is not None and state.app_id and not state.app_id.startswith("ha."):
+        if self._on_app is not None and state.app_id and not upload_only(state.app_id):
             try:
                 self._on_app(state.app_id)
             except Exception as exc:  # noqa: BLE001 - an icon prefetch must never break the player

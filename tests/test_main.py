@@ -394,8 +394,8 @@ async def test_now_playing_is_wired_to_the_runner_the_cards_and_the_shared_pairi
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     services = _build(_cfg(tmp_path))
     service = services.now_playing
-    assert services.runner._now_playing is service
-    assert services.card_kit.now_playing.live is service
+    assert services.runner._now_playing._apple_tv is service  # through the hub
+    assert services.card_kit.now_playing.live is services.runner._now_playing
     assert services.apple_tv_setup._gate is services.setup._gate  # one pairing at a time, across both
     assert service._store._dir == tmp_path / "data"
     service._on_change()  # reaches the runner without raising
@@ -460,3 +460,23 @@ async def test_the_wired_icon_api_accepts_uploads_only_for_reported_apps(aiohttp
     middle = (round((icon.x + icon.side / 2) * k), round((icon.y + icon.side / 2) * k))
     assert frame.image.getpixel(middle) == (10, 20, 30)
     await services.close()
+
+
+async def test_now_playing_goes_through_the_hub_for_the_runner_and_the_cards(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from director.ha_now_playing import NowPlayingHub
+
+    services = _build(_cfg(tmp_path))
+    hub = services.runner._now_playing
+    assert isinstance(hub, NowPlayingHub) and services.card_kit.now_playing.live is hub
+    assert hub._apple_tv is services.now_playing and hub._ha is services.ha_now_playing
+    await services.close()
+
+
+def test_reported_apps_include_the_ha_players_by_name(tmp_path):
+    from director.__main__ import reported_apps
+    from director.apple_tv_store import AppleTvStore
+
+    store = AppleTvStore(tmp_path)
+    assert reported_apps(store, lambda: {"ha.kitchen_speaker": "Kitchen Speaker"}) == {
+        "ha.kitchen_speaker": "Kitchen Speaker"}

@@ -243,3 +243,17 @@ async def test_an_upload_is_decoded_and_written_off_the_event_loop(parts, monkey
     main = threading.main_thread().name
     assert len(threads) == 2 and main not in threads
     assert resolver.icon_for(A).getpixel((5, 5)) == (5, 6, 7)
+
+
+async def test_a_synthetic_ha_player_key_is_upload_only_and_never_looked_up(parts):
+    resolver, lookup, spawn, _, _, known = parts
+    key = "ha.kitchen_speaker"
+    lookup.due.add(("us", key))
+    known.append(key)
+    assert resolver.icon_for(key) is None
+    resolver.prefetch([key])
+    resolver.start()
+    await settle()
+    assert spawn.tasks == [] and lookup.fetched == []
+    await resolver.upload(key, png((0, 200, 0)))
+    assert resolver.icon_for(key).getpixel((5, 5)) == (0, 200, 0) and resolver.source(key) == "upload"

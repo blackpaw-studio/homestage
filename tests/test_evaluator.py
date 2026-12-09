@@ -504,3 +504,51 @@ def test_dismissing_a_now_playing_activation_suppresses_it_until_the_hold_ends()
     i = inputs(rule, ha_history=history)
     sup = suppression_for(desired(paused, i), i, paused)
     assert sup == Suppression("tv", t0, paused + timedelta(minutes=5))
+
+
+# ---- Now Playing from an HA media player -------------------------------------------------------
+
+HA_PLAYER = "media_player.kitchen_speaker"
+
+
+def ha_np_trigger(apps=()):
+    return {"type": "now_playing", "entity_id": HA_PLAYER, "apps": list(apps), "hold_after_min": 5, "max_min": None}
+
+
+def ha_matches(trigger: dict, state) -> bool:
+    rule = mk("speaker", trigger)
+    history = advance_held({}, [rule], held_matches({}, True, {HA_PLAYER: state}), at(FRI, 20))
+    return desired(at(FRI, 20), inputs(rule, ha_history=history)) is not None
+
+
+@pytest.mark.parametrize(("app_id", "app_name", "apps", "matches"), [
+    ("ha.kitchen_speaker", "Spotify", ("Spotify",), True),
+    ("com.spotify.client", "Spotify", ("com.spotify.client",), True),
+    ("com.spotify.client", "Spotify", ("Spotify",), True),
+    ("ha.kitchen_speaker", "Radio", ("Spotify",), False),
+    ("ha.kitchen_speaker", None, ("Spotify",), False),
+    ("ha.kitchen_speaker", "Radio", (), True),
+])
+def test_an_ha_trigger_matches_on_the_app_id_or_the_app_name(app_id, app_name, apps, matches):
+    state = NpState(status="connected", play_state="playing", app_id=app_id, app_name=app_name, title="Tidewater")
+    assert ha_matches(ha_np_trigger(apps), state) is matches
+
+
+def test_an_apple_tv_trigger_still_ignores_the_app_name():
+    rule = mk("tv", np_trigger(("com.netflix.Netflix",)))
+    state = NpState(status="connected", play_state="playing", app_id="com.other.App", app_name="com.netflix.Netflix")
+    history = np_feed([rule], [(at(FRI, 20), state)])
+    assert desired(at(FRI, 20), inputs(rule, ha_history=history)) is None
+
+
+def test_an_untitled_ha_player_does_not_match():
+    from director.ha import EntityData
+    from director.ha_media import to_event
+    from director.now_playing_state import reduce
+
+    untitled = EntityData("playing", {"friendly_name": "Kitchen Speaker", "app_name": "Spotify"})
+    state, _ = reduce(NpState(), to_event(HA_PLAYER, untitled, True, at(FRI, 20)), {})
+    assert not ha_matches(ha_np_trigger(), state)
+    titled = EntityData("playing", {**untitled.attributes, "media_title": "Tidewater"})
+    state, _ = reduce(state, to_event(HA_PLAYER, titled, True, at(FRI, 20)), {})
+    assert ha_matches(ha_np_trigger(("Spotify",)), state)

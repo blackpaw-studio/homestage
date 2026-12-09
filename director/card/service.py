@@ -94,7 +94,7 @@ class CardKit:
         playing = self._now_playing(source_id)
         if playing is not None:
             source, np = playing
-            return NowPlayingFeed(source.now_playing.device_id, NpFeedDeps(np.renderer(), np.live, self.clock))
+            return NowPlayingFeed(source.now_playing.key, NpFeedDeps(np.renderer(), np.live, self.clock))
         source, current = self._card(source_id)
         return CardFeed(source, self._deps(current))
 
@@ -125,7 +125,7 @@ class CardKit:
                 raise LookupError("Now Playing has no history to replay")
             source, np = playing
             deps = NpFeedDeps(np.preview, np.live, self.clock)
-            return render_now_playing(deps, source.now_playing.device_id).image
+            return render_now_playing(deps, source.now_playing.key).image
         source, current = self._card(source_id)
         first = self.frame(source_id, picture, view=view, now=now)
         fetches = [*self._tile_fetches(current, first.missing_tiles)]

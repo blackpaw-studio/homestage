@@ -18,7 +18,7 @@ from typing import Any, Literal, Protocol
 
 from PIL import Image
 
-from director.app_icons import valid_bundle_id
+from director.app_icons import upload_only, valid_bundle_id
 from director.app_icons.uploads import IconUploads, process_upload
 from director.clock import Clock
 
@@ -77,7 +77,7 @@ class IconResolver:
             self._memory.move_to_end(key)
             return entry.image
         image = self._uploads.load(bundle_id)
-        if image is None:
+        if image is None and not upload_only(bundle_id):
             image = self._lookup.icon(bundle_id)
             if self._lookup.needs_fetch(bundle_id):
                 self.prefetch([bundle_id])
@@ -92,7 +92,9 @@ class IconResolver:
     def source(self, bundle_id: str) -> Source | None:
         if self._uploads.has(bundle_id):
             return "upload"
-        return "itunes" if valid_bundle_id(bundle_id) and self._lookup.cached(bundle_id) else None
+        if not valid_bundle_id(bundle_id) or upload_only(bundle_id):
+            return None
+        return "itunes" if self._lookup.cached(bundle_id) else None
 
     def png(self, bundle_id: str) -> bytes | None:
         """The shown icon's stored PNG (upload first)."""
@@ -138,7 +140,7 @@ class IconResolver:
         for bundle_id in bundle_ids:
             if len(self._pending) >= MAX_PENDING:
                 break
-            if valid_bundle_id(bundle_id):
+            if valid_bundle_id(bundle_id) and not upload_only(bundle_id):
                 self._pending.setdefault((country, bundle_id), None)
         if self._pending and not self._running:
             self._running = True

@@ -250,11 +250,14 @@ NP_MATCHING_STATES = frozenset({"playing", "seeking", "loading"})
 
 def now_playing_matches(trigger: NowPlayingTrigger, state: NpState | None) -> bool:
     """Connected and playing (or seeking or loading), in one of the trigger's apps (any app when it
-    lists none). The app is the MRP app id (plan N4): an Apple TV that reports none matches only
-    `any app`."""
+    lists none). For an Apple TV the app is the MRP app id (plan N4): one that reports none matches
+    only `any app`. An HA player's app is its app id or its app name (an untitled HA player is
+    already idle, see ha_media)."""
     if state is None or state.status != "connected" or state.play_state not in NP_MATCHING_STATES:
         return False
-    return not trigger.apps or state.app_id in trigger.apps
+    if not trigger.apps or state.app_id in trigger.apps:
+        return True
+    return trigger.entity_id is not None and state.app_name is not None and state.app_name in trigger.apps
 
 
 def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
@@ -263,7 +266,7 @@ def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
     disconnected HA client or a non-numeric state for a numeric match counts as not matching."""
     def matches(trigger: HeldTrigger) -> bool:
         if isinstance(trigger, NowPlayingTrigger):
-            return now_playing_matches(trigger, now_playing.get(trigger.device_id))
+            return now_playing_matches(trigger, now_playing.get(trigger.key))
         return ha_connected and trigger.match.matches(ha_states.get(trigger.entity_id))
 
     return matches

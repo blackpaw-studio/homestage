@@ -137,3 +137,22 @@ async def test_preview_renders_now_playing_from_the_live_state():
     assert image.size == (96, 96)
     with pytest.raises(LookupError):
         await made.preview("den-tv", now=T0)  # Now Playing keeps no history to replay
+
+
+async def test_an_ha_player_source_previews_by_its_entity_id():
+    speaker = NowPlayingSource(id="kitchen", name="Kitchen", kind="now_playing",
+                               now_playing=NowPlaying(entity_id="media_player.kitchen_speaker"))
+    seen: list[str] = []
+
+    class HaLive(Live):
+        def state(self, key):
+            seen.append(key)
+            return NpState()
+
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(speaker,), rules=())
+    made = CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=DELIVERY_ENTITIES), images=None, tiles=Tiles(),
+                   clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={},
+                   now_playing=NowPlayingKit(live=HaLive(), renderer=lambda: NowPlayingRenderer(96, TZ),
+                                             preview=NowPlayingRenderer(96, TZ)))
+    await made.preview("kitchen")
+    assert seen and set(seen) == {"media_player.kitchen_speaker"}

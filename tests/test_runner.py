@@ -750,3 +750,21 @@ async def test_a_switch_from_a_stream_to_now_playing_and_back_stops_then_starts_
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
         assert h.remuxer.params == [StreamParams(HARBOR.url, None), CardParams("den-tv"), StreamParams(HARBOR.url, None)]
+
+
+SPEAKER = rule("speaker", {"type": "now_playing", "entity_id": "media_player.kitchen_speaker", "apps": ["Spotify"],
+                           "hold_after_min": 0}, source_id="sky")
+
+
+async def test_an_ha_player_trigger_starts_from_the_hub_snapshot_keyed_by_entity_id(tmp_path):
+    from director.now_playing_state import NpState
+
+    async with Harness(tmp_path, value=settings(SPEAKER)) as h:
+        h.now_playing.set("media_player.kitchen_speaker",
+                          NpState("connected", "playing", app_id="ha.kitchen_speaker", app_name="Spotify", title="x"))
+        await settle()
+        assert h.playing == ("speaker", "sky")
+        h.now_playing.set("media_player.kitchen_speaker",
+                          NpState("connected", "idle", app_id="ha.kitchen_speaker", app_name="Spotify"))
+        await settle()
+        assert h.state == "idle"

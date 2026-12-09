@@ -18,13 +18,12 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from director.app_icons import valid_bundle_id
+from director.app_icons import HA_PLAYER_PREFIX, valid_bundle_id
 from director.ha import EntityData
 from director.now_playing_state import Event, Lost, Push, Sample
 
 MEDIA_PLAYER = re.compile(r"^media_player\.[a-z0-9_]+$")
 PROXY_PREFIX = "/api/media_player_proxy/"
-SYNTHETIC_PREFIX = "ha."
 MAX_TEXT = 512  # longer attribute text is cut; the card shows far less
 MAX_NUMBER_DIGITS = 4  # a season or episode number longer than this is not one
 
@@ -46,7 +45,7 @@ def app_key(entity_id: str, attrs: Mapping[str, Any]) -> str:
     app_id = attrs.get("app_id")
     if valid_bundle_id(app_id):
         return app_id
-    return SYNTHETIC_PREFIX + entity_id.split(".", 1)[1]
+    return HA_PLAYER_PREFIX + entity_id.split(".", 1)[1]
 
 
 def app_label(attrs: Mapping[str, Any]) -> str | None:

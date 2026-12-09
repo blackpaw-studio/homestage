@@ -8,7 +8,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -40,7 +40,8 @@ from director.card.test_card import TestCardInfo, test_card_feed
 from director.config import DEFAULT_CLIENT_NAME, Config, ConfigError, SizeConfig, load_config
 from director.hls_server import HlsEndpoint, StartSite, build_hls_app
 from director.ha import HaClient, HaService, HaStates, NullHa
-from director.ha_image import HaImages
+from director.ha_image import HaImages, HaMediaArt
+from director.ha_now_playing import HaNowPlaying, NowPlayingHub
 from director.interfaces import host_addresses
 from director.airplay_info import AirPlayInfo
 from director.apple_tv_pyatv import PyatvAppleTvs
@@ -156,6 +157,7 @@ class Services:
     gate: PairingGate | None = None
     icons: IconResolver | None = None
     icon_tasks: TaskSpawner | None = None
+    ha_now_playing: HaNowPlaying | None = None
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -166,6 +168,8 @@ class Services:
             await self.apple_tv_setup.close()
         if self.now_playing is not None:
             await self.now_playing.close()
+        if self.ha_now_playing is not None:
+            await self.ha_now_playing.close()
         if self.icon_tasks is not None:
             await self.icon_tasks.close()
         if self.gate is not None:
@@ -191,13 +195,32 @@ def card_size(cfg: Config) -> SizeConfig:
     return size if size is not None and size.w == size.h else CARD_SIZE_DEFAULT
 
 
+@dataclass(frozen=True)
+class HaPictures:
+    """What fetches pictures from HA's REST API: image entities, and media players' artwork."""
+
+    images: HaImages | None = None
+    media_art: HaMediaArt | None = None
+
+
+def build_ha_pictures(cfg: Config, clock: Clock, environ: Mapping[str, str], http: LazyHttp) -> HaPictures:
+    """The HA token reaches HaImages and HaMediaArt here and nowhere else."""
+    token = ha_token(cfg, environ)
+    if cfg.ha is None or not token:
+        return HaPictures()
+    return HaPictures(HaImages(http, cfg.ha.url, token, clock), HaMediaArt(http, cfg.ha.url, token, clock))
+
+
+class _NoMediaArt:
+    async def get(self, entity_id: str, picture: str) -> None:
+        return None
+
+
 def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsStore,
                    environ: Mapping[str, str], http: LazyHttp, version: str,
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
-                   icons: IconSource | None = None) -> CardKit:
-    """The card renderer and its sources. The HA token reaches HaImages here and nowhere else."""
-    token = ha_token(cfg, environ)
-    images = HaImages(http, cfg.ha.url, token, clock) if cfg.ha is not None and token else None
+                   icons: IconSource | None = None, images: HaImages | None = None) -> CardKit:
+    """The card renderer and its sources; `images` comes from build_ha_pictures."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     renderer = CardRenderer(card_size(cfg).w, cfg.location.zone)
 
@@ -221,12 +244,16 @@ def data_dir(cfg: Config) -> Path:
     return Path(cfg.state_path).parent
 
 
-def reported_apps(apple_tvs: AppleTvStore) -> dict[str, str | None]:
-    """Every app an Apple TV has reported playing, by bundle id (the first name seen wins)."""
+def reported_apps(apple_tvs: AppleTvStore,
+                  ha_players: Callable[[], Mapping[str, str]] | None = None) -> dict[str, str | None]:
+    """Every app an Apple TV has reported playing, by bundle id (the first name seen wins), and each
+    configured HA player's `ha.<object_id>` key by the player's name (an icon can be uploaded for it)."""
     apps: dict[str, str | None] = {}
     for device in apple_tvs.library.devices:
         for app in device.recent_apps:
             apps.setdefault(app.bundle_id, app.name)
+    for key, name in (ha_players() if ha_players is not None else {}).items():
+        apps.setdefault(key, name)
     return apps
 
 
@@ -289,7 +316,13 @@ def build_services(
     icons, icon_tasks = build_icons(cfg, settings, apple_tvs, clock, icon_fetch or icon_http_fetch(http, version))
     now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: runner and runner.now_playing_changed(),
                                     on_app=lambda bundle_id: icons.prefetch([bundle_id]))
-    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, now_playing, icons.icon_for)
+    pictures = build_ha_pictures(cfg, clock, env, http)
+    ha_now_playing = HaNowPlaying(ha, pictures.media_art or _NoMediaArt(), clock,
+                                  lambda: runner and runner.now_playing_changed(),
+                                  lambda: settings.current().ha_players(),
+                                  on_app=lambda bundle_id: icons.prefetch([bundle_id]))
+    hub = NowPlayingHub(now_playing, ha_now_playing)
+    kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images)
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
                       output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                       card_feeds=kit.feed, card_size=card_size(cfg))
@@ -303,7 +336,7 @@ def build_services(
         sun=AstralSun(cfg.location),
         ha=ha,
         configured=boot.runtime is not None,
-        now_playing=now_playing,
+        now_playing=hub,
     )
     gate = PairingGate(clock)  # one pairing at a time: the receiver wizard or Add Apple TV
     setup = build_setup(cfg, boot, runner, slot, remuxer, clock, http, gate)
@@ -312,14 +345,19 @@ def build_services(
     api_app = build_api_app(runner, cfg.resolved_allowed_hosts)
     install_receiver(api_app, setup)
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
-    install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs))
+    install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
+
+    def after_save() -> None:
+        icons.settings_saved()
+        ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
+
     replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
-                                      after_save=icons.settings_saved))
+                                      after_save=after_save))
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks)
+                    gate, icons, icon_tasks, ha_now_playing)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -336,13 +374,15 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
     _LOGGER.info("serving the API on %s:%d", cfg.api.bind_ip, cfg.api.port)
     ha_task = asyncio.create_task(services.ha.run())
     np_task = asyncio.create_task(services.now_playing.run())
+    ha_np_task = asyncio.create_task(services.ha_now_playing.run())
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
         ha_task.cancel()
         np_task.cancel()
-        await asyncio.gather(ha_task, np_task, return_exceptions=True)
+        ha_np_task.cancel()
+        await asyncio.gather(ha_task, np_task, ha_np_task, return_exceptions=True)
         await services.close()
         await api_site.cleanup()
     _LOGGER.info("stopped")
