@@ -4,6 +4,11 @@
 AirPlay: a camera stream at sunset, a delivery tracker while dinner is on its way, what the Apple TV
 is playing. When no rule matches, HomeStage stops, and the HomeView's own face comes back.
 
+> [!WARNING]
+> **Alpha software (0.x).** Expect breaking changes to settings and APIs between releases.
+> It relies on a [patched pyatv](#development), because stock pyatv can't drive a HomeView. It is
+> a personal project with no support guarantees. Issues and pull requests are welcome.
+
 ![Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a laundry progress card with its end time](docs/images/hero.png)
 
 ## What it does
