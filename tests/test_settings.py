@@ -491,6 +491,24 @@ def test_a_delivery_card_round_trips_through_to_dict():
     assert check(to_dict(s), current=s, frames={CAM_URL: FRAME}) == s
 
 
+def test_a_progress_card_round_trips_through_to_dict_and_the_file_form():
+    from director.settings import to_dict, to_file_dict
+
+    card = {**CARD, "highlight_field": None, "image_entity": None, "map": None, "layout": "progress",
+            "progress": {"end": 1, "start": None, "percent": 0, "details": [0, 1]}}
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source(card=card)]), frames={CAM_URL: FRAME})
+    assert s.source("delivery").card.layout == "progress"
+    assert to_dict(s)["sources"][1]["card"] == card
+    assert check(to_dict(s), current=s, frames={CAM_URL: FRAME}) == s
+    assert check(to_file_dict(s), current=None, frames={CAM_URL: FRAME}) == s
+
+
+def test_progress_role_indices_are_field_errors_with_the_full_path():
+    card = {**CARD, "highlight_field": None, "layout": "progress", "progress": {"end": 5}}
+    assert "sources.1.card" in " ".join(errors(raw(sources=[source("camera", crop=dict(CROP)),
+                                                              card_source(card=card)])))
+
+
 # ---- Now Playing ------------------------------------------------------------------------------
 
 NP_SOURCE = {"id": None, "name": "TV now", "kind": "now_playing", "now_playing": {"device_id": "living-room"}}

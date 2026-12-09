@@ -42,6 +42,7 @@ MAX_CARD_FIELDS = 8
 IMAGE_DOMAIN = "image"
 MAX_STATUS_VALUE = 64
 MAX_STATUS_PHASES = 32
+MAX_PROGRESS_DETAILS = 3
 SLUG_MAX = 40
 MAX_TRIGGER_APPS = 50
 _SLUG_BASE_MAX = SLUG_MAX - 4  # room for a "-NN" collision suffix
@@ -239,23 +240,42 @@ class DeliveryCard(_Model):
     status_phases: dict[StatusValue, Phase] = Field(default_factory=dict, max_length=MAX_STATUS_PHASES)
 
 
+class ProgressRoles(_Model):
+    """Which field plays each part on the progress card, by index into `Card.fields`."""
+
+    end: StrictInt
+    start: StrictInt | None = None
+    percent: StrictInt | None = None
+    details: tuple[StrictInt, ...] = Field(default=(), max_length=MAX_PROGRESS_DETAILS)
+
+    def indices(self) -> tuple[int, ...]:
+        return tuple(i for i in (self.end, self.start, self.percent, *self.details) if i is not None)
+
+
 class Card(_Model):
     title: CardTitle
     fields: tuple[CardField, ...] = Field(default=(), max_length=MAX_CARD_FIELDS)
     highlight_field: StrictInt | None = None
     image_entity: EntityId | None = None
     map: CardMap | None = None
-    layout: Literal["info", "delivery"] = "info"
+    layout: Literal["info", "delivery", "progress"] = "info"
     delivery: DeliveryCard | None = None
+    progress: ProgressRoles | None = None
 
     @model_validator(mode="after")
-    def _delivery_matches_layout(self) -> "Card":
-        if self.layout == "delivery" and self.delivery is None:
-            raise ValueError("a delivery card needs its delivery roles")
-        if self.layout != "delivery" and self.delivery is not None:
-            raise ValueError("only a delivery card takes delivery roles")
+    def _roles_match_layout(self) -> "Card":
+        for layout, roles in (("delivery", self.delivery), ("progress", self.progress)):
+            if self.layout == layout and roles is None:
+                raise ValueError(f"a {layout} card needs its {layout} roles")
+            if self.layout != layout and roles is not None:
+                raise ValueError(f"only a {layout} card takes {layout} roles")
         if self.delivery is not None and any(not 0 <= i < len(self.fields) for i in self.delivery.roles.indices()):
             raise ValueError("every delivery role must point at one of the fields")
+        if self.progress is not None:
+            if any(not 0 <= i < len(self.fields) for i in self.progress.indices()):
+                raise ValueError("every progress role must point at one of the fields")
+            if len(set(self.progress.details)) != len(self.progress.details):
+                raise ValueError("progress details must not repeat a field")
         return self
 
     @field_validator("highlight_field")
@@ -369,10 +389,14 @@ def rule_to_dict(rule: Rule) -> dict:
 
 
 def card_to_dict(card: Card) -> dict:
-    """An info card keeps the shape it had before layouts existed: no `layout` or `delivery` keys."""
+    """An info card keeps the shape it had before layouts existed: no `layout`, `delivery` or `progress`
+    keys. Any other card carries only its own layout's block."""
     data = card.model_dump(mode="json")
     if card.layout == "info":
-        del data["layout"], data["delivery"]
+        del data["layout"]
+    for layout in ("delivery", "progress"):
+        if card.layout != layout:
+            del data[layout]
     return data
 
 

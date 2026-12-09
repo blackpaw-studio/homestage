@@ -455,6 +455,22 @@ async def test_a_card_source_saves_without_a_probe_and_has_no_frame_size(client,
     assert data["settings"]["sources"][1]["kind"] == "card"
 
 
+async def test_card_layouts_round_trip_and_serialize_only_their_own_block(client, env):
+    fields = [{"label": label, "entity_id": f"sensor.washer_{label.lower()}", "attribute": None}
+              for label in ("Done", "Cycle")]
+    base = {"title": "Laundry", "fields": fields, "highlight_field": None, "image_entity": None, "map": None}
+    progress = {**base, "layout": "progress", "progress": {"end": 0, "start": None, "percent": None, "details": [1]}}
+    delivery = {**base, "layout": "delivery",
+                "delivery": {"roles": {"status": 1, "eta": 0, "origin": None, "pin": None}, "status_phases": {}}}
+    sources = [harbor(), {**CARD_SOURCE, "name": "Washer", "card": progress},
+               {**CARD_SOURCE, "name": "Courier", "card": delivery}, {**CARD_SOURCE, "name": "Plain"}]
+    assert (await put(client, body(0, sources=sources))).status == 200
+    saved = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert saved[1]["card"] == progress
+    assert saved[2]["card"] == delivery  # no "progress": null
+    assert saved[3] == {**CARD_SOURCE, "id": "plain", "name": "Plain"}  # info keeps its pre-layout shape
+
+
 async def test_a_card_snapshot_is_a_jpeg_at_the_output_size_without_a_stream_grab(client, env):
     import io
 

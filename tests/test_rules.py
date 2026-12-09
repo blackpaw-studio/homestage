@@ -248,6 +248,70 @@ def test_invalid_delivery_cards_are_rejected(payload):
         SOURCE_PATCH.validate_python(payload)
 
 
+# ---- progress layout ---------------------------------------------------------------------------
+
+PROGRESS = {"end": 0, "start": 1, "percent": 2, "details": [3, 4, 5]}
+SIX = [{**FIELD, "label": label} for label in ("Done", "Started", "Progress", "Cycle", "Program", "Temp")]
+
+
+def progress_source(**overrides) -> dict:
+    return card_source(**{"fields": SIX, "highlight_field": None, "layout": "progress", "progress": PROGRESS,
+                          **overrides})
+
+
+def test_a_progress_card_parses_its_roles():
+    card = SOURCE_PATCH.validate_python(progress_source()).card
+    assert card.layout == "progress" and card.delivery is None
+    assert (card.progress.end, card.progress.start, card.progress.percent, card.progress.details) == (0, 1, 2, (3, 4, 5))
+
+
+def test_progress_optional_roles_default_to_none_and_no_details():
+    card = SOURCE_PATCH.validate_python(progress_source(progress={"end": 0})).card
+    assert card.progress.start is None and card.progress.percent is None and card.progress.details == ()
+
+
+def test_an_info_card_loads_without_progress_roles():
+    assert SOURCE_PATCH.validate_python(card_source()).card.progress is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        card_source(layout="progress"),  # roles required
+        card_source(progress=PROGRESS, fields=SIX),  # forbidden on an info card
+        delivery_source(progress=PROGRESS),  # forbidden on a delivery card
+        progress_source(delivery=DELIVERY),  # delivery roles forbidden on a progress card
+        progress_source(progress={"end": 6}),  # out of range
+        progress_source(progress={"end": -1}),
+        progress_source(progress={"end": 0, "start": 9}),
+        progress_source(progress={"end": 0, "percent": 6}),
+        progress_source(progress={"end": 0, "details": [1, 6]}),
+        progress_source(progress={"end": 0, "details": [1, 2, 3, 4]}),  # at most 3
+        progress_source(progress={"end": 0, "details": [1, 1]}),  # no duplicates
+        progress_source(progress={"start": 1}),  # end is required
+        progress_source(progress={"end": 0, "extra": 1}),
+    ],
+)
+def test_invalid_progress_cards_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(payload)
+
+
+def test_a_field_may_hold_the_end_role_and_appear_in_details():
+    card = SOURCE_PATCH.validate_python(progress_source(progress={"end": 0, "details": [0, 3]})).card
+    assert card.progress.details == (0, 3)
+
+
+def test_card_serialization_keeps_only_the_active_layouts_block():
+    progress = source_to_dict(SOURCE.validate_python({**progress_source(), "id": "washer"}))["card"]
+    assert progress["layout"] == "progress" and "delivery" not in progress
+    assert progress["progress"] == {"end": 0, "start": 1, "percent": 2, "details": [3, 4, 5]}
+    delivery = source_to_dict(SOURCE.validate_python({**delivery_source(), "id": "d"}))["card"]
+    assert "progress" not in delivery and delivery["layout"] == "delivery"
+    info = source_to_dict(SOURCE.validate_python({**card_source(), "id": "d"}))["card"]
+    assert info == CARD
+
+
 def test_saved_sources_parse_by_kind_and_serialize_with_it():
     stream = SOURCE.validate_python({"id": "cam", "name": "Cam", "url": "rtsp://cam/x", "crop": None})
     card = SOURCE.validate_python({**card_source(), "id": "delivery"})
