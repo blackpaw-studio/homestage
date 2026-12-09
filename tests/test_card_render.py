@@ -222,15 +222,15 @@ def test_a_camera_card_shows_the_snapshot_chip_and_an_image_card_does_not():
     from datetime import timedelta
 
     picture, taken = Image.new("RGBA", (64, 64), RED), NOW - timedelta(seconds=3)
-    camera = _with_picture(_photo_card("camera.p1s"), picture, taken)
+    camera = _with_picture(_photo_card("camera.printer"), picture, taken)
     image = _with_picture(_photo_card("image.cam"), picture, taken)
-    plain = _with_picture(_photo_card("camera.p1s"), picture, None)
+    plain = _with_picture(_photo_card("camera.printer"), picture, None)
     assert image.tobytes() == plain.tobytes()  # no chip without a camera, or without a fetch time
     assert camera.tobytes() != plain.tobytes()
 
 
 def test_a_camera_card_whose_picture_was_dropped_renders_exactly_like_a_card_without_one():
-    assert (_with_picture(_photo_card("camera.p1s"), None).tobytes()
+    assert (_with_picture(_photo_card("camera.printer"), None).tobytes()
             == _with_picture(_photo_card(None), None).tobytes())
 
 
