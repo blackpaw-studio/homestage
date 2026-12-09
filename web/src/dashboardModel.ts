@@ -237,13 +237,28 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
   const retries = s.retry_attempt;
   const meta = cur.until_kind === 'manual'
     ? `Started from here at ${fmtTime(cur.start, c.tz)}. It plays above every rule for 60 minutes, or until you stop it.`
+    : cur.until_kind === 'rotation' ? rotationMeta(cur, c)
     : cur.until_kind === 'sensor' || cur.until_kind === 'hold'
       ? heldMeta(cur, rule, c)
       : `Started at ${fmtTime(started, c.tz)} · ${retries > 0 ? `after ${retries} ${retries === 1 ? 'retry' : 'retries'}` : 'no retries needed'}`;
   const heroSub = cur.until_kind === 'sensor'
     ? `${cur.rule_name} · ${rule?.trigger.type === 'now_playing' ? 'while it plays' : 'while the sensor is on'}`
+    : cur.until_kind === 'rotation' && cur.rotation
+      ? `${cur.rule_name} · rotating, ${cur.rotation.index} of ${cur.rotation.count}`
     : `${cur.rule_name}${cur.until ? ` · until ${clockOrDay(cur.until, c)}` : ''}`;
   return { ...base, pill: { text: 'Playing', tone: 'live' }, until, meta, heroSub };
+}
+
+const MINUTE_MS = 60_000;
+
+/** "Rotating · 2 of 3 · next: Skycam in 3 min": where the rotation stands while rotate rules take turns. */
+function rotationMeta(cur: CurrentShow, c: DashContext): string {
+  const r = cur.rotation;
+  if (!r) return '';
+  const next = findRule(c.settings, r.next_rule_id)?.name ?? r.next_rule_id;
+  const ms = new Date(r.slot_ends_at).getTime() - c.now.getTime();
+  const left = ms < MINUTE_MS ? '<1 min' : `${Math.round(ms / MINUTE_MS)} min`;
+  return `Rotating · ${r.index} of ${r.count} · next: ${next} in ${left}`;
 }
 
 /** "Living Room Apple TV started Severance in Apple TV+ at 8:51 PM." */

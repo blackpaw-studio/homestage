@@ -312,3 +312,32 @@ describe('Now Playing', () => {
     expect(derive({}).details.appleTvs).toEqual({ key: null, lines: [] });
   });
 });
+
+describe('rotation', () => {
+  const SKYCAM: Rule = { ...GOLDEN, id: 'skycam', name: 'Skycam', mode: 'rotate' };
+  const SLOT_END = at('21:43');
+  const rotating = (over: Partial<CurrentShow['rotation'] & object> = {}): CurrentShow => ({
+    ...GOLDEN_NOW, until: SLOT_END, until_kind: 'rotation',
+    rotation: { index: 2, count: 3, next_rule_id: 'skycam', slot_ends_at: SLOT_END, ...over },
+  });
+  const settings = { ...SETTINGS, rules: [GOLDEN, SKYCAM] };
+  const view = (current: CurrentShow, now: string) =>
+    derive({ state: 'playing', current, session_started_at: at('20:43') }, now, { settings });
+
+  it('the meta reads Rotating · position · next rule in minutes', () => {
+    expect(view(rotating(), at('21:40')).meta).toBe('Rotating · 2 of 3 · next: Skycam in 3 min');
+  });
+
+  it('under a minute left says <1 min', () => {
+    expect(view(rotating(), at('21:42')).meta).toBe('Rotating · 2 of 3 · next: Skycam in 1 min');
+    expect(view(rotating(), '2026-12-05T21:42:30Z').meta).toBe('Rotating · 2 of 3 · next: Skycam in <1 min');
+  });
+
+  it('falls back to the rule id when the next rule is gone', () => {
+    expect(view(rotating({ next_rule_id: 'gone' }), at('21:40')).meta).toBe('Rotating · 2 of 3 · next: gone in 3 min');
+  });
+
+  it('a plain show keeps its own meta', () => {
+    expect(view(GOLDEN_NOW, at('21:12')).meta).toBe('Started at 3:43 PM · no retries needed');
+  });
+});

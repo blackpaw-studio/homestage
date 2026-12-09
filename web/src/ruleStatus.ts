@@ -11,6 +11,9 @@ export interface StatusLine {
 export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): StatusLine {
   const cur = s.current;
   if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
+    if (cur.until_kind === 'rotation' && cur.rotation) {
+      return { text: `Rotating · ${cur.rotation.index} of ${cur.rotation.count}`, tone: 'live' };
+    }
     const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays' : ' while the sensor matches';
     const until = cur.until_kind === 'sensor' ? held
       : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';

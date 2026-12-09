@@ -55,3 +55,16 @@ describe('ruleStatusLine', () => {
     expect(line(tv, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the Apple TV plays', tone: 'live' });
   });
 });
+
+describe('ruleStatusLine while rotating', () => {
+  const current = { rule_id: 'golden-hour', until: '2026-12-05T21:43:00Z', until_kind: 'rotation',
+    rotation: { index: 2, count: 3, next_rule_id: 'x', slot_ends_at: '2026-12-05T21:43:00Z' } };
+
+  it('marks the rule on screen with its slot', () => {
+    expect(line(SUN, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Rotating · 2 of 3', tone: 'live' });
+  });
+
+  it('leaves the other rules on their usual line', () => {
+    expect(line(HA, { state: 'playing', current } as Partial<Status>).tone).not.toBe('live');
+  });
+});
