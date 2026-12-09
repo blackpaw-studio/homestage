@@ -11,6 +11,7 @@ import { countChanges } from '../changes';
 import { CardForm } from '../components/CardForm';
 import { CardPreview } from '../components/CardPreview';
 import { CropEditor } from '../components/CropEditor';
+import { BackendSeg, HaPlayerPick, useHaPlayer } from '../components/HaPlayerFields';
 import { AppleTvPicker, NowPlayingPreview } from '../components/NowPlayingSource';
 import { Button, Icon, Notice } from '../components/ui';
 import { BackLink } from '../components/v3';
@@ -40,7 +41,7 @@ const KINDS: ReadonlyArray<readonly [SourceKind, string, () => JSX.Element]> = [
 ];
 const KIND_FOOT: Readonly<Partial<Record<SourceKind, string>>> = {
   card: 'A card is drawn by the director from Home Assistant. It has no stream URL and no crop.',
-  now_playing: 'Drawn by the director from what an Apple TV is playing. It has no stream URL and no crop.',
+  now_playing: 'Drawn by the director from what an Apple TV or Home Assistant media player is playing. It has no stream URL and no crop.',
 };
 const GONE_WITH: Readonly<Record<SourceKind, string>> = {
   stream: 'Its URL and crop go with it.', card: 'Its card goes with it.', now_playing: 'Its Apple TV stays paired.',
@@ -104,7 +105,10 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
   const save = useEditorSave(api, loaded, onSaved);
   const tz = loaded.info.location.tz;
   const changes = draft && original ? countChanges(original, draft) : 0;
-  const lookups = useMemo(() => (draft?.kind === 'card' ? cardEntityIds(draft.card) : []), [draft]);
+  const lookups = useMemo(() => (draft?.kind === 'card' ? cardEntityIds(draft.card)
+    : draft?.kind === 'now_playing' && draft.npBackend === 'ha' && draft.entityId ? [draft.entityId] : []), [draft]);
+  const savedPlayer = original?.kind === 'now_playing' && original.id && original.npBackend === 'ha' ? original.entityId : '';
+  const haPlayer = useHaPlayer(api, savedPlayer, saves);
   const { entities, record: recordPick } = useLiveEntities(api, lookups, status.ha, saves);
   const isStream = original?.kind === 'stream' && original.id !== null;
 
@@ -255,8 +259,31 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
           </section>
 
           {isNowPlaying ? (
-            <AppleTvPicker devices={appleTvs} value={draft.deviceId} error={errors['now_playing.device_id'] ?? null}
-              onChange={(deviceId) => set({ deviceId })} />
+            <>
+              <section class="group" aria-labelledby="g-player">
+                <h2 class="group__label" id="g-player">Player</h2>
+                <ul class="list surface" style={draft.npBackend === 'ha' ? { overflow: 'visible' } : undefined}>
+                  <BackendSeg value={draft.npBackend} onChange={(npBackend) => set({ npBackend })} />
+                  {draft.npBackend === 'ha' ? (
+                    <li class="stack">
+                      <span class="k" id="player-label">Media player</span>
+                      <HaPlayerPick api={api} entityId={draft.entityId} entity={entities[draft.entityId] ?? null}
+                        invalid={'now_playing.entity_id' in errors} labelledBy="player-label"
+                        onPick={(e) => { recordPick(e); set({ entityId: e.entity_id }); }} />
+                    </li>
+                  ) : null}
+                </ul>
+                {draft.npBackend === 'ha' ? (
+                  <GroupFoot id="player-msg" error={errors['now_playing.entity_id'] ?? null}>
+                    Any Home Assistant media player: a speaker, a Cast or Plex client, a TV. No pairing needed.
+                  </GroupFoot>
+                ) : null}
+              </section>
+              {draft.npBackend === 'ha' ? null : (
+                <AppleTvPicker devices={appleTvs} value={draft.deviceId} error={errors['now_playing.device_id'] ?? null}
+                  onChange={(deviceId) => set({ deviceId })} />
+              )}
+            </>
           ) : isCard ? (
             <CardForm api={api} card={draft.card} errors={errors} entities={entities} now={now} tz={tz} mapKeyMissing={keyMissing}
               onChange={(card) => set({ card })} onPicked={recordPick} />
@@ -298,6 +325,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
           <aside class="editor__aside" aria-label="Preview">
             <NowPlayingPreview api={api} sourceId={savedNowPlaying?.id ?? null} dirty={changes > 0} version={saves} tz={tz}
               device={appleTvs?.find((d) => d.id === savedNowPlaying?.deviceId) ?? null}
+              ha={savedNowPlaying?.npBackend === 'ha' ? { name: haPlayer?.name ?? entities[savedNowPlaying.entityId]?.name ?? savedNowPlaying.entityId, player: haPlayer } : null}
               outputSize={output ? `${output.w} × ${output.h}` : '1088 × 1088'} />
           </aside>
         ) : isCard ? (

@@ -58,14 +58,19 @@ export interface HaStateTrigger {
   readonly max_min: number | null;
 }
 
-/** While an Apple TV plays; `apps` (MRP bundle ids) empty = any app. */
-export interface NowPlayingTrigger {
+/** Exactly one of an Apple TV (`device_id`) or a Home Assistant media player (`entity_id`). */
+export type PlayerKey =
+  | { readonly device_id: string; readonly entity_id?: undefined }
+  | { readonly entity_id: string; readonly device_id?: undefined };
+
+/** While the player plays; `apps` empty = any app. For an Apple TV, `apps` are MRP bundle ids; for
+ * an HA player, its app ids or app names. */
+export type NowPlayingTrigger = PlayerKey & {
   readonly type: 'now_playing';
-  readonly device_id: string;
   readonly apps: readonly string[];
   readonly hold_after_min: number;
   readonly max_min: number | null;
-}
+};
 
 export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger;
 export type TriggerType = Trigger['type'];
@@ -135,12 +140,26 @@ export interface CardSource {
   readonly card: Card;
 }
 
-/** Drawn by the director from what an Apple TV is playing; no URL and no crop. */
+/** Drawn by the director from what an Apple TV or HA media player is playing; no URL and no crop. */
 export interface NowPlayingSource {
   readonly id: string | null;
   readonly name: string;
   readonly kind: 'now_playing';
-  readonly now_playing: { readonly device_id: string };
+  readonly now_playing: PlayerKey;
+}
+
+/** GET /api/ha-players/{entity_id}: a configured HA player's live state. `apps` are trigger values
+ * (a bundle id when the player reports one, else the app name). */
+export interface HaPlayer {
+  readonly entity_id: string;
+  readonly name: string | null;
+  readonly status: 'connecting' | 'connected' | 'needs_repair';
+  readonly play_state: string;
+  readonly title: string | null;
+  readonly artist: string | null;
+  readonly app_id: string | null;
+  readonly app_name: string | null;
+  readonly apps: readonly AtvApp[];
 }
 
 export type Source = StreamSource | CardSource | NowPlayingSource;
@@ -562,6 +581,8 @@ export interface Api {
   /** Throws AppleTvInUseError while sources or rules name it. */
   removeAppleTv(id: string): Promise<void>;
   appleTvApps(id: string): Promise<readonly AtvApp[]>;
+  /** A configured HA media player's live state; rejects (404) until a saved source or rule names it. */
+  haPlayer(entityId: string): Promise<HaPlayer>;
   refreshAppleTvApps(id: string): Promise<readonly AtvApp[]>;
 
   /** Every app an Apple TV has reported, and every app with an upload. */
@@ -698,6 +719,8 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
       }
       if (!res.ok) throw await errorOf(res);
     },
+    haPlayer: async (entityId) =>
+      readJson<HaPlayer>(await fetchFn(`/api/ha-players/${encodeURIComponent(entityId)}`, { cache: 'no-store' })),
     appleTvApps: async (id) =>
       (await readJson<{ apps: AtvApp[] }>(await fetchFn(`/api/apple-tvs/${encodeURIComponent(id)}/apps`, { cache: 'no-store' }))).apps,
     refreshAppleTvApps: async (id) =>

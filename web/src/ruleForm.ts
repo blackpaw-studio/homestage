@@ -4,6 +4,7 @@ import type {
   ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, TriggerType,
 } from './api';
 import { isWholeIn, nameError, scopedErrors, type FieldErrors } from './formRules';
+import { haAppsError, validPlayerId } from './haPlayerModel';
 
 export const MAX_RULES = 20;
 export const MAX_OFFSET_MIN = 240;
@@ -108,8 +109,10 @@ function appsError(apps: readonly string[]): string | null {
 
 function nowPlayingErrors(t: NowPlayingTrigger): Errors {
   const errors: Errors = {};
-  if (!SLUG_ID.test(t.device_id)) errors['trigger.device_id'] = 'Pick an Apple TV.';
-  const apps = appsError(t.apps);
+  if (t.entity_id !== undefined) {
+    if (!validPlayerId(t.entity_id)) errors['trigger.entity_id'] = 'Pick a media player.';
+  } else if (!SLUG_ID.test(t.device_id)) errors['trigger.device_id'] = 'Pick an Apple TV.';
+  const apps = t.entity_id !== undefined ? haAppsError(t.apps) : appsError(t.apps);
   if (apps) errors['trigger.apps'] = apps;
   return { ...errors, ...heldErrors(t) };
 }

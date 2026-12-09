@@ -22,8 +22,8 @@ export interface SourcesPageProps extends PageCommon {
 function SourceMeta({ source, appleTvs }: { readonly source: Source; readonly appleTvs: readonly AppleTv[] }) {
   if (source.kind === 'card') return <>{cardSummary(source.card)}</>;
   if (source.kind === 'now_playing') {
-    const id = source.now_playing.device_id;
-    return <>Now Playing · {appleTvs.find((d) => d.id === id)?.name ?? id}</>;
+    const { device_id: id, entity_id: player } = source.now_playing;
+    return <>Now Playing · {player ?? appleTvs.find((d) => d.id === id)?.name ?? id}</>;
   }
   const kind = streamKind(source.url);
   return <span class="mono">{kind ? `${kind.kind} · ${kind.host}` : 'Unrecognised URL'}</span>;

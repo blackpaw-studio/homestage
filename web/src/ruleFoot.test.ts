@@ -67,7 +67,7 @@ describe('unitOf', () => {
 });
 
 describe('nowPlayingFoot', () => {
-  const np = (over: Partial<NowPlayingTrigger>): NowPlayingTrigger => ({
+  const np = (over: Partial<Pick<NowPlayingTrigger, 'apps' | 'hold_after_min' | 'max_min'>>): NowPlayingTrigger => ({
     type: 'now_playing', device_id: 'living-room', apps: [], hold_after_min: 5, max_min: null, ...over,
   });
   const names = { 'com.apple.TVWatchList': 'Apple TV+', 'com.disney.disneyplus': 'Disney+', 'com.plexapp.plex': 'Plex' };

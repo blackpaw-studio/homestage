@@ -1,6 +1,7 @@
 // Plain-language text for rules: summaries, hours, readback, and draft sun windows.
 // Pure; every sentence the UI shows about a rule is generated here, never typed.
 import type { ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SunEvent, SunTrigger, Trigger, WindowSpan } from './api';
+import { playerKeyOf } from './haPlayerModel';
 import { minutesOfDay } from './format';
 
 const MINUTE_MS = 60_000;
@@ -98,7 +99,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
     case 'sun': return sunSummary(t);
     case 'schedule': return `${daysText(t.days)} · ${clock12(t.start)} – ${clock12(t.end)}`;
     case 'ha_state': return `While ${subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
-    case 'now_playing': return nowPlayingSummary(t, subjectName ?? t.device_id, apps);
+    case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
   }
 }
 
@@ -167,7 +168,7 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
       ];
     case 'now_playing':
       return [
-        ...head, t(' while '), b(subjectName ?? trig.device_id), ...appParts(trig.apps, apps), ...hours,
+        ...head, t(' while '), b(subjectName ?? playerKeyOf(trig)), ...appParts(trig.apps, apps), ...hours,
         t(trig.apps.length ? '. Other apps don’t start it.' : '.'),
         t(` It keeps playing for ${trig.hold_after_min} min after it pauses, stops or switches app${capText(trig.max_min)}.`),
       ];

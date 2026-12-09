@@ -3,7 +3,7 @@ import type { Rule, Status, TriggerType } from './api';
 import { dayOffset, fmtDay, fmtTime } from './format';
 import { playingSummary } from './atvModel';
 import { clock12, hoursText, inHours, triggerSummary } from './ruleText';
-import { appNamesOf, appleTvName, appleTvOf, dismissedToday, sourceName, type DashContext } from './dashContext';
+import { appNamesOf, appleTvOf, dismissedToday, playerName, sourceName, type DashContext } from './dashContext';
 
 export interface UpNextRow {
   readonly ruleId: string;
@@ -62,7 +62,7 @@ function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When
   }
   const skipped = s.state === 'backoff_today' || s.skip_until !== null;
   if (rule.trigger.type === 'ha_state') return sensorWhen(rule, s, c, skipped);
-  if (rule.trigger.type === 'now_playing') return nowPlayingWhen(rule, rule.trigger.device_id, c, skipped);
+  if (rule.trigger.type === 'now_playing') return nowPlayingWhen(rule, rule.trigger.device_id ?? '', c, skipped);
   if (!at) return { when: '—', whenSub: 'Nothing in the next few days', tone: 'wait', dim: skipped };
   const stopped = dismissedToday(s, c)?.rule_id === rule.id ? ' · stopped today' : '';
   return { when: fmtTime(at, c.tz), whenSub: `${dayLabel(at, c)}${stopped}`, tone: '', dim: skipped };
@@ -77,8 +77,8 @@ export function deriveUpNext(s: Status, c: DashContext): UpNextRow[] {
     const hours = rule.active_hours ? ` · ${hoursText(rule.active_hours)}` : '';
     const trig = rule.trigger;
     const subject = trig.type === 'ha_state' ? c.entityNames[trig.entity_id]
-      : trig.type === 'now_playing' ? appleTvName(c, trig.device_id) : undefined;
-    const apps = trig.type === 'now_playing' ? appNamesOf(c, trig.device_id) : {};
+      : trig.type === 'now_playing' ? playerName(c, trig) : undefined;
+    const apps = trig.type === 'now_playing' ? appNamesOf(c, trig.device_id ?? '') : {};
     return [{
       ruleId: o.rule_id,
       name: rule.name,

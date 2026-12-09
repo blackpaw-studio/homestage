@@ -4,6 +4,7 @@
 import type { Card, CropSquare, Source, SourceKind } from './api';
 import { emptyCard, toCardPayload, validateCard } from './cardForm';
 import { nameError, scopedErrors, type FieldErrors } from './formRules';
+import { backendOf, validPlayerId, type Backend } from './haPlayerModel';
 
 export interface SourceDraft {
   readonly id: string | null;
@@ -12,8 +13,12 @@ export interface SourceDraft {
   readonly url: string;
   readonly crop: CropSquare | null;
   readonly card: Card;
+  /** Which player a Now Playing source draws: an Apple TV or an HA media player. */
+  readonly npBackend: Backend;
   /** The Apple TV a Now Playing source draws; '' until one is picked. */
   readonly deviceId: string;
+  /** The HA media player a Now Playing source draws; '' until one is picked. */
+  readonly entityId: string;
 }
 
 export const MAX_SOURCES = 20;
@@ -21,13 +26,16 @@ export const MAX_URL_LENGTH = 2048;
 export const URL_SCHEMES: readonly string[] = ['http:', 'https:', 'rtsp:', 'rtsps:'];
 
 export const emptySource = (): SourceDraft =>
-  ({ id: null, name: '', kind: 'stream', url: '', crop: null, card: emptyCard(), deviceId: '' });
+  ({ id: null, name: '', kind: 'stream', url: '', crop: null, card: emptyCard(), npBackend: 'apple_tv', deviceId: '', entityId: '' });
 
 export function toDraft(s: Source): SourceDraft {
   const base = { ...emptySource(), id: s.id, name: s.name };
   switch (s.kind) {
     case 'card': return { ...base, kind: 'card', card: s.card };
-    case 'now_playing': return { ...base, kind: 'now_playing', deviceId: s.now_playing.device_id };
+    case 'now_playing': return {
+      ...base, kind: 'now_playing', npBackend: backendOf(s.now_playing),
+      deviceId: s.now_playing.device_id ?? '', entityId: s.now_playing.entity_id ?? '',
+    };
     case 'stream': return { ...base, kind: 'stream', url: s.url, crop: s.crop };
   }
 }
@@ -64,7 +72,7 @@ function cropErrors(crop: CropSquare): Record<string, string> {
 }
 
 /** Keys are `name`, then `url` and `crop.x|y|size` for a stream, `card.*` for a card or
- * `now_playing.device_id` for Now Playing. Frame fit and the device's existence are checked by the
+ * `now_playing.device_id` or `now_playing.entity_id` for Now Playing. Frame fit and the device's existence are checked by the
  * server. Empty means valid. */
 export function validateSource(s: SourceDraft): FieldErrors {
   const errors: Record<string, string> = {};
@@ -72,6 +80,9 @@ export function validateSource(s: SourceDraft): FieldErrors {
   if (name) errors.name = name;
   if (s.kind === 'card') return { ...errors, ...validateCard(s.card) };
   if (s.kind === 'now_playing') {
+    if (s.npBackend === 'ha') {
+      return validPlayerId(s.entityId) ? errors : { ...errors, 'now_playing.entity_id': 'Pick a media player.' };
+    }
     return s.deviceId ? errors : { ...errors, 'now_playing.device_id': 'Pick an Apple TV.' };
   }
   const url = urlError(s.url.trim());
@@ -89,7 +100,10 @@ export function toSourcePayload(s: SourceDraft): Source {
   const base = { id: s.id, name: s.name.trim() };
   switch (s.kind) {
     case 'card': return { ...base, kind: 'card', card: toCardPayload(s.card) };
-    case 'now_playing': return { ...base, kind: 'now_playing', now_playing: { device_id: s.deviceId } };
+    case 'now_playing': return {
+      ...base, kind: 'now_playing',
+      now_playing: s.npBackend === 'ha' ? { entity_id: s.entityId } : { device_id: s.deviceId },
+    };
     case 'stream': return { ...base, kind: 'stream', url: s.url.trim(), crop: s.crop };
   }
 }

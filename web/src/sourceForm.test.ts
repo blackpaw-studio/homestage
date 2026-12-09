@@ -144,3 +144,22 @@ describe('the Now Playing kind', () => {
     expect(emptySource().deviceId).toBe('');
   });
 });
+
+describe('a Now Playing source on an HA media player', () => {
+  const HA_NP: NowPlayingSource = { id: 'kitchen', name: 'Kitchen', kind: 'now_playing', now_playing: { entity_id: 'media_player.kitchen_speaker' } };
+
+  it('round-trips and sends only the entity', () => {
+    const draft = toDraft(HA_NP);
+    expect(draft).toMatchObject({ npBackend: 'ha', entityId: 'media_player.kitchen_speaker', deviceId: '' });
+    expect(toSourcePayload(draft)).toEqual(HA_NP);
+    expect(toDraft(NP).npBackend).toBe('apple_tv');
+  });
+
+  it('needs a media player id, and keeps the Apple TV pick when switching back', () => {
+    const draft = { ...toDraft(NP), npBackend: 'ha' as const };
+    expect(validateSource(draft)).toEqual({ 'now_playing.entity_id': 'Pick a media player.' });
+    expect(validateSource({ ...draft, entityId: 'light.kitchen' })).toHaveProperty('now_playing.entity_id');
+    expect(validateSource({ ...draft, entityId: 'media_player.den' })).toEqual({});
+    expect(toSourcePayload({ ...draft, npBackend: 'apple_tv' })).toEqual(NP);
+  });
+});

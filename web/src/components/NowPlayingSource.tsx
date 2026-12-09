@@ -1,7 +1,7 @@
 // The source editor's Now Playing parts: the Apple TV pick list
 // with each device's playing line, and the preview aside with the director's drawn frame.
 // Styling, so a TDD exception; the words come from atvModel.ts.
-import type { Api, AppleTv } from '../api';
+import type { Api, AppleTv, HaPlayer } from '../api';
 import { fmtTime } from '../format';
 import { NowLine } from './AppleTv';
 import { useSnapshot } from './CardPreview';
@@ -56,11 +56,20 @@ export interface NowPlayingPreviewProps {
   readonly sourceId: string | null;
   /** The saved source's Apple TV. */
   readonly device: AppleTv | null;
+  /** The saved source's HA media player, when it draws one: its name and live state. */
+  readonly ha?: { readonly name: string; readonly player: HaPlayer | null } | null;
   readonly dirty: boolean;
   /** Changes on every save, so the preview redraws at once. */
   readonly version: number;
   readonly tz: string;
   readonly outputSize: string;
+}
+
+function haPreviewMeta(name: string, p: HaPlayer | null, at: Date, tz: string): string {
+  if (!p || p.status !== 'connected') return `${name} isn’t available in Home Assistant. The card says so until it is.`;
+  const playing = !!p.title?.trim() && ['playing', 'seeking', 'loading', 'paused'].includes(p.play_state);
+  if (!playing) return `${name} is on, but nothing is playing. A rule that shows this source now gets the card above.`;
+  return `Live from ${name} at ${fmtTime(at.toISOString(), tz)}; the bar moves once a second while it plays.`;
 }
 
 function previewMeta(device: AppleTv | null, at: Date, tz: string): string {
@@ -73,12 +82,12 @@ function previewMeta(device: AppleTv | null, at: Date, tz: string): string {
   return `Live from ${device.name} at ${fmtTime(at.toISOString(), tz)}. ${art}; the bar moves once a second while it plays.`;
 }
 
-export function NowPlayingPreview({ api, sourceId, device, dirty, version, tz, outputSize }: NowPlayingPreviewProps) {
+export function NowPlayingPreview({ api, sourceId, device, ha = null, dirty, version, tz, outputSize }: NowPlayingPreviewProps) {
   const { shot, problem, refresh } = useSnapshot(api, sourceId, version, sourceId !== null);
   if (!sourceId) {
     return (
       <section class="card surface card-preview" aria-live="polite" aria-label="Preview">
-        <div class="card-preview__empty">{Icon.nowPlaying()}<b>No preview yet</b><p>Pick an Apple TV and the director draws what it’s playing here.</p></div>
+        <div class="card-preview__empty">{Icon.nowPlaying()}<b>No preview yet</b><p>Pick a player and the director draws what it’s playing here.</p></div>
         <div class="card-preview__head"><b>On the HomeView</b></div>
         <p class="card-preview__meta">{outputSize} · live once the source is saved</p>
       </section>
@@ -86,10 +95,10 @@ export function NowPlayingPreview({ api, sourceId, device, dirty, version, tz, o
   }
   const meta = dirty ? <><b>Save to update the preview.</b> This is the saved source.</>
     : problem ? <span class="meta--error">{problem}</span>
-      : shot ? previewMeta(device, shot.at, tz) : 'Drawing the card…';
+      : shot ? (ha ? haPreviewMeta(ha.name, ha.player, shot.at, tz) : previewMeta(device, shot.at, tz)) : 'Drawing the card…';
   return (
     <section class="card surface card-preview" aria-live="polite" aria-label="Preview">
-      {shot ? <img class="card-preview__img" src={shot.url} alt={`Preview: what ${device?.name ?? 'the Apple TV'} is playing`} width={1088} height={1088} />
+      {shot ? <img class="card-preview__img" src={shot.url} alt={`Preview: what ${ha?.name ?? device?.name ?? 'the Apple TV'} is playing`} width={1088} height={1088} />
         : <div class="card-preview__empty skeleton" aria-hidden="true" />}
       <div class="card-preview__head">
         <b>On the HomeView</b>

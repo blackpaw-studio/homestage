@@ -1,10 +1,12 @@
 // One rule: Rule / When / Active hours, the save bar, an inline delete, and the readback aside.
 import { Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { AppleTv, AtvApp, HaEntity, Rule, RulesSettings, Trigger, TriggerType } from '../api';
+import type { AppleTv, AtvApp, HaEntity, HaPlayer, Rule, RulesSettings, Trigger, TriggerType } from '../api';
 import { matchesNow, playingSummary } from '../atvModel';
 import { countChanges } from '../changes';
+import { useHaPlayer } from '../components/HaPlayerFields';
 import { NowPlayingFields, useAppList } from '../components/NowPlayingFields';
+import { matchesNowHa, playerSummary } from '../haPlayerModel';
 import { BackLink, Thumb } from '../components/v3';
 import { Button, Icon, Notice } from '../components/ui';
 import { fmtAtDay, fmtRange, fmtTime } from '../format';
@@ -60,6 +62,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const npTrigger = draft?.trigger.type === 'now_playing' ? draft.trigger : null;
   const atv = (npTrigger && appleTvs?.find((d) => d.id === npTrigger.device_id)) || null;
   const appList = useAppList(api, npTrigger?.device_id ?? '', atv?.paired.companion ?? false, atv?.status === 'connected');
+  const haPlayer = useHaPlayer(api, npTrigger?.entity_id ?? '', savedAt ?? '');
 
   useEffect(() => onDirtyChange(changes > 0), [changes, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -83,7 +86,10 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const entity = trig.type === 'ha_state' ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
   const unit = entity ? unitOf(entity.state) : '';
   const apps = appNames(atv, appList.apps);
-  const subject = trig.type === 'now_playing' ? atv?.name ?? 'the Apple TV' : entity?.name;
+  const haEntity = trig.type === 'now_playing' && trig.entity_id !== undefined
+    ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
+  const subject = trig.type !== 'now_playing' ? entity?.name
+    : trig.entity_id !== undefined ? haPlayer?.name ?? haEntity?.name ?? 'the media player' : atv?.name ?? 'the Apple TV';
   const source = sources.find((s) => s.id === draft.source_id);
   const set = (patch: Partial<Rule>) => setDraft({ ...draft, ...patch });
 
@@ -91,8 +97,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
     setStash({ ...stash, [trig.type]: trig });
     const next = stash[type] ?? switchTrigger(draft, type).trigger;
     // With one Apple TV there's nothing to pick.
-    const only = next.type === 'now_playing' && !next.device_id && appleTvs?.length === 1 ? appleTvs[0] : null;
-    set({ trigger: only && next.type === 'now_playing' ? { ...next, device_id: only.id } : next });
+    const only = next.type === 'now_playing' && next.device_id === '' && appleTvs?.length === 1 ? appleTvs[0] : null;
+    set({ trigger: only && next.type === 'now_playing' ? { ...next, device_id: only.id, entity_id: undefined } : next });
   };
 
   const apply = (payload: Rule) => (base: RulesSettings): RulesSettings => {
@@ -205,7 +211,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               ) : trig.type === 'ha_state' ? (
                 <SensorFields api={api} trigger={trig} entity={entity} unit={unit} errors={errors} onPick={setPicked} onChange={(t) => set({ trigger: t })} />
               ) : (
-                <NowPlayingFields trigger={trig} list={appList} devices={appleTvs} errors={errors} onChange={(t) => set({ trigger: t })} />
+                <NowPlayingFields api={api} trigger={trig} haPlayer={haPlayer} haEntity={haEntity} onPickEntity={setPicked}
+                  list={appList} devices={appleTvs} errors={errors} onChange={(t) => set({ trigger: t })} />
               )}
             </ul>
             {(() => {
@@ -268,7 +275,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
             <div style={{ display: 'grid', gap: 'var(--s-4)' }}>
               <p class="readback__text"><Parts parts={readback(draft, source?.name ?? 'no source', subject, unit, apps)} /></p>
               <dl>
-                {facts(draft, original, changes, status, now, tz, entity, atv).map(([k, v, tone]) => (
+                {facts(draft, original, changes, status, now, tz, entity, atv, haPlayer).map(([k, v, tone]) => (
                   <Fragment key={k}>
                     <dt>{k}</dt>
                     <dd class={tone ? `is-${tone}` : undefined}>{v}</dd>
@@ -287,7 +294,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
 type Fact = readonly [string, string, ('wait' | 'live')?];
 
 function facts(draft: Rule, original: Rule, changes: number, status: EditorProps['status'], now: Date, tz: string,
-  entity: HaEntity | null, atv: AppleTv | null): Fact[] {
+  entity: HaEntity | null, atv: AppleTv | null, haPlayer: HaPlayer | null): Fact[] {
   const t = draft.trigger;
   if (t.type === 'sun') {
     const day = (d: typeof status.sun.today) => {
@@ -297,6 +304,10 @@ function facts(draft: Rule, original: Rule, changes: number, status: EditorProps
     return [['Today', day(status.sun.today)], ['Tomorrow', day(status.sun.tomorrow)]];
   }
   if (t.type === 'ha_state') return [['Sensor now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
+  if (t.type === 'now_playing' && t.entity_id !== undefined) {
+    const now = playerSummary(haPlayer);
+    return [['Player now', now.text, now.live ? 'live' : 'wait'], ['Matches now', matchesNowHa(t.apps, haPlayer) ? 'Yes' : 'No']];
+  }
   if (t.type === 'now_playing') {
     if (!atv) return [['Apple TV now', '—']];
     const now = playingSummary(atv);

@@ -4,7 +4,7 @@ import { dashboardLines } from './atvModel';
 import { dayOffset, fmtAtDay, fmtDay, fmtFromNow, fmtTime, fmtWhen } from './format';
 import { appsText, clock12, inHours } from './ruleText';
 import {
-  DISMISSALS, MANUAL, appNamesOf, appleTvName, appleTvOf, dismissedToday, findRule, sourceName, type DashContext,
+  DISMISSALS, MANUAL, appNamesOf, appleTvOf, dismissedToday, findRule, playerName, sourceName, type DashContext,
 } from './dashContext';
 import { deriveUpNext, type UpNextRow } from './upNext';
 
@@ -119,7 +119,7 @@ const HA_DETAIL: Readonly<Record<Status['ha'], DashboardView['details']['ha']>> 
  * rule whose Apple TV can still match. */
 function canWait(r: Rule, s: Status, c: DashContext): boolean {
   if (r.trigger.type === 'ha_state') return s.ha === 'connected';
-  return r.trigger.type === 'now_playing' && appleTvOf(c, r.trigger.device_id)?.status !== 'needs_repair';
+  return r.trigger.type === 'now_playing' && appleTvOf(c, r.trigger.device_id ?? '')?.status !== 'needs_repair';
 }
 
 /** The first enabled sensor or Now Playing rule that could start now. */
@@ -131,7 +131,7 @@ function armedSensor(s: Status, c: DashContext): Rule | undefined {
 
 /** " in Apple TV+, Disney+ or Plex", or nothing for any app. */
 const appsIn = (t: NowPlayingTrigger, c: DashContext): string =>
-  (t.apps.length ? ` in ${appsText(t.apps, appNamesOf(c, t.device_id))}` : '');
+  (t.apps.length ? ` in ${appsText(t.apps, appNamesOf(c, t.device_id ?? ''))}` : '');
 
 const nextTimed = (s: Status) => (s.next?.at ? s.next : null);
 
@@ -181,7 +181,7 @@ function idleBody(s: Status, c: DashContext): Body {
   if (armed) {
     const until = armed.active_hours ? `, until ${clock12(armed.active_hours.end)}` : '';
     if (armed.trigger.type === 'now_playing') {
-      const device = appleTvName(c, armed.trigger.device_id);
+      const device = playerName(c, armed.trigger);
       return {
         pill: PILL.idle, headline: text(`Waiting on ${device}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
         meta: `Shows when it plays${appsIn(armed.trigger, c)}${until}.${timedPhrase ? ` After that, ${timedPhrase}.` : ''}`,
@@ -248,8 +248,8 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
 
 /** "Living Room Apple TV started Severance in Apple TV+ at 8:51 PM." */
 function startedPlaying(t: NowPlayingTrigger, at: string, c: DashContext): string {
-  const device = appleTvName(c, t.device_id);
-  const np = appleTvOf(c, t.device_id)?.now_playing;
+  const device = playerName(c, t);
+  const np = t.device_id !== undefined ? appleTvOf(c, t.device_id)?.now_playing : undefined;
   const what = np?.series || np?.title || 'playing';
   const app = np?.app_name || np?.app_id;
   return `${device} started ${what}${app ? ` in ${app}` : ''} at ${fmtTime(at, c.tz)}.`;
@@ -260,7 +260,7 @@ function heldMeta(cur: CurrentShow, rule: Rule | undefined, c: DashContext): str
   if (rule?.trigger.type === 'now_playing') {
     return cur.until_kind === 'sensor'
       ? startedPlaying(rule.trigger, cur.start, c)
-      : `${appleTvName(c, rule.trigger.device_id)} stopped playing. The show plays out its hold.`;
+      : `${playerName(c, rule.trigger)} stopped playing. The show plays out its hold.`;
   }
   return cur.until_kind === 'sensor'
     ? `${entityOf(rule, c)} turned on at ${fmtTime(cur.start, c.tz)} and is still on.`

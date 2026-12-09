@@ -1,8 +1,10 @@
-// The rule editor's Now Playing trigger rows: the Apple TV
+// The rule editor's Now Playing trigger rows: the player backend (Apple TV or HA media player), the Apple TV
 // picker, the app multi-select (chips plus a search listbox that stays open while you choose), and
 // the hold and cap rows. Styling and wiring, so a TDD exception; the logic is in ruleForm.ts.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import type { Api, AppleTv, AtvApp, NowPlayingTrigger } from '../api';
+import type { Api, AppleTv, AtvApp, HaEntity, HaPlayer, NowPlayingTrigger } from '../api';
+import { backendOf, switchBackend } from '../haPlayerModel';
+import { BackendSeg, HaAppSelect, HaPlayerPick } from './HaPlayerFields';
 import type { FieldErrors } from '../formRules';
 import { hashFor } from '../navigation';
 import { HeldRows } from '../pages/ruleFields';
@@ -202,7 +204,13 @@ function AppMultiSelect({ trigger, device, list, onChange }: AppMultiSelectProps
 }
 
 export interface NowPlayingFieldsProps {
+  readonly api: Api;
   readonly trigger: NowPlayingTrigger;
+  /** The picked HA player's live state (null until saved, or for an Apple TV). */
+  readonly haPlayer: HaPlayer | null;
+  /** The picked HA player as the picker shows it, when known. */
+  readonly haEntity: HaEntity | null;
+  readonly onPickEntity: (e: HaEntity) => void;
   /** The picked Apple TV's app list, from useAppList (the editor also names apps from it). */
   readonly list: AppListState;
   /** Null while GET /api/apple-tvs loads. */
@@ -211,10 +219,31 @@ export interface NowPlayingFieldsProps {
   readonly onChange: (t: NowPlayingTrigger) => void;
 }
 
-export function NowPlayingFields({ trigger, list, devices, errors, onChange }: NowPlayingFieldsProps) {
+export function NowPlayingFields({ api, trigger, haPlayer, haEntity, onPickEntity, list, devices, errors, onChange }: NowPlayingFieldsProps) {
+  const backend = backendOf(trigger);
+  const held = (
+    <HeldRows trigger={trigger} errors={errors} onChange={onChange}
+      holdLabel="Keep showing after" holdHint="it pauses, stops or switches app" capHint="even if it’s still playing" />
+  );
+  const seg = <BackendSeg value={backend} onChange={(b) => onChange(switchBackend(trigger, b))} />;
+  if (trigger.entity_id !== undefined) {
+    return (
+      <>
+        {seg}
+        <li class="stack">
+          <span class="k" id="player-label">Media player</span>
+          <HaPlayerPick api={api} entityId={trigger.entity_id} entity={haEntity} invalid={has(errors, 'trigger.entity_id')} labelledBy="player-label"
+            onPick={(e) => { onPickEntity(e); onChange({ ...trigger, entity_id: e.entity_id }); }} />
+        </li>
+        <HaAppSelect trigger={trigger} player={haPlayer} onChange={onChange} />
+        {held}
+      </>
+    );
+  }
   const device = devices?.find((d) => d.id === trigger.device_id) ?? null;
   return (
     <>
+      {seg}
       <li class="stack">
         <span class="k" id="dev-label">Apple TV</span>
         {devices ? (
@@ -223,8 +252,7 @@ export function NowPlayingFields({ trigger, list, devices, errors, onChange }: N
         ) : <span class="secondary">Loading…</span>}
       </li>
       <AppMultiSelect trigger={trigger} device={device} list={list} onChange={onChange} />
-      <HeldRows trigger={trigger} errors={errors} onChange={onChange}
-        holdLabel="Keep showing after" holdHint="it pauses, stops or switches app" capHint="even if it’s still playing" />
+      {held}
     </>
   );
 }

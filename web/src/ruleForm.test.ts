@@ -229,3 +229,18 @@ describe('the apps row without the app list', () => {
     expect(appsOffText(2)).toBe('Only the chosen apps start this rule. Pair the app list to add others.');
   });
 });
+
+describe('a Now Playing trigger on an HA media player', () => {
+  const HA_NP: NowPlayingTrigger = { type: 'now_playing', entity_id: 'media_player.kitchen_speaker', apps: ['Apple Music'], hold_after_min: 5, max_min: null };
+
+  it('takes app names, and needs a media player', () => {
+    expect(errors(withTrigger(HA_NP))).toEqual({});
+    expect(errors(withTrigger({ ...HA_NP, entity_id: '' }))).toEqual({ 'trigger.entity_id': 'Pick a media player.' });
+    expect(errors(withTrigger({ ...HA_NP, entity_id: 'light.x' }))).toHaveProperty('trigger.entity_id');
+    expect(errors(withTrigger({ ...HA_NP, apps: ['a\nb'] }))).toHaveProperty('trigger.apps');
+  });
+
+  it('an Apple TV trigger still refuses an app name', () => {
+    expect(errors(withTrigger({ ...NP, apps: ['Apple Music'] }))).toHaveProperty('trigger.apps');
+  });
+});

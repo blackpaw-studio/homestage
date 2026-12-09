@@ -30,6 +30,10 @@ export const appleTvOf = (c: DashContext, id: string): AppleTv | undefined =>
 
 export const appleTvName = (c: DashContext, id: string): string => appleTvOf(c, id)?.name ?? id;
 
+/** A Now Playing trigger's player by name: the Apple TV's, or the HA media player's friendly name. */
+export const playerName = (c: DashContext, k: { readonly device_id?: string; readonly entity_id?: string }): string =>
+  (k.entity_id !== undefined ? c.entityNames[k.entity_id] ?? k.entity_id : appleTvName(c, k.device_id ?? ''));
+
 /** Names for an Apple TV's apps: its installed list when loaded, then what it's been seen playing. */
 export const appNamesOf = (c: DashContext, id: string): Readonly<Record<string, string>> => ({
   ...c.installedApps?.[id],
