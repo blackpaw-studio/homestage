@@ -198,3 +198,56 @@ async def test_the_hub_routes_both_kinds_of_key_and_merges_snapshots(env):
     assert seen == ["living-room", KITCHEN]
     remove()
     assert atv.listeners == []
+
+
+async def test_a_failed_artwork_fetch_is_retried_after_a_minute_without_any_update(env):
+    ha, art, np, _, renders, _ = env
+    image, art.image = art.image, None
+    ha.set(KITCHEN, "paused", **PLAYING)
+    await settle()
+    assert np.artwork(KITCHEN) is None and len(art.calls) == 1
+    art.image = image
+    await np._clock.advance(59)
+    assert len(art.calls) == 1
+    await np._clock.advance(1)
+    await settle()
+    assert len(art.calls) == 2 and np.artwork(KITCHEN) is image and renders[-1] == KITCHEN
+
+
+async def test_a_retry_is_dropped_once_the_picture_changed(env):
+    ha, art, np, _, _, _ = env
+    art.image = None
+    ha.set(KITCHEN, "playing", **PLAYING)
+    await settle()
+    ha.set(KITCHEN, "playing", **{**PLAYING, "entity_picture": PICTURE + "2"})
+    await settle()
+    calls = len(art.calls)
+    await np._clock.advance(60)
+    await settle()
+    assert [c for c in art.calls[calls:] if c[1] == PICTURE] == []
+
+
+async def test_an_app_name_change_alone_wakes_the_runner(env):
+    ha, _, np, wakes, _, _ = env
+    ha.set(KITCHEN, "playing", **{**PLAYING, "app_name": "TV"})
+    wakes.clear()
+    ha.set(KITCHEN, "playing", **{**PLAYING, "app_name": "Spotify"})
+    assert wakes and np.state(KITCHEN).app_name == "Spotify"
+
+
+async def test_a_rule_on_the_player_matches_through_the_hub_from_live_updates(env):
+    from director.evaluator import held_matches
+    from director.rules import RulePatch
+
+    ha, _, np, _, _, _ = env
+    hub = NowPlayingHub(StubAppleTv(), np)
+    trigger = RulePatch.model_validate({
+        "name": "Kitchen", "enabled": True, "source_id": "kitchen", "active_hours": None,
+        "trigger": {"type": "now_playing", "entity_id": KITCHEN, "apps": ["Spotify"]}}).trigger
+    matches = lambda: held_matches({}, True, hub.snapshot())(trigger)  # noqa: E731
+    ha.set(KITCHEN, "playing", **{**PLAYING, "app_name": "Radio"})
+    assert not matches()
+    ha.set(KITCHEN, "playing", **{**PLAYING, "app_name": "Spotify"})
+    assert matches()
+    ha.set(KITCHEN, "playing", **{**PLAYING, "app_name": "Spotify", "media_title": None})
+    assert not matches()

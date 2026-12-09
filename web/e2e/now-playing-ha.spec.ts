@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-06T12:00:00-05:00'));
 });
 
-test('a Now Playing source on an HA media player draws its title and artwork', async ({ page }) => {
+test('a Now Playing source on an HA media player draws its artwork, and the player reports its title', async ({ page }) => {
   await page.goto('/#/sources/new');
   await page.locator('#name').fill('Kitchen');
   await page.getByRole('radio', { name: 'Now Playing' }).check();

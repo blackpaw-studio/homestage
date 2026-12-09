@@ -72,7 +72,10 @@ def _sample(entity_id: str, state: str, attrs: Mapping[str, Any]) -> Sample:
     play_state = _PLAY_STATES.get(state, "idle")
     if play_state in _UNTITLED_IDLE and not title:
         play_state = "idle"
-    picture = attrs.get("entity_picture")
+    # A player whose art is remotely accessible publishes the remote URL as entity_picture and its
+    # proxy path as entity_picture_local; only a proxy path is ever used.
+    picture = next((p for p in (attrs.get("entity_picture"), attrs.get("entity_picture_local"))
+                    if artwork_path(entity_id, p) is not None), None)
     content_type = attrs.get("media_content_type")
     return Sample(
         play_state=play_state,
@@ -86,7 +89,7 @@ def _sample(entity_id: str, state: str, attrs: Mapping[str, Any]) -> Sample:
         episode=_whole(attrs.get("media_episode")),
         position=_seconds(attrs.get("media_position")),
         duration=_seconds(attrs.get("media_duration")),
-        artwork_id=picture if artwork_path(entity_id, picture) is not None else None,
+        artwork_id=picture,
         media_type=_MEDIA_TYPES.get(content_type) if isinstance(content_type, str) else None,
     )
 

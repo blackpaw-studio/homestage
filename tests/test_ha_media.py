@@ -180,3 +180,12 @@ def test_a_rejected_picture_leaves_no_artwork_id():
 def test_a_malformed_url_is_rejected_not_raised(picture):
     assert artwork_path(PLAYER, picture) is None
     assert sample(entity_picture=picture).artwork_id is None
+
+
+def test_a_remotely_accessible_player_falls_back_to_its_local_proxy_picture():
+    local = f"/api/media_player_proxy/{PLAYER}?token=abc&cache=9"
+    s = sample(entity_picture="https://cdn.example/art.jpg", entity_picture_local=local)
+    assert s.artwork_id == local
+    assert sample(entity_picture="https://cdn.example/art.jpg",
+                  entity_picture_local="/api/media_player_proxy/media_player.other").artwork_id is None
+    assert sample(entity_picture_local=local).artwork_id == PICTURE  # the proxy picture wins when valid

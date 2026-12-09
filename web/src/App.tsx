@@ -27,7 +27,13 @@ export function App() {
   const frames = useFrames(api);
   const info = store.data?.info;
   const entityIds = useMemo(
-    () => (store.data?.settings.rules ?? []).flatMap((r) => (r.trigger.type === 'ha_state' ? [r.trigger.entity_id] : [])),
+    () => [
+      ...(store.data?.settings.rules ?? []).flatMap((r) => (r.trigger.type === 'ha_state' || r.trigger.type === 'now_playing'
+        ? (r.trigger.entity_id !== undefined ? [r.trigger.entity_id] : []) : [])),
+      // HA media players named by Now Playing sources and rules, so the dashboard and lists show their names.
+      ...(store.data?.settings.sources ?? []).flatMap((s) => (s.kind === 'now_playing' && s.now_playing.entity_id !== undefined
+        ? [s.now_playing.entity_id] : [])),
+    ],
     [store.data],
   );
   const entities = useEntities(api, entityIds, info?.ha);
@@ -98,7 +104,7 @@ export function App() {
     switch (loc.page) {
       case 'rules': return <RulesPage {...common} loaded={data} entities={entities} onSaved={store.replace} reload={store.reload} />;
       case 'rule': return <RuleEditor key={loc.id} {...editor} id={loc.id} entities={entities} appleTvs={devices ?? null} />;
-      case 'sources': return <SourcesPage {...common} loaded={data} onSaved={store.replace} reload={store.reload} go={go} appleTvs={devices ?? []} />;
+      case 'sources': return <SourcesPage {...common} loaded={data} onSaved={store.replace} reload={store.reload} go={go} appleTvs={devices ?? []} entities={entities} />;
       case 'source': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={loc.appleTv ?? null} appleTvs={devices ?? null} />;
       case 'source-crop': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={null} appleTvs={devices ?? null} />;
       case 'settings': return <SettingsPage {...editor} receiver={receiver} appleTvs={appleTvs} />;

@@ -30,6 +30,7 @@ from director.now_playing_state import ArtworkLoaded, Event, NpState, reduce
 _LOGGER = logging.getLogger(__name__)
 
 MAX_SEEN_APPS = 20  # apps remembered per player, newest last
+ART_RETRY_S = 60.0  # a failed artwork fetch is tried again this long after, while the picture stays
 Listener = Callable[[str], None]
 
 
@@ -161,10 +162,13 @@ class HaNowPlaying:
         old = self._states.get(entity_id, NpState())
         new, changed = reduce(old, event, {})
         self._states[entity_id] = new
+        # A rule can match an HA player's app name, and a player without a bundle id keeps one app
+        # key whatever it plays (a Sonos switching from TV to Spotify), so a new name wakes too.
+        wake = changed.wake or (new.status == "connected" and new.app_name != old.app_name)
         if new.playing and new.app_id:
             self._note_app(entity_id, new)
         self._want_artwork(entity_id, new)
-        if changed.wake:
+        if wake:
             self._on_change()
         if changed.render:
             self._notify(entity_id)
@@ -199,15 +203,25 @@ class HaNowPlaying:
         self._spawn(self._fetch_artwork(entity_id, picture))
 
     async def _fetch_artwork(self, entity_id: str, picture: str) -> None:
+        """Fetch until it arrives, every ART_RETRY_S, for as long as the player shows this picture."""
         try:
-            image = await self._art.get(entity_id, picture)
+            while True:
+                image = await self._art.get(entity_id, picture)
+                if image is not None or not self._shows(entity_id, picture):
+                    break
+                await self._clock.sleep(ART_RETRY_S)
+                if not self._shows(entity_id, picture):
+                    return
         finally:
             self._art_inflight.discard((entity_id, picture))
-        state = self._states.get(entity_id)
-        if image is None or state is None or state.artwork_hash != picture:
+        if image is None or not self._shows(entity_id, picture):
             return
         self._artwork[entity_id] = (picture, image)
         self._apply(entity_id, ArtworkLoaded(picture))
+
+    def _shows(self, entity_id: str, picture: str) -> bool:
+        state = self._states.get(entity_id)
+        return state is not None and state.artwork_hash == picture
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         task = asyncio.ensure_future(coro)

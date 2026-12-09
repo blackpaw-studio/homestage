@@ -2,7 +2,7 @@
 // an unused source confirms in a danger row note; one in use explains which rules play it.
 import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
-import type { AppleTv, Rule, RulesSettingsResponse, Source } from '../api';
+import type { AppleTv, HaEntity, Rule, RulesSettingsResponse, Source } from '../api';
 import { Button, Icon, Notice } from '../components/ui';
 import { ListHead, Thumb } from '../components/v3';
 import { cardSummary } from '../cardForm';
@@ -17,13 +17,18 @@ export interface SourcesPageProps extends PageCommon {
   readonly go: (hash: string) => void;
   /** Names a Now Playing source's Apple TV. */
   readonly appleTvs: readonly AppleTv[];
+  /** Names an HA media player's Now Playing source. */
+  readonly entities?: Readonly<Record<string, HaEntity>>;
 }
 
-function SourceMeta({ source, appleTvs }: { readonly source: Source; readonly appleTvs: readonly AppleTv[] }) {
+function SourceMeta({ source, appleTvs, entities = {} }: {
+  readonly source: Source; readonly appleTvs: readonly AppleTv[]; readonly entities?: Readonly<Record<string, HaEntity>>;
+}) {
   if (source.kind === 'card') return <>{cardSummary(source.card)}</>;
   if (source.kind === 'now_playing') {
     const { device_id: id, entity_id: player } = source.now_playing;
-    return <>Now Playing · {player ?? appleTvs.find((d) => d.id === id)?.name ?? id}</>;
+    const name = player !== undefined ? entities[player]?.name ?? player : appleTvs.find((d) => d.id === id)?.name ?? id;
+    return <>Now Playing · {name}</>;
   }
   const kind = streamKind(source.url);
   return <span class="mono">{kind ? `${kind.kind} · ${kind.host}` : 'Unrecognised URL'}</span>;
@@ -34,7 +39,7 @@ type RowNote = { readonly id: string; readonly kind: 'confirm' } | { readonly id
 
 const usedBy = (rules: readonly Rule[], id: string | null) => rules.filter((r) => r.source_id === id);
 
-export function SourcesPage({ api, frames, loaded, onSaved, appleTvs }: SourcesPageProps) {
+export function SourcesPage({ api, frames, loaded, onSaved, appleTvs, entities = {} }: SourcesPageProps) {
   const [note, setNote] = useState<RowNote | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -101,7 +106,7 @@ export function SourcesPage({ api, frames, loaded, onSaved, appleTvs }: SourcesP
                     <Thumb source={s} frames={frames} label={s.kind === 'stream' ? `${s.name} at its saved crop` : s.name} />
                     <div class="row__body">
                       <a class="row__title" href={`#/sources/${s.id}`}>{s.name}</a>
-                      <span class="row__meta"><SourceMeta source={s} appleTvs={appleTvs} /></span>
+                      <span class="row__meta"><SourceMeta source={s} appleTvs={appleTvs} entities={entities} /></span>
                       <span class="row__meta">
                         {used ? <>Used by {users.map((r, i) => <Fragment key={r.id}>{i ? ', ' : ''}<span class="route__to">{r.name}</span></Fragment>)}</> : 'Not used by any rule'}
                       </span>
