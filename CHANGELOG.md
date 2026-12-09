@@ -17,6 +17,12 @@ All notable changes to HomeStage are listed here. The format follows
 - A progress card's picture can be cropped to a square you choose, with the same crop editor a stream
   uses, over a snapshot of the card's image or camera entity. The bottom scrim is darker and starts
   lower, so the grey text stays readable over a bright picture.
+- A stream source can play a Home Assistant `camera.*` entity instead of a URL. HomeStage pulls the
+  camera's MJPEG stream from Home Assistant (the token never reaches ffmpeg) and re-encodes it at 5
+  frames a second. A camera that can only be snapshotted delivers fewer frames.
+- A stream can carry an overlay card: a progress card drawn as a frosted panel over the live video,
+  with the clock, kept current from Home Assistant. The source editor has a URL / Camera entity
+  choice and an "Overlay card" section.
 
 ## [0.1.0] - 2026-12-09
 

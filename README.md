@@ -13,8 +13,10 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
 
 ## What it does
 
-- **Plays camera streams.** It plays HLS or RTSP, either copied as-is or re-encoded to a square
-  crop of your choice for the HomeView's 1088 × 1088 screen.
+- **Plays camera streams.** It plays HLS or RTSP, or a Home Assistant `camera.*` entity, either
+  copied as-is or re-encoded to a square crop of your choice for the HomeView's 1088 × 1088 screen.
+  A stream can carry a frosted progress panel and the clock over the live video, for watching a
+  print job or anything with an end time.
 - **Draws info cards from Home Assistant.** An info card shows entity states and attributes, with
   an optional picture and an optional map of anything that has a location. The delivery layout was
   built for food-delivery orders. It follows the order through its phases, shows the courier on a
@@ -149,7 +151,7 @@ A source is what plays. There are three kinds:
 
 | Kind | What it shows |
 | --- | --- |
-| Stream | An HLS or RTSP URL. Without a crop, the video is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. |
+| Stream | An HLS or RTSP URL, or a Home Assistant `camera.*` entity. A URL without a crop is copied as-is. With a square crop, it is re-encoded for the 1088 × 1088 screen, and you can drag the crop on a live snapshot. A camera entity is pulled through Home Assistant's MJPEG camera stream (the token stays in HomeStage, never in ffmpeg) and always re-encoded, centre-cropped to a full-height square unless you set a crop on its snapshot. It plays at a constant 5 frames a second; a camera that Home Assistant can only snapshot (a Bambu printer's chamber camera, for one) delivers fewer, so its video moves in steps. Any stream can also take an **overlay card**: a progress card drawn as a frosted panel at the bottom of the video, with the clock at the top, kept current from Home Assistant. Without an end time, the panel keeps its title, details and bar. |
 | Card | Drawn by HomeStage from Home Assistant: up to 8 fields (an entity's state or an attribute), one of them highlighted, an optional `image.*` or `camera.*` picture and an optional map. **Info** lays the fields out largest-first. **Delivery** maps order-status values to phases and gives fields the roles of status, ETA, origin and PIN. **Progress** (a washer, an oven, a print job) gives fields the roles of end (a time, or minutes left), start, percent and up to three details, and draws the end time, a bar and the time left; label the end field "Done". A progress card can also take an `image.*` or `camera.*` entity as its backdrop, centre-cropped under a scrim, or cropped to a square you choose in the card editor (the same crop editor a stream uses, over a snapshot of that entity). A camera's snapshot is fetched from Home Assistant every 5 seconds, a "Snapshot 7:29 PM" chip shows when the last one was taken, and if the camera stays unreachable for a minute the card goes back to the plain layout. |
 | Now Playing | What a paired Apple TV, or a Home Assistant `media_player`, is playing. See [Now Playing](#now-playing). |
 
@@ -211,8 +213,9 @@ ha:
   url: http://192.168.1.20:8123   # your Home Assistant
 ```
 
-This turns on state rules, cards, card replay and Now Playing from a media player. Without it,
-state rules never match and Home Assistant media players draw nothing.
+This turns on state rules, cards, card replay, camera streams and Now Playing from a media player.
+Without it, state rules never match, camera streams can't start and Home Assistant media players
+draw nothing.
 
 ### Map tiles
 
@@ -265,6 +268,7 @@ flowchart LR
   Sun[sun, schedule] --> R
   R[Runner: rules → source] --> F[ffmpeg → HLS]
   Cam[camera HLS / RTSP] --> F
+  HA -->|camera MJPEG| F
   Cards[card renderer] -->|frames| F
   F --> H[HLS server on hls.bind_ip]
   R -->|AirPlay play URL| HV[HomeView]
@@ -275,7 +279,9 @@ One Python process (aiohttp) does the work. The runner works out which rule shou
 sun, the schedule, Home Assistant and the Apple TV. It then starts or stops a session to match,
 using a small state machine that owns retries and dismissals. For a stream, ffmpeg remuxes or
 re-encodes the source into fMP4 HLS. A card or Now Playing source is rendered with Pillow and fed
-to ffmpeg as frames. HomeStage serves the HLS on its LAN address and tells the HomeView to play it
+to ffmpeg as frames. A camera entity's MJPEG is read from Home Assistant by HomeStage and piped to
+ffmpeg; a stream's overlay panel is rendered like a card and composited by ffmpeg over a blurred
+patch of the video. HomeStage serves the HLS on its LAN address and tells the HomeView to play it
 over AirPlay 2, through a patched pyatv. The same process serves the API and the Preact web UI.
 
 ## Security
