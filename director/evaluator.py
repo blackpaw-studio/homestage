@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from typing import Literal
 
 from director.ha import HistoryRecord
 from director.now_playing_state import NpState
@@ -53,18 +54,36 @@ class Window:
 
 
 @dataclass(frozen=True)
+class RotationInfo:
+    """Where a rotating show stands: 1-based `index` of `count` rotate rules, the rule next in line
+    and when this slot ends. Status only; it is not part of the key."""
+
+    index: int
+    count: int
+    next_rule_id: str
+    slot_end: datetime
+
+
+@dataclass(frozen=True)
 class Desired:
-    """What should play. `until` is None while an HA rule matches with no cap or active-hours end."""
+    """What should play. `until` is None while an HA rule matches with no cap or active-hours end.
+
+    `start` is always the rule's activation start (dismissal matches on it). While rotating,
+    `slot_start` is when this rule's slot began, so every slot is its own activation.
+    """
 
     rule_id: str
     source_id: str
     start: datetime
     until: datetime | None
+    slot_start: datetime | None = None
+    rotation: RotationInfo | None = None
 
     @property
-    def key(self) -> tuple[str, datetime, str]:
+    def key(self) -> tuple:
         """Identity of the activation: a new key means stop and start; same key only extends."""
-        return self.rule_id, self.start, self.source_id
+        base = (self.rule_id, self.start, self.source_id)
+        return base if self.slot_start is None else (*base, self.slot_start)
 
 
 @dataclass(frozen=True)
@@ -95,6 +114,17 @@ class Track:
     cleared_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class Rotation:
+    """The rotation cursor, owned by the runner in memory. `rule_id` is the last rule shown by
+    rotation (or playing alone); `slot_start` is set only in phase "slot". "solo" is a lone rotate
+    rule playing normally; "paused" is a take-over, Play now or a block holding the screen."""
+
+    rule_id: str
+    phase: Literal["slot", "solo", "paused"]
+    slot_start: datetime | None = None
+
+
 HaHistory = Mapping[HeldTrigger, Track]
 Matches = Callable[[HeldTrigger], bool]
 
@@ -108,6 +138,7 @@ class Inputs:
     suppressions: tuple[Suppression, ...] = ()
     skip_until: datetime | None = None
     manual: Manual | None = None
+    rotation: Rotation | None = None
 
     def __post_init__(self) -> None:
         if self.ha_history is None:
@@ -429,21 +460,102 @@ def _rules_blocked(now: datetime, i: Inputs) -> bool:
     return not i.settings.enabled or (i.skip_until is not None and now < i.skip_until)
 
 
+def _manual_live(now: datetime, i: Inputs) -> bool:
+    manual = i.manual
+    return manual is not None and now < manual.until and i.settings.source(manual.source_id) is not None
+
+
+Eligible = tuple[Rule, datetime, datetime | None]  # a rule with its (start, until) activation
+
+
+def _eligible(rule: Rule, now: datetime, i: Inputs) -> tuple[datetime, datetime | None] | None:
+    """The rule's activation if it may play now: enabled, has a source, active and not dismissed."""
+    if not rule.enabled or i.settings.source(rule.source_id) is None:
+        return None
+    found = _activation(rule, now, i)
+    if found is None or _suppressed(rule.id, found[0], now, i.suppressions):
+        return None
+    return found
+
+
+def _eligible_rules(now: datetime, i: Inputs) -> list[Eligible]:
+    """Every rule that may play now, in list order; none while the rules are blocked."""
+    if _rules_blocked(now, i):
+        return []
+    return [(rule, *found) for rule in i.settings.rules if (found := _eligible(rule, now, i)) is not None]
+
+
+def _interval(i: Inputs) -> timedelta:
+    return timedelta(minutes=i.settings.rotate_interval_min)
+
+
+def _next_after(rule_id: str, rotating: Sequence[Rule], rules: Sequence[Rule]) -> str:
+    """The rotate rule after `rule_id`, wrapping. A rule that dropped out of `rotating` hands over to
+    the first rotate rule after its list position; one gone from the settings hands over to the top."""
+    ids = [r.id for r in rotating]
+    if rule_id in ids:
+        return ids[(ids.index(rule_id) + 1) % len(ids)]
+    order = [r.id for r in rules]
+    if rule_id not in order:
+        return ids[0]
+    after = order.index(rule_id)
+    return next((rid for rid in ids if order.index(rid) > after), ids[0])
+
+
+def rotation_cursor(now: datetime, i: Inputs) -> Rotation | None:
+    """The cursor as of `now`, advanced from `i.rotation`. Idempotent at one instant, so the runner
+    stores it and evaluates `desired` at the same `now`."""
+    now = _utc(now)
+    cur = i.rotation
+    eligible = _eligible_rules(now, i)
+    rotating = [rule for rule, _, _ in eligible if rule.mode == "rotate"]
+    holds_screen = _manual_live(now, i) or any(rule.mode == "takeover" for rule, _, _ in eligible)
+    if holds_screen or not rotating:
+        return None if cur is None else replace(cur, phase="paused", slot_start=None)
+    if len(rotating) == 1:
+        return Rotation(rotating[0].id, "solo")
+    if cur is None:
+        return Rotation(rotating[0].id, "slot", now)
+    ids = {r.id for r in rotating}
+    following = Rotation(_next_after(cur.rule_id, rotating, i.settings.rules), "slot", now)
+    if cur.phase == "paused":
+        return following
+    if cur.phase == "solo":
+        return Rotation(cur.rule_id, "slot", now) if cur.rule_id in ids else following
+    if cur.rule_id not in ids or cur.slot_start is None or now >= cur.slot_start + _interval(i):
+        return following
+    return cur
+
+
+def _rotated(now: datetime, i: Inputs, eligible: list[Eligible], rotating: list[Rule]) -> Desired:
+    cursor = rotation_cursor(now, i)
+    assert cursor is not None and cursor.slot_start is not None
+    start, until = next((s, u) for rule, s, u in eligible if rule.id == cursor.rule_id)
+    rule = next(r for r in rotating if r.id == cursor.rule_id)
+    slot_end = cursor.slot_start + _interval(i)
+    info = RotationInfo(index=rotating.index(rule) + 1, count=len(rotating),
+                        next_rule_id=_next_after(rule.id, rotating, i.settings.rules), slot_end=slot_end)
+    return Desired(rule.id, rule.source_id, start, slot_end if until is None else min(until, slot_end),
+                   slot_start=cursor.slot_start, rotation=info)
+
+
 def desired(now: datetime, i: Inputs) -> Desired | None:
     now = _utc(now)
     manual = i.manual
-    if manual is not None and now < manual.until and i.settings.source(manual.source_id) is not None:
+    if manual is not None and _manual_live(now, i):
         return Desired(MANUAL, manual.source_id, _utc(manual.start), _utc(manual.until))
-    if _rules_blocked(now, i):
+    eligible = _eligible_rules(now, i)
+    takeover = next(((r, s, u) for r, s, u in eligible if r.mode == "takeover"), None)
+    if takeover is not None:
+        rule, start, until = takeover
+        return Desired(rule.id, rule.source_id, start, until)
+    rotating = [rule for rule, _, _ in eligible]
+    if not rotating:
         return None
-    for rule in i.settings.rules:
-        if not rule.enabled or i.settings.source(rule.source_id) is None:
-            continue
-        found = _activation(rule, now, i)
-        if found is None or _suppressed(rule.id, found[0], now, i.suppressions):
-            continue
-        return Desired(rule.id, rule.source_id, found[0], found[1])
-    return None
+    if len(rotating) == 1:
+        rule, start, until = eligible[0]
+        return Desired(rule.id, rule.source_id, start, until)
+    return _rotated(now, i, eligible, rotating)
 
 
 def _rule_edges(rule: Rule, now: datetime, i: Inputs) -> list[datetime]:
@@ -474,6 +586,9 @@ def next_wake(now: datetime, i: Inputs) -> datetime | None:
         for rule in i.settings.rules:
             if rule.enabled:
                 edges += _rule_edges(rule, now, i)
+    cursor = rotation_cursor(now, i)
+    if cursor is not None and cursor.phase == "slot" and cursor.slot_start is not None:
+        edges.append(cursor.slot_start + _interval(i))
     return min((_utc(e) for e in edges if e > now), default=None)
 
 
