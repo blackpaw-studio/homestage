@@ -9,6 +9,7 @@ attribute values render raw.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, tzinfo
 
@@ -113,7 +114,39 @@ def relative(moment: datetime, now: datetime) -> str:
     seconds = (moment - now).total_seconds()
     if abs(seconds) < NOW_WINDOW_S:
         return "now"
-    minutes = int(abs(seconds) / 60 + 0.5)
-    hours, mins = divmod(minutes, 60)
-    span = " ".join(part for part in (f"{hours} h" if hours else "", f"{mins} min" if mins else "") if part)
-    return f"in {span}" if seconds > 0 else f"{span} ago"
+    return f"in {span(seconds)}" if seconds > 0 else f"{span(seconds)} ago"
+
+
+def span(seconds: float) -> str:
+    """A length of time to the nearest minute: "18 min", "1 h", "1 h 5 min"."""
+    hours, mins = divmod(int(abs(seconds) / 60 + 0.5), 60)
+    return " ".join(part for part in (f"{hours} h" if hours else "", f"{mins} min" if mins or not hours else "") if part)
+
+
+MINUTE_UNIT = "min"
+
+
+def minutes_left(entity: EntityData | None, attribute: str | None) -> float | None:
+    """A finite, non-negative number of minutes: a numeric state with no unit or `min`, or an attribute.
+    Any other unit (seconds, hours) is not guessed at: None."""
+    value = _number(entity, attribute)
+    if entity is None or value is None or value < 0:
+        return None
+    unit = entity.attributes.get("unit_of_measurement") if attribute is None else None
+    return value if unit is None or (isinstance(unit, str) and unit.strip() in ("", MINUTE_UNIT)) else None
+
+
+def percent_value(entity: EntityData | None, attribute: str | None) -> float | None:
+    """A finite number from 0 to 100, else None."""
+    value = _number(entity, attribute)
+    return value if value is not None and 0 <= value <= 100 else None
+
+
+def _number(entity: EntityData | None, attribute: str | None) -> float | None:
+    """The field as a finite float: HA states are untrusted text, and float() accepts "nan" and "inf"."""
+    text = _raw_text(entity, attribute)
+    try:
+        value = float(text) if text is not None else None
+    except ValueError:
+        return None
+    return value if value is not None and math.isfinite(value) else None

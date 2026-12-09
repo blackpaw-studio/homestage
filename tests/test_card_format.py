@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from director.card.format import field_value, is_instant, wall_clock
+from director.card.format import field_value, is_instant, minutes_left, percent_value, span, wall_clock
 from director.ha import EntityData
 
 NY = ZoneInfo("America/New_York")
@@ -151,3 +151,31 @@ def test_a_field_is_an_instant_only_when_its_value_shows_as_a_clock_time():
 ])
 def test_the_wall_clock_is_h_mm_in_the_directors_zone(utc, expected):
     assert wall_clock(utc, NY) == expected
+
+
+@pytest.mark.parametrize("state, unit, expected", [("18", "min", 18.0), ("18", None, 18.0), ("7.5", "min", 7.5),
+                                                   ("18", "s", None), ("18", "h", None), ("-3", "min", None),
+                                                   ("nan", "min", None), ("inf", None, None), ("abc", None, None),
+                                                   ("unavailable", "min", None)])
+def test_minutes_left_reads_a_finite_number_of_minutes(state, unit, expected):
+    attrs = {"unit_of_measurement": unit} if unit else {}
+    assert minutes_left(entity(state, **attrs), None) == expected
+
+
+def test_minutes_left_reads_an_attribute_and_hides_a_missing_one():
+    assert minutes_left(entity("on", remaining="18"), "remaining") == 18.0
+    assert minutes_left(entity("on"), "remaining") is None
+    assert minutes_left(None, None) is None
+
+
+@pytest.mark.parametrize("state, expected", [("45", 45.0), ("0", 0.0), ("100", 100.0), ("45.5", 45.5), ("101", None),
+                                             ("-1", None), ("nan", None), ("inf", None), ("high", None),
+                                             ("unknown", None)])
+def test_percent_value_reads_a_number_from_0_to_100(state, expected):
+    assert percent_value(entity(state), None) == expected
+
+
+@pytest.mark.parametrize("seconds, expected", [(0, "0 min"), (18 * 60, "18 min"), (60 * 60, "1 h"),
+                                               (65 * 60, "1 h 5 min"), (125 * 60, "2 h 5 min")])
+def test_span_is_hours_and_minutes(seconds, expected):
+    assert span(seconds) == expected
