@@ -22,7 +22,7 @@ from director.app_icons import HA_PLAYER_PREFIX, valid_bundle_id
 from director.ha import EntityData
 from director.now_playing_state import Event, Lost, Push, Sample
 
-MEDIA_PLAYER = re.compile(r"^media_player\.[a-z0-9_]+$")
+MEDIA_PLAYER = re.compile(r"^media_player\.[a-z0-9_]{1,242}$")  # rules.MediaPlayerId: 255 chars at most
 PROXY_PREFIX = "/api/media_player_proxy/"
 MAX_TEXT = 512  # longer attribute text is cut; the card shows far less
 MAX_NUMBER_DIGITS = 4  # a season or episode number longer than this is not one

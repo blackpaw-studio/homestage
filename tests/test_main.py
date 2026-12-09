@@ -480,3 +480,12 @@ def test_reported_apps_include_the_ha_players_by_name(tmp_path):
     store = AppleTvStore(tmp_path)
     assert reported_apps(store, lambda: {"ha.kitchen_speaker": "Kitchen Speaker"}) == {
         "ha.kitchen_speaker": "Kitchen Speaker"}
+
+
+async def test_the_wired_api_answers_ha_players_before_the_static_catch_all(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    services = _build(_cfg(tmp_path))
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    resp = await client.get("/api/ha-players/media_player.den_tv")
+    assert resp.status == 404 and await resp.json() == {"error": "not_found"}
+    await services.close()

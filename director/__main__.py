@@ -35,6 +35,7 @@ from director.card.tiles import TileCache, http_fetch
 from director.api_v2 import ApiV2, install_v2
 from director.clock import Clock, SystemClock
 from director.api_apple_tv import install_apple_tvs
+from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
 from director.card.test_card import TestCardInfo, test_card_feed
 from director.config import DEFAULT_CLIENT_NAME, Config, ConfigError, SizeConfig, load_config
@@ -346,6 +347,7 @@ def build_services(
     install_receiver(api_app, setup)
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
+    install_ha_players(api_app, ha_now_playing)
 
     def after_save() -> None:
         icons.settings_saved()
