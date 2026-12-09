@@ -11,6 +11,7 @@ import { fmtTime } from '../format';
 import { AppleTvsGroup } from '../components/AppleTvsGroup';
 import { ReceiverGroup } from '../components/ReceiverGroup';
 import type { AppleTvsState } from '../hooks';
+import { DEFAULT_ROTATE_MIN, MAX_ROTATE_MIN, validateInterval } from '../rotationForm';
 import { tilesDraft, toTilesPayload, validateTiles, type TilesDraft } from '../tilesForm';
 import { ConflictNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
 
@@ -21,6 +22,7 @@ interface Draft {
   readonly retry_count: number;
   readonly tiles: TilesDraft;
   readonly icon_storefront: string;
+  readonly rotate_interval_min: number;
 }
 
 const formatCoord = (n: number): string => n.toFixed(4).replace('-', '−');
@@ -40,7 +42,7 @@ export interface SettingsPageProps extends EditorProps {
 export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, receiver, appleTvs }: SettingsPageProps) {
   const pick = (r: typeof loaded): Draft => ({
     enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles),
-    icon_storefront: r.settings.icon_storefront,
+    icon_storefront: r.settings.icon_storefront, rotate_interval_min: r.settings.rotate_interval_min ?? DEFAULT_ROTATE_MIN,
   });
   const [original, setOriginal] = useState<Draft>(() => pick(loaded));
   const [draft, setDraft] = useState<Draft>(original);
@@ -58,19 +60,21 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const clientError = retryError(draft.retry_count);
   const storefrontClient = storefrontError(draft.icon_storefront);
   const storefront = (tried ? storefrontClient : null) ?? save.fields.icon_storefront ?? null;
+  const intervalClient = validateInterval(draft.rotate_interval_min);
+  const interval = (tried ? intervalClient : null) ?? save.fields.rotate_interval_min ?? null;
   const tileErrors = validateTiles(draft.tiles);
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
   const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
-  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0);
+  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0) + (interval ? 1 : 0);
 
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTried(true);
-    if (clientError || storefrontClient || Object.keys(tileErrors).length) return;
+    if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length) return;
     const res = await save.save((base) => ({
       ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
-      icon_storefront: draft.icon_storefront,
+      icon_storefront: draft.icon_storefront, rotate_interval_min: draft.rotate_interval_min,
     }));
     if (!res) return;
     if (res.settings.icon_storefront !== original.icon_storefront) setIconsKey((k) => k + 1); // sources may change
@@ -134,6 +138,26 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
             </ul>
             <GroupFoot id="retries-msg" error={retries}>
               0 to {MAX_RETRIES}. Only for failures on our side, like a dropped source. A dismissal or takeover on the HomeView never retries.
+            </GroupFoot>
+          </section>
+
+          <section class="group" aria-labelledby="g-rotation">
+            <h2 class="group__label" id="g-rotation">Rotation</h2>
+            <ul class="list surface">
+              <li class={draft.rotate_interval_min !== original.rotate_interval_min ? 'is-changed' : undefined}>
+                <label class="k" for="rotate-interval">Rotation interval (min)</label>
+                <span>
+                  <input id="rotate-interval" type="number" inputMode="numeric" min={1} max={MAX_ROTATE_MIN} aria-describedby="rotate-interval-msg"
+                    value={Number.isFinite(draft.rotate_interval_min) ? draft.rotate_interval_min : ''} aria-invalid={interval ? 'true' : undefined}
+                    onInput={(e) => {
+                      const raw = e.currentTarget.value;
+                      setDraft({ ...draft, rotate_interval_min: raw.trim() === '' ? Number.NaN : Number(raw) });
+                    }} />
+                </span>
+              </li>
+            </ul>
+            <GroupFoot id="rotate-interval-msg" error={interval}>
+              1 to {MAX_ROTATE_MIN} minutes. How long each rotating rule holds the screen before the next one takes a turn.
             </GroupFoot>
           </section>
 

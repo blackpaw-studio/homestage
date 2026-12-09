@@ -9,9 +9,11 @@ import {
   appsHint,
   appsOffText,
   emptyRule,
+  isRotate,
   matchKind,
   ruleErrorsFromServer,
   setMatch,
+  setRotate,
   switchTrigger,
   toRulePayload,
   toggleApp,
@@ -242,5 +244,27 @@ describe('a Now Playing trigger on an HA media player', () => {
 
   it('an Apple TV trigger still refuses an app name', () => {
     expect(errors(withTrigger({ ...NP, apps: ['Apple Music'] }))).toHaveProperty('trigger.apps');
+  });
+});
+
+describe('rule mode', () => {
+  const base = emptyRule('camera');
+
+  it('a new rule takes over, and its payload has no mode key', () => {
+    expect(isRotate(base)).toBe(false);
+    expect('mode' in toRulePayload({ ...base, name: 'A' })).toBe(false);
+  });
+
+  it('the switch maps to mode: rotate and back to no key at all', () => {
+    const on = setRotate(base, true);
+    expect(on.mode).toBe('rotate');
+    expect(toRulePayload({ ...on, name: 'A' }).mode).toBe('rotate');
+    expect('mode' in setRotate(on, false)).toBe(false);
+    expect(setRotate(setRotate(base, true), false)).toEqual(base);
+  });
+
+  it('loading a rotate rule turns the switch on; an explicit takeover reads as off', () => {
+    expect(isRotate({ ...base, mode: 'rotate' })).toBe(true);
+    expect(isRotate({ ...base, mode: 'takeover' })).toBe(false);
   });
 });

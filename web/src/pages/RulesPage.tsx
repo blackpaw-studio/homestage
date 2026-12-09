@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HaEntity, Rule, RulesSettingsResponse } from '../api';
 import { Icon, Notice } from '../components/ui';
 import { ListHead, RouteLine, Tile } from '../components/v3';
-import { MAX_RULES } from '../ruleForm';
+import { MAX_RULES, isRotate } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { hoursText, triggerSummary } from '../ruleText';
 import { createRulesQueue, moveRule, moveRuleTo, setEnabled, type RulesChange } from '../rulesQueue';
@@ -185,7 +185,7 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved }: Rules
                     <span class="rule-num" aria-hidden="true">{i + 1}</span>
                     <Tile trigger={rule.trigger.type} variant={live ? 'live' : rule.enabled ? '' : 'off'} />
                     <div class="row__body">
-                      <a class="row__title" href={`#/rules/${rule.id}`}>{rule.name}</a>
+                      <a class="row__title" href={`#/rules/${rule.id}`}>{rule.name}{isRotate(rule) ? <> <span class="tag" title="Shares the screen with other rotating rules">Rotates</span></> : null}</a>
                       <span class="row__meta"><RouteLine route={{ lead: summary, source: sourceName(rule.source_id), trigger: null }} /></span>
                       <span class={`when${line.tone ? ` when--${line.tone}` : ''}`}>{line.text}</span>
                     </div>

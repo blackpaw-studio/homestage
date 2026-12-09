@@ -189,7 +189,11 @@ export interface Rule {
   readonly source_id: string;
   readonly trigger: Trigger;
   readonly active_hours: ActiveHours | null;
+  /** "rotate" shares the screen with other rotating rules; absent means take-over (the server omits the default). */
+  readonly mode?: RuleMode;
 }
+
+export type RuleMode = 'takeover' | 'rotate';
 
 /** Rules are in priority order: the first matching rule wins. */
 export interface RulesSettings {
@@ -200,6 +204,8 @@ export interface RulesSettings {
   readonly map_tiles: MapTiles;
   /** The App Store country app icons are looked up in: two lowercase letters. */
   readonly icon_storefront: string;
+  /** Minutes each rotating rule holds the screen, 1 to 60. The server omits the default (5). */
+  readonly rotate_interval_min?: number;
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
@@ -250,10 +256,20 @@ export interface CurrentShow {
   start: string;
   /** Null while an HA activation is open. */
   until: string | null;
-  /** window: sun/schedule end; sensor: HA entity still matching; hold: it cleared; manual: Play now. */
-  until_kind: 'window' | 'sensor' | 'hold' | 'manual';
+  /** window: sun/schedule end; sensor: HA entity still matching; hold: it cleared; manual: Play now; rotation: this rule's slot. */
+  until_kind: 'window' | 'sensor' | 'hold' | 'manual' | 'rotation';
   /** An HA rule's cap, if it has one. */
   max_until: string | null;
+  /** Set while rotate rules take turns: `until` is then this slot's end. */
+  rotation?: RotationStatus | null;
+}
+
+export interface RotationStatus {
+  /** 1-based position among the rotating rules. */
+  index: number;
+  count: number;
+  next_rule_id: string;
+  slot_ends_at: string;
 }
 
 /** When an enabled rule can next start; null for an HA rule (waits on its sensor). */

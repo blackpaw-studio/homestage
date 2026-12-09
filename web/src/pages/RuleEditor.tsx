@@ -12,7 +12,7 @@ import { Button, Icon, Notice } from '../components/ui';
 import { fmtAtDay, fmtRange, fmtTime } from '../format';
 import { NEW_ID } from '../navigation';
 import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf } from '../ruleFoot';
-import { emptyRule, ruleErrorsFromServer, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
+import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
@@ -187,8 +187,20 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
                   <span />
                 </span>
               </li>
+              <li>
+                <label class="k" for="rotate">Rotate with others</label>
+                <span class="switch">
+                  <input type="checkbox" role="switch" id="rotate" aria-describedby="rotate-help" checked={isRotate(draft)}
+                    onChange={() => setDraft(setRotate(draft, !isRotate(draft)))} />
+                  <span />
+                </span>
+              </li>
             </ul>
-            <GroupFoot error={groupError(errors, 'name') ?? groupError(errors, 'source_id')} />
+            <GroupFoot error={groupError(errors, 'name') ?? groupError(errors, 'source_id')}>
+              <span id="rotate-help">
+                Take-over rules always win. Rotating rules share the screen, a few minutes each. A rotating rule’s hold and cap keep running while it waits its turn.
+              </span>
+            </GroupFoot>
           </section>
 
           <section class="group" aria-labelledby="g-trigger">

@@ -36,6 +36,15 @@ export const emptyRule = (sourceId: string): Rule => ({
 export const switchTrigger = (rule: Rule, type: TriggerType): Rule =>
   rule.trigger.type === type ? rule : { ...rule, trigger: DEFAULT_TRIGGERS[type] };
 
+export const isRotate = (rule: Rule): boolean => rule.mode === 'rotate';
+
+/** Turns rotation on or off. Off drops the key, so a take-over rule's payload and dirty check stay as before. */
+export function setRotate(rule: Rule, on: boolean): Rule {
+  if (on) return { ...rule, mode: 'rotate' };
+  const { mode: _mode, ...rest } = rule;
+  return rest;
+}
+
 export type MatchKind = 'equals' | 'above' | 'below';
 
 export const matchKind = (m: Match): MatchKind => ('equals' in m ? 'equals' : 'above' in m ? 'above' : 'below');
