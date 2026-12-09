@@ -1,5 +1,6 @@
 """Director state machine (v3 reconciler): (state, event) → (state, actions), one row per rule."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -236,3 +237,47 @@ def test_resume_after_the_old_receiver_was_lost_halts_with_the_reason(back):
 
 def test_resume_after_a_lost_restore_with_no_old_receiver_is_unconfigured():
     assert run(Suspended(Unconfigured()), ResumeReceiver(False, lost="receiver_restore_failed")) == (Unconfigured(), ())
+
+
+# ---- rotation: slots on one source continue, slots on another restart ---------------------------
+
+SLOT_A = Desired("a", "harbor", NOW - timedelta(minutes=10), NOW + timedelta(minutes=5), slot_start=NOW)
+SLOT_B_SAME = Desired("b", "harbor", NOW - timedelta(minutes=3), NOW + timedelta(minutes=5),
+                      slot_start=NOW + timedelta(minutes=5))
+SLOT_B_OTHER = Desired("b", "sky", NOW - timedelta(minutes=3), NOW + timedelta(minutes=5),
+                       slot_start=NOW + timedelta(minutes=5))
+
+
+def test_a_slot_change_on_the_same_source_relabels_without_restarting_and_keeps_since():
+    since = NOW - timedelta(minutes=4)
+    assert run(Playing(SLOT_A, 1, since), DesiredChanged(SLOT_B_SAME)) == (Playing(SLOT_B_SAME, 1, since), ())
+
+
+def test_a_slot_change_on_another_source_restarts():
+    assert run(Playing(SLOT_A, 1, NOW), DesiredChanged(SLOT_B_OTHER)) == (
+        Starting(SLOT_B_OTHER, 0), (StartSession(SLOT_B_OTHER),))
+
+
+@pytest.mark.parametrize("state", [Starting(SLOT_A, 2), Retrying(SLOT_A, 2, NOW + timedelta(seconds=30))])
+def test_a_continuing_slot_keeps_the_attempt_and_the_retry_due_time(state):
+    new_state, actions = run(state, DesiredChanged(SLOT_B_SAME))
+    assert actions == () and new_state == replace(state, desired=SLOT_B_SAME)
+
+
+def test_going_from_a_plain_show_to_a_slot_of_the_same_rule_and_source_continues():
+    plain = Desired("a", "harbor", SLOT_A.start, NOW + timedelta(minutes=50))
+    assert run(Playing(plain, 0, NOW), DesiredChanged(SLOT_A)) == (Playing(SLOT_A, 0, NOW), ())
+    assert run(Playing(SLOT_A, 0, NOW), DesiredChanged(plain)) == (Playing(plain, 0, NOW), ())
+
+
+def test_two_plain_activations_on_one_source_still_restart():
+    first = Desired("a", "harbor", NOW - timedelta(minutes=10), None)
+    second = Desired("b", "harbor", NOW, None)
+    assert run(Playing(first, 0, NOW), DesiredChanged(second)) == (Starting(second, 0), (StartSession(second),))
+
+
+def test_a_continuing_slot_is_not_an_ended_show_but_a_source_change_is():
+    assert show_end_reason(Playing(SLOT_A, 0, NOW), DesiredChanged(SLOT_B_SAME)) is None
+    assert show_end_reason(Starting(SLOT_A, 0), DesiredChanged(SLOT_B_SAME)) is None
+    assert show_end_reason(Playing(SLOT_A, 0, NOW), DesiredChanged(SLOT_B_OTHER)) is EndReason.WINDOW_CLOSED
+    assert show_end_reason(Playing(SLOT_A, 0, NOW), DesiredChanged(None)) is EndReason.WINDOW_CLOSED

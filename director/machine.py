@@ -215,12 +215,18 @@ def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
     return Retrying(state.desired, state.attempt + 1, due), (StopSession(), ScheduleRetry(delay))
 
 
+def continues(old: Desired, new: Desired) -> bool:
+    """A rotation slot change on one source: the session keeps playing and only its label moves.
+    Two plain activations on one source still restart, as before rotation existed."""
+    return old.source_id == new.source_id and (old.slot_start is not None or new.slot_start is not None)
+
+
 def _reconcile(state: State, desired: Desired | None) -> Transition:
     if not isinstance(state, ACTIVE):
         return (Starting(desired, 0), (StartSession(desired),)) if desired is not None else (state, ())
     if desired is None:
         return Idle(), (() if isinstance(state, Retrying) else (StopSession(),))
-    if desired.key == state.desired.key:
+    if desired.key == state.desired.key or continues(state.desired, desired):
         return replace(state, desired=desired), ()
     return Starting(desired, 0), (StartSession(desired),)  # StartSession tears the old one down first
 
@@ -312,7 +318,7 @@ def show_end_reason(state: State, event: Event) -> EndReason | None:
         case StartFailed(kind=kind):
             return _START_FAILURE_REASONS.get(kind, EndReason.ERROR)
         case DesiredChanged(desired=desired) if isinstance(state, (Starting, Playing)):
-            if desired is None or desired.key != state.desired.key:
+            if desired is None or not (desired.key == state.desired.key or continues(state.desired, desired)):
                 return EndReason.WINDOW_CLOSED
         case Stop() if isinstance(state, ACTIVE):
             return EndReason.STOPPED
