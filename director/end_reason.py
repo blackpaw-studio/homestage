@@ -60,8 +60,12 @@ class TransportLost:
 
 @dataclass(frozen=True)
 class SourceFailed:
+    """Our source failed. `terminal=False` (seamless switching) records it for classification
+    without ending the session: the director splices in a hold card instead."""
+
     detail: str = ""
     at: float = 0.0
+    terminal: bool = True
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,8 @@ def is_terminal(signal: Signal) -> bool:
     return (
         _receiver_stopped(signal)
         or _is_foreign(signal)
-        or isinstance(signal, (TransportLost, SourceFailed))
+        or isinstance(signal, TransportLost)
+        or (isinstance(signal, SourceFailed) and signal.terminal)
     )
 
 

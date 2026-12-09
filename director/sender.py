@@ -223,8 +223,8 @@ class _Observer:
     def on_channel_lost(self, channel: str, exc: BaseException | None) -> None:
         self._add(TransportLost(channel, at=self._now()))
 
-    def on_source_failed(self, detail: str) -> None:
-        self._add(SourceFailed(detail, at=self._now()))
+    def on_source_failed(self, detail: str, terminal: bool = True) -> None:
+        self._add(SourceFailed(detail, at=self._now(), terminal=terminal))
 
     async def before_play(self) -> None:
         if not self._state_reported.is_set() and self._busy_settle_s > 0:
@@ -325,12 +325,19 @@ class Session:
             return
         _LOGGER.info("not Playing after %.0f s; re-sent setRate -> %s", PLAY_CONFIRM_S, code)
 
-    def report_source_failure(self, detail: str) -> None:
-        """Our remuxer failed. Wins over a receiver-side close within the grace."""
-        self._observer.on_source_failed(detail)
+    def report_source_failure(self, detail: str, terminal: bool = True) -> None:
+        """Our remuxer failed. Wins over a receiver-side close within the grace. With
+        `terminal=False` the session stays open (the director splices in a hold card)."""
+        self._observer.on_source_failed(detail, terminal)
 
     def _on_signal(self, signal: Signal) -> None:
-        if not self._started or self._stopping or self.ended.done() or not is_terminal(signal):
+        if not self._started or self._stopping or self.ended.done():
+            return
+        if isinstance(signal, SourceFailed) and self._grace_task is not None:
+            # A receiver-side close is pending and our source failed inside its grace: ours.
+            self._end(EndReason.CONNECTION_LOST)
+            return
+        if not is_terminal(signal):
             return
         if isinstance(signal, TransportLost):
             # A receiver-side close: hold briefly so a near-simultaneous source

@@ -177,3 +177,21 @@ def test_foreign_client_not_playing_is_not_busy(state):
 
 def test_idle_airplay_client_playing_is_not_busy():
     assert not is_busy([MrNowPlaying("com.apple.TVAirPlay", "Playing")])
+
+
+# ---- non-terminal source failures (seamless switching) ---------------------------------------
+
+
+def test_a_non_terminal_source_failure_does_not_end_the_session():
+    assert not is_terminal(SourceFailed("ffmpeg exited 1", terminal=False))
+    assert is_terminal(SourceFailed("ffmpeg exited 1"))
+
+
+def test_a_receiver_close_just_after_a_non_terminal_source_failure_is_still_ours():
+    signals = [SourceFailed("ffmpeg exited 1", at=0.0, terminal=False), TransportLost("event", at=1.0)]
+    assert classify(signals) == EndReason.CONNECTION_LOST
+
+
+def test_a_receiver_close_long_after_a_non_terminal_source_failure_is_receiver_stopped():
+    signals = [SourceFailed("ffmpeg exited 1", at=0.0, terminal=False), TransportLost("event", at=10.0)]
+    assert classify(signals) == EndReason.RECEIVER_STOPPED

@@ -541,3 +541,35 @@ async def test_connect_refuses_an_invalid_client_name_before_exporting_it():
     with pytest.raises(ValueError, match="client_name"):
         await make_pyatv_connect(environ=env)(device, Credentials(SENTINEL))
     assert env == {}
+
+
+# ---- non-terminal source failures (seamless switching) ---------------------------------------
+
+
+async def test_a_non_terminal_source_failure_keeps_the_session_open():
+    session, stream, _ = await start_with_grace()
+    session.report_source_failure("ffmpeg exited 1", terminal=False)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not session.ended.done()
+    await session.stop()
+
+
+async def test_a_receiver_close_after_a_non_terminal_source_failure_is_connection_lost():
+    session, stream, sleep = await start_with_grace()
+    session.report_source_failure("ffmpeg exited 1", terminal=False)
+    stream.observer.on_channel_lost("event", None)
+    await asyncio.sleep(0)
+    sleep.gate.set()
+    assert await asyncio.wait_for(session.ended, 1) == EndReason.CONNECTION_LOST
+    await session.stop()
+
+
+async def test_a_non_terminal_source_failure_during_the_close_grace_is_connection_lost():
+    session, stream, sleep = await start_with_grace()
+    stream.observer.on_channel_lost("event", None)
+    await asyncio.sleep(0)
+    session.report_source_failure("ffmpeg exited 1", terminal=False)
+    sleep.gate.set()
+    assert await asyncio.wait_for(session.ended, 1) == EndReason.CONNECTION_LOST
+    await session.stop()
