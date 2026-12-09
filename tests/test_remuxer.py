@@ -513,17 +513,26 @@ from tests.fake_ha import TOKEN  # noqa: E402
 
 OVERLAY_BYTES = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
 CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, overlay=True)
-CHUNKS = (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n", b"\xff\xd8one\xff\xd9\r\n", b"\xff\xd8two")
+
+
+def mjpeg_part(body: bytes) -> bytes:
+    return b"--frameboundary\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n" % (len(body), body)
+
+
+PART_ONE, PART_TWO = mjpeg_part(b"\xff\xd8one\xff\xd9"), mjpeg_part(b"\xff\xd8two\xff\xd9")
+CHUNKS = (PART_ONE[:20], PART_ONE[20:] + PART_TWO[:9])  # one whole part, then half of the next
 
 
 class FakeCameras:
-    """Stands in for HaCamera.stream: the chunks, then held open until `end` (or ended at once)."""
+    """Stands in for HaCamera.stream: the chunks, then whatever is queued (an exception is raised, as
+    a read error would be), held open until `ended` is set before the start."""
 
     def __init__(self, chunks=CHUNKS, fail: Exception | None = None) -> None:
         self.chunks, self.fail = chunks, fail
         self.opened: list[str] = []
         self.closed = 0
         self.ended = asyncio.Event()
+        self.queue: asyncio.Queue[bytes | BaseException] = asyncio.Queue()
 
     @asynccontextmanager
     async def __call__(self, entity_id: str):
@@ -538,7 +547,11 @@ class FakeCameras:
     async def _chunks(self):
         for chunk in self.chunks:
             yield chunk
-        await self.ended.wait()
+        while not self.ended.is_set():
+            item = await self.queue.get()
+            if isinstance(item, BaseException):
+                raise item
+            yield item
 
 
 class PipeReader:
@@ -619,10 +632,11 @@ async def test_the_overlay_feeder_writes_whole_rgba_frames_and_stop_closes_the_p
     assert len(reader.data) % OVERLAY_BYTES == 0 and len(reader.data) >= 2 * OVERLAY_BYTES
 
 
-async def test_camera_chunks_reach_ffmpeg_stdin_unchanged(tmp_path, clock):
+async def test_camera_parts_reach_ffmpeg_stdin_whole_and_unchanged(tmp_path, clock):
     spawn, cameras = FakeSpawn(), FakeCameras()
     rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=cameras)
-    assert b"".join(spawn.last.stdin.writes) == b"".join(CHUNKS) and cameras.opened == ["camera.printer"]
+    assert spawn.last.stdin.writes[0] == PART_ONE and set(spawn.last.stdin.writes) == {PART_ONE}
+    assert cameras.opened == ["camera.printer"]
     await rmx.stop()
     assert cameras.closed == 1 and spawn.last.stdin.closed
 
@@ -656,6 +670,63 @@ async def test_a_camera_stream_that_ends_leaves_stdin_open_for_the_stall_rule(tm
     await clock.advance(21)
     assert rmx.failed.result() == "no new segment for 20 s" and "KILL" in spawn.last.signals
     await rmx.stop()
+
+
+async def test_a_still_camera_is_sent_again_every_second_and_never_trips_the_stall(tmp_path, clock):
+    # HA sends a frame only when the picture changes: a still printer chamber sends one, then nothing.
+    spawn = FakeSpawn()
+    rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=FakeCameras(chunks=(PART_ONE,)))
+    proc = spawn.last
+    for _ in range(25):  # 50 s; like ffmpeg, a new segment only while frames come in
+        fed = len(proc.stdin.writes)
+        await clock.advance(2)
+        if len(proc.stdin.writes) > fed:
+            proc.write_segments(1)
+    assert not rmx.failed.done() and proc.returncode is None
+    assert len(proc.stdin.writes) >= 50 and set(proc.stdin.writes) == {PART_ONE}
+    await rmx.stop()
+
+
+async def test_a_new_part_goes_out_whole_at_once_and_the_keepalive_then_repeats_it(tmp_path, clock):
+    spawn, cameras = FakeSpawn(), FakeCameras(chunks=(PART_ONE,))
+    rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=cameras)
+    writes = spawn.last.stdin.writes
+    cameras.queue.put_nowait(PART_TWO[:9])
+    await clock.advance(1)  # half a part is never written: the keepalive repeats the last whole one
+    assert set(writes) == {PART_ONE}
+    cameras.queue.put_nowait(PART_TWO[9:])
+    await settle()
+    assert writes[-1] == PART_TWO
+    sent = len(writes)
+    await clock.advance(0.5)
+    assert len(writes) == sent  # a new part restarts the keepalive's second
+    await clock.advance(0.5)
+    assert writes[sent:] == [PART_TWO]
+    await rmx.stop()
+
+
+async def test_a_dead_camera_stream_stops_the_keepalive_and_the_stall_rule_ends_the_session(tmp_path, clock):
+    spawn, cameras = FakeSpawn(), FakeCameras(chunks=(PART_ONE,))
+    rmx, _ = await composite_started(tmp_path, clock, spawn, cameras=cameras)
+    cameras.queue.put_nowait(asyncio.TimeoutError())  # HA's read timeout: no byte for a minute
+    await settle()
+    sent = len(spawn.last.stdin.writes)
+    await clock.advance(21)
+    assert len(spawn.last.stdin.writes) == sent
+    assert rmx.failed.result() == "no new segment for 20 s" and "KILL" in spawn.last.signals
+    await rmx.stop()
+
+
+async def test_an_output_dir_that_cannot_be_emptied_closes_the_camera_the_feed_and_the_pipe(tmp_path, clock):
+    out = tmp_path / "out"
+    out.write_text("a file where the HLS dir should be")
+    spawn, cameras, feed = FakeSpawn(), FakeCameras(), overlay_feed()
+    before = open_fds()
+    rmx = composite_remuxer(out, clock, spawn, feed=feed, cameras=cameras)
+    with pytest.raises(OSError):
+        await rmx.start(CAMERA)
+    assert spawn.processes == [] and cameras.closed == 1 and feed.stopped == 1
+    assert open_fds() == before
 
 
 async def test_a_camera_stream_that_does_not_open_is_a_start_failure_without_spawning(tmp_path, clock, caplog):

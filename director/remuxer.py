@@ -35,6 +35,7 @@ from director.clock import Clock, SystemClock
 from director.config import CropConfig, SizeConfig
 from director.ffmpeg_args import ffmpeg_input_args
 from director.ha_camera import CameraStreamFailed
+from director.mjpeg import MjpegParts
 from director.redact import redact_urls
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,6 +156,9 @@ COMPOSITE_SIDE = OVERLAY_SIZE[0]  # the composite's output square: the panel is 
 # ffmpeg reads a nominal 25 fps for a wallclock MJPEG pipe whatever the camera sends (B0 spike), so a
 # camera is paced at a constant rate; a URL source's own rate is real, clamped to 2–30.
 CAMERA_FPS = 5
+# HA's camera stream sends a frame only when the picture changes, so a still camera goes quiet. Its
+# last frame is sent to ffmpeg again this often, so segments keep coming and only a dead stream stalls.
+CAMERA_KEEPALIVE_S = 1.0
 URL_FPS = "'clip(source_fps,2,30)'"
 _PIPE_IN = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", "1"]
 
@@ -212,13 +216,25 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
 async def _pipe_writer(fd: int) -> asyncio.StreamWriter:
     """An asyncio writer (with drain's flow control) for the write end of a pipe; it owns the fd."""
     loop = asyncio.get_running_loop()
-    pipe = os.fdopen(fd, "wb", 0)
+    try:
+        pipe = os.fdopen(fd, "wb", 0)
+    except BaseException:
+        os.close(fd)
+        raise
     try:
         transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, pipe)
     except BaseException:
         pipe.close()
         raise
     return asyncio.StreamWriter(transport, protocol, None, loop)
+
+
+async def _next_chunk(source: AsyncIterator[bytes]) -> bytes | None:
+    """The next chunk, or None at the end of the stream."""
+    try:
+        return await anext(source)
+    except StopAsyncIteration:
+        return None
 
 
 def listed_segments(out_dir: Path) -> tuple[str, ...]:
@@ -352,24 +368,50 @@ class Remuxer:
         return chunks
 
     async def _pump_camera(self, chunks: AsyncIterator[bytes], stdin: Any) -> None:
-        """Copy the camera's bytes into ffmpeg's stdin. When the stream ends or breaks, stop writing but
-        leave stdin open: the stall rule decides, as it does for any source that stops sending."""
+        """Copy the camera's MJPEG into ffmpeg's stdin a whole part at a time, sending the last part
+        again every CAMERA_KEEPALIVE_S while no new one arrives. When the stream ends or breaks, stop
+        writing but leave stdin open: the stall rule decides, as for any source that stops sending."""
+        parts = MjpegParts()
+        last: bytes | None = None
+        source = aiter(chunks)
+        read = asyncio.ensure_future(_next_chunk(source))
+        due = self._clock.monotonic() + CAMERA_KEEPALIVE_S
         try:
-            async for chunk in chunks:
-                stdin.write(chunk)
+            while True:
+                timer = asyncio.ensure_future(self._clock.sleep(max(0.0, due - self._clock.monotonic())))
+                try:
+                    await asyncio.wait((read, timer), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    timer.cancel()
+                if read.done():
+                    chunk = read.result()
+                    if chunk is None:
+                        _LOGGER.warning("camera stream ended")
+                        return
+                    read = asyncio.ensure_future(_next_chunk(source))
+                    fresh = parts.feed(chunk)
+                    if not fresh:
+                        continue
+                    last = fresh[-1]
+                    for part in fresh:  # each write is one whole part, so nothing can split one
+                        stdin.write(part)
+                elif last is not None:
+                    stdin.write(last)
+                due = self._clock.monotonic() + CAMERA_KEEPALIVE_S
                 await stdin.drain()
-            _LOGGER.warning("camera stream ended")
         except (BrokenPipeError, ConnectionResetError):
             return  # ffmpeg is gone; the monitor reports its exit
         except Exception as exc:
             _LOGGER.warning("camera stream broke: %s", type(exc).__name__)
+        finally:
+            read.cancel()
 
     async def _spawn_ffmpeg(self, argv: list[str], stdin: Any, pass_fds: tuple[int, ...] = (),
                             on_fail: Callable[[], None] | None = None) -> None:
-        empty_dir(self._out_dir)
         self.failed = asyncio.get_running_loop().create_future()
         extra = {"pass_fds": pass_fds} if pass_fds else {}
         try:
+            empty_dir(self._out_dir)
             self._proc = await self._spawn(
                 *argv,
                 cwd=str(self._out_dir),

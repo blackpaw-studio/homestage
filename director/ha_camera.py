@@ -24,7 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _ENTITY = re.compile(r"^camera\.[a-z0-9_]+$")
 STREAM_CONNECT_S = 5.0
-STREAM_READ_S = 10.0  # no byte for this long: the read fails (ffmpeg's stall rule usually acts first)
+STREAM_READ_S = 60.0  # no byte for this long: the stream is dead. A still camera sends nothing between
+# frames (HA writes one only when the picture changes); the pump repeats its last frame meanwhile.
 STREAM_CHUNK = 64 * 1024
 
 
