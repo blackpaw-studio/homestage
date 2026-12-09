@@ -7,7 +7,11 @@ import pytest
 
 from director.config import CropConfig, SizeConfig
 from director.remuxer import (
+    CAMERA_FPS,
+    CameraIn,
     CardParams,
+    UrlIn,
+    composite_argv,
     Remuxer,
     RemuxStartFailed,
     StreamParams,
@@ -421,3 +425,76 @@ async def test_the_playlist_url_follows_a_base_url_callable(tmp_path, clock):
     await clock.advance(1)
     assert await task == "http://198.51.100.7:8765/index.m3u8"
     await rmx.stop()
+
+
+# ---- the composite path: camera or URL video, with or without the panel overlay ----------------
+
+COMPOSITE_OUT = [
+    "-map", "[out]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2",
+    "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
+    "-pix_fmt", "yuv420p",
+    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
+    "-hls_flags", "delete_segments", "index.m3u8",
+]
+HEAD = ["ffmpeg", "-nostdin", "-loglevel", "warning", "-filter_complex_threads", "2"]
+CAMERA_INPUT = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", "1", "-f", "mpjpeg", "-i", "pipe:0"]
+OVERLAY_INPUT = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", "1", "-f", "rawvideo",
+                 "-pixel_format", "rgba", "-video_size", "1088x1442", "-framerate", "2", "-fpsprobesize", "0",
+                 "-i", "pipe:7"]
+
+
+def frost_graph(crop: str, fps: str) -> str:
+    return (f"[0:v]{crop},scale=1088:1088,fps=fps={fps},split=2[base][src];"
+            "[src]crop=1008:354:40:694,gblur=sigma=28[blur];"
+            "[1:v]split=2[o][m];[o]crop=1088:1088:0:0[ov];[m]crop=1008:354:0:1088,alphaextract[mask];"
+            "[blur][mask]alphamerge[frost];[base][frost]overlay=40:694[b];"
+            "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
+
+
+def test_camera_with_overlay_argv_is_the_locked_b0_command():
+    assert CAMERA_FPS == 5
+    assert composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=2) == [
+        *HEAD, *CAMERA_INPUT, *OVERLAY_INPUT,
+        "-filter_complex", frost_graph("crop='min(iw,ih)':'min(iw,ih)'", "5"), *COMPOSITE_OUT]
+
+
+def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate():
+    crop = CropConfig(x=200, y=0, w=1440, h=1440)
+    assert composite_argv(UrlIn("rtsp://cam.lan/x"), crop, overlay_fd=7, overlay_fps=2, threads=2) == [
+        *HEAD, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rtsp_transport", "tcp", "-threads", "2",
+        "-use_wallclock_as_timestamps", "1", "-i", "rtsp://cam.lan/x", *OVERLAY_INPUT,
+        "-filter_complex", frost_graph("crop=1440:1440:200:0", "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
+
+
+def test_camera_alone_is_cropped_scaled_and_paced_with_no_overlay_input():
+    assert composite_argv(CameraIn(), None, overlay_fd=None, overlay_fps=2, threads=2) == [
+        *HEAD, *CAMERA_INPUT,
+        "-filter_complex", "[0:v]crop='min(iw,ih)':'min(iw,ih)',scale=1088:1088,fps=fps=5,"
+                           "setpts=PTS-STARTPTS,format=yuv420p[out]", *COMPOSITE_OUT]
+
+
+def test_uncapped_threads_leave_every_thread_option_out():
+    argv = composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=None)
+    assert "-threads" not in argv and "-filter_complex_threads" not in argv
+
+
+@pytest.mark.parametrize("video", [CameraIn(), UrlIn("https://cam.example.com/x.m3u8"), UrlIn("rtsp://cam.lan/x")])
+@pytest.mark.parametrize("overlay_fd", [None, 7])
+def test_every_composite_input_has_its_own_whitelist(video, overlay_fd):
+    argv = composite_argv(video, None, overlay_fd=overlay_fd, overlay_fps=2, threads=2)
+    inputs = [i for i, a in enumerate(argv) if a == "-i"]
+    previous = 0
+    for i in inputs:
+        whitelist = max(j for j, a in enumerate(argv[:i]) if a == "-protocol_whitelist")
+        assert whitelist > previous, argv
+        previous = i
+    for i in inputs:
+        if argv[i + 1].startswith("pipe:"):
+            assert argv[max(j for j, a in enumerate(argv[:i]) if a == "-protocol_whitelist") + 1] == "pipe"
+
+
+@pytest.mark.parametrize("overlay_fd", [None, 7])
+def test_a_camera_argv_never_names_home_assistant_or_a_credential(overlay_fd):
+    text = " ".join(composite_argv(CameraIn(), None, overlay_fd=overlay_fd, overlay_fps=2, threads=2))
+    for word in ("http", "Authorization", "Bearer", "camera_proxy", "-headers", "token"):
+        assert word not in text

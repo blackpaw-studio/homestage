@@ -8,6 +8,11 @@ for the 1088x1088 screen. ffmpeg follows the source's cookie 302 itself.
 An info card has no URL: the director renders it (director.card.feed) and a feeder task
 writes raw RGB frames to ffmpeg's stdin at CARD_FPS, re-encoded like the crop path. The
 feeder keeps frames flowing even when the card is unchanged, so the stall detector holds.
+
+The composite path (`composite_argv`) re-encodes a camera's MJPEG (piped in on stdin by the
+director, so HA's token never reaches ffmpeg) or a URL's video to the FRAME square, optionally with
+the live panel: an RGBA overlay on its own pipe, whose panel box of the video is blurred and
+clipped by the mask strip under the overlay, then the overlay laid on top.
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from director.card import CARD_FPS, CARD_SIZE_DEFAULT
+from director.card.panel_layout import FROST_SIGMA, PH, PW, PX, PY
+from director.card.panel_render import OVERLAY_SIZE
 from director.clock import Clock, SystemClock
 from director.config import CropConfig, SizeConfig
 from director.ffmpeg_args import ffmpeg_input_args
@@ -123,6 +130,64 @@ def card_argv(size: SizeConfig, fps: int, threads: int | None = None) -> list[st
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage,zerolatency", *out_threads,
         "-b:v", "2M", "-maxrate", "3M", "-bufsize", "4M", "-g", str(2 * fps), "-pix_fmt", "yuv420p",
         *_HLS_OUT,
+    ]
+
+
+COMPOSITE_SIDE = OVERLAY_SIZE[0]  # the composite's output square: the panel is designed at this size
+# ffmpeg reads a nominal 25 fps for a wallclock MJPEG pipe whatever the camera sends (B0 spike), so a
+# camera is paced at a constant rate; a URL source's own rate is real, clamped to 2–30.
+CAMERA_FPS = 5
+URL_FPS = "'clip(source_fps,2,30)'"
+_PIPE_IN = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", "1"]
+
+
+@dataclass(frozen=True)
+class UrlIn:
+    url: str
+
+
+@dataclass(frozen=True)
+class CameraIn:
+    """A camera's MJPEG, piped to ffmpeg's stdin by the director."""
+
+
+def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd: int | None, overlay_fps: int,
+                   threads: int | None = None) -> list[str]:
+    """The composite re-encode: the video's crop (else its centred full-height square) scaled to the
+    output square, and with `overlay_fd` the frosted panel overlay read from that pipe.
+
+    `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
+    stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
+    `-filter_complex_threads` caps the graph (`-filter_threads` only covers simple filtergraphs).
+    """
+    side = COMPOSITE_SIDE
+    cap = [] if threads is None else ["-filter_complex_threads", str(threads)]
+    if isinstance(video, UrlIn):
+        in_threads = [] if threads is None else ["-threads", str(threads)]
+        inputs = [*ffmpeg_input_args(video.url), *in_threads, "-use_wallclock_as_timestamps", "1", "-i", video.url]
+        fps = URL_FPS
+    else:
+        inputs = [*_PIPE_IN, "-f", "mpjpeg", "-i", "pipe:0"]
+        fps = str(CAMERA_FPS)
+    square = "crop='min(iw,ih)':'min(iw,ih)'" if crop is None else f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y}"
+    video_chain = f"[0:v]{square},scale={side}:{side},fps=fps={fps}"
+    if overlay_fd is None:
+        graph = f"{video_chain},setpts=PTS-STARTPTS,format=yuv420p[out]"
+    else:
+        ow, oh = OVERLAY_SIZE
+        inputs += [*_PIPE_IN, "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{ow}x{oh}",
+                   "-framerate", str(overlay_fps), "-fpsprobesize", "0", "-i", f"pipe:{overlay_fd}"]
+        graph = (f"{video_chain},split=2[base][src];"
+                 f"[src]crop={PW}:{PH}:{PX}:{PY},gblur=sigma={FROST_SIGMA}[blur];"
+                 f"[1:v]split=2[o][m];[o]crop={side}:{side}:0:0[ov];[m]crop={PW}:{PH}:0:{side},alphaextract[mask];"
+                 f"[blur][mask]alphamerge[frost];[base][frost]overlay={PX}:{PY}[b];"
+                 "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
+    out_threads = [] if threads is None else ["-threads", str(threads)]
+    return [
+        "ffmpeg", "-nostdin", "-loglevel", "warning", *cap, *inputs, "-filter_complex", graph,
+        "-map", "[out]", "-an", "-c:v", "libx264", "-preset", "veryfast", *out_threads,
+        "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
+        "-pix_fmt", "yuv420p", *_HLS_OUT,
     ]
 
 
