@@ -13,6 +13,9 @@ export const NP_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-np');
 /** A fourth with Living Room Apple TV already paired and two apps reported, for the App icons spec. */
 export const ICONS_PORT = 8799;
 export const ICONS_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-icons');
+/** A fifth with an HA media player playing (Kitchen Speaker), for the HA Now Playing spec. */
+export const HA_NP_PORT = 8801;
+export const HA_NP_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-ha-np');
 
 const backend = (port: number, dataDir: string, receiver: string, extra = '') => ({
   command: `uv run --frozen python -m tests.e2e_server --web-root web/dist --data-dir ${dataDir} --port ${port} --receiver ${receiver}${extra}`,
@@ -37,5 +40,6 @@ export default defineConfig({
     backend(SETUP_PORT, SETUP_DATA_DIR, 'unconfigured'),
     backend(NP_PORT, NP_DATA_DIR, 'configured'),
     backend(ICONS_PORT, ICONS_DATA_DIR, 'configured', ' --seed-apple-tv'),
+    backend(HA_NP_PORT, HA_NP_DATA_DIR, 'configured', ' --seed-ha-player'),
   ],
 });

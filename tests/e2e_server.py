@@ -15,6 +15,11 @@ connected (the first connect fails, then the retry 1 s later succeeds). The Appl
 empty on every boot, unless `--seed-apple-tv` saves Living Room Apple TV as paired, playing in
 Example+ and having reported Example+ and Example Radio (the App icons spec's backend).
 
+`--seed-ha-player` adds an HA media player to the canned Home Assistant: Kitchen Speaker, playing
+Tidewater in its own app (no bundle id), with an artwork proxy picture. Its artwork comes from a
+stand-in, not HTTP (HaMediaArt's own tests cover the fetch). The stub HA sends no live updates, so
+the player's state is read when settings are saved (the provider's reconcile).
+
 App icons are looked up in a fake App Store: Example+ has a synthetic icon there, every other app
 is a miss. Uploads and the lookup cache start empty on every boot.
 """
@@ -38,6 +43,8 @@ from PIL import Image, ImageDraw
 
 from director import machine as m
 from director.__main__ import build_icons, reported_apps
+from director.api_ha_players import install_ha_players
+from director.ha_now_playing import HaNowPlaying, NowPlayingHub
 from director.api import build_api_app
 from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import FetchFailed
@@ -222,6 +229,23 @@ ENTITIES = (
 )
 ATTRIBUTES = {"device_tracker.delivery_courier": {"latitude": 41.013836, "longitude": -122.39,
                                                   "courier_name": "Marco"}}
+HA_PLAYER = "media_player.kitchen_speaker"
+HA_PLAYER_ENTITY = Entity(HA_PLAYER, "Kitchen Speaker", "playing")
+HA_PLAYER_ATTRIBUTES = {
+    "friendly_name": "Kitchen Speaker", "media_title": "Tidewater", "media_artist": "The Harbor Lights",
+    "media_album_name": "Low Tide", "media_content_type": "music", "media_duration": 241, "media_position": 63,
+    "app_name": "Kitchen Speaker", "entity_picture": f"/api/media_player_proxy/{HA_PLAYER}?token=fake&cache=1",
+}
+HA_PLAYER_ART = Path(__file__).parent / "fixtures" / "np" / "art-music.png"
+
+
+class FakeMediaArt:
+    """The player's artwork, from a fixture instead of HA's proxy."""
+
+    async def get(self, entity_id: str, picture: str) -> Image.Image | None:
+        from director.now_playing import decode_artwork
+
+        return decode_artwork(HA_PLAYER_ART.read_bytes())
 
 
 def _utc(text: str) -> datetime:
@@ -248,12 +272,16 @@ class FakeHa:
     status = CONNECTED
     home = (41.004081, -122.4014)
 
+    def __init__(self, ha_player: bool = False) -> None:
+        self._entities = (*ENTITIES, HA_PLAYER_ENTITY) if ha_player else ENTITIES
+        self._attributes = {**ATTRIBUTES, HA_PLAYER: HA_PLAYER_ATTRIBUTES} if ha_player else ATTRIBUTES
+
     def states(self) -> dict[str, str]:
-        return {e.entity_id: e.state for e in ENTITIES}
+        return {e.entity_id: e.state for e in self._entities}
 
     def entity(self, entity_id: str) -> EntityData | None:
         state = self.states().get(entity_id)
-        return None if state is None else EntityData(state, MappingProxyType(ATTRIBUTES.get(entity_id, {})))
+        return None if state is None else EntityData(state, MappingProxyType(self._attributes.get(entity_id, {})))
 
     def add_listener(self, listener: Any) -> Any:
         return lambda: None
@@ -263,7 +291,7 @@ class FakeHa:
 
     async def search(self, query: str, limit: int = 50, domain: str | None = None) -> list[Entity]:
         q = query.strip().lower()
-        hits = [e for e in ENTITIES if q in e.entity_id.lower() or q in e.name.lower()]
+        hits = [e for e in self._entities if q in e.entity_id.lower() or q in e.name.lower()]
         return [e for e in hits if domain is None or e.entity_id.startswith(domain + ".")][:limit]
 
     async def history(self, entity_ids: Any, start: datetime, end: datetime, *,
@@ -336,11 +364,12 @@ def boot_receiver(cfg: Config, receiver: str, data_dir: Path) -> ReceiverBoot:
 
 
 async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | None = None,
-                    boot: ReceiverBoot | None = None, seeded: bool = False) -> web.Application:
+                    boot: ReceiverBoot | None = None, seeded: bool = False,
+                    ha_player: bool = False) -> web.Application:
     clock = clock or SystemClock()
     boot = boot or ReceiverBoot(managed=False, runtime=None)
     store = SettingsStore(cfg.resolved_settings_path, cfg)
-    ha = FakeHa()
+    ha = FakeHa(ha_player)
     apple_tvs = AppleTvStore(Path(cfg.state_path).parent)
     atv_pyatv = fake_apple_tvs()
     if seeded:
@@ -351,10 +380,12 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     # The runner never runs here, so nothing needs waking when what's playing changes.
     now_playing = NowPlayingService(apple_tvs, boundary, clock, lambda: None,
                                     on_app=lambda bundle_id: icons.prefetch([bundle_id]))
+    ha_now_playing = HaNowPlaying(ha, FakeMediaArt(), clock, lambda: None, lambda: store.current().ha_players())
+    hub = NowPlayingHub(now_playing, ha_now_playing)
     runner = Runner(
         tz=cfg.location.zone, sender=Unused(), remuxer=Unused(),  # type: ignore[arg-type]
         store=StateStore(cfg.state_path), clock=clock, settings=store.current,
-        sun=AstralSun(cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=now_playing,
+        sun=AstralSun(cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=hub,
     )
     control = FakeControl(runner, clock)
     snapshots = SnapshotCache(FakeGrabber(jpeg), clock)
@@ -363,7 +394,7 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     await slot.apply(boot.runtime)
     renderer = CardRenderer(1088, cfg.location.zone)
     tz = cfg.location.zone
-    np_kit = NowPlayingKit(live=now_playing, renderer=lambda: NowPlayingRenderer(1088, tz, icons.icon_for),
+    np_kit = NowPlayingKit(live=hub, renderer=lambda: NowPlayingRenderer(1088, tz, icons.icon_for),
                            preview=NowPlayingRenderer(1088, tz, icons.icon_for))
 
     def test_card_info() -> TestCardInfo | None:
@@ -386,17 +417,24 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     app = build_api_app(control, cfg.resolved_allowed_hosts)
     install_receiver(app, setup)
     install_apple_tvs(app, apple_tv_setup, now_playing, apple_tvs, store.current)
+    install_ha_players(app, ha_now_playing)
+
+    def after_save() -> None:
+        icons.settings_saved()
+        ha_now_playing.reconcile()
     install_v2(app, control, ApiV2(cfg, store, snapshots, web_root, "e2e", ha, card_kit=kit,
                                    card_snapshots=CardSnapshots(kit, clock),
                                    card_replay=CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone),
                                    receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
-                                   after_save=icons.settings_saved))
-    install_app_icons(app, icons, lambda: reported_apps(apple_tvs))
+                                   after_save=after_save))
+    install_app_icons(app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
 
     async def apple_tv_links(_app: web.Application):
         now_playing.start()
+        ha_now_playing.start()
         icons.start()
         yield
+        await ha_now_playing.close()
         await icon_tasks.close()
         await apple_tv_setup.close()
         await now_playing.close()
@@ -418,7 +456,7 @@ async def serve(args: argparse.Namespace) -> None:
     cfg = make_config(data_dir, args.port, args.receiver)
     app = await build_app(cfg, Path(args.web_root), Path(args.frame).read_bytes(),
                           FixedClock(datetime.fromisoformat(args.now)), boot_receiver(cfg, args.receiver, data_dir),
-                          seeded=args.seed_apple_tv)
+                          seeded=args.seed_apple_tv, ha_player=args.seed_ha_player)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", args.port).start()
@@ -437,6 +475,8 @@ def main() -> None:
                         help="how the receiver is set up at boot (default %(default)s)")
     parser.add_argument("--seed-apple-tv", action="store_true",
                         help="start with Living Room Apple TV paired, having reported two apps")
+    parser.add_argument("--seed-ha-player", action="store_true",
+                        help="add Kitchen Speaker, an HA media player that is playing, to the canned HA")
     try:
         asyncio.run(serve(parser.parse_args()))
     except KeyboardInterrupt:

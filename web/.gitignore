@@ -5,3 +5,4 @@ dist/
 test-results/
 .e2e-data-np/
 .e2e-data-icons/
+.e2e-data-ha-np/
