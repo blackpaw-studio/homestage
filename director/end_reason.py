@@ -168,4 +168,4 @@ def is_play_confirmation(signal: Signal) -> bool:
 
 def is_busy(signals: Sequence[Signal]) -> bool:
     """Busy check: another sender's client is reported in state Playing."""
-    return any(_is_foreign(s) and s.state == "Playing" for s in signals)
+    return any(_is_foreign(s) for s in signals)
