@@ -21,9 +21,7 @@ hls:
   # bind_ip: 192.168.1.10             # this host's LAN address, where the HomeView fetches the playlist
   port: 8765
   out_dir: /hls
-  # Experimental: keep one AirPlay session across source changes and splice each new source into
-  # the live playlist (no clock face between sources). Off by default.
-  # seamless_switch: false
+  # seamless_switch is deprecated and ignored: seamless switching is always on.
 api:
   bind_ip: 192.168.1.10               # unauthenticated: LAN or loopback only
   port: 8780

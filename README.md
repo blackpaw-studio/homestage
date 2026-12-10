@@ -191,7 +191,7 @@ Rotation details:
   takes over, or the receiver is busy, every rotating rule that matches at that moment is dismissed,
   so rotation doesn't take the screen back. A rule whose retries run out is the exception: only that
   rule is dismissed, and rotation moves on.
-- Consecutive slots on the same source keep the session running; only a different source restarts it.
+- Consecutive slots on the same source keep playing; a different source is cut in, inside the same session.
 - Rotation never changes a rule's own timing. Its hold and cap keep running from when it matched, even
   while it waits its turn, so a rule can expire off screen.
 
@@ -267,24 +267,21 @@ map_tiles:
 
 Compose passes these through from your shell or a `.env` file.
 
-### Seamless switching (experimental)
+### Seamless switching
 
-By default every change of source ends the AirPlay session and starts a new one, so the HomeView
-shows its clock face for a moment between sources. With `hls.seamless_switch: true`, one session
-stays open for as long as something should play. A new source (a rotation slot, a take-over, Play
-now) starts in the background while the current one keeps playing, then cuts in at a segment
-boundary: a hard cut, with no clock face. If a source fails, a dark "Reconnecting…" card naming it
-fills in while that source is retried. When nothing should play, the session ends as before. The
-flag is off by default in this release; with it off, behaviour is unchanged. During a switch two
-ffmpeg processes run for a few seconds.
+One AirPlay session stays open for as long as something should play. A new source (a rotation slot,
+a take-over, Play now) starts in the background while the current one keeps playing, then cuts in at
+a segment boundary: a hard cut, with no clock face between sources. If a source fails, a dark
+"Reconnecting…" card naming it fills in while that source is retried. When nothing should play, the
+session ends. During a switch two ffmpeg processes run for a few seconds. This is always on: the
+`hls.seamless_switch` setting from earlier releases is deprecated and ignored (a config that still
+sets it loads; `false` logs a warning).
 
 **Rotation interval.** Settings → Rotation interval picks how long each rotating rule holds the
 screen: 15 s, 30 s, 1, 2, 5, 10, 15, 30 or 60 min (5 min by default). The setting is stored in
 seconds (`rotate_interval_s`, 15 to 3600); a stored value that matches no preset shows as "Custom".
-Without seamless switching every slot change restarts the session, so intervals under a minute play
-as 60 s; the Settings page says so and the stored value is kept. `GET /api/settings` reports this in
-`info.rotate_interval_effective_s` and `info.rotate_interval_clamped`. The old `rotate_interval_min`
-is still accepted on PUT and converted (sending both keys is rejected).
+`GET /api/settings` reports it in `info.rotate_interval_effective_s`, which equals the stored value.
+The old `rotate_interval_min` is still accepted on PUT and converted (sending both keys is rejected).
 
 ### Managing the receiver from the config file
 

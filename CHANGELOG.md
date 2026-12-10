@@ -8,6 +8,11 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Changed
 
+- Seamless switching is always on. `hls.seamless_switch` is deprecated and ignored: a config that
+  still sets it loads (`true` logs a deprecation note, `false` logs a warning that it is ignored).
+  The restart-per-switch path is removed, so the 60 s floor on the rotation interval is gone too:
+  `info.rotate_interval_effective_s` now always equals the stored value, and
+  `info.rotate_interval_clamped` is removed from `GET /api/settings`.
 - `rotate_interval_min` is replaced by `rotate_interval_s`. Existing values are converted (minutes ×
   60) on load and the next save writes only seconds; PUT still accepts the old key alone, and
   rejects both keys together.
@@ -15,11 +20,9 @@ All notable changes to HomeStage are listed here. The format follows
 ### Added
 
 - Rotation intervals down to 15 seconds. Settings → Rotation interval is now a preset picker (15 s
-  to 60 min); the setting is stored as `rotate_interval_s`. With seamless switching off, intervals
-  under a minute play as 60 s and the page says so. The dashboard counts down in seconds under two
-  minutes. `/api/settings` `info` gains `rotate_interval_effective_s` and `rotate_interval_clamped`.
-- Seamless switching (experimental, off by default): with `hls.seamless_switch: true` in
-  `director.yaml`, a change of source no longer ends the AirPlay session. The new source starts while
+  to 60 min); the setting is stored as `rotate_interval_s`. The dashboard counts down in seconds under two
+  minutes. `/api/settings` `info` gains `rotate_interval_effective_s`.
+- Seamless switching: a change of source no longer ends the AirPlay session. The new source starts while
   the old one keeps playing and is spliced into the same live playlist with a hard cut, so the
   HomeView never shows its clock face between sources. A source that fails is covered by a dark
   "Reconnecting…" card while it is retried. When nothing should play, the session still ends.
