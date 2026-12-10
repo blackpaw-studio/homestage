@@ -67,6 +67,9 @@ class SeamlessDriver:
         self._live: _Pipe | None = None
         self._pending: tuple[asyncio.Task, _Pipe] | None = None
         self._retiring: set[_Pipe] = set()
+        # The live pipeline failed and nothing has been cut in since: the receiver may starve, and
+        # its close then is ours, not a dismissal (see _on_ended).
+        self._live_failed = False
 
     def is_current(self, generation: int | None, source_generation: int | None) -> bool:
         return ((generation is None or generation == self._session_gen)
@@ -88,6 +91,7 @@ class SeamlessDriver:
         """Close the session: afterwards no AirPlay session, no pipeline and an empty playlist dir."""
         self._session_gen += 1
         self._source_gen += 1
+        self._live_failed = False
         start_task, self._start_task = self._start_task, None
         await _cancel(start_task)
         await self._cancel_pending()
@@ -139,11 +143,22 @@ class SeamlessDriver:
             self._enqueue(self._start_failure_event(exc), gen, None)
             return
         self._session = session
-        session.ended.add_done_callback(
-            lambda fut: None if fut.cancelled() else self._enqueue(m.SessionEnded(fut.result()), gen, None))
+        session.ended.add_done_callback(lambda fut: self._on_ended(fut, gen))
         self._watch(pipe, gen, src_gen)
         _LOGGER.info("session started")
         self._enqueue(m.SessionStarted(), gen, None)
+
+    def _on_ended(self, fut: asyncio.Future, gen: int) -> None:
+        """A receiver-side end. While our live source is dead the receiver starves and closes on its
+        own, possibly long after the sender's grace: that is our failure (connection_lost, retry),
+        never a receiver_stopped dismissal. A cast-over (taken_over) is a positive signal and stands."""
+        if fut.cancelled():
+            return
+        reason = fut.result()
+        if reason is EndReason.RECEIVER_STOPPED and self._live_failed and gen == self._session_gen:
+            _LOGGER.info("receiver closed while our source was down: connection_lost, not receiver_stopped")
+            reason = EndReason.CONNECTION_LOST
+        self._enqueue(m.SessionEnded(reason), gen, None)
 
     def _watch(self, pipe: _Pipe, gen: int, src_gen: int) -> None:
         """A live pipeline's failure: reported to the session as non-terminal (so a receiver close
@@ -155,6 +170,8 @@ class SeamlessDriver:
             if fut.cancelled():
                 return
             detail = fut.result()
+            if pipe is self._live:
+                self._live_failed = True  # kept even when a pending switch makes the event below stale
             if session is not None:
                 session.report_source_failure(detail, terminal=False)
             event = m.SessionEnded(EndReason.CONNECTION_LOST) if pipe.hold else m.SourceFailed(detail)
@@ -194,6 +211,7 @@ class SeamlessDriver:
         # Cut over: from here nothing may cancel this task, and the new pipe is live.
         self._clear_pending(pipe)
         old, self._live = self._live, pipe
+        self._live_failed = False
         self._watch(pipe, gen, src_gen)
         if not pipe.hold:
             self._enqueue(m.SourceReady(), gen, src_gen)

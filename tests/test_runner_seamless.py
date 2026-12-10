@@ -235,3 +235,53 @@ async def test_seamless_needs_a_splicer_and_source_remuxers(tmp_path):
     h = Harness(tmp_path)
     with pytest.raises(ValueError):
         Runner(NY, h.sender, h.remuxer, h.store, h.clock, h.settings, FakeSun(NY), h.ha, seamless=True)
+
+
+# ---- our own source dying is never a receiver_stopped dismissal ----------------------------------
+
+
+async def switch_pending_with_dead_live_source(h) -> None:
+    await h.clock.advance(SLOT)  # the switch to b hangs
+    h.factory.instances[0].fail("no new segment for 20 s")
+    await h.clock.advance(1)
+
+
+async def test_a_live_failure_during_a_pending_switch_still_cuts_the_switch_in(tmp_path):
+    async with SeamlessHarness(tmp_path, rot("a", "camera"), rot("b", "sky"), outcomes=[None, "hang"]) as h:
+        await switch_pending_with_dead_live_source(h)
+        assert h.sender.sessions[0].source_failures == [("no new segment for 20 s", False)]
+        h.factory.last.release()
+        await h.clock.advance(0)
+        assert h.playing == ("b", "sky") and h.splicer.cuts == [0, 1]
+        assert h.sender.calls == 1 and h.sender.sessions[0].stops == 0
+
+
+async def test_a_receiver_close_after_a_live_failure_during_a_switch_is_a_retry_not_a_dismissal(tmp_path):
+    async with SeamlessHarness(tmp_path, rot("a", "camera"), rot("b", "sky"), outcomes=[None, "hang"]) as h:
+        await switch_pending_with_dead_live_source(h)
+        await h.clock.advance(10)  # the receiver starves well past the sender's 3 s grace
+        h.sender.sessions[0].end(EndReason.RECEIVER_STOPPED)
+        await h.clock.advance(1)
+        assert h.suppressed() == set()
+        assert h.state == "retrying" and h.status()["last_end_reason"] == "connection_lost"
+        await h.clock.advance(15)
+        assert h.state == "playing" and h.sender.calls == 2
+
+
+async def test_a_receiver_close_while_the_hold_card_warms_is_a_retry_not_a_dismissal(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera"), outcomes=[None, "hang"]) as h:
+        h.factory.instances[0].fail("ffmpeg exited 1")
+        await h.clock.advance(10)  # the hold card is still warming
+        h.sender.sessions[0].end(EndReason.RECEIVER_STOPPED)
+        await h.clock.advance(1)
+        assert h.suppressed() == set() and h.state == "retrying"
+
+
+async def test_once_a_new_source_is_cut_in_a_receiver_stop_dismisses_again(tmp_path):
+    async with SeamlessHarness(tmp_path, rot("a", "camera"), rot("b", "sky"), outcomes=[None, "hang"]) as h:
+        await switch_pending_with_dead_live_source(h)
+        h.factory.last.release()
+        await h.clock.advance(1)
+        h.sender.sessions[0].end(EndReason.RECEIVER_STOPPED)
+        await h.clock.advance(1)
+        assert h.suppressed() == {"a", "b"} and h.state == "idle"
