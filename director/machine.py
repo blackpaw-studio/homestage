@@ -30,6 +30,7 @@ class Idle:
 class Starting:
     desired: Desired
     attempt: int  # retries already used in this activation
+    session_open: bool = False  # seamless: the AirPlay session is up and this is a source switch
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,14 @@ class Retrying:
     desired: Desired
     attempt: int
     due: datetime
+    session_open: bool = False  # seamless: the session stays up and the hold card is on
+
+
+@dataclass(frozen=True)
+class Held:
+    """Seamless only, and transient: the session is up showing the hold card, and the source that
+    failed was dismissed. The runner always follows with DesiredChanged, which switches to what is
+    eligible or closes the session."""
 
 
 @dataclass(frozen=True)
@@ -63,7 +72,7 @@ class Suspended:
     back: Union[Idle, Halted, Unconfigured]
 
 
-State = Union[Idle, Starting, Playing, Retrying, Halted, Unconfigured, Suspended]
+State = Union[Idle, Starting, Playing, Retrying, Held, Halted, Unconfigured, Suspended]
 ACTIVE = (Starting, Playing, Retrying)
 
 # ---- events -----------------------------------------------------------------
@@ -135,8 +144,20 @@ class ResumeReceiver:
     lost: str | None = None
 
 
+@dataclass(frozen=True)
+class SourceReady:
+    """Seamless: the switched-in source is spliced into the live playlist."""
+
+
+@dataclass(frozen=True)
+class SourceFailed:
+    """Seamless: the switched-in source failed to get ready, or the live one failed mid-stream."""
+
+    detail: str
+
+
 Event = Union[DesiredChanged, SessionStarted, StartFailed, SessionEnded, RetryDue, Stop, SkipToday,
-              CredentialsRejected, Suspend, ResumeReceiver]
+              CredentialsRejected, Suspend, ResumeReceiver, SourceReady, SourceFailed]
 
 # ---- actions ----------------------------------------------------------------
 
@@ -149,6 +170,20 @@ class StartSession:
 @dataclass(frozen=True)
 class StopSession:
     pass
+
+
+@dataclass(frozen=True)
+class SwitchSource:
+    """Seamless: start `desired`'s source and splice it into the open session once it is ready."""
+
+    desired: Desired
+
+
+@dataclass(frozen=True)
+class HoldSource:
+    """Seamless: splice in the hold card for `desired`'s source while it is retried (or dismissed)."""
+
+    desired: Desired
 
 
 @dataclass(frozen=True)
@@ -180,7 +215,8 @@ class ReportError:
     message: str
 
 
-Action = Union[StartSession, StopSession, ScheduleRetry, Suppress, ClearManual, SetSkip, ReportError]
+Action = Union[StartSession, StopSession, SwitchSource, HoldSource, ScheduleRetry, Suppress, ClearManual, SetSkip,
+               ReportError]
 
 
 @dataclass(frozen=True)
@@ -189,6 +225,7 @@ class Context:
 
     now: datetime
     retry: RetryConfig
+    seamless: bool = False  # hls.seamless_switch: one AirPlay session across source changes
 
 
 Transition = tuple[State, tuple[Action, ...]]
@@ -211,14 +248,35 @@ def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
     return Idle(), (StopSession(), _dismissal(desired, taken_over))
 
 
-def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
+def _steady_reset(state: Starting | Playing, ctx: Context) -> Starting | Playing:
     if isinstance(state, Playing) and state.since is not None and ctx.now - state.since >= STEADY_PLAY:
-        state = replace(state, attempt=0)
+        return replace(state, attempt=0)
+    return state
+
+
+def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
+    state = _steady_reset(state, ctx)
     if state.attempt >= ctx.retry.count:
         return _dismiss(state.desired)
     delay = ctx.retry.delay_for(state.attempt)
     due = ctx.now + timedelta(seconds=delay)
     return Retrying(state.desired, state.attempt + 1, due), (StopSession(), ScheduleRetry(delay))
+
+
+def _hold_retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
+    """Seamless: a source failed inside the session. The hold card goes on and only that source is
+    retried; once its retries are spent it is dismissed and the runner moves on from Held."""
+    state = _steady_reset(state, ctx)
+    if state.attempt >= ctx.retry.count:
+        return Held(), (HoldSource(state.desired), _dismissal(state.desired, taken_over=False))
+    delay = ctx.retry.delay_for(state.attempt)
+    due = ctx.now + timedelta(seconds=delay)
+    return Retrying(state.desired, state.attempt + 1, due, True), (HoldSource(state.desired), ScheduleRetry(delay))
+
+
+def session_open(state: State) -> bool:
+    """Is the AirPlay session up with a source switch, a hold or playback in it? Seamless only."""
+    return isinstance(state, (Playing, Held)) or (isinstance(state, (Starting, Retrying)) and state.session_open)
 
 
 def continues(old: Desired, new: Desired) -> bool:
@@ -227,7 +285,17 @@ def continues(old: Desired, new: Desired) -> bool:
     return old.source_id == new.source_id and (old.slot_start is not None or new.slot_start is not None)
 
 
-def _reconcile(state: State, desired: Desired | None) -> Transition:
+def _reconcile_open(state: State, desired: Desired | None) -> Transition:
+    if desired is None:
+        return Idle(), (StopSession(),)
+    if isinstance(state, ACTIVE) and (desired.key == state.desired.key or continues(state.desired, desired)):
+        return replace(state, desired=desired), ()
+    return Starting(desired, 0, True), (SwitchSource(desired),)
+
+
+def _reconcile(state: State, desired: Desired | None, ctx: Context) -> Transition:
+    if ctx.seamless and session_open(state):
+        return _reconcile_open(state, desired)
     if not isinstance(state, ACTIVE):
         return (Starting(desired, 0), (StartSession(desired),)) if desired is not None else (state, ())
     if desired is None:
@@ -252,6 +320,32 @@ def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context)
         case Retrying(), RetryDue():
             return Starting(state.desired, state.attempt), (StartSession(state.desired),)
     return state, ()
+
+
+def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -> Transition | None:
+    """Seamless transitions of an open session; None falls through to the shared ones."""
+    match state, event:
+        case Starting(), SourceReady():
+            return Playing(state.desired, state.attempt, ctx.now), ()
+        case (Starting() | Playing()), SourceFailed():
+            return _hold_retry_or_dismiss(state, ctx)
+        case Retrying(), RetryDue():
+            return Starting(state.desired, state.attempt, True), (SwitchSource(state.desired),)
+        case (Starting() | Retrying()), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
+            # Attributed to the desired current now: an incoming switch, or the source being held.
+            return _dismiss(state.desired, taken_over=True)
+        case Starting(), SessionEnded():
+            return _retry_or_dismiss(state, ctx)
+        case Retrying(), SessionEnded():
+            return replace(state, session_open=False), (StopSession(),)
+    return None
+
+
+def _on_held(event: Event) -> Transition:
+    match event:
+        case SessionEnded() | Stop():
+            return Idle(), (StopSession(),)
+    return Held(), ()
 
 
 def _on_setup(state: State, event: Suspend | ResumeReceiver) -> Transition:
@@ -287,15 +381,23 @@ def transition(state: State, event: Event, ctx: Context) -> Transition:
         case CredentialsRejected(detail=detail):
             return Halted(detail), (StopSession(), ReportError(detail))
         case DesiredChanged(desired=desired):
-            return _reconcile(state, desired)
+            return _reconcile(state, desired, ctx)
         case SkipToday() if isinstance(state, ACTIVE):
             manual = (ClearManual(),) if state.desired.rule_id == MANUAL else ()
             return Idle(), (StopSession(), SetSkip(), *manual)
+        case SkipToday() if isinstance(state, Held):
+            return Idle(), (StopSession(), SetSkip())
         case SkipToday():
             return Idle(), (SetSkip(),)
         case Stop() if isinstance(state, ACTIVE):
             return _dismiss(state.desired, taken_over=True)
+    if isinstance(state, Held):
+        return _on_held(event)
     if isinstance(state, ACTIVE):
+        if ctx.seamless and session_open(state):
+            opened = _on_open(state, event, ctx)
+            if opened is not None:
+                return opened
         return _on_active(state, event, ctx)
     return state, ()
 
@@ -323,6 +425,8 @@ def show_end_reason(state: State, event: Event) -> EndReason | None:
             return reason
         case StartFailed(kind=kind):
             return _START_FAILURE_REASONS.get(kind, EndReason.ERROR)
+        case SourceFailed() if isinstance(state, Playing) or (isinstance(state, Starting) and state.session_open):
+            return EndReason.CONNECTION_LOST
         case DesiredChanged(desired=desired) if isinstance(state, (Starting, Playing)):
             if desired is None or not (desired.key == state.desired.key or continues(state.desired, desired)):
                 return EndReason.WINDOW_CLOSED
