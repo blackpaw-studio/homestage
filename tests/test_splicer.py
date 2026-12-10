@@ -157,3 +157,17 @@ async def test_the_url_is_the_root_playlist(tmp_path, clock):
     splicer = Splicer(tmp_path, clock)
     assert splicer.url("http://192.0.2.10:8765") == "http://192.0.2.10:8765/index.m3u8"
     await asyncio.sleep(0)
+
+
+async def test_a_segment_over_the_fixed_target_raises_it_with_a_warning(tmp_path, clock, caplog):
+    splicer = await opened(tmp_path, clock)
+    a, b = splicer.source_dir(0), splicer.source_dir(1)
+    write_source(a, 0, 2)
+    splicer.cut_to(0, a)
+    write_source(b, 0, 2)
+    (b / "index.m3u8").write_text((b / "index.m3u8").read_text().replace("#EXTINF:2.000000,", "#EXTINF:7.400000,"))
+    with caplog.at_level("WARNING", logger="director.splicer"):
+        splicer.cut_to(1, b)
+    assert "#EXT-X-TARGETDURATION:7" in (tmp_path / "index.m3u8").read_text()
+    assert any("TARGETDURATION" in r.message for r in caplog.records)
+    await splicer.close()

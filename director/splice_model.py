@@ -21,6 +21,9 @@ from typing import Union
 
 WINDOW = 6
 TAKE_LAST = 2  # remuxer.READY_SEGMENTS: what a source has when it is cut in
+# TARGETDURATION for a whole session: RFC 8216 §6.2.1 says it MUST NOT change, and copy-remuxed
+# cameras cut on their GOP (often 4 s), so it is fixed above any source we expect from open.
+SPLICE_TARGET_DURATION = 6
 _SAFE_URI = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")  # flat names only, as hls_server serves
 
 
@@ -77,15 +80,17 @@ class SpliceState:
     disc_seq: int  # EXT-X-DISCONTINUITY-SEQUENCE: discontinuities evicted from the window
     active: int | None
     last_src_seq: int  # the active source's newest sequence already appended
-    target: int  # TARGETDURATION: never decreases (RFC 8216 §6.2.1)
+    target: int  # TARGETDURATION: fixed per session (RFC 8216 §6.2.1); raised only as an overflow guard
     retired: tuple[Entry, ...]  # evicted, kept on disk until a full window has passed
     size: int = WINDOW
     pending_disc: bool = False  # the next appended entry starts a new source
 
 
-def open_state(window: int = WINDOW, target_floor: int = 1) -> SpliceState:
+def open_state(window: int = WINDOW, target: int = SPLICE_TARGET_DURATION) -> SpliceState:
+    """A new session's playlist. `target` is its TARGETDURATION from the first render on; it only
+    rises if a segment would otherwise be under-declared (the shell warns when that happens)."""
     return SpliceState(window=(), next_seq=0, disc_seq=0, active=None, last_src_seq=-1,
-                       target=target_floor, retired=(), size=window)
+                       target=target, retired=(), size=window)
 
 
 def init_name(src: int) -> str:

@@ -4,6 +4,7 @@ correct sliding window and delayed deletion. No files, no clock."""
 import re
 
 from director.splice_model import (
+    SPLICE_TARGET_DURATION,
     Delete,
     Link,
     SourcePlaylist,
@@ -173,24 +174,25 @@ def test_advance_after_the_source_drops_segments_never_reorders_or_duplicates():
                                      "s0-index6.m4s", "s0-index7.m4s"]
 
 
-def test_target_duration_never_decreases_and_bounds_every_rounded_extinf():
+def test_target_duration_is_fixed_for_the_whole_session_across_card_and_long_gop_camera():
     run = Run()
-    run.apply(cut_to(run.state, 0, source(0, 2, duration=2.0)))
-    run.apply(cut_to(run.state, 1, source(0, 2, duration=2.16)))  # HEVC tails stay at 2 (rounded)
-    assert tags(run.renders[-1])["TARGETDURATION"] == 2
-    run.apply(cut_to(run.state, 2, source(0, 2, duration=4.2, target=4)))  # a camera keyframe interval
-    run.apply(cut_to(run.state, 3, source(0, 2, duration=1.0, target=1)))
-    targets = [tags(t)["TARGETDURATION"] for t in run.renders]
-    assert targets == sorted(targets) and targets[-1] == 4
+    run.apply(cut_to(run.state, 0, source(0, 2, duration=2.0)))  # a card
+    run.apply(cut_to(run.state, 1, source(0, 2, duration=4.2, target=4)))  # a copy-remuxed camera's GOP
+    for n in range(3, 10):
+        run.apply(advance(run.state, source(0, n, duration=4.2, target=4)))
+    run.apply(cut_to(run.state, 2, source(0, 2, duration=2.16)))  # back to a card (HEVC tail rounds to 2)
+    targets = {tags(t)["TARGETDURATION"] for t in run.renders}
+    assert targets == {SPLICE_TARGET_DURATION}
     for text in run.renders:
         durs = [float(d) for d in re.findall(r"#EXTINF:([0-9.]+),", text)]
-        assert all(round(d) <= tags(text)["TARGETDURATION"] for d in durs)
+        assert all(round(d) <= SPLICE_TARGET_DURATION for d in durs)
 
 
-def test_the_first_sources_declared_target_is_the_floor():
+def test_a_segment_longer_than_the_ceiling_is_never_under_declared():
     run = Run()
-    text = run.apply(cut_to(run.state, 0, source(0, 2, duration=1.0, target=3)))
-    assert tags(text)["TARGETDURATION"] == 3
+    run.apply(cut_to(run.state, 0, source(0, 2, duration=2.0)))
+    text = run.apply(cut_to(run.state, 1, source(0, 2, duration=7.4, target=8)))
+    assert tags(text)["TARGETDURATION"] >= 7
 
 
 def test_parse_reads_ffmpeg_output():

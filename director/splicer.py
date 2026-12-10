@@ -147,6 +147,9 @@ class Splicer:
             self._commit(state, ops, self._dirs)
 
     def _commit(self, state: sm.SpliceState, ops: tuple[sm.Op, ...], dirs: dict[int, Path]) -> None:
+        if state.target > self._state.target:
+            _LOGGER.warning("TARGETDURATION raised mid-session from %d to %d s (RFC 8216 6.2.1): a segment "
+                            "is longer than the fixed target", self._state.target, state.target)
         for op in ops:
             if isinstance(op, sm.Link):
                 self.fs.link(dirs[op.src] / op.name, self._root / op.out_name)
