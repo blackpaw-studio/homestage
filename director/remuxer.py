@@ -81,7 +81,15 @@ class CompositeParams:
     overlay: bool
 
 
-RemuxParams = StreamParams | CardParams | CompositeParams
+@dataclass(frozen=True)
+class HoldParams:
+    """The hold card, spliced in while a source reconnects (seamless switching); the remuxer gets its
+    feed from `hold_feeds`, keyed by the label it shows."""
+
+    label: str
+
+
+RemuxParams = StreamParams | CardParams | CompositeParams | HoldParams
 
 
 class CardFeedLike(Protocol):
@@ -275,7 +283,9 @@ class Remuxer:
         card_fps: int = CARD_FPS,
         overlay_feeds: CardFeeds | None = None,
         camera_streams: CameraStreams | None = None,
+        hold_feeds: CardFeeds | None = None,
     ) -> None:
+        self._hold_feeds = hold_feeds
         self._overlay_feeds = overlay_feeds
         self._camera_streams = camera_streams
         self._overlay: asyncio.StreamWriter | None = None
@@ -309,8 +319,10 @@ class Remuxer:
         await self.stop()
         if isinstance(params, CompositeParams):
             return await self._start_composite(params)
-        if isinstance(params, CardParams):
-            self._feed = await self._start_feed(params.source_id, self._card_feeds)
+        if isinstance(params, (CardParams, HoldParams)):
+            key, feeds = ((params.source_id, self._card_feeds) if isinstance(params, CardParams)
+                          else (params.label, self._hold_feeds))
+            self._feed = await self._start_feed(key, feeds)
             argv, stdin = card_argv(self._card_size, self._card_fps, self._threads), asyncio.subprocess.PIPE
         else:
             argv = ffmpeg_argv(params.source_url, params.crop, self._output_size, self._threads)

@@ -771,3 +771,38 @@ async def test_ffmpeg_exiting_before_ready_closes_the_camera_and_the_overlay_pip
         await task
     await until(reader.eof.is_set)
     assert cameras.closed == 1 and feed.stopped == 1
+
+
+# ---- the hold card (seamless switching) ------------------------------------------------------
+
+
+async def test_a_hold_start_renders_the_hold_card_through_card_argv(tmp_path, clock):
+    from director.remuxer import HoldParams
+
+    spawn, feed, labels = FakeSpawn(), FakeFeed(), []
+
+    def hold_feeds(label):
+        labels.append(label)
+        return feed
+
+    rmx = remuxer(tmp_path, clock, spawn, hold_feeds=hold_feeds, card_size=CARD, card_fps=2)
+    task = asyncio.create_task(rmx.start(HoldParams("Harbor camera")))
+    await settle()
+    spawn.last.write_segments(2)
+    await clock.advance(1)
+    assert await task == f"{BASE}/index.m3u8"
+    assert labels == ["Harbor camera"] and feed.started == 1
+    assert list(spawn.last.argv) == card_argv(CARD, 2, None)
+    assert spawn.kwargs[-1]["stdin"] == asyncio.subprocess.PIPE
+    await rmx.stop()
+    assert feed.stopped == 1
+
+
+async def test_a_hold_start_without_hold_feeds_fails_to_start(tmp_path, clock):
+    from director.remuxer import HoldParams
+
+    spawn = FakeSpawn()
+    rmx = remuxer(tmp_path, clock, spawn)
+    with pytest.raises(RemuxStartFailed):
+        await rmx.start(HoldParams("Harbor camera"))
+    assert spawn.processes == []
