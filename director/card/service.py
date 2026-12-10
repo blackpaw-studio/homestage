@@ -57,6 +57,13 @@ class CardKit:
     camera: Camera | None = None
     # Draws a stream overlay's progress card as the panel's RGBA overlay (panel_render.PanelCardRenderer).
     panel_renderer: Renderer | None = None
+    # Seamless switching's hold card (director.card.hold_card), by the label it shows.
+    hold_card: Callable[[str], CardFeed] | None = None
+
+    def hold_feed(self, label: str) -> CardFeed:
+        if self.hold_card is None:
+            raise LookupError("the hold card is not wired")
+        return self.hold_card(label)
 
     def _now_playing(self, source_id: str) -> tuple[NowPlayingSource, NowPlayingKit] | None:
         source = self.settings().source(source_id)

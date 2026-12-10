@@ -503,3 +503,32 @@ async def test_camera_streams_reach_the_remuxer_only_through_the_ha_pictures_cam
     assert services.runner._remuxer._overlay_feeds == services.card_kit.overlay_feed
     bare = _build(_cfg(tmp_path))
     assert bare.runner._remuxer._camera_streams is None
+
+
+# ---- seamless switching -------------------------------------------------------------------------
+
+
+async def test_seamless_switching_off_builds_no_splicer(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    services = _build(_cfg(tmp_path))
+    assert services.runner._driver is None
+    await services.close()
+
+
+async def test_seamless_switching_on_builds_a_splicer_and_per_source_remuxers(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    from pathlib import Path
+
+    from director.remuxer import Remuxer
+    from director.splicer import Splicer
+
+    cfg = _cfg(tmp_path)
+    cfg = cfg.model_copy(update={"hls": cfg.hls.model_copy(update={"seamless_switch": True})})
+    services = _build(cfg)
+    driver = services.runner._driver
+    assert isinstance(driver._splicer, Splicer) and driver._splicer.source_dir(3) == Path(cfg.hls.out_dir) / "src-3"
+    rmx = driver._source_remuxers(Path(cfg.hls.out_dir) / "src-3")
+    assert isinstance(rmx, Remuxer) and rmx._out_dir == Path(cfg.hls.out_dir) / "src-3"
+    assert rmx._card_feeds == services.card_kit.feed and rmx._hold_feeds == services.card_kit.hold_feed
+    assert rmx._base_url == services.runner._remuxer._base_url  # both follow the receiver slot
+    await services.close()

@@ -38,6 +38,8 @@ from director.clock import Clock, SystemClock
 from director.api_apple_tv import install_apple_tvs
 from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
+from director.card.hold_card import hold_card_feed
+from director.splicer import Splicer
 from director.card.test_card import TestCardInfo, test_card_feed
 from director.config import DEFAULT_CLIENT_NAME, Config, ConfigError, SizeConfig, load_config
 from director.hls_server import HlsEndpoint, StartSite, build_hls_app
@@ -243,6 +245,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
+                   hold_card=lambda label: hold_card_feed(renderer, clock, cfg.location.zone, label),
                    now_playing=np_kit)
 
 
@@ -331,10 +334,15 @@ def build_services(
     hub = NowPlayingHub(now_playing, ha_now_playing)
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera)
-    remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, clock=clock,
-                      output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
-                      card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
-                      camera_streams=None if pictures.camera is None else pictures.camera.stream)
+    remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
+                        card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
+                        camera_streams=None if pictures.camera is None else pictures.camera.stream)
+    # The shared remuxer serves the setup wizard, and every show while seamless switching is off.
+    remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, **remux_kwargs)
+    seamless = {} if not cfg.hls.seamless_switch else dict(
+        seamless=True,
+        source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
+        splicer=Splicer(Path(cfg.hls.out_dir), clock))
     runner = Runner(
         tz=cfg.location.zone,
         sender=SlotSender(slot),
@@ -346,6 +354,7 @@ def build_services(
         ha=ha,
         configured=boot.runtime is not None,
         now_playing=hub,
+        **seamless,
     )
     gate = PairingGate(clock)  # one pairing at a time: the receiver wizard or Add Apple TV
     setup = build_setup(cfg, boot, runner, slot, remuxer, clock, http, gate)
