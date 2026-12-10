@@ -267,6 +267,17 @@ map_tiles:
 
 Compose passes these through from your shell or a `.env` file.
 
+### Seamless switching (experimental)
+
+By default every change of source ends the AirPlay session and starts a new one, so the HomeView
+shows its clock face for a moment between sources. With `hls.seamless_switch: true`, one session
+stays open for as long as something should play. A new source (a rotation slot, a take-over, Play
+now) starts in the background while the current one keeps playing, then cuts in at a segment
+boundary: a hard cut, with no clock face. If a source fails, a dark "Reconnecting…" card naming it
+fills in while that source is retried. When nothing should play, the session ends as before. The
+flag is off by default in this release; with it off, behaviour is unchanged. During a switch two
+ffmpeg processes run for a few seconds.
+
 ### Managing the receiver from the config file
 
 The wizard is the easy path. To pin the receiver in the config instead, set `device` and

@@ -8,6 +8,11 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
+- Seamless switching (experimental, off by default): with `hls.seamless_switch: true` in
+  `director.yaml`, a change of source no longer ends the AirPlay session. The new source starts while
+  the old one keeps playing and is spliced into the same live playlist with a hard cut, so the
+  HomeView never shows its clock face between sources. A source that fails is covered by a dark
+  "Reconnecting…" card while it is retried. When nothing should play, the session still ends.
 - Rule rotation. A rule can be set to **Rotate with others**: when several rotating rules match at
   once, they take turns on the screen, one slot each (Settings → Rotation interval, 1 to 60 minutes,
   5 by default). Take-over rules, the default, still win wherever they sit in the list. Consecutive
