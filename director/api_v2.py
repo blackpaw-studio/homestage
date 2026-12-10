@@ -24,7 +24,6 @@ from director.ha import HaStates, HaUnavailable, NullHa
 from director.settings import (
     EffectiveSettings,
     default_map_tiles,
-    effective_rotate_interval_s,
     FrameSize,
     SettingsInvalid,
     SourceInUse,
@@ -106,15 +105,9 @@ def settings_response(deps: ApiV2) -> dict[str, Any]:
             "ha_host": None if cfg.ha is None else urlsplit(cfg.ha.url).netloc,
             "map_tiles_default": _map_tiles_default(cfg),
             "map_key_from_env": deps.card_kit is not None and deps.card_kit.env_key_set(),
-            **_rotation_info(deps.cfg, settings),
+            "rotate_interval_effective_s": settings.rotate_interval_s,  # kept for API compatibility
         },
     }
-
-
-def _rotation_info(cfg: Config, settings: EffectiveSettings) -> dict[str, Any]:
-    """What a rotation slot really lasts, which differs from the stored value while seamless is off."""
-    effective = effective_rotate_interval_s(settings.rotate_interval_s, cfg.hls.seamless_switch)
-    return {"rotate_interval_effective_s": effective, "rotate_interval_clamped": effective != settings.rotate_interval_s}
 
 
 def _device_info(deps: ApiV2) -> tuple[str | None, str | None]:

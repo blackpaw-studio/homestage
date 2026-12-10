@@ -1,4 +1,4 @@
-"""The splicer: owns the served `index.m3u8` while seamless switching is on.
+"""The splicer: owns the served `index.m3u8`.
 
 Each source pipeline writes its own ffmpeg playlist into `out_dir/src-<n>/`. The splicer tails
 the active one on the injected clock and re-publishes its segments in the served root under flat

@@ -66,8 +66,6 @@ DEFAULT_ROTATE_S = 300
 MIN_ROTATE_S = 15
 MAX_ROTATE_S = 3600
 MAX_ROTATE_MIN = MAX_ROTATE_S // 60  # the legacy minutes key's ceiling
-# Without seamless switching each slot change restarts the AirPlay session, so slots stay this long.
-RESTART_ROTATE_FLOOR_S = 60
 
 
 class FrameSize(NamedTuple):
@@ -493,11 +491,6 @@ def _check_rotate_interval(patch: SettingsPatch, current: EffectiveSettings | No
     if not MIN_ROTATE_S <= seconds <= MAX_ROTATE_S:
         errors["rotate_interval_s"] = f"must be between {MIN_ROTATE_S} and {MAX_ROTATE_S}"
     return seconds
-
-
-def effective_rotate_interval_s(stored_s: int, seamless_switch: bool) -> int:
-    """The slot length actually used: the stored value, held to a minute while every switch restarts."""
-    return stored_s if seamless_switch else max(stored_s, RESTART_ROTATE_FLOOR_S)
 
 
 def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: EffectiveSettings | None,

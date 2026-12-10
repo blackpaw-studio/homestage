@@ -9,13 +9,13 @@ import pytest
 from director.config import RetryConfig
 from director.end_reason import EndReason
 from director.evaluator import Suppression
-from director.remuxer import CardParams, RemuxStartFailed, StreamParams
+from director.remuxer import CardParams, HoldParams, RemuxStartFailed, StreamParams
 from director.rules import Card, CardField, CardSource, NowPlaying, NowPlayingSource, Rule, StreamSource
 from director.runner import NoSource, Runner, UnknownSource
 from director.sender import CredentialsRejected, DeviceUnreachable, ReceiverBusy
 from director.settings import EffectiveSettings
 from director.state_store import Persisted, StateStore
-from tests.fakes import FakeClock, FakeRemuxer, FakeSender, FakeSettings, FakeSun, settle
+from tests.fakes import FakeClock, FakeRemuxerFactory, FakeSender, FakeSettings, FakeSplicer, FakeSun, settle
 
 NY = ZoneInfo("America/New_York")
 FRI = date(2026, 12, 4)
@@ -83,15 +83,19 @@ class FakeNowPlaying:
 
 
 class Harness:
-    def __init__(self, tmp_path, sender=None, remuxer=None, start=at(FRI, 12), value=None, configured=True) -> None:
+    """A runner on fakes. `outcomes` scripts the per-source remuxers in the order they are made:
+    None starts at once, an exception fails the start, "hang" waits (see FakeSourceRemuxer)."""
+
+    def __init__(self, tmp_path, sender=None, outcomes=None, start=at(FRI, 12), value=None, configured=True) -> None:
         self.clock = FakeClock(start)
         self.sender = sender or FakeSender()
-        self.remuxer = remuxer or FakeRemuxer()
+        self.factory = FakeRemuxerFactory(outcomes)
+        self.splicer = FakeSplicer()
         self.store = StateStore(tmp_path / "state.json")
         self.settings = FakeSettings(value or settings())
         self.ha = FakeHaStates()
         self.now_playing = FakeNowPlaying()
-        self.runner = Runner(NY, self.sender, self.remuxer, self.store, self.clock, self.settings,
+        self.runner = Runner(NY, self.sender, self.factory, self.splicer, self.store, self.clock, self.settings,
                              FakeSun(NY), self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
                              now_playing=self.now_playing)
         self.ha.on_change = self.runner.ha_changed
@@ -116,9 +120,10 @@ class Harness:
         await settle()
 
     def assert_no_resources(self) -> None:
-        """Invariant: after any end, no running ffmpeg and no open session."""
-        assert not self.remuxer.running
+        """Invariant: after any end, no running ffmpeg, no open session and no spliced playlist."""
+        assert self.factory.running == []
         assert self.sender.open_sessions == []
+        assert not self.splicer.is_open
 
     def status(self) -> dict:
         return self.runner.status()
@@ -132,8 +137,12 @@ class Harness:
         cur = self.status()["current"]
         return None if cur is None or self.state != "playing" else (cur["rule_id"], cur["source_id"])
 
+    def params(self) -> list:
+        """What each source pipeline was asked to play, in start order; hold cards are not shows."""
+        return [p for r in self.factory.instances for p in r.params if not isinstance(p, HoldParams)]
+
     def urls(self) -> list[str]:
-        return [p.source_url for p in self.remuxer.params]
+        return [p.source_url for p in self.params()]
 
 
 async def test_the_migrated_rule_plays_through_its_window_then_stops(tmp_path):
@@ -153,15 +162,15 @@ async def test_the_migrated_rule_plays_through_its_window_then_stops(tmp_path):
         assert h.status()["next_window"]["start"] == at(SAT, 18, 15)
 
 
-async def test_a_higher_rule_preempts_with_one_stop_and_one_start_then_the_lower_resumes(tmp_path):
+async def test_a_higher_rule_preempts_with_one_cut_in_the_same_session_then_the_lower_resumes(tmp_path):
     async with Harness(tmp_path, value=settings(SCHED, GOLDEN)) as h:
         await h.clock.advance_to(GOLDEN_START)
         assert h.playing == ("golden-hour", "camera")
         await h.clock.advance_to(at(FRI, 18, 30))
         assert h.playing == ("sched", "sky")
         assert h.urls() == [HARBOR.url, SKY.url]
-        assert h.remuxer.stops >= 1 and h.sender.sessions[0].stops == 1
-        assert len(h.sender.open_sessions) == 1
+        assert h.factory.instances[0].stops == 1 and h.sender.sessions[0].stops == 0
+        assert h.sender.calls == 1 and h.splicer.cuts == [0, 1]
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
         assert h.status()["current"]["start"] == GOLDEN_START
@@ -217,30 +226,20 @@ async def test_hiccups_hours_apart_in_a_long_ha_show_never_exhaust_its_retries(t
             assert h.playing == ("noise", "sky")
 
 
-async def test_remux_failure_mid_play_stops_session_then_retries_the_same_activation(tmp_path):
+async def test_remux_failure_mid_play_holds_the_session_then_retries_the_same_activation(tmp_path):
     async with Harness(tmp_path) as h:
         await h.clock.advance_to(GOLDEN_START)
-        h.remuxer.fail("ffmpeg exited 1")
+        h.factory.last.fail("ffmpeg exited 1")
         await h.clock.advance(1)
         assert h.state == "retrying"
-        h.assert_no_resources()
-        assert h.status()["last_end_reason"] == "connection_lost"
+        assert h.sender.open_sessions == [h.sender.sessions[0]]  # the session rides out the retry on the hold card
+        assert h.status()["last_show"]["reason"] == "connection_lost"
         await h.clock.advance(15)
-        assert h.playing == ("golden-hour", "camera") and h.sender.calls == 2
+        assert h.playing == ("golden-hour", "camera") and h.sender.calls == 1
 
 
 async def test_remux_start_failure_retries(tmp_path):
-    remuxer = FakeRemuxer()
-    real_start = remuxer.start
-
-    async def failing_once(params):
-        if remuxer.starts == 0:
-            remuxer.starts += 1
-            raise RemuxStartFailed("timed out")
-        return await real_start(params)
-
-    remuxer.start = failing_once
-    async with Harness(tmp_path, remuxer=remuxer) as h:
+    async with Harness(tmp_path, outcomes=[RemuxStartFailed("timed out")]) as h:
         await h.clock.advance_to(GOLDEN_START)
         assert h.state == "retrying" and h.sender.calls == 0
         await h.clock.advance(15)
@@ -312,7 +311,7 @@ async def test_rematching_inside_the_hold_extends_without_a_restart(tmp_path):
         h.ha.set(NOISE, "on")
         await h.clock.advance(600)
         assert h.playing == ("noise", "sky")
-        assert h.sender.calls == 1 and h.remuxer.starts == 1
+        assert h.sender.calls == 1 and len(h.factory.instances) == 1
 
 
 async def test_ha_disconnect_ends_a_playing_ha_rule_after_its_hold(tmp_path):
@@ -350,7 +349,7 @@ async def test_play_now_again_on_the_same_source_extends_without_a_restart(tmp_p
         await h.play_now("sky")
         await h.clock.advance(1800)
         await h.play_now("sky")
-        assert h.remuxer.starts == 1
+        assert len(h.factory.instances) == 1
         assert h.status()["current"]["until"] == at(FRI, 13, 30)
 
 
@@ -480,7 +479,7 @@ async def test_session_started_at_and_retry_at(tmp_path):
     async with Harness(tmp_path) as h:
         await h.clock.advance_to(GOLDEN_START)
         assert h.status()["session_started_at"] == GOLDEN_START
-        h.remuxer.fail("x")
+        h.factory.last.fail("x")
         await h.clock.advance(1)
         assert h.status()["retry_at"] == GOLDEN_START + timedelta(seconds=15)
         assert h.status()["session_started_at"] is None
@@ -541,7 +540,7 @@ async def test_resume_lets_a_suppressed_higher_rule_preempt_the_lower_one(tmp_pa
         await h.runner.resume()
         await settle()
         assert h.playing == ("sched", "sky")
-        assert h.sender.sessions[1].stops == 1  # the lower rule was stopped, then the higher one started
+        assert h.sender.calls == 2 and h.sender.sessions[1].stops == 0  # the higher rule was cut in, no restart
         assert len(h.sender.open_sessions) == 1
 
 
@@ -598,43 +597,34 @@ def card_settings(*rules) -> EffectiveSettings:
     return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY, CARD), rules=rules)
 
 
-async def test_a_switch_from_a_stream_to_a_card_and_back_stops_then_starts_each_time(tmp_path):
+async def test_a_switch_from_a_stream_to_a_card_and_back_cuts_inside_one_session(tmp_path):
     async with Harness(tmp_path, value=card_settings(CARD_SCHED, GOLDEN)) as h:
         await h.clock.advance_to(GOLDEN_START)
         assert h.playing == ("golden-hour", "camera")
         await h.clock.advance_to(at(FRI, 18, 30))
         assert h.playing == ("food", "delivery")
-        assert h.remuxer.stops >= 1 and len(h.sender.open_sessions) == 1
+        assert h.factory.instances[0].stops == 1 and h.sender.calls == 1
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
-        assert h.remuxer.params == [StreamParams(HARBOR.url, None), CardParams("delivery"),
+        assert h.params() == [StreamParams(HARBOR.url, None), CardParams("delivery"),
                                     StreamParams(HARBOR.url, None)]
 
 
 async def test_a_card_start_failure_retries_like_a_stream(tmp_path):
-    remuxer = FakeRemuxer()
-    real_start = remuxer.start
-
-    async def failing_once(params):
-        if remuxer.starts == 0:
-            remuxer.starts += 1
-            raise RemuxStartFailed("card feed failed to start: RuntimeError")
-        return await real_start(params)
-
-    remuxer.start = failing_once
-    async with Harness(tmp_path, remuxer=remuxer, value=card_settings(CARD_SCHED)) as h:
+    failure = RemuxStartFailed("card feed failed to start: RuntimeError")
+    async with Harness(tmp_path, outcomes=[failure], value=card_settings(CARD_SCHED)) as h:
         await h.clock.advance_to(at(FRI, 18, 30))
         assert h.state == "retrying" and h.sender.calls == 0
         await h.clock.advance(15)
         assert h.playing == ("food", "delivery")
-        assert remuxer.params == [CardParams("delivery")]
+        assert h.params() == [CardParams("delivery")] * 2  # the failed start, then the retry
 
 
 async def test_play_now_on_a_card_plays_it(tmp_path):
     async with Harness(tmp_path, value=card_settings(GOLDEN)) as h:
         await h.play_now("delivery")
         assert h.playing == ("manual", "delivery")
-        assert h.remuxer.params == [CardParams("delivery")]
+        assert h.params() == [CardParams("delivery")]
 
 
 async def test_v1_status_keeps_its_shape_while_a_card_plays(tmp_path, aiohttp_client):
@@ -665,7 +655,7 @@ async def test_no_rule_fires_while_suspended_even_past_a_due_time(tmp_path):
     async with Harness(tmp_path) as h:
         await h.runner.suspend_receiver()
         await h.clock.advance_to(at(FRI, 18, 30))
-        assert h.sender.calls == 0 and h.remuxer.starts == 0
+        assert h.sender.calls == 0 and h.factory.instances == []
         await h.runner.resume_receiver(False)
         await settle()
         assert h.playing == ("golden-hour", "camera")
@@ -689,7 +679,7 @@ async def test_resume_with_a_new_receiver_from_halted_plays_the_due_rule(tmp_pat
 async def test_an_unconfigured_boot_evaluates_nothing(tmp_path):
     async with Harness(tmp_path, configured=False) as h:
         await h.clock.advance_to(GOLDEN_START)
-        assert h.sender.calls == 0 and h.remuxer.starts == 0
+        assert h.sender.calls == 0 and h.factory.instances == []
         assert h.state == "unconfigured" and h.status()["receiver"] == "unconfigured"
         await h.runner.suspend_receiver()
         await h.runner.resume_receiver(True)
@@ -740,16 +730,16 @@ TV_SOURCE = NowPlayingSource(id="den-tv", name="Den TV", kind="now_playing", now
 TV_SCHED = rule("tv", {"type": "schedule", "days": ["fri"], "start": "18:30", "end": "19:00"}, source_id="den-tv")
 
 
-async def test_a_switch_from_a_stream_to_now_playing_and_back_stops_then_starts_each_time(tmp_path):
+async def test_a_switch_from_a_stream_to_now_playing_and_back_cuts_inside_one_session(tmp_path):
     settings = EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY, TV_SOURCE), rules=(TV_SCHED, GOLDEN))
     async with Harness(tmp_path, value=settings) as h:
         await h.clock.advance_to(GOLDEN_START)
         await h.clock.advance_to(at(FRI, 18, 30))
         assert h.playing == ("tv", "den-tv")
-        assert h.remuxer.stops >= 1 and len(h.sender.open_sessions) == 1
+        assert h.factory.instances[0].stops == 1 and h.sender.calls == 1
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
-        assert h.remuxer.params == [StreamParams(HARBOR.url, None), CardParams("den-tv"), StreamParams(HARBOR.url, None)]
+        assert h.params() == [StreamParams(HARBOR.url, None), CardParams("den-tv"), StreamParams(HARBOR.url, None)]
 
 
 SPEAKER = rule("speaker", {"type": "now_playing", "entity_id": "media_player.kitchen_speaker", "apps": ["Spotify"],

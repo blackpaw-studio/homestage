@@ -101,12 +101,6 @@ def test_slots_turn_over_every_15_seconds_at_the_floor():
     assert next_wake(t(10, 0, 30), i) == t(10, 0, 45)
 
 
-def test_a_short_stored_interval_is_held_to_a_minute_when_seamless_is_off():
-    i = inputs(mk("a"), mk("b", source_id="y"), interval_s=15, seamless_switch=False)
-    i, picks = run(i, t(10, 0, 0), t(10, 0, 15), t(10, 0, 59), t(10, 1, 0))
-    assert picks == ["a", "a", "a", "b"]
-
-
 def test_each_slot_has_its_own_key_even_for_the_same_rule():
     i = inputs(mk("a"), mk("b"))
     i, first = step(i, t(10, 0))

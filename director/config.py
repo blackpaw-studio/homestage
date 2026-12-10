@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -24,6 +25,8 @@ from pydantic import (
 )
 
 from director.map_tiles import check_attribution, check_template
+
+_LOGGER = logging.getLogger(__name__)
 
 Port = Annotated[int, Field(ge=1, le=65535)]
 
@@ -121,8 +124,17 @@ class HlsConfig(_Frozen):
     bind_ip: str | None = None
     port: Port = 8765
     out_dir: str = "/hls"
-    # One AirPlay session across source changes: new sources are spliced into the live playlist.
-    seamless_switch: bool = False
+    # Deprecated and ignored: seamless switching is always on. Still accepted so existing configs load.
+    seamless_switch: bool | None = None
+
+    @field_validator("seamless_switch")
+    @classmethod
+    def _seamless_switch_is_ignored(cls, value: bool | None) -> bool | None:
+        if value is False:
+            _LOGGER.warning("hls.seamless_switch: false is ignored; seamless switching is always on")
+        elif value is True:
+            _LOGGER.info("hls.seamless_switch is deprecated and ignored; seamless switching is always on")
+        return value
 
     # The HomeView fetches the playlist from this address, so it must be specific.
     @field_validator("bind_ip")

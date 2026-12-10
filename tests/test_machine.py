@@ -32,6 +32,7 @@ from director.machine import (
     Stop,
     StopSession,
     Suppress,
+    SwitchSource,
     show_end_reason,
     transition,
 )
@@ -57,7 +58,7 @@ ROWS = [
     (Playing(D, 1), DesiredChanged(D_EXTENDED), Playing(D_EXTENDED, 1), ()),
     (Starting(D, 2), DesiredChanged(D_EXTENDED), Starting(D_EXTENDED, 2), ()),
     (Retrying(D, 1, NOW), DesiredChanged(D_EXTENDED), Retrying(D_EXTENDED, 1, NOW), ()),
-    (Playing(D, 2), DesiredChanged(D_OTHER), Starting(D_OTHER, 0), (StartSession(D_OTHER),)),
+    (Playing(D, 2), DesiredChanged(D_OTHER), Starting(D_OTHER, 0, True), (SwitchSource(D_OTHER),)),
     (Retrying(D, 2, NOW), DesiredChanged(D_OTHER), Starting(D_OTHER, 0), (StartSession(D_OTHER),)),
     (Playing(D, 0), DesiredChanged(None), Idle(), (StopSession(),)),
     (Starting(D, 0), DesiredChanged(None), Idle(), (StopSession(),)),
@@ -90,7 +91,7 @@ ROWS = [
     (Playing(D_MANUAL, 0), SessionEnded(EndReason.RECEIVER_STOPPED), Idle(), (StopSession(), ClearManual())),
     (Starting(D_MANUAL, 3), StartFailed(StartFailure.UNREACHABLE), Idle(), (StopSession(), ClearManual())),
     (Playing(D_MANUAL, 0), SkipToday(), Idle(), (StopSession(), SetSkip(), ClearManual())),
-    (Playing(D, 0), DesiredChanged(D_MANUAL), Starting(D_MANUAL, 0), (StartSession(D_MANUAL),)),
+    (Playing(D, 0), DesiredChanged(D_MANUAL), Starting(D_MANUAL, 0, True), (SwitchSource(D_MANUAL),)),
     # credentials halt everything, for good
     (Playing(D, 0), CredentialsRejected("pair-verify rejected"), HALTED,
      (StopSession(), ReportError("pair-verify rejected"))),
@@ -239,7 +240,7 @@ def test_resume_after_a_lost_restore_with_no_old_receiver_is_unconfigured():
     assert run(Suspended(Unconfigured()), ResumeReceiver(False, lost="receiver_restore_failed")) == (Unconfigured(), ())
 
 
-# ---- rotation: slots on one source continue, slots on another restart ---------------------------
+# ---- rotation: slots on one source continue, slots on another switch ---------------------------
 
 SLOT_A = Desired("a", "harbor", NOW - timedelta(minutes=10), NOW + timedelta(minutes=5), slot_start=NOW)
 SLOT_B_SAME = Desired("b", "harbor", NOW - timedelta(minutes=3), NOW + timedelta(minutes=5),
@@ -253,9 +254,9 @@ def test_a_slot_change_on_the_same_source_relabels_without_restarting_and_keeps_
     assert run(Playing(SLOT_A, 1, since), DesiredChanged(SLOT_B_SAME)) == (Playing(SLOT_B_SAME, 1, since), ())
 
 
-def test_a_slot_change_on_another_source_restarts():
+def test_a_slot_change_on_another_source_switches_inside_the_session():
     assert run(Playing(SLOT_A, 1, NOW), DesiredChanged(SLOT_B_OTHER)) == (
-        Starting(SLOT_B_OTHER, 0), (StartSession(SLOT_B_OTHER),))
+        Starting(SLOT_B_OTHER, 0, True), (SwitchSource(SLOT_B_OTHER),))
 
 
 @pytest.mark.parametrize("state", [Starting(SLOT_A, 2), Retrying(SLOT_A, 2, NOW + timedelta(seconds=30))])
@@ -270,10 +271,11 @@ def test_going_from_a_plain_show_to_a_slot_of_the_same_rule_and_source_continues
     assert run(Playing(SLOT_A, 0, NOW), DesiredChanged(plain)) == (Playing(plain, 0, NOW), ())
 
 
-def test_two_plain_activations_on_one_source_still_restart():
+def test_two_plain_activations_on_one_source_still_restart_the_source():
     first = Desired("a", "harbor", NOW - timedelta(minutes=10), None)
     second = Desired("b", "harbor", NOW, None)
-    assert run(Playing(first, 0, NOW), DesiredChanged(second)) == (Starting(second, 0), (StartSession(second),))
+    assert run(Playing(first, 0, NOW), DesiredChanged(second)) == (
+        Starting(second, 0, True), (SwitchSource(second),))
 
 
 def test_a_continuing_slot_is_not_an_ended_show_but_a_source_change_is():

@@ -119,6 +119,13 @@ def _build(cfg, environ=None):
     return build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ=environ or {})
 
 
+def _show_remuxer(services):
+    """The remuxer a show's source gets: one per source, built from the runner's factory."""
+    from pathlib import Path
+
+    return services.runner._driver._source_remuxers(Path("/hls/src-0"))
+
+
 async def test_without_ha_config_status_is_unconfigured_and_ha_rules_never_match(tmp_path, monkeypatch):
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     from director.evaluator import Inputs, advance_ha, desired
@@ -244,7 +251,7 @@ async def test_cards_are_wired_with_tiles_under_the_state_dir_and_the_yaml_key_e
     assert kit.images is not None and kit.camera is not None and kit.ha is services.ha
     assert kit.key_env == "TILE_KEY" and kit.api_key() == "SENTINEL-TILE-KEY"
     assert kit.tiles._root == tmp_path / "data" / "tiles"
-    assert services.runner._remuxer._card_feeds == kit.feed
+    assert _show_remuxer(services)._card_feeds == kit.feed
     await services.close()
 
 
@@ -346,7 +353,7 @@ async def test_a_wizard_boot_serves_hls_on_the_saved_address(aiohttp_client, tmp
                         "model": "HomeAccessory17,1", "bind_ip": RECORD.bind_ip, "client_name": RECORD.client_name}
     info = (await (await client.get("/api/settings")).json())["info"]
     assert info["device_name"] == "Living Room" and info["device_ip"] == RECORD.ip
-    assert services.runner._remuxer._base_url() == f"http://{RECORD.bind_ip}:8765"
+    assert _show_remuxer(services)._base_url() == f"http://{RECORD.bind_ip}:8765"
     await services.close()
 
 
@@ -498,24 +505,17 @@ async def test_camera_streams_reach_the_remuxer_only_through_the_ha_pictures_cam
     (tmp_path / "data").mkdir()
     cfg = _cfg(tmp_path, ha={"url": "http://ha.lan:8123", "token_env": "HA_TOKEN"})
     services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN"})
-    streams = services.runner._remuxer._camera_streams
+    streams = _show_remuxer(services)._camera_streams
     assert isinstance(streams.__self__, HaCamera) and streams.__self__ is services.card_kit.camera
-    assert services.runner._remuxer._overlay_feeds == services.card_kit.overlay_feed
+    assert _show_remuxer(services)._overlay_feeds == services.card_kit.overlay_feed
     bare = _build(_cfg(tmp_path))
-    assert bare.runner._remuxer._camera_streams is None
+    assert _show_remuxer(bare)._camera_streams is None
 
 
 # ---- seamless switching -------------------------------------------------------------------------
 
 
-async def test_seamless_switching_off_builds_no_splicer(tmp_path, monkeypatch):
-    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
-    services = _build(_cfg(tmp_path))
-    assert services.runner._driver is None
-    await services.close()
-
-
-async def test_seamless_switching_on_builds_a_splicer_and_per_source_remuxers(tmp_path, monkeypatch):
+async def test_the_runner_gets_a_splicer_and_per_source_remuxers_and_the_wizard_the_shared_one(tmp_path, monkeypatch):
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     from pathlib import Path
 
@@ -523,12 +523,13 @@ async def test_seamless_switching_on_builds_a_splicer_and_per_source_remuxers(tm
     from director.splicer import Splicer
 
     cfg = _cfg(tmp_path)
-    cfg = cfg.model_copy(update={"hls": cfg.hls.model_copy(update={"seamless_switch": True})})
     services = _build(cfg)
     driver = services.runner._driver
     assert isinstance(driver._splicer, Splicer) and driver._splicer.source_dir(3) == Path(cfg.hls.out_dir) / "src-3"
     rmx = driver._source_remuxers(Path(cfg.hls.out_dir) / "src-3")
     assert isinstance(rmx, Remuxer) and rmx._out_dir == Path(cfg.hls.out_dir) / "src-3"
     assert rmx._card_feeds == services.card_kit.feed and rmx._hold_feeds == services.card_kit.hold_feed
-    assert rmx._base_url == services.runner._remuxer._base_url  # both follow the receiver slot
+    wizard = services.setup._remuxer
+    assert isinstance(wizard, Remuxer) and wizard._out_dir == Path(cfg.hls.out_dir)
+    assert rmx._base_url == wizard._base_url  # both follow the receiver slot
     await services.close()

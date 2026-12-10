@@ -34,7 +34,7 @@ from director.rules import (
     SunTrigger,
     parse_hhmm,
 )
-from director.settings import MANUAL_RULE_ID, EffectiveSettings, effective_rotate_interval_s
+from director.settings import MANUAL_RULE_ID, EffectiveSettings
 from director.sun import Sun
 
 MANUAL = MANUAL_RULE_ID
@@ -139,7 +139,6 @@ class Inputs:
     skip_until: datetime | None = None
     manual: Manual | None = None
     rotation: Rotation | None = None
-    seamless_switch: bool = True  # False holds rotation slots to a minute (see effective_rotate_interval_s)
 
     def __post_init__(self) -> None:
         if self.ha_history is None:
@@ -487,7 +486,7 @@ def _eligible_rules(now: datetime, i: Inputs) -> list[Eligible]:
 
 
 def _interval(i: Inputs) -> timedelta:
-    return timedelta(seconds=effective_rotate_interval_s(i.settings.rotate_interval_s, i.seamless_switch))
+    return timedelta(seconds=i.settings.rotate_interval_s)
 
 
 def _next_after(rule_id: str, rotating: Sequence[Rule], rules: Sequence[Rule]) -> str:

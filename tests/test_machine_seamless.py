@@ -1,5 +1,5 @@
-"""The machine with seamless switching on: one AirPlay session while something is desired; source
-changes and source failures switch or hold inside it. Flag off, none of this is reachable."""
+"""The machine's seamless switching: one AirPlay session while something is desired; source
+changes and source failures switch or hold inside it."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -18,7 +18,6 @@ from director.machine import (
     HoldSource,
     Idle,
     Playing,
-    ResumeReceiver,
     RetryDue,
     Retrying,
     STEADY_PLAY,
@@ -29,8 +28,6 @@ from director.machine import (
     SkipToday,
     SourceFailed,
     SourceReady,
-    StartFailed,
-    StartFailure,
     StartSession,
     Starting,
     Stop,
@@ -39,15 +36,13 @@ from director.machine import (
     Suspend,
     Suspended,
     SwitchSource,
-    Unconfigured,
     show_end_reason,
     transition,
 )
 
 NOW = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
 RETRY = RetryConfig(count=3, delays_s=(15, 60, 180))
-CTX = Context(now=NOW, retry=RETRY, seamless=True)
-OFF = Context(now=NOW, retry=RETRY)
+CTX = Context(now=NOW, retry=RETRY)
 D = Desired("golden", "harbor", NOW - timedelta(minutes=10), NOW + timedelta(minutes=50))
 D_EXTENDED = Desired("golden", "harbor", D.start, NOW + timedelta(minutes=80))
 D_OTHER = Desired("sched", "sky", NOW, NOW + timedelta(minutes=30))
@@ -224,32 +219,3 @@ def test_a_switch_ends_the_outgoing_show_as_window_closed():
 
 def test_held_ends_no_show():
     assert show_end_reason(Held(), DesiredChanged(None)) is None
-
-
-# ---- flag off: nothing seamless is reachable --------------------------------------------------------
-
-_DESIREDS = [D, D_EXTENDED, D_OTHER, D_SAME_SOURCE, D_MANUAL, D_ROT, D_ROT_SKY]
-_ALL_STATES = [
-    Idle(), Halted("x"), Unconfigured(), Suspended(Idle()), Held(),
-    *[s for d in _DESIREDS for s in (Starting(d, 0), Starting(d, 3), Starting(d, 1, True), Playing(d, 0, NOW),
-                                     Playing(d, 3, NOW - STEADY_PLAY), Retrying(d, 1, DUE),
-                                     Retrying(d, 3, DUE, True))],
-]
-_ALL_EVENTS = [
-    *[DesiredChanged(d) for d in (*_DESIREDS, None)], SessionStarted(), RetryDue(), Stop(), SkipToday(),
-    CredentialsRejected("x"), Suspend(), ResumeReceiver(True), ResumeReceiver(False), ResumeReceiver(False, "lost"),
-    SourceReady(), SourceFailed("x"), *[StartFailed(k) for k in StartFailure], *[SessionEnded(r) for r in EndReason],
-]
-
-
-def _seamless_only(state) -> bool:
-    return isinstance(state, Held) or getattr(state, "session_open", False)
-
-
-def test_flag_off_never_emits_a_switch_or_hold_nor_reaches_a_seamless_state():
-    for state in _ALL_STATES:
-        for event in _ALL_EVENTS:
-            new, actions = transition(state, event, OFF)
-            assert not any(isinstance(a, (SwitchSource, HoldSource)) for a in actions), (state, event)
-            if not _seamless_only(state):
-                assert not _seamless_only(new), (state, event, new)

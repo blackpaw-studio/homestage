@@ -337,16 +337,13 @@ def build_services(
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
-    # The shared remuxer serves the setup wizard, and every show while seamless switching is off.
+    # The shared remuxer serves the setup wizard; shows run on per-source remuxers behind the splicer.
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, **remux_kwargs)
-    seamless = {} if not cfg.hls.seamless_switch else dict(
-        seamless=True,
-        source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
-        splicer=Splicer(Path(cfg.hls.out_dir), clock))
     runner = Runner(
         tz=cfg.location.zone,
         sender=SlotSender(slot),
-        remuxer=remuxer,
+        source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
+        splicer=Splicer(Path(cfg.hls.out_dir), clock),
         store=StateStore(cfg.state_path),
         clock=clock,
         settings=settings.current,
@@ -354,7 +351,6 @@ def build_services(
         ha=ha,
         configured=boot.runtime is not None,
         now_playing=hub,
-        **seamless,
     )
     gate = PairingGate(clock)  # one pairing at a time: the receiver wizard or Add Apple TV
     setup = build_setup(cfg, boot, runner, slot, remuxer, clock, http, gate)

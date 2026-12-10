@@ -739,15 +739,6 @@ def test_a_legacy_minutes_value_out_of_range_is_a_field_error(minutes):
 def test_sending_both_interval_keys_is_a_field_error():
     assert "rotate_interval_s" in errors(raw(rotate_interval_s=30, rotate_interval_min=2))
 
-
-@pytest.mark.parametrize(("stored", "seamless", "effective"), [
-    (15, True, 15), (15, False, 60), (59, False, 60), (60, False, 60), (300, False, 300), (45, True, 45)])
-def test_the_effective_interval_is_held_to_a_minute_while_seamless_is_off(stored, seamless, effective):
-    from director.settings import effective_rotate_interval_s
-
-    assert effective_rotate_interval_s(stored, seamless) == effective
-
-
 def test_a_settings_file_without_rotation_reserializes_byte_identically():
     import json
 

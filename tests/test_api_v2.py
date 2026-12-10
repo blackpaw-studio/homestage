@@ -231,26 +231,14 @@ async def test_get_settings_has_the_contract_shape(client):
         "map_tiles_default": {"url_template": DEFAULT_URL_TEMPLATE, "attribution": DEFAULT_ATTRIBUTION},
         "map_key_from_env": False,
         "rotate_interval_effective_s": 300,
-        "rotate_interval_clamped": False,
     }
 
 
-async def test_info_reports_the_clamped_effective_interval_while_seamless_is_off(client, env):
+async def test_info_reports_the_stored_interval_as_the_effective_one(client):
     resp = await put(client, body(0, rotate_interval_s=15))
     assert resp.status == 200
-    data = await (await client.get("/api/settings")).json()
-    assert data["settings"]["rotate_interval_s"] == 15  # the stored value is untouched
-    assert data["info"]["rotate_interval_effective_s"] == 60
-    assert data["info"]["rotate_interval_clamped"] is True
-
-
-async def test_info_reports_the_stored_interval_with_seamless_on(tmp_path, aiohttp_client):
-    env = Env(tmp_path)
-    env.cfg = CFG.model_copy(update={"hls": CFG.hls.model_copy(update={"seamless_switch": True})})
-    client = await aiohttp_client(env.app())
-    await put(client, body(0, rotate_interval_s=15))
     info = (await (await client.get("/api/settings")).json())["info"]
-    assert (info["rotate_interval_effective_s"], info["rotate_interval_clamped"]) == (15, False)
+    assert info["rotate_interval_effective_s"] == 15 and "rotate_interval_clamped" not in info
 
 
 async def test_put_with_both_interval_keys_is_rejected_and_the_legacy_key_alone_is_converted(client):

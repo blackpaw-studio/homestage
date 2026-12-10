@@ -1,5 +1,6 @@
 """Config and credential loading."""
 
+import logging
 import re
 from pathlib import Path
 
@@ -361,12 +362,23 @@ def test_hls_base_url_is_built_for_any_bind_ip():
     assert hls.url_for("fd00::5") == "http://[fd00::5]:8765"
 
 
-def test_seamless_switch_is_off_by_default(tmp_path):
-    assert load_config(write(tmp_path, VALID)).hls.seamless_switch is False
+def test_a_config_without_the_deprecated_seamless_switch_loads_silently(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger="director.config"):
+        load_config(write(tmp_path, VALID))
+    assert caplog.records == []
 
 
-def test_seamless_switch_can_be_turned_on(tmp_path):
-    assert load_config(write(tmp_path, with_change("hls", "seamless_switch", True))).hls.seamless_switch is True
+def test_the_deprecated_seamless_switch_true_still_loads_with_one_deprecation_note(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger="director.config"):
+        cfg = load_config(write(tmp_path, with_change("hls", "seamless_switch", True)))
+    assert cfg.hls.port == 8765
+    assert [(r.levelno, "deprecated" in r.getMessage()) for r in caplog.records] == [(logging.INFO, True)]
+
+
+def test_the_deprecated_seamless_switch_false_loads_and_warns_that_it_is_ignored(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger="director.config"):
+        load_config(write(tmp_path, with_change("hls", "seamless_switch", False)))
+    assert [(r.levelno, "ignored" in r.getMessage()) for r in caplog.records] == [(logging.WARNING, True)]
 
 
 def test_hls_still_rejects_unknown_keys(tmp_path):

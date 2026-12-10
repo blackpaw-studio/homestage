@@ -1,15 +1,13 @@
-"""The runner with seamless switching: one AirPlay session across source changes, holds and
+"""The runner's seamless switching: one AirPlay session across source changes, holds and
 retries inside it, and everything closed when nothing is desired. Fake clock, no sleeps."""
 
 import pytest
 
 from director.end_reason import EndReason
 from director.remuxer import HoldParams, RemuxStartFailed, StreamParams
-from director.runner import Runner
 from director.settings import EffectiveSettings
 from director.state_store import StateStore
-from tests.fakes import FakeRemuxerFactory, FakeSplicer, FakeSun
-from tests.test_runner import FAKE_MAX_SLEEP_S, FRI, HARBOR, NOISE, NY, RETRY, SKY, Harness, at, rule
+from tests.test_runner import FRI, HARBOR, NOISE, RETRY, SKY, Harness, at, rule
 
 DAY = {"type": "schedule", "days": ["fri"], "start": "10:00", "end": "23:00"}
 START = at(FRI, 12)
@@ -35,15 +33,8 @@ def settings_of(*rules) -> EffectiveSettings:
 
 class SeamlessHarness(Harness):
     def __init__(self, tmp_path, *rules, outcomes=None, **kw) -> None:
-        super().__init__(tmp_path, value=settings_of(*rules), start=START, **kw)
+        super().__init__(tmp_path, value=settings_of(*rules), start=START, outcomes=outcomes, **kw)
         self.state_path = tmp_path / "state.json"
-        self.factory = FakeRemuxerFactory(outcomes)
-        self.splicer = FakeSplicer()
-        self.runner = Runner(NY, self.sender, self.remuxer, self.store, self.clock, self.settings, FakeSun(NY),
-                             self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, now_playing=self.now_playing,
-                             seamless=True, source_remuxers=self.factory, splicer=self.splicer)
-        self.ha.on_change = self.runner.ha_changed
-        self.now_playing.on_change = self.runner.now_playing_changed
 
     def assert_closed(self) -> None:
         assert self.factory.running == []
@@ -229,12 +220,6 @@ async def test_a_splice_that_cannot_link_is_a_failed_switch(tmp_path):
         await h.clock.advance(SLOT)
         assert h.state == "retrying" and isinstance(h.sources()[-1], HoldParams)
         assert h.sender.sessions[0].stops == 0
-
-
-async def test_seamless_needs_a_splicer_and_source_remuxers(tmp_path):
-    h = Harness(tmp_path)
-    with pytest.raises(ValueError):
-        Runner(NY, h.sender, h.remuxer, h.store, h.clock, h.settings, FakeSun(NY), h.ha, seamless=True)
 
 
 # ---- our own source dying is never a receiver_stopped dismissal ----------------------------------

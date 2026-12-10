@@ -138,7 +138,7 @@ class _Queued:
     event: Any
     generation: int | None = None  # None: a command, never stale
     ack: asyncio.Future | None = None
-    source_generation: int | None = None  # seamless source events: also stale once the source moved on
+    source_generation: int | None = None  # source events: also stale once the source moved on
 
 
 @dataclass(frozen=True)
@@ -163,7 +163,8 @@ class Runner:
         self,
         tz: tzinfo,
         sender: SenderLike,
-        remuxer: RemuxerLike,
+        source_remuxers: Callable[[Path], RemuxerLike],
+        splicer: SplicerLike,
         store: StoreLike,
         clock: Clock,
         settings: Callable[[], EffectiveSettings],
@@ -172,32 +173,20 @@ class Runner:
         max_sleep_s: float = MAX_SLEEP_S,
         configured: bool = True,
         now_playing: NowPlayingLike | None = None,
-        seamless: bool = False,
-        source_remuxers: Callable[[Path], RemuxerLike] | None = None,
-        splicer: SplicerLike | None = None,
     ) -> None:
-        if seamless and (source_remuxers is None or splicer is None):
-            raise ValueError("seamless switching needs source_remuxers and a splicer")
-        self._seamless = seamless
-        # Seamless switching owns the session and its pipelines; flag off, the code below is as before.
-        self._driver = None if not seamless else SeamlessDriver(
-            sender, splicer, source_remuxers, settings, self._enqueue_seamless,  # type: ignore[arg-type]
-            remux_params, self._start_failure_event)
+        # The driver owns the one AirPlay session and the per-source pipelines behind it.
+        self._driver = SeamlessDriver(sender, splicer, source_remuxers, settings, self._enqueue,
+                                      remux_params, self._start_failure_event)
         self._tz = tz
         self._settings = settings
         self._sun = sun
         self._ha = ha
         self._now_playing = _NoAppleTvs() if now_playing is None else now_playing
         self._max_sleep_s = max_sleep_s
-        self._sender = sender
-        self._remuxer = remuxer
         self._store = store
         self._clock = clock
         self._state: m.State = m.Idle() if configured else m.Unconfigured()
         self._queue: asyncio.Queue[_Queued] = asyncio.Queue()
-        self._generation = 0
-        self._session: SessionLike | None = None
-        self._start_task: asyncio.Task | None = None
         self._ha_history: dict = {}
         self._persisted = Persisted()
         self._manual: Manual | None = None
@@ -226,7 +215,7 @@ class Runner:
     def _inputs(self) -> Inputs:
         p = self._persisted
         return Inputs(self._settings(), self._sun, self._tz, self._ha_history, p.suppressions, p.skip_until,
-                      self._manual, self._rotation, self._seamless)
+                      self._manual, self._rotation)
 
     def _playing(self) -> Desired | None:
         return self._state.desired if isinstance(self._state, m.ACTIVE) else None
@@ -377,7 +366,7 @@ class Runner:
                     await self._apply_queued(item)
                     item = self._queue.get_nowait() if not self._queue.empty() else None
         finally:
-            await (self._driver.close() if self._driver is not None else self._teardown())
+            await self._driver.close()
             self._fail_pending_acks()
 
     async def shutdown(self) -> None:
@@ -496,9 +485,7 @@ class Runner:
                 item.ack.set_result(None)
 
     def _stale(self, item: _Queued) -> bool:
-        if self._driver is not None:
-            return not self._driver.is_current(item.generation, item.source_generation)
-        return item.generation is not None and item.generation != self._generation
+        return not self._driver.is_current(item.generation, item.source_generation)
 
     def _clear_pauses(self) -> None:
         p = self._persisted
@@ -524,7 +511,7 @@ class Runner:
         now = self._clock.now()
         self._note(event)
         self._record_show_end(old, event, now)
-        ctx = m.Context(now=now, retry=self._settings().retry, seamless=self._seamless)
+        ctx = m.Context(now=now, retry=self._settings().retry)
         self._state, actions = m.transition(old, event, ctx)
         if type(old) is not type(self._state):
             _LOGGER.info("%s -> %s on %s", _STATE_NAMES[type(old)], _STATE_NAMES[type(self._state)],
@@ -561,16 +548,9 @@ class Runner:
     # ---- actions -----------------------------------------------------------------------
 
     async def _execute(self, action: Any, now: datetime) -> None:
-        if self._driver is not None and isinstance(action, (m.StartSession, m.StopSession, m.SwitchSource,
-                                                            m.HoldSource)):
-            await self._driver.execute(action)
-            return
         match action:
-            case m.StartSession(desired=want):
-                await self._teardown()
-                self._start_task = asyncio.create_task(self._start_session(self._generation, want))
-            case m.StopSession():
-                await self._teardown()
+            case m.StartSession() | m.StopSession() | m.SwitchSource() | m.HoldSource():
+                await self._driver.execute(action)
             case m.ScheduleRetry(delay=delay):
                 _LOGGER.info("retrying in %.0f s", delay)
             case m.Suppress(desired=want, whole_rotation=whole):
@@ -603,43 +583,8 @@ class Runner:
         except OSError as exc:
             _LOGGER.error("could not persist state: %s", exc)
 
-    def _enqueue(self, generation: int, event: Any) -> None:
-        self._queue.put_nowait(_Queued(event, generation=generation))
-
-    def _enqueue_seamless(self, event: Any, generation: int, source_generation: int | None) -> None:
+    def _enqueue(self, event: Any, generation: int, source_generation: int | None) -> None:
         self._queue.put_nowait(_Queued(event, generation=generation, source_generation=source_generation))
-
-    async def _start_session(self, generation: int, want: Desired) -> None:
-        source = self._settings().source(want.source_id)
-        if source is None:  # deleted between evaluation and start
-            self._enqueue(generation, m.StartFailed(m.StartFailure.ERROR))
-            return
-        try:
-            url = await self._remuxer.start(remux_params(source))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - every remux failure is a retryable start failure
-            _LOGGER.warning("remux start failed: %s", redact_urls(str(exc)))
-            self._enqueue(generation, m.StartFailed(m.StartFailure.REMUX))
-            return
-        try:
-            session = await self._sender.play(url)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - mapped to a machine event
-            await self._remuxer.stop()
-            self._enqueue(generation, self._start_failure_event(exc))
-            return
-        self._session = session
-        session.ended.add_done_callback(
-            lambda fut: None if fut.cancelled() else self._enqueue(generation, m.SessionEnded(fut.result()))
-        )
-        # The session classifies the end: a source failure near a receiver-side
-        # close wins (connection_lost, retry); see end_reason.SOURCE_GRACE_S.
-        self._remuxer.failed.add_done_callback(
-            lambda fut: None if fut.cancelled() else session.report_source_failure(fut.result())
-        )
-        self._enqueue(generation, m.SessionStarted())
 
     @staticmethod
     def _start_failure_event(exc: Exception) -> Any:
@@ -659,27 +604,6 @@ class Runner:
             if exc.reason is EndReason.RECEIVER_STOPPED:
                 return m.StartFailed(m.StartFailure.RECEIVER_STOPPED)
         return m.StartFailed(m.StartFailure.ERROR)
-
-    async def _teardown(self) -> None:
-        """Stop whatever is running; afterwards no session and no ffmpeg."""
-        self._generation += 1
-        start_task, self._start_task = self._start_task, None
-        if start_task is not None and not start_task.done():
-            start_task.cancel()
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
-        session, self._session = self._session, None
-        if session is not None:
-            try:
-                await session.stop()
-            except Exception:  # noqa: BLE001 - teardown must finish
-                _LOGGER.exception("session stop failed")
-        try:
-            await self._remuxer.stop()
-        except Exception:  # noqa: BLE001 - teardown must finish
-            _LOGGER.exception("remuxer stop failed")
 
 
 def _receiver_status(state: m.State) -> str:

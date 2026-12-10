@@ -22,7 +22,10 @@ from director.remuxer import CardParams
 from director.runner import Runner
 from director.sender import CredentialsRejected, ReceiverBusy
 from director.state_store import StateStore
-from tests.fakes import FakeClock, FakePyatv, FakeRemuxer, FakeScanConfig, FakeSender, FakeSettings, FakeSun, settle
+from tests.fakes import (
+    FakeClock, FakePyatv, FakeRemuxer, FakeRemuxerFactory, FakeScanConfig, FakeSender, FakeSettings, FakeSplicer, FakeSun,
+    settle,
+)
 from tests.test_receiver_store import RECORD
 from tests.test_runner import GOLDEN, GOLDEN_START, FRI, FakeHaStates, at, settings
 
@@ -60,7 +63,7 @@ class Rig:
         self.previous = previous
         self.data_dir = tmp_path / "data"
         self.pyatv = FakePyatv([LIVING], credentials=credentials)
-        self.runner = Runner(NY, SlotSender(self.slot), self.remuxer, StateStore(tmp_path / "state.json"),
+        self.runner = Runner(NY, SlotSender(self.slot), FakeRemuxerFactory(), FakeSplicer(), StateStore(tmp_path / "state.json"),
                              self.clock, FakeSettings(settings(GOLDEN)), FakeSun(NY), FakeHaStates(),
                              max_sleep_s=3 * 24 * 3600, configured=previous is not None)
         self.setup = ReceiverSetup(

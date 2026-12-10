@@ -30,7 +30,7 @@ class Idle:
 class Starting:
     desired: Desired
     attempt: int  # retries already used in this activation
-    session_open: bool = False  # seamless: the AirPlay session is up and this is a source switch
+    session_open: bool = False  # the AirPlay session is up and this is a source switch
 
 
 @dataclass(frozen=True)
@@ -45,12 +45,12 @@ class Retrying:
     desired: Desired
     attempt: int
     due: datetime
-    session_open: bool = False  # seamless: the session stays up and the hold card is on
+    session_open: bool = False  # the session stays up and the hold card is on
 
 
 @dataclass(frozen=True)
 class Held:
-    """Seamless only, and transient: the session is up showing the hold card, and the source that
+    """Transient: the session is up showing the hold card, and the source that
     failed was dismissed. The runner always follows with DesiredChanged, which switches to what is
     eligible or closes the session."""
 
@@ -146,12 +146,12 @@ class ResumeReceiver:
 
 @dataclass(frozen=True)
 class SourceReady:
-    """Seamless: the switched-in source is spliced into the live playlist."""
+    """The switched-in source is spliced into the live playlist."""
 
 
 @dataclass(frozen=True)
 class SourceFailed:
-    """Seamless: the switched-in source failed to get ready, or the live one failed mid-stream."""
+    """The switched-in source failed to get ready, or the live one failed mid-stream."""
 
     detail: str
 
@@ -174,14 +174,14 @@ class StopSession:
 
 @dataclass(frozen=True)
 class SwitchSource:
-    """Seamless: start `desired`'s source and splice it into the open session once it is ready."""
+    """Start `desired`'s source and splice it into the open session once it is ready."""
 
     desired: Desired
 
 
 @dataclass(frozen=True)
 class HoldSource:
-    """Seamless: splice in the hold card for `desired`'s source while it is retried (or dismissed)."""
+    """Splice in the hold card for `desired`'s source while it is retried (or dismissed)."""
 
     desired: Desired
 
@@ -225,7 +225,6 @@ class Context:
 
     now: datetime
     retry: RetryConfig
-    seamless: bool = False  # hls.seamless_switch: one AirPlay session across source changes
 
 
 Transition = tuple[State, tuple[Action, ...]]
@@ -264,7 +263,7 @@ def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
 
 
 def _hold_retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
-    """Seamless: a source failed inside the session. The hold card goes on and only that source is
+    """A source failed inside the session. The hold card goes on and only that source is
     retried; once its retries are spent it is dismissed and the runner moves on from Held."""
     state = _steady_reset(state, ctx)
     if state.attempt >= ctx.retry.count:
@@ -275,7 +274,7 @@ def _hold_retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transitio
 
 
 def session_open(state: State) -> bool:
-    """Is the AirPlay session up with a source switch, a hold or playback in it? Seamless only."""
+    """Is the AirPlay session up with a source switch, a hold or playback in it?"""
     return isinstance(state, (Playing, Held)) or (isinstance(state, (Starting, Retrying)) and state.session_open)
 
 
@@ -294,7 +293,7 @@ def _reconcile_open(state: State, desired: Desired | None) -> Transition:
 
 
 def _reconcile(state: State, desired: Desired | None, ctx: Context) -> Transition:
-    if ctx.seamless and session_open(state):
+    if session_open(state):
         return _reconcile_open(state, desired)
     if not isinstance(state, ACTIVE):
         return (Starting(desired, 0), (StartSession(desired),)) if desired is not None else (state, ())
@@ -323,7 +322,7 @@ def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context)
 
 
 def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -> Transition | None:
-    """Seamless transitions of an open session; None falls through to the shared ones."""
+    """Transitions of an open session; None falls through to the shared ones."""
     match state, event:
         case Starting(), SourceReady():
             return Playing(state.desired, state.attempt, ctx.now), ()
@@ -394,7 +393,7 @@ def transition(state: State, event: Event, ctx: Context) -> Transition:
     if isinstance(state, Held):
         return _on_held(event)
     if isinstance(state, ACTIVE):
-        if ctx.seamless and session_open(state):
+        if session_open(state):
             opened = _on_open(state, event, ctx)
             if opened is not None:
                 return opened

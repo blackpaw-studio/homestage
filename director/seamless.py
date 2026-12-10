@@ -1,6 +1,6 @@
 """Seamless switching's side effects: one AirPlay session, many source pipelines, one splicer.
 
-The runner hands this driver the machine's session actions when `hls.seamless_switch` is on.
+The runner hands this driver the machine's session actions.
 `StartSession` opens the AirPlay session on a first source; `SwitchSource` and `HoldSource` start
 a new pipeline in its own dir while the live one keeps feeding, then cut the splicer over and stop
 the old one; `StopSession` closes everything.

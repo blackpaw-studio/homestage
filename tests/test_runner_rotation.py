@@ -1,4 +1,4 @@
-"""Rule rotation through the runner: one session start per source change, none on the same source."""
+"""Rule rotation through the runner: one AirPlay session throughout; a source change is a cut, the same source only relabels."""
 
 from datetime import timedelta
 
@@ -27,7 +27,7 @@ def harness(tmp_path, *rules, **kw) -> Harness:
     return Harness(tmp_path, value=rsettings(*rules, **kw), start=START)
 
 
-async def test_a_switch_to_another_source_is_one_stop_and_one_start_at_the_slot_end(tmp_path):
+async def test_a_switch_to_another_source_is_one_cut_in_the_same_session_at_the_slot_end(tmp_path):
     async with harness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
         assert h.playing == ("a", "camera")
         await h.clock.advance(SLOT - 1)
@@ -35,18 +35,18 @@ async def test_a_switch_to_another_source_is_one_stop_and_one_start_at_the_slot_
         await h.clock.advance(1)
         assert h.playing == ("b", "sky")
         assert h.urls() == [HARBOR.url, SKY.url]
-        assert h.sender.calls == 2 and h.sender.sessions[0].stops == 1
-        assert len(h.sender.open_sessions) == 1
+        assert h.sender.calls == 1 and h.sender.sessions[0].stops == 0
+        assert h.splicer.cuts == [0, 1]
 
 
-async def test_consecutive_slots_on_the_same_source_never_restart_the_session(tmp_path):
+async def test_consecutive_slots_on_the_same_source_never_restart_the_source(tmp_path):
     async with harness(tmp_path, rot("a", "camera"), rot("b", "camera")) as h:
         seen = [h.status()["current"]["rule_id"]]
         for _ in range(3):
             await h.clock.advance(SLOT)
             seen.append(h.status()["current"]["rule_id"])
         assert seen == ["a", "b", "a", "b"]
-        assert h.sender.calls == 1 and h.remuxer.starts == 1 and h.sender.sessions[0].stops == 0
+        assert h.sender.calls == 1 and len(h.factory.instances) == 1 and h.sender.sessions[0].stops == 0
         assert h.state == "playing"
         assert h.status()["last_show"] is None
 
@@ -75,9 +75,9 @@ async def test_the_interval_setting_sets_the_slot_length(tmp_path):
         assert h.playing == ("b", "sky")
 
 
-async def test_a_15_second_interval_is_held_to_a_minute_without_seamless_switching(tmp_path):
+async def test_a_15_second_interval_rotates_every_15_seconds(tmp_path):
     async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), interval_s=15) as h:
-        await h.clock.advance(59)
+        await h.clock.advance(14)
         assert h.playing == ("a", "camera")
         await h.clock.advance(1)
         assert h.playing == ("b", "sky")
