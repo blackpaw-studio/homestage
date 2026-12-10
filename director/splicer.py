@@ -1,0 +1,163 @@
+"""The splicer: owns the served `index.m3u8` while seamless switching is on.
+
+Each source pipeline writes its own ffmpeg playlist into `out_dir/src-<n>/`. The splicer tails
+the active one on the injected clock and re-publishes its segments in the served root under flat
+names (hardlinks, never copies: the HLS server serves flat names only), following
+`splice_model`. A cut to a new source starts a discontinuity with that source's MAP. Once nothing a
+retired source published is kept, its pipeline dir is removed.
+
+File errors on a poll tick are logged and retried on the next tick; the model state is committed
+only once a tick's links are in place, so a retry never skips or duplicates a segment.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import shutil
+from pathlib import Path
+from typing import Protocol
+
+from director import splice_model as sm
+from director.clock import Clock
+from director.remuxer import PLAYLIST, POLL_S, empty_dir
+
+_LOGGER = logging.getLogger(__name__)
+_TMP_NAME = ".index.tmp"  # the HLS server never serves dot names
+
+
+class SpliceError(RuntimeError):
+    """A source cannot be cut in: its playlist is missing or unreadable."""
+
+
+class SpliceFs(Protocol):
+    def read_text(self, path: Path) -> str | None: ...
+
+    def link(self, src: Path, dst: Path) -> None: ...
+
+    def write_atomic(self, path: Path, text: str) -> None: ...
+
+    def unlink(self, path: Path) -> None: ...
+
+    def empty(self, path: Path) -> None: ...
+
+    def remove_dir(self, path: Path) -> None: ...
+
+
+class RealFs:
+    def read_text(self, path: Path) -> str | None:
+        try:
+            return path.read_text()
+        except FileNotFoundError:
+            return None
+
+    def link(self, src: Path, dst: Path) -> None:
+        with contextlib.suppress(FileExistsError):  # a retried tick: already linked
+            os.link(src, dst)
+
+    def write_atomic(self, path: Path, text: str) -> None:
+        tmp = path.with_name(_TMP_NAME)
+        tmp.write_text(text)
+        os.replace(tmp, path)
+
+    def unlink(self, path: Path) -> None:
+        path.unlink(missing_ok=True)
+
+    def empty(self, path: Path) -> None:
+        empty_dir(path)
+
+    def remove_dir(self, path: Path) -> None:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+class Splicer:
+    def __init__(self, out_dir: Path, clock: Clock, fs: SpliceFs | None = None, poll_s: float = POLL_S,
+                 window: int = sm.WINDOW) -> None:
+        self._root = Path(out_dir)
+        self._clock = clock
+        self.fs: SpliceFs = RealFs() if fs is None else fs
+        self._poll_s = poll_s
+        self._window = window
+        self._state = sm.open_state(window)
+        self._dirs: dict[int, Path] = {}
+        self._task: asyncio.Task | None = None
+
+    def url(self, base_url: str) -> str:
+        return f"{base_url}/{PLAYLIST}"
+
+    def source_dir(self, src_id: int) -> Path:
+        return self._root / f"src-{src_id}"
+
+    def open(self) -> None:
+        """Start a new session's playlist: an empty root and a fresh model."""
+        self._cancel()
+        self.fs.empty(self._root)
+        self._state = sm.open_state(self._window)
+        self._dirs = {}
+        self._task = asyncio.create_task(self._poll())
+
+    async def close(self) -> None:
+        task = self._cancel()
+        if task is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._state = sm.open_state(self._window)
+        self._dirs = {}
+        try:
+            self.fs.empty(self._root)
+        except OSError as exc:
+            _LOGGER.warning("could not empty %s: %s", self._root, exc)
+
+    def cut_to(self, src_id: int, src_dir: Path) -> None:
+        """Splice `src_id` in now, from its newest ready segments. Raises SpliceError when its
+        playlist is missing or unreadable, OSError when its files cannot be published."""
+        playlist = sm.parse_source_playlist(self.fs.read_text(src_dir / PLAYLIST) or "")
+        if playlist is None:
+            raise SpliceError(f"no playlist to cut to in {src_dir.name}")
+        dirs = {**self._dirs, src_id: src_dir}
+        state, ops = sm.cut_to(self._state, src_id, playlist)
+        self._commit(state, ops, dirs)
+        _LOGGER.info("spliced in source %d", src_id)
+
+    # ---- internals -----------------------------------------------------------------------
+
+    def _cancel(self) -> asyncio.Task | None:
+        task, self._task = self._task, None
+        if task is not None and not task.done():
+            task.cancel()
+        return task
+
+    async def _poll(self) -> None:
+        while True:
+            await self._clock.sleep(self._poll_s)
+            try:
+                self._tick()
+            except OSError as exc:
+                _LOGGER.warning("splice tick failed, retrying: %s", exc)
+
+    def _tick(self) -> None:
+        active = self._state.active
+        if active is None:
+            return
+        text = self.fs.read_text(self._dirs[active] / PLAYLIST)
+        state, ops = sm.advance(self._state, sm.parse_source_playlist(text or ""))
+        if state != self._state:
+            self._commit(state, ops, self._dirs)
+
+    def _commit(self, state: sm.SpliceState, ops: tuple[sm.Op, ...], dirs: dict[int, Path]) -> None:
+        for op in ops:
+            if isinstance(op, sm.Link):
+                self.fs.link(dirs[op.src] / op.name, self._root / op.out_name)
+        self.fs.write_atomic(self._root / PLAYLIST, sm.render(state))
+        self._state, self._dirs = state, dirs
+        for op in ops:
+            if isinstance(op, sm.Delete):
+                self.fs.unlink(self._root / op.out_name)
+        self._drop_spent_dirs()
+
+    def _drop_spent_dirs(self) -> None:
+        kept = {e.src for e in (*self._state.window, *self._state.retired)} | {self._state.active}
+        for src_id in [s for s in self._dirs if s not in kept]:
+            self.fs.remove_dir(self._dirs.pop(src_id))
