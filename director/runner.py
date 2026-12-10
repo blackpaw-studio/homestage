@@ -16,6 +16,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, tzinfo
+from pathlib import Path
 from typing import Any, Protocol
 
 from director import machine as m
@@ -45,6 +46,7 @@ from director.redact import redact_urls
 from director.now_playing_state import NpState
 from director.rules import CardSource, NowPlayingSource, Source, StreamSource
 from director.remuxer import CardParams, CompositeParams, RemuxParams, StreamParams
+from director.seamless import SeamlessDriver
 from director.sender import (
     CredentialsRejected,
     DeviceUnreachable,
@@ -68,7 +70,7 @@ __all__ = ["NoSource", "Runner", "UnknownSource"]
 
 _STATE_NAMES = {
     m.Idle: "idle", m.Starting: "starting", m.Playing: "playing", m.Retrying: "retrying", m.Halted: "halted",
-    m.Unconfigured: "unconfigured", m.Suspended: "setup",
+    m.Unconfigured: "unconfigured", m.Suspended: "setup", m.Held: "starting",
 }
 # Commands that need a receiver; while none is set up (or the wizard has it) they raise ReceiverNotReady.
 _NOT_READY = (m.Unconfigured, m.Suspended)
@@ -77,7 +79,7 @@ _NOT_READY = (m.Unconfigured, m.Suspended)
 class SessionLike(Protocol):
     ended: asyncio.Future
 
-    def report_source_failure(self, detail: str) -> None: ...
+    def report_source_failure(self, detail: str, terminal: bool = True) -> None: ...
 
     async def stop(self) -> None: ...
 
@@ -92,6 +94,16 @@ class RemuxerLike(Protocol):
     async def start(self, params: RemuxParams) -> str: ...
 
     async def stop(self) -> None: ...
+
+
+class SplicerLike(Protocol):
+    def source_dir(self, src_id: int) -> Path: ...
+
+    def open(self) -> None: ...
+
+    def cut_to(self, src_id: int, src_dir: Path) -> None: ...
+
+    async def close(self) -> None: ...
 
 
 class StoreLike(Protocol):
@@ -126,6 +138,7 @@ class _Queued:
     event: Any
     generation: int | None = None  # None: a command, never stale
     ack: asyncio.Future | None = None
+    source_generation: int | None = None  # seamless source events: also stale once the source moved on
 
 
 @dataclass(frozen=True)
@@ -159,7 +172,17 @@ class Runner:
         max_sleep_s: float = MAX_SLEEP_S,
         configured: bool = True,
         now_playing: NowPlayingLike | None = None,
+        seamless: bool = False,
+        source_remuxers: Callable[[Path], RemuxerLike] | None = None,
+        splicer: SplicerLike | None = None,
     ) -> None:
+        if seamless and (source_remuxers is None or splicer is None):
+            raise ValueError("seamless switching needs source_remuxers and a splicer")
+        self._seamless = seamless
+        # Seamless switching owns the session and its pipelines; flag off, the code below is as before.
+        self._driver = None if not seamless else SeamlessDriver(
+            sender, splicer, source_remuxers, settings, self._enqueue_seamless,  # type: ignore[arg-type]
+            remux_params, self._start_failure_event)
         self._tz = tz
         self._settings = settings
         self._sun = sun
@@ -354,7 +377,7 @@ class Runner:
                     await self._apply_queued(item)
                     item = self._queue.get_nowait() if not self._queue.empty() else None
         finally:
-            await self._teardown()
+            await (self._driver.close() if self._driver is not None else self._teardown())
             self._fail_pending_acks()
 
     async def shutdown(self) -> None:
@@ -419,7 +442,7 @@ class Runner:
         if isinstance(state, (m.Halted, *_NOT_READY)):
             return None
         want = desired(now, self._inputs())
-        if want != self._playing():
+        if want != self._playing() or isinstance(state, m.Held):  # Held is always left at once
             return m.DesiredChanged(want)
         if isinstance(state, m.Retrying) and now >= state.due:
             return m.RetryDue()
@@ -452,7 +475,7 @@ class Runner:
                 if item.ack is not None:
                     await self._apply_due()
                 return
-            if item.generation is not None and item.generation != self._generation:
+            if self._stale(item):
                 _LOGGER.debug("dropping stale %s", type(item.event).__name__)
                 return
             if isinstance(self._state, _NOT_READY) and isinstance(item.event, _NEEDS_RECEIVER):
@@ -471,6 +494,11 @@ class Runner:
         finally:
             if item.ack is not None and not item.ack.done():
                 item.ack.set_result(None)
+
+    def _stale(self, item: _Queued) -> bool:
+        if self._driver is not None:
+            return not self._driver.is_current(item.generation, item.source_generation)
+        return item.generation is not None and item.generation != self._generation
 
     def _clear_pauses(self) -> None:
         p = self._persisted
@@ -496,7 +524,7 @@ class Runner:
         now = self._clock.now()
         self._note(event)
         self._record_show_end(old, event, now)
-        ctx = m.Context(now=now, retry=self._settings().retry)
+        ctx = m.Context(now=now, retry=self._settings().retry, seamless=self._seamless)
         self._state, actions = m.transition(old, event, ctx)
         if type(old) is not type(self._state):
             _LOGGER.info("%s -> %s on %s", _STATE_NAMES[type(old)], _STATE_NAMES[type(self._state)],
@@ -523,14 +551,20 @@ class Runner:
                 self._last_end_reason = EndReason.TAKEN_OVER.value
             elif event.kind is m.StartFailure.RECEIVER_STOPPED:
                 self._last_end_reason = EndReason.RECEIVER_STOPPED.value
-        elif isinstance(event, m.SessionStarted):
+        elif isinstance(event, (m.SessionStarted, m.SourceReady)):
             self._session_started_at = self._clock.now()
+        elif isinstance(event, m.SourceFailed):
+            _LOGGER.info("source failed: %s", redact_urls(event.detail))
         elif isinstance(event, m.DesiredChanged) and event.desired is not None:
             _LOGGER.info("desired: rule %s on source %s", event.desired.rule_id, event.desired.source_id)
 
     # ---- actions -----------------------------------------------------------------------
 
     async def _execute(self, action: Any, now: datetime) -> None:
+        if self._driver is not None and isinstance(action, (m.StartSession, m.StopSession, m.SwitchSource,
+                                                            m.HoldSource)):
+            await self._driver.execute(action)
+            return
         match action:
             case m.StartSession(desired=want):
                 await self._teardown()
@@ -571,6 +605,9 @@ class Runner:
 
     def _enqueue(self, generation: int, event: Any) -> None:
         self._queue.put_nowait(_Queued(event, generation=generation))
+
+    def _enqueue_seamless(self, event: Any, generation: int, source_generation: int | None) -> None:
+        self._queue.put_nowait(_Queued(event, generation=generation, source_generation=source_generation))
 
     async def _start_session(self, generation: int, want: Desired) -> None:
         source = self._settings().source(want.source_id)

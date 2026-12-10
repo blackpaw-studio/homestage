@@ -170,10 +170,11 @@ class FakeSession:
     def end(self, reason) -> None:
         self.ended.set_result(reason)
 
-    def report_source_failure(self, detail: str) -> None:
+    def report_source_failure(self, detail: str, terminal: bool = True) -> None:
         from director.end_reason import EndReason
 
-        if self.stops == 0 and not self.ended.done():
+        self.source_failures = [*getattr(self, "source_failures", []), (detail, terminal)]
+        if terminal and self.stops == 0 and not self.ended.done():
             self.ended.set_result(EndReason.CONNECTION_LOST)
 
     async def stop(self) -> None:
@@ -600,3 +601,105 @@ class FakeAppleTv:
 
     def lose(self, exc: Exception | None = None) -> None:
         self.listener.connection_lost(exc or ConnectionResetError("reset"))
+
+
+# ---- seamless switching: per-source remuxers and the splicer ---------------------------------
+
+
+class FakeSourceRemuxer:
+    """One source pipeline. `outcome`: None starts at once, an exception raises, "hang" waits for
+    release() (or release(exc) to fail)."""
+
+    def __init__(self, out_dir: Path, outcome=None) -> None:
+        self.out_dir = out_dir
+        self.outcome = outcome
+        self.params: list = []
+        self.running = False
+        self.stops = 0
+        self.failed: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._gate: asyncio.Future = asyncio.get_running_loop().create_future()
+
+    async def start(self, params) -> str:
+        self.params.append(params)
+        self.running = True
+        if self.outcome == "hang":
+            await self._gate
+        elif self.outcome is not None:
+            self.running = False
+            raise self.outcome
+        return "http://192.0.2.10:8765/index.m3u8"
+
+    def release(self, exc: BaseException | None = None) -> None:
+        if self._gate.done():  # cancelled with its start: too late to matter
+            return
+        if exc is None:
+            self._gate.set_result(None)
+        else:
+            self.running = False
+            self._gate.set_exception(exc)
+
+    def fail(self, reason: str) -> None:
+        self.failed.set_result(reason)
+
+    async def stop(self) -> None:
+        self.stops += 1
+        self.running = False
+        if not self.failed.done():
+            self.failed.cancel()
+
+
+class FakeRemuxerFactory:
+    """source_remuxers for the runner: each call makes a FakeSourceRemuxer with the next scripted
+    outcome (default: start at once)."""
+
+    def __init__(self, outcomes: list | None = None) -> None:
+        self.outcomes = list(outcomes or [])
+        self.instances: list[FakeSourceRemuxer] = []
+
+    def __call__(self, out_dir: Path) -> FakeSourceRemuxer:
+        rmx = FakeSourceRemuxer(out_dir, self.outcomes.pop(0) if self.outcomes else None)
+        self.instances.append(rmx)
+        return rmx
+
+    @property
+    def dirs(self) -> list[Path]:
+        return [r.out_dir for r in self.instances]
+
+    @property
+    def running(self) -> list[FakeSourceRemuxer]:
+        return [r for r in self.instances if r.running]
+
+    @property
+    def last(self) -> FakeSourceRemuxer:
+        return self.instances[-1]
+
+
+class FakeSplicer:
+    """Records open / cut / close; `fail_cuts` makes the next cuts raise."""
+
+    def __init__(self, root: Path = Path("/hls")) -> None:
+        self.root = root
+        self.events: list[tuple] = []
+        self.fail_cuts = 0
+        self.is_open = False
+
+    def source_dir(self, src_id: int) -> Path:
+        return self.root / f"src-{src_id}"
+
+    def open(self) -> None:
+        self.is_open = True
+        self.events.append(("open",))
+
+    def cut_to(self, src_id: int, src_dir: Path) -> None:
+        if self.fail_cuts:
+            self.fail_cuts -= 1
+            raise OSError("cannot link")
+        self.events.append(("cut", src_id))
+
+    async def close(self) -> None:
+        self.is_open = False
+        self.events.append(("close",))
+
+    @property
+    def cuts(self) -> list[int]:
+        return [e[1] for e in self.events if e[0] == "cut"]
