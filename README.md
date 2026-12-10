@@ -278,6 +278,14 @@ fills in while that source is retried. When nothing should play, the session end
 flag is off by default in this release; with it off, behaviour is unchanged. During a switch two
 ffmpeg processes run for a few seconds.
 
+**Rotation interval.** Settings → Rotation interval picks how long each rotating rule holds the
+screen: 15 s, 30 s, 1, 2, 5, 10, 15, 30 or 60 min (5 min by default). The setting is stored in
+seconds (`rotate_interval_s`, 15 to 3600); a stored value that matches no preset shows as "Custom".
+Without seamless switching every slot change restarts the session, so intervals under a minute play
+as 60 s; the Settings page says so and the stored value is kept. `GET /api/settings` reports this in
+`info.rotate_interval_effective_s` and `info.rotate_interval_clamped`. The old `rotate_interval_min`
+is still accepted on PUT and converted (sending both keys is rejected).
+
 ### Managing the receiver from the config file
 
 The wizard is the easy path. To pin the receiver in the config instead, set `device` and

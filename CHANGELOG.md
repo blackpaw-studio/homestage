@@ -6,16 +6,26 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `rotate_interval_min` is replaced by `rotate_interval_s`. Existing values are converted (minutes ×
+  60) on load and the next save writes only seconds; PUT still accepts the old key alone, and
+  rejects both keys together.
+
 ### Added
 
+- Rotation intervals down to 15 seconds. Settings → Rotation interval is now a preset picker (15 s
+  to 60 min); the setting is stored as `rotate_interval_s`. With seamless switching off, intervals
+  under a minute play as 60 s and the page says so. The dashboard counts down in seconds under two
+  minutes. `/api/settings` `info` gains `rotate_interval_effective_s` and `rotate_interval_clamped`.
 - Seamless switching (experimental, off by default): with `hls.seamless_switch: true` in
   `director.yaml`, a change of source no longer ends the AirPlay session. The new source starts while
   the old one keeps playing and is spliced into the same live playlist with a hard cut, so the
   HomeView never shows its clock face between sources. A source that fails is covered by a dark
   "Reconnecting…" card while it is retried. When nothing should play, the session still ends.
 - Rule rotation. A rule can be set to **Rotate with others**: when several rotating rules match at
-  once, they take turns on the screen, one slot each (Settings → Rotation interval, 1 to 60 minutes,
-  5 by default). Take-over rules, the default, still win wherever they sit in the list. Consecutive
+  once, they take turns on the screen, one slot each (Settings → Rotation interval, 5 minutes by
+  default; see Changed). Take-over rules, the default, still win wherever they sit in the list. Consecutive
   slots on the same source keep playing without a restart. The dashboard shows "Rotating · 2 of 3 ·
   next: …", and the Rules page marks rotating rules. A Stop, cast-over or receiver stop while rotating
   dismisses every rotating rule that matches. Existing rules and settings files are unchanged.
