@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-PORTRAIT_TOP_BIAS = 0.25  # share of a portrait image's vertical overflow cropped from the top; posters keep titles and faces up high
+PORTRAIT_CROP_BIAS = 0.5  # share of a portrait image's vertical overflow cropped from the top: centred
 CENTRED = 0.5
 
 

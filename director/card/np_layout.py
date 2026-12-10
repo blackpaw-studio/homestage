@@ -23,7 +23,7 @@ from datetime import datetime
 from director.card.delivery_layout import CLOCK, FRAME, MARGIN, STAGE, Run
 from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, Dot, Rect, Text
 from director.card.layout import BASE as BASELINE
-from director.card.np_crop import PORTRAIT_TOP_BIAS
+from director.card.np_crop import PORTRAIT_CROP_BIAS
 from director.now_playing_state import NpState
 
 Measure = Callable[[str, float, int], float]  # (text, px, weight) -> advance width, output px
@@ -436,7 +436,7 @@ def art_ops(art: ArtInfo, text_top: float) -> list[NpOp]:
         return [wash, scrim, bleed, Scrim(*TOP_SCRIM)]
     if aspect < PORTRAIT_MAX:
         fade_end = min(FRAME, text_top - ART.fade_gap)
-        poster = Bleed(0, 0, FRAME, FRAME, PORTRAIT_TOP_BIAS, (fade_end - ART.poster_fade, fade_end))
+        poster = Bleed(0, 0, FRAME, FRAME, PORTRAIT_CROP_BIAS, (fade_end - ART.poster_fade, fade_end))
         return [wash, scrim, poster, Scrim(*TOP_SCRIM)]
     box_h = text_top - ART.gap_to_text - ART.top
     h = box_h if aspect <= W / box_h else W / aspect

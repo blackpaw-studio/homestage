@@ -31,7 +31,7 @@ from director.card.delivery_layout import Run  # noqa: E402
 from director.card.delivery_render import row_mask  # noqa: E402
 from director.card.fonts import load_font  # noqa: E402
 from director.card.layout import BG, GOLD, TEXT, TEXT2, Rect, Text, js_round  # noqa: E402
-from director.card.np_crop import PORTRAIT_TOP_BIAS  # noqa: E402
+from director.card.np_crop import PORTRAIT_CROP_BIAS  # noqa: E402
 from director.card.np_layout import ellipsize as np_ellipsize  # noqa: E402
 from director.card.np_render import NowPlayingRenderer, cover, metrics, tint  # noqa: E402
 from director.card.render import _rgb, paint_op, rounded_mask  # noqa: E402
@@ -250,7 +250,7 @@ class Canvas:
         """Portrait art cover-fitted to the whole frame (the crop biased to the top); its foot fades out."""
         X, Wp, Hp = 0, self.px(FRAME), self.px(h)
         foot = row_mask(Wp, Hp, lambda r: _ramp(r, fade_end - POSTER_FADE, fade_end, 1.0, 0.0), 1 / self.k)
-        self.img.paste(cover(image.convert("RGB"), Wp, Hp, PORTRAIT_TOP_BIAS), (X, 0), foot)
+        self.img.paste(cover(image.convert("RGB"), Wp, Hp, PORTRAIT_CROP_BIAS), (X, 0), foot)
 
     def icon(self, image: Image.Image, x: float, y: float, side: float) -> None:
         X, Y, S = self.px(x), self.px(y), self.px(side)

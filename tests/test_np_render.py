@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageFilter
 
-from director.card.np_crop import PORTRAIT_TOP_BIAS, cover_placement
+from director.card.np_crop import PORTRAIT_CROP_BIAS, cover_placement
 from director.card.np_layout import ART, FRAME, NpMedia, layout_now_playing
 from director.card.np_render import NowPlayingRenderer, icon_image, metrics, paint, tint
 from tests.card_scenes import baseline_path
@@ -88,10 +88,10 @@ def test_contained_artwork_sits_in_its_box_on_the_wash() -> None:
 def test_a_portrait_poster_fills_the_frame_with_no_empty_band_on_its_left() -> None:
     poster = Image.open(ASSETS / "art-movie.png").convert("RGB")
     frame = NowPlayingRenderer(SIZE, TZ).render(TV, NOW, artwork=poster, device=DEVICE).image
-    c = cover_placement(poster.width, poster.height, FRAME, FRAME, PORTRAIT_TOP_BIAS)
+    c = cover_placement(poster.width, poster.height, FRAME, FRAME, PORTRAIT_CROP_BIAS)
     k = poster.width / c.width  # source px per frame px
     left, top = c.x * k, c.y * k
-    for y in (300, 500):
+    for y in (260, 340):  # below the top scrim, above the foot fade
         for x in (20, FRAME - 20):  # both edges show the poster, not the wash
             source = poster.getpixel((round(left + x * k), round(top + y * k)))
             drawn = frame.getpixel((x, y))
