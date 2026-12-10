@@ -32,6 +32,7 @@ TAKEOVER_GRACE_S = 3.0
 # A source failure this close to a receiver-side close means the failure was ours.
 SOURCE_GRACE_S = 3.0
 _STOPPED_STATES = frozenset({"stopped"})
+_PLAYING_STATE = "Playing"  # MR client state as reported on the data channel
 
 
 @dataclass(frozen=True)
@@ -105,13 +106,20 @@ def parse_event_body(body: bytes, at: float = 0.0) -> Signal:
     return Notification(str(inner.get("name") or inner.get("type") or "unknown"), at)
 
 
-def _is_foreign(signal: Signal) -> bool:
+def _is_foreign_client(signal: Signal) -> bool:
     return (
         isinstance(signal, MrNowPlaying)
         and signal.bundle_id is not None
         and signal.bundle_id != OUR_BUNDLE_ID
         and signal.bundle_id not in IDLE_BUNDLE_IDS
     )
+
+
+def _is_foreign(signal: Signal) -> bool:
+    """Takeover evidence: another sender's client reports Playing. A foreign client that is
+    Stopped, Paused or reports no state (the receiver's own Music app idling, its content-item
+    updates) is not another sender starting to play."""
+    return _is_foreign_client(signal) and signal.state == _PLAYING_STATE
 
 
 def _receiver_stopped(signal: Signal) -> bool:

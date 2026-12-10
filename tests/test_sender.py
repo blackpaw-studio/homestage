@@ -173,6 +173,17 @@ async def test_observer_signals_resolve_ended_with_classified_reason(feed, reaso
     assert atv.closes == 1
 
 
+async def test_foreign_client_reporting_stopped_does_not_end_session():
+    """Prod: the receiver's own Music app reported Stopped + content-item updates mid-playback."""
+    session, stream, atv = await start()
+    stream.observer.on_now_playing("com.apple.sonic.music", "Stopped")
+    stream.observer.on_now_playing("com.apple.sonic.music", None)
+    stream.observer.on_now_playing("com.apple.sonic.music", None)
+    await asyncio.sleep(0)
+    assert not session.ended.done()
+    await session.stop()
+
+
 async def test_play_task_dying_ends_session_as_error():
     session, stream, atv = await start()
     stream.finish.set_exception(RuntimeError("player crashed"))

@@ -96,11 +96,31 @@ def test_receiver_stop_or_rate_zero_is_receiver_stopped(signal):
     assert classify([ReceiverState(1.0, "playing"), signal]) == EndReason.RECEIVER_STOPPED
 
 
-@pytest.mark.parametrize("state", ["Playing", None, "Paused"])
-def test_foreign_now_playing_client_is_taken_over(state):
-    signal = MrNowPlaying("com.google.ios.youtube", state)
+def test_foreign_client_playing_is_taken_over():
+    signal = MrNowPlaying("com.google.ios.youtube", "Playing")
     assert is_terminal(signal)
     assert classify(mr_dryrun() + [signal]) == EndReason.TAKEN_OVER
+
+
+@pytest.mark.parametrize("state", ["Stopped", "Paused", None])
+def test_foreign_client_not_playing_is_not_taken_over(state):
+    """Prod: the receiver's own Music app reported Stopped while a movie played on the
+    Apple TV; nobody cast. Only a foreign client that is Playing is a takeover."""
+    assert not is_terminal(MrNowPlaying("com.apple.sonic.music", state))
+
+
+def test_foreign_stopped_report_with_content_item_updates_does_not_end_session():
+    """Replays the prod SET_STATE(Stopped) + UPDATE_CONTENT_ITEM(+ARTWORK) sequence."""
+    signals = [MrNowPlaying("com.apple.TVAirPlay", "Playing", at=1.0),
+               MrNowPlaying("com.apple.sonic.music", "Stopped", at=50.0),
+               MrNowPlaying("com.apple.sonic.music", None, at=50.0),
+               MrNowPlaying("com.apple.sonic.music", None, at=50.1)]
+    assert not any(is_terminal(s) for s in signals)
+
+
+def test_foreign_not_playing_before_socket_loss_is_receiver_stopped():
+    signals = [MrNowPlaying("com.apple.sonic.music", "Stopped", at=10.0), TransportLost("event", at=10.5)]
+    assert classify(signals) == EndReason.RECEIVER_STOPPED
 
 
 @pytest.mark.parametrize("bundle", ["studio.blackpaw.leo", "com.apple.TVAirPlay", "com.apple.airplayd", None])
