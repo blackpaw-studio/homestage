@@ -334,7 +334,7 @@ def card_art(it: Item, framed: bool = False) -> Image.Image:
     elif aspect < 0.9 and not framed:  # portrait: bleeds in from the right, the text block over its fade
         hero_top, top = text_block(_Probe(), it, with_app=True)
         c.scrim(top - SCRIM_RAMP, top, 0, SCRIM_ALPHA)
-        c.bleed_right(art, POSTER_H, min(POSTER_H, hero_top + 24))
+        c.bleed_right(art, POSTER_H, min(POSTER_H, top - 24))
         c.scrim(*TOP_SCRIM)
         text_block(c, it, with_app=True)
     elif aspect < 0.9:  # portrait poster, alternative: framed at the left, the app row beside its foot

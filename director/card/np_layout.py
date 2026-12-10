@@ -412,7 +412,7 @@ def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], flo
     return ops, hero_top, app_bottom - APP_ICON
 
 
-def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
+def art_ops(art: ArtInfo, text_top: float) -> list[NpOp]:
     aspect = art.w / art.h
     wash = Wash(art.tint, WASH_MIX)
     scrim = Scrim(text_top - SCRIM_RAMP, text_top, 0.0, SCRIM_ALPHA)  # under the artwork, never on it
@@ -421,7 +421,7 @@ def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
         bleed = Art(0, 0, FRAME, ART.bleed_h, 0, (fade_end - ART.fade, fade_end), None)
         return [wash, scrim, bleed, Scrim(*TOP_SCRIM)]
     if aspect < PORTRAIT_MAX:
-        fade_end = min(FRAME, hero_top + ART.fade_gap)
+        fade_end = min(FRAME, text_top - ART.fade_gap)
         poster = Bleed(0, 0, FRAME, FRAME, PORTRAIT_TOP_BIAS, (fade_end - ART.poster_fade, fade_end))
         return [wash, scrim, poster, Scrim(*TOP_SCRIM)]
     box_h = text_top - ART.gap_to_text - ART.top
@@ -467,5 +467,5 @@ def layout_now_playing(np: NpContent, measure: Measure, cap: Cap) -> NpOps:
     moving = tuple(progress_ops(np, measure, cap))
     if np.art is None:
         return NpOps((*noart_ops(np, measure, cap), clock_op(np)), moving)
-    block, hero_top, text_top = text_block(np, measure, cap)
-    return NpOps((*art_ops(np.art, hero_top, text_top), *block, clock_op(np)), moving)
+    block, _, text_top = text_block(np, measure, cap)
+    return NpOps((*art_ops(np.art, text_top), *block, clock_op(np)), moving)

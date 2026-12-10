@@ -279,9 +279,15 @@ def test_a_portrait_poster_bleeds_across_the_whole_frame_with_only_its_foot_fade
     (bleed,) = [op for op in ops if isinstance(op, Bleed)]
     assert (bleed.x, bleed.y, bleed.w, bleed.h) == (0, 0, FRAME, FRAME)
     assert bleed.crop_top == PORTRAIT_TOP_BIAS
-    fade_end = min(FRAME, hero_top(poster) + 24)
-    assert bleed.fade == (fade_end - 340, fade_end)
+    assert bleed.fade[1] - bleed.fade[0] == 340
     assert Scrim(0, 200, 0.72, 0.0) in ops  # the top scrim keeps the clock legible over the poster
+
+
+def test_a_poster_is_fully_faded_out_above_the_app_row() -> None:
+    poster = NpMedia(**{**TV.__dict__, "art": ArtInfo(800, 1200, "#2c1b26"), "icon": BLUE})
+    (bleed,) = [op for op in static_of(poster) if isinstance(op, Bleed)]
+    icon, _ = icon_and_name(poster)
+    assert bleed.fade[1] <= icon.y  # no poster under the grey app name, which has no scrim over the art
 
 
 @pytest.mark.parametrize(("w", "h"), [(1300, 1000), (4, 3), (16, 9), (21, 9)])
