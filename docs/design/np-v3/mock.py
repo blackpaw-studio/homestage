@@ -247,7 +247,7 @@ class Canvas:
         self.img.paste(cover(image.convert("RGB"), Wp, Hp), (X, Y), mask)
 
     def bleed_right(self, image: Image.Image, h: float, fade_end: float) -> None:
-        """Portrait art cover-fitted to the whole frame (the crop biased to the top); its foot fades out."""
+        """Portrait art cover-fitted to the whole frame (a centred crop); its foot fades out."""
         X, Wp, Hp = 0, self.px(FRAME), self.px(h)
         foot = row_mask(Wp, Hp, lambda r: _ramp(r, fade_end - POSTER_FADE, fade_end, 1.0, 0.0), 1 / self.k)
         self.img.paste(cover(image.convert("RGB"), Wp, Hp, PORTRAIT_CROP_BIAS), (X, 0), foot)

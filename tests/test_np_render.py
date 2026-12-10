@@ -91,7 +91,7 @@ def test_a_portrait_poster_fills_the_frame_with_no_empty_band_on_its_left() -> N
     c = cover_placement(poster.width, poster.height, FRAME, FRAME, PORTRAIT_CROP_BIAS)
     k = poster.width / c.width  # source px per frame px
     left, top = c.x * k, c.y * k
-    for y in (260, 340):  # below the top scrim, above the foot fade
+    for y in (260, 340):  # below the top scrim, near the top of the foot fade
         for x in (20, FRAME - 20):  # both edges show the poster, not the wash
             source = poster.getpixel((round(left + x * k), round(top + y * k)))
             drawn = frame.getpixel((x, y))
