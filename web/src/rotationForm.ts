@@ -26,9 +26,3 @@ export const intervalOptions = (stored: number): readonly IntervalOption[] => {
 export const validateInterval = (seconds: number): string | null =>
   Number.isInteger(seconds) && seconds >= MIN_ROTATE_S && seconds <= MAX_ROTATE_S
     ? null : `Between ${MIN_ROTATE_S} and ${MAX_ROTATE_S} seconds.`;
-
-/** The picker's note while the server holds the interval up (seamless switching is off), else null. */
-export const clampNote = (effectiveS: number, clamped: boolean): string | null =>
-  clamped
-    ? `Playing every ${durationLabel(effectiveS)}: without seamless switching each switch restarts the stream. The saved value is kept.`
-    : null;

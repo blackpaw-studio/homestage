@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampNote, DEFAULT_ROTATE_S, durationLabel, intervalOptions, ROTATE_PRESETS_S, validateInterval } from './rotationForm';
+import { DEFAULT_ROTATE_S, durationLabel, intervalOptions, ROTATE_PRESETS_S, validateInterval } from './rotationForm';
 
 describe('validateInterval', () => {
   it('accepts whole seconds from 15 to 3600', () => {
@@ -34,16 +34,5 @@ describe('intervalOptions', () => {
 describe('durationLabel', () => {
   it.each([[15, '15 s'], [90, '90 s'], [120, '2 min'], [3600, '60 min']])('%s -> %s', (s, label) => {
     expect(durationLabel(s)).toBe(label);
-  });
-});
-
-describe('clampNote', () => {
-  it('explains the held interval when the server clamped it', () => {
-    expect(clampNote(60, true)).toContain('Playing every 1 min');
-    expect(clampNote(60, true)).toContain('seamless');
-  });
-
-  it('is absent when the stored value is used as is', () => {
-    expect(clampNote(15, false)).toBeNull();
   });
 });

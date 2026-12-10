@@ -11,7 +11,7 @@ import { fmtTime } from '../format';
 import { AppleTvsGroup } from '../components/AppleTvsGroup';
 import { ReceiverGroup } from '../components/ReceiverGroup';
 import type { AppleTvsState } from '../hooks';
-import { clampNote, DEFAULT_ROTATE_S, intervalOptions, validateInterval } from '../rotationForm';
+import { DEFAULT_ROTATE_S, intervalOptions, validateInterval } from '../rotationForm';
 import { tilesDraft, toTilesPayload, validateTiles, type TilesDraft } from '../tilesForm';
 import { ConflictNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
 
@@ -62,7 +62,6 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const storefront = (tried ? storefrontClient : null) ?? save.fields.icon_storefront ?? null;
   const intervalClient = validateInterval(draft.rotate_interval_s);
   const interval = (tried ? intervalClient : null) ?? save.fields.rotate_interval_s ?? null;
-  const note = clampNote(info.rotate_interval_effective_s, info.rotate_interval_clamped);
   const tileErrors = validateTiles(draft.tiles);
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
@@ -160,7 +159,6 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
             </ul>
             <GroupFoot id="rotate-interval-msg" error={interval}>
               How long each rotating rule holds the screen before the next one takes a turn.
-              {note ? ` ${note}` : ''}
             </GroupFoot>
           </section>
 

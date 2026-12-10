@@ -240,10 +240,8 @@ export interface RulesInfo {
   map_tiles_default: { url_template: string; attribution: string };
   /** The job file supplies a tile key through an env var (never the key itself). */
   map_key_from_env: boolean;
-  /** The rotation slot length in use: the stored value, held to 60 s while seamless switching is off. */
+  /** The rotation slot length in use: always the stored value. Kept for API compatibility. */
   rotate_interval_effective_s: number;
-  /** True when the effective interval is longer than the stored one. */
-  rotate_interval_clamped: boolean;
 }
 
 export interface RulesSettingsResponse {
