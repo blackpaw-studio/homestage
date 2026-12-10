@@ -156,8 +156,17 @@ class Glow:
     color: str
 
 
+@dataclass(frozen=True)
+class Halo:
+    """A soft dark copy of `text`'s glyphs (Gaussian `blur`, opacity `alpha`), painted under the text itself."""
+    text: Text
+    blur: float
+    alpha: float
+
+
+CLOCK_HALO = (14.0, 0.9)  # blur (frame units) and opacity: lifts the clock off bright art without dimming the rest
 NEUTRAL_GLOW = "#3d3d3d"  # a grey icon's glow (np_icon.glow_color)
-NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed | Icon | Glow
+NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed | Icon | Glow | Halo
 
 
 # ---- content ----------------------------------------------------------------------------------------
@@ -412,6 +421,11 @@ def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], flo
     return ops, hero_top, app_bottom - APP_ICON
 
 
+def bleeds_under_clock(art: ArtInfo) -> bool:
+    aspect = art.w / art.h
+    return aspect >= WIDE_MIN or aspect < PORTRAIT_MAX
+
+
 def art_ops(art: ArtInfo, text_top: float) -> list[NpOp]:
     aspect = art.w / art.h
     wash = Wash(art.tint, WASH_MIX)
@@ -468,4 +482,6 @@ def layout_now_playing(np: NpContent, measure: Measure, cap: Cap) -> NpOps:
     if np.art is None:
         return NpOps((*noart_ops(np, measure, cap), clock_op(np)), moving)
     block, _, text_top = text_block(np, measure, cap)
-    return NpOps((*art_ops(np.art, text_top), *block, clock_op(np)), moving)
+    clock = clock_op(np)
+    under = (Halo(clock, *CLOCK_HALO),) if bleeds_under_clock(np.art) else ()  # art under the clock needs a lift
+    return NpOps((*art_ops(np.art, text_top), *block, *under, clock), moving)
