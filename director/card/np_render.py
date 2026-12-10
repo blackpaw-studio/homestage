@@ -25,6 +25,7 @@ from director.card.fonts import load_font
 from director.card.format import wall_clock
 from director.card.layout import BG, js_round
 from director.card.np_icon import glow_color, paint_glow, paint_icon
+from director.card.np_crop import CENTRED, cover_placement
 from director.card.np_layout import (
     FRAME,
     Art,
@@ -51,7 +52,6 @@ WASH_SIDE, WASH_BLUR = 24, 6
 TINT_LIGHTNESS, TINT_SATURATION = 0.14, 0.45
 BAND_TOP = 936  # frame px: every moving op (the bar at 956, the times at 1032) lies below this
 BAND_MARGIN = 8  # output rows repainted above the band and dropped: LANCZOS at 2:1 reaches 3
-SIDE_STEPS, SIDE_EASE = 256, 1.4  # the poster's left fade: a 256-step ramp, eased, stretched across
 
 IconSource = Callable[[str | None], Image.Image | None]  # bundle id -> its icon, from memory or disk only
 
@@ -81,11 +81,9 @@ def tint(image: Image.Image) -> str:
     return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
 
 
-def cover(image: Image.Image, w: int, h: int) -> Image.Image:
-    k = max(w / image.width, h / image.height)
-    scaled = image.resize((max(w, round(image.width * k)), max(h, round(image.height * k))), Image.LANCZOS)
-    x, y = (scaled.width - w) // 2, (scaled.height - h) // 2
-    return scaled.crop((x, y, x + w, y + h))
+def cover(image: Image.Image, w: int, h: int, top_bias: float = CENTRED) -> Image.Image:
+    c = cover_placement(image.width, image.height, w, h, top_bias)
+    return image.resize((c.width, c.height), Image.LANCZOS).crop((c.x, c.y, c.x + w, c.y + h))
 
 
 def _ramp(y: float, y0: float, y1: float, a0: float, a1: float) -> float:
@@ -118,16 +116,11 @@ def _art(canvas: Image.Image, op: Art, artwork: Image.Image, k: float) -> None:
 
 
 def _bleed(canvas: Image.Image, op: Bleed, artwork: Image.Image, k: float) -> None:
-    """The design's bleed_right: cover-fit, the left edge eased in, the foot faded out."""
+    """The design's bleed: cover-fit with the crop biased to the top, the foot faded out."""
     x, y, w, h = (js_round(v * k) for v in (op.x, op.y, op.w, op.h))
-    side = Image.new("L", (SIDE_STEPS, 1))
-    side.putdata([round(255 * _ramp(i / (SIDE_STEPS - 1) * op.w, 0, op.side_fade, 0, 1) ** SIDE_EASE)
-                  for i in range(SIDE_STEPS)])
-    side = side.resize((w, h), Image.BICUBIC)
     y0, y1 = op.fade
     foot = row_mask(w, h, lambda r: _ramp(r, y0 - op.y, y1 - op.y, 1.0, 0.0), 1 / k)
-    mask = Image.composite(side, Image.new("L", side.size, 0), foot)
-    canvas.paste(cover(artwork.convert("RGB"), w, h), (x, y), mask)
+    canvas.paste(cover(artwork.convert("RGB"), w, h, op.crop_top), (x, y), foot)
 
 
 def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None, k: float,

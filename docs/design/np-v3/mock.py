@@ -31,6 +31,7 @@ from director.card.delivery_layout import Run  # noqa: E402
 from director.card.delivery_render import row_mask  # noqa: E402
 from director.card.fonts import load_font  # noqa: E402
 from director.card.layout import BG, GOLD, TEXT, TEXT2, Rect, Text, js_round  # noqa: E402
+from director.card.np_crop import PORTRAIT_TOP_BIAS  # noqa: E402
 from director.card.np_layout import ellipsize as np_ellipsize  # noqa: E402
 from director.card.np_render import NowPlayingRenderer, cover, metrics, tint  # noqa: E402
 from director.card.render import _rgb, paint_op, rounded_mask  # noqa: E402
@@ -57,7 +58,7 @@ GAP_APP_HERO, GAP_HERO_DETAIL = 36, 40  # app-row bottom → hero cap top; hero 
 ART_TOP, ART_GAP, ART_R = 176, 48, 24
 POSTER_APP_GAP = 40  # poster → app row beside it
 BLEED_H, BLEED_FADE, WIDE_MIN = 660, 240, 1.3  # any landscape art ≥ 1.3:1 bleeds (v2: 16:9 ± 2 % only)
-POSTER_H, POSTER_SIDE_FADE, POSTER_FADE = 1000, 300, 340  # portrait art bleeds in from the right edge, fading left and down
+POSTER_H, POSTER_FADE = FRAME, 340  # portrait art fills the frame, its foot fading down
 WASH_MIX, SCRIM_ALPHA, SCRIM_RAMP = 0.4, 0.6, 200
 TOP_SCRIM = (0, 200, 0.72, 0.0)
 
@@ -246,16 +247,10 @@ class Canvas:
         self.img.paste(cover(image.convert("RGB"), Wp, Hp), (X, Y), mask)
 
     def bleed_right(self, image: Image.Image, h: float, fade_end: float) -> None:
-        """Portrait art cover-fitted to height `h` against the right edge; its left edge and foot fade out."""
-        w = h * image.width / image.height
-        x0 = FRAME - w
-        X, Wp, Hp = self.px(x0), self.px(w), self.px(h)
-        side = Image.new("L", (256, 1))
-        side.putdata([round(255 * _ramp(i / 255 * w, 0, POSTER_SIDE_FADE, 0, 1) ** 1.4) for i in range(256)])
-        side = side.resize((Wp, Hp), Image.BICUBIC)
+        """Portrait art cover-fitted to the whole frame (the crop biased to the top); its foot fades out."""
+        X, Wp, Hp = 0, self.px(FRAME), self.px(h)
         foot = row_mask(Wp, Hp, lambda r: _ramp(r, fade_end - POSTER_FADE, fade_end, 1.0, 0.0), 1 / self.k)
-        mask = Image.composite(side, Image.new("L", side.size, 0), foot)
-        self.img.paste(cover(image.convert("RGB"), Wp, Hp), (X, 0), mask)
+        self.img.paste(cover(image.convert("RGB"), Wp, Hp, PORTRAIT_TOP_BIAS), (X, 0), foot)
 
     def icon(self, image: Image.Image, x: float, y: float, side: float) -> None:
         X, Y, S = self.px(x), self.px(y), self.px(side)

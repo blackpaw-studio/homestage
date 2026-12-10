@@ -23,6 +23,7 @@ from datetime import datetime
 from director.card.delivery_layout import CLOCK, FRAME, MARGIN, STAGE, Run
 from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, Dot, Rect, Text
 from director.card.layout import BASE as BASELINE
+from director.card.np_crop import PORTRAIT_TOP_BIAS
 from director.now_playing_state import NpState
 
 Measure = Callable[[str, float, int], float]  # (text, px, weight) -> advance width, output px
@@ -58,8 +59,6 @@ class ArtSpec:
     bleed_h: int = 660  # landscape art across the top
     fade: int = 240
     fade_gap: int = 24
-    poster_h: int = 1000  # portrait art against the right edge
-    poster_side_fade: int = 300  # its left edge fades over this many px
     poster_fade: int = 340  # and its foot, ending just under the hero's cap top
 
 
@@ -67,7 +66,7 @@ ART = ArtSpec()
 WASH_MIX = 0.4
 SCRIM_ALPHA, SCRIM_RAMP = 0.6, 200
 TOP_SCRIM = (0, 200, 0.72, 0.0)  # keeps the clock legible over a bleed
-WIDE_MIN, PORTRAIT_MAX = 1.3, 0.9  # aspect: at least WIDE_MIN bleeds across the top, under PORTRAIT_MAX from the right
+WIDE_MIN, PORTRAIT_MAX = 1.3, 0.9  # aspect: at least WIDE_MIN bleeds across the top, under PORTRAIT_MAX fills the frame
 
 
 @dataclass(frozen=True)
@@ -133,13 +132,13 @@ class Art:
 
 @dataclass(frozen=True)
 class Bleed:
-    """Portrait art cover-fitted to the box against the right edge: its left `side_fade` px fade in
-    (eased) and it fades out downwards over `fade` (y0, y1), into the wash of its own colour."""
+    """Portrait art cover-fitted to the box, `crop_top` of its vertical overflow cropped from the top;
+    it fades out downwards over `fade` (y0, y1), into the wash of its own colour."""
     x: float
     y: float
     w: float
     h: float
-    side_fade: float
+    crop_top: float
     fade: tuple[float, float]
 
 
@@ -422,9 +421,8 @@ def art_ops(art: ArtInfo, hero_top: float, text_top: float) -> list[NpOp]:
         bleed = Art(0, 0, FRAME, ART.bleed_h, 0, (fade_end - ART.fade, fade_end), None)
         return [wash, scrim, bleed, Scrim(*TOP_SCRIM)]
     if aspect < PORTRAIT_MAX:
-        w = ART.poster_h * aspect
-        fade_end = min(ART.poster_h, hero_top + ART.fade_gap)
-        poster = Bleed(FRAME - w, 0, w, ART.poster_h, ART.poster_side_fade, (fade_end - ART.poster_fade, fade_end))
+        fade_end = min(FRAME, hero_top + ART.fade_gap)
+        poster = Bleed(0, 0, FRAME, FRAME, PORTRAIT_TOP_BIAS, (fade_end - ART.poster_fade, fade_end))
         return [wash, scrim, poster, Scrim(*TOP_SCRIM)]
     box_h = text_top - ART.gap_to_text - ART.top
     h = box_h if aspect <= W / box_h else W / aspect

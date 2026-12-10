@@ -211,7 +211,7 @@ Each source and rule picks one player, either **Apple TV** or **Home Assistant m
 The card shows the artwork, the title, and a progress bar with times when the player reports a
 duration (without one, it says Live or Paused). For
 a TV episode the series is the headline, with the season and episode (`S2 · E5`) and the episode
-title below it. Portrait posters bleed in from the right, and landscape stills from the top. With
+title below it. Portrait posters fill the whole card (cropped toward the top), and landscape stills from the top. With
 no artwork, the card glows in the colour of the app's icon. The clock at the top is 84 px, shared
 with the delivery and progress cards.
 

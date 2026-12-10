@@ -24,6 +24,7 @@ from director.card.np_layout import (
     idle_line,
     layout_now_playing,
 )
+from director.card.np_crop import PORTRAIT_TOP_BIAS
 from director.card.np_render import metrics
 from director.now_playing_state import NpState
 
@@ -271,14 +272,14 @@ def hero_top(content: NpMedia) -> float:
     return min(op.base for op in hero) - CAP(hero[0].size, 700)
 
 
-def test_a_portrait_poster_bleeds_in_from_the_right_at_height_1000() -> None:
+def test_a_portrait_poster_bleeds_across_the_whole_frame_with_only_its_foot_faded() -> None:
     poster = NpMedia(**{**TV.__dict__, "art": ArtInfo(800, 1200, "#2c1b26")})
     ops = static_of(poster)
     assert not [op for op in ops if isinstance(op, Art)]
     (bleed,) = [op for op in ops if isinstance(op, Bleed)]
-    w = 1000 * 800 / 1200
-    assert (bleed.x, bleed.y, bleed.w, bleed.h, bleed.side_fade) == (FRAME - w, 0, w, 1000, 300)
-    fade_end = min(1000, hero_top(poster) + 24)
+    assert (bleed.x, bleed.y, bleed.w, bleed.h) == (0, 0, FRAME, FRAME)
+    assert bleed.crop_top == PORTRAIT_TOP_BIAS
+    fade_end = min(FRAME, hero_top(poster) + 24)
     assert bleed.fade == (fade_end - 340, fade_end)
     assert Scrim(0, 200, 0.72, 0.0) in ops  # the top scrim keeps the clock legible over the poster
 

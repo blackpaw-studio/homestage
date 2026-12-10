@@ -9,7 +9,7 @@ draws for the same input. All artwork and app icons are synthetic placeholders d
 
 | | Input | v3 treatment |
 |---|---|---|
-| a | TV, portrait poster, series + S/E + episode | Poster bleeds in from the right edge, fading left and down into its own wash; text block over the fade |
+| a | TV, portrait poster, series + S/E + episode | Poster fills the frame (cover-fit, crop biased to the top), fading down into its own wash; text block over the fade |
 | a2 | same | Alternative: the poster framed at the left, with the app row beside its foot |
 | b | TV, no art, full metadata | App-icon glow (the icon's hue from top-left), big icon row, series hero, `S2 · E5  Episode` |
 | c | Title only (what a title-only app sends today) | Same as b without the detail line; the hero matches a and b |

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageFilter
 
+from director.card.np_crop import PORTRAIT_TOP_BIAS, cover_placement
 from director.card.np_layout import ART, FRAME, NpMedia, layout_now_playing
 from director.card.np_render import NowPlayingRenderer, icon_image, metrics, paint, tint
 from tests.card_scenes import baseline_path
@@ -84,18 +85,17 @@ def test_contained_artwork_sits_in_its_box_on_the_wash() -> None:
     assert max(hi for _, hi in ImageChops.difference(inner.filter(soft), source.filter(soft)).getextrema()) < 24
 
 
-def test_a_portrait_poster_shows_at_the_right_edge_and_fades_into_the_wash_on_its_left() -> None:
+def test_a_portrait_poster_fills_the_frame_with_no_empty_band_on_its_left() -> None:
     poster = Image.open(ASSETS / "art-movie.png").convert("RGB")
     frame = NowPlayingRenderer(SIZE, TZ).render(TV, NOW, artwork=poster, device=DEVICE).image
-    k = poster.height / 1000  # the poster is drawn 1000 px tall from the top, against the right edge
-    w = poster.width / k
+    c = cover_placement(poster.width, poster.height, FRAME, FRAME, PORTRAIT_TOP_BIAS)
+    k = poster.width / c.width  # source px per frame px
+    left, top = c.x * k, c.y * k
     for y in (300, 500):
-        source = poster.getpixel((poster.width - 1 - round(20 * k), round(y * k)))
-        drawn = frame.getpixel((FRAME - 20, y))
-        assert max(abs(a - b) for a, b in zip(source, drawn)) < 24, (y, source, drawn)
-    left = frame.getpixel((round(FRAME - w) + 4, 300))  # its left edge has faded out entirely
-    wash = frame.getpixel((round(FRAME - w) - 40, 300))
-    assert max(abs(a - b) for a, b in zip(left, wash)) < 6
+        for x in (20, FRAME - 20):  # both edges show the poster, not the wash
+            source = poster.getpixel((round(left + x * k), round(top + y * k)))
+            drawn = frame.getpixel((x, y))
+            assert max(abs(a - b) for a, b in zip(source, drawn)) < 24, (x, y, source, drawn)
 
 
 def test_the_resolved_icon_is_drawn_and_a_missing_one_draws_nothing() -> None:
