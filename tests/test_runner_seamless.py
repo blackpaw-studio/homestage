@@ -30,7 +30,7 @@ ALARM = rule("alarm", {"type": "ha_state", "entity_id": NOISE, "match": {"equals
 
 
 def settings_of(*rules) -> EffectiveSettings:
-    return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_min=5)
+    return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_s=300)
 
 
 class SeamlessHarness(Harness):

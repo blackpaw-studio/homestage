@@ -60,7 +60,7 @@ class _RecordingSender(FakeSender):
 
 def _settings() -> EffectiveSettings:
     rules = (TAKEOVER, rule("a", DAY, source_id="camera", mode="rotate"), rule("b", DAY, source_id="sky", mode="rotate"))
-    return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_min=5)
+    return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_s=300)
 
 
 def _mark(trace: _Trace, h: Harness, label: str) -> None:

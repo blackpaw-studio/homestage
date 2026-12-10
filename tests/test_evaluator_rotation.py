@@ -31,9 +31,9 @@ def mk(id, start="10:00", end="12:00", source_id="x", mode="rotate", enabled=Tru
         "active_hours": None})
 
 
-def inputs(*rules, interval=5, **kw) -> Inputs:
+def inputs(*rules, interval=5, interval_s=None, **kw) -> Inputs:
     settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=SOURCES, rules=tuple(rules),
-                                 rotate_interval_min=interval)
+                                 rotate_interval_s=interval * 60 if interval_s is None else interval_s)
     return Inputs(settings=settings, sun=SUN, tz=TZ, **kw)
 
 
@@ -91,6 +91,20 @@ def test_a_slot_carries_its_position_and_ends_at_the_slot_end():
     i, _ = step(i, t(10, 5))
     _, d = step(i, t(10, 10))  # c's slot
     assert (d.rotation.index, d.rotation.next_rule_id) == (3, "a")
+
+
+def test_slots_turn_over_every_15_seconds_at_the_floor():
+    i = inputs(mk("a"), mk("b", source_id="y"), interval_s=15)
+    i, picks = run(i, t(10, 0, 0), t(10, 0, 14), t(10, 0, 15), t(10, 0, 29), t(10, 0, 30))
+    assert picks == ["a", "a", "b", "b", "a"]
+    assert i.rotation.slot_start == t(10, 0, 30)
+    assert next_wake(t(10, 0, 30), i) == t(10, 0, 45)
+
+
+def test_a_short_stored_interval_is_held_to_a_minute_when_seamless_is_off():
+    i = inputs(mk("a"), mk("b", source_id="y"), interval_s=15, seamless_switch=False)
+    i, picks = run(i, t(10, 0, 0), t(10, 0, 15), t(10, 0, 59), t(10, 1, 0))
+    assert picks == ["a", "a", "a", "b"]
 
 
 def test_each_slot_has_its_own_key_even_for_the_same_rule():

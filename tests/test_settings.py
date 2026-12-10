@@ -680,41 +680,72 @@ def test_a_null_storefront_keeps_the_current_one():
 # ---- rotation interval ---------------------------------------------------------------------
 
 
-def test_the_rotation_interval_defaults_to_five_minutes_and_is_left_out_of_the_dicts():
+def test_the_rotation_interval_defaults_to_300_seconds_and_is_left_out_of_the_dicts():
     from director.settings import from_config, to_dict, to_file_dict
 
     s = from_config(make_cfg())
-    assert s.rotate_interval_min == 5
-    assert "rotate_interval_min" not in to_dict(s) and "rotate_interval_min" not in to_file_dict(s)
+    assert s.rotate_interval_s == 300
+    for data in (to_dict(s), to_file_dict(s)):
+        assert not any(k.startswith("rotate_interval") for k in data)
 
 
 def test_a_custom_interval_is_saved_and_survives_the_file_round_trip():
     from director.settings import to_dict, to_file_dict
 
-    s = check(raw(rotate_interval_min=7))
-    assert s.rotate_interval_min == 7 and to_dict(s)["rotate_interval_min"] == 7
-    assert check(to_file_dict(s), current=None).rotate_interval_min == 7
+    s = check(raw(rotate_interval_s=45))
+    assert s.rotate_interval_s == 45 and to_dict(s)["rotate_interval_s"] == 45
+    assert check(to_file_dict(s), current=None).rotate_interval_s == 45
 
 
 def test_a_save_without_the_interval_keeps_the_current_one():
-    cur = check(raw(rotate_interval_min=7))
-    assert check(raw(), current=cur).rotate_interval_min == 7
-    assert check(raw(), current=None).rotate_interval_min == 5
+    cur = check(raw(rotate_interval_s=45))
+    assert check(raw(), current=cur).rotate_interval_s == 45
+    assert check(raw(), current=None).rotate_interval_s == 300
 
 
-@pytest.mark.parametrize("minutes", [1, 60])
-def test_the_interval_bounds_are_accepted(minutes):
-    assert check(raw(rotate_interval_min=minutes)).rotate_interval_min == minutes
+@pytest.mark.parametrize("seconds", [15, 3600])
+def test_the_interval_bounds_are_accepted(seconds):
+    assert check(raw(rotate_interval_s=seconds)).rotate_interval_s == seconds
 
 
-@pytest.mark.parametrize("minutes", [0, 61, -1])
-def test_an_interval_out_of_range_is_a_field_error(minutes):
+@pytest.mark.parametrize("seconds", [0, 14, 3601, -1])
+def test_an_interval_out_of_range_is_a_field_error(seconds):
+    assert errors(raw(rotate_interval_s=seconds))["rotate_interval_s"] == "must be between 15 and 3600"
+
+
+@pytest.mark.parametrize("seconds", ["30", 2.5, True])
+def test_an_interval_that_is_not_an_integer_is_a_field_error(seconds):
+    assert "rotate_interval_s" in errors(raw(rotate_interval_s=seconds))
+
+
+def test_the_legacy_minutes_key_is_converted_on_save():
+    s = check(raw(rotate_interval_min=7))
+    assert s.rotate_interval_s == 420
+
+
+def test_a_stored_legacy_minutes_value_loads_as_seconds_and_the_next_save_writes_only_seconds():
+    from director.settings import to_file_dict
+
+    s = check(raw(rotate_interval_min=7), current=None)
+    data = to_file_dict(s)
+    assert data["rotate_interval_s"] == 420 and "rotate_interval_min" not in data
+
+
+@pytest.mark.parametrize("minutes", [0, 61])
+def test_a_legacy_minutes_value_out_of_range_is_a_field_error(minutes):
     assert errors(raw(rotate_interval_min=minutes))["rotate_interval_min"] == "must be between 1 and 60"
 
 
-@pytest.mark.parametrize("minutes", ["5", 2.5, True])
-def test_an_interval_that_is_not_an_integer_is_a_field_error(minutes):
-    assert "rotate_interval_min" in errors(raw(rotate_interval_min=minutes))
+def test_sending_both_interval_keys_is_a_field_error():
+    assert "rotate_interval_s" in errors(raw(rotate_interval_s=30, rotate_interval_min=2))
+
+
+@pytest.mark.parametrize(("stored", "seamless", "effective"), [
+    (15, True, 15), (15, False, 60), (59, False, 60), (60, False, 60), (300, False, 300), (45, True, 45)])
+def test_the_effective_interval_is_held_to_a_minute_while_seamless_is_off(stored, seamless, effective):
+    from director.settings import effective_rotate_interval_s
+
+    assert effective_rotate_interval_s(stored, seamless) == effective
 
 
 def test_a_settings_file_without_rotation_reserializes_byte_identically():

@@ -18,9 +18,9 @@ def rot(id, source_id="camera", **kw):
     return rule(id, DAY, source_id=source_id, mode="rotate", **kw)
 
 
-def rsettings(*rules, interval=5) -> EffectiveSettings:
+def rsettings(*rules, interval=5, interval_s=None) -> EffectiveSettings:
     return EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules,
-                             rotate_interval_min=interval)
+                             rotate_interval_s=interval * 60 if interval_s is None else interval_s)
 
 
 def harness(tmp_path, *rules, **kw) -> Harness:
@@ -70,6 +70,14 @@ async def test_a_plain_show_reports_no_rotation(tmp_path):
 async def test_the_interval_setting_sets_the_slot_length(tmp_path):
     async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), interval=2) as h:
         await h.clock.advance(119)
+        assert h.playing == ("a", "camera")
+        await h.clock.advance(1)
+        assert h.playing == ("b", "sky")
+
+
+async def test_a_15_second_interval_is_held_to_a_minute_without_seamless_switching(tmp_path):
+    async with harness(tmp_path, rot("a", "camera"), rot("b", "sky"), interval_s=15) as h:
+        await h.clock.advance(59)
         assert h.playing == ("a", "camera")
         await h.clock.advance(1)
         assert h.playing == ("b", "sky")

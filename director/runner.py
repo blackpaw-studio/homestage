@@ -226,7 +226,7 @@ class Runner:
     def _inputs(self) -> Inputs:
         p = self._persisted
         return Inputs(self._settings(), self._sun, self._tz, self._ha_history, p.suppressions, p.skip_until,
-                      self._manual, self._rotation)
+                      self._manual, self._rotation, self._seamless)
 
     def _playing(self) -> Desired | None:
         return self._state.desired if isinstance(self._state, m.ACTIVE) else None

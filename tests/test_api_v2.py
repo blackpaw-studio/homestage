@@ -230,7 +230,35 @@ async def test_get_settings_has_the_contract_shape(client):
         "ha_host": None,
         "map_tiles_default": {"url_template": DEFAULT_URL_TEMPLATE, "attribution": DEFAULT_ATTRIBUTION},
         "map_key_from_env": False,
+        "rotate_interval_effective_s": 300,
+        "rotate_interval_clamped": False,
     }
+
+
+async def test_info_reports_the_clamped_effective_interval_while_seamless_is_off(client, env):
+    resp = await put(client, body(0, rotate_interval_s=15))
+    assert resp.status == 200
+    data = await (await client.get("/api/settings")).json()
+    assert data["settings"]["rotate_interval_s"] == 15  # the stored value is untouched
+    assert data["info"]["rotate_interval_effective_s"] == 60
+    assert data["info"]["rotate_interval_clamped"] is True
+
+
+async def test_info_reports_the_stored_interval_with_seamless_on(tmp_path, aiohttp_client):
+    env = Env(tmp_path)
+    env.cfg = CFG.model_copy(update={"hls": CFG.hls.model_copy(update={"seamless_switch": True})})
+    client = await aiohttp_client(env.app())
+    await put(client, body(0, rotate_interval_s=15))
+    info = (await (await client.get("/api/settings")).json())["info"]
+    assert (info["rotate_interval_effective_s"], info["rotate_interval_clamped"]) == (15, False)
+
+
+async def test_put_with_both_interval_keys_is_rejected_and_the_legacy_key_alone_is_converted(client):
+    both = await put(client, body(0, rotate_interval_s=30, rotate_interval_min=2))
+    assert both.status == 422 and "rotate_interval_s" in (await both.json())["fields"]
+    legacy = await put(client, body(0, rotate_interval_min=2))
+    assert legacy.status == 200
+    assert (await legacy.json())["settings"]["rotate_interval_s"] == 120
 
 
 def test_info_names_the_home_assistant_host_but_not_its_path_or_token_env(tmp_path):

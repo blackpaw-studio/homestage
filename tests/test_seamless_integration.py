@@ -68,7 +68,7 @@ class CountingSplicer(Splicer):
 
 class Rig(Harness):
     def __init__(self, tmp_path, *rules) -> None:
-        value = EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_min=1)
+        value = EffectiveSettings(enabled=True, retry=RETRY, sources=(HARBOR, SKY), rules=rules, rotate_interval_s=60)
         super().__init__(tmp_path, value=value, start=at(FRI, 12))
         self.root = tmp_path / "hls"
         self.pipes: list[WritingRemuxer] = []
