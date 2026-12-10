@@ -171,3 +171,27 @@ async def test_a_segment_over_the_fixed_target_raises_it_with_a_warning(tmp_path
     assert "#EXT-X-TARGETDURATION:7" in (tmp_path / "index.m3u8").read_text()
     assert any("TARGETDURATION" in r.message for r in caplog.records)
     await splicer.close()
+
+
+async def test_an_unexpected_error_on_one_tick_does_not_stop_the_loop(tmp_path, clock):
+    class GarbledFs(RealFs):
+        garbled = 0
+
+        def read_text(self, path: Path) -> str | None:
+            if self.garbled:
+                self.garbled -= 1
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+            return super().read_text(path)
+
+    splicer = Splicer(tmp_path, clock, fs=GarbledFs(), poll_s=POLL_S)
+    splicer.open()
+    src = splicer.source_dir(0)
+    write_source(src, 0, 2)
+    splicer.cut_to(0, src)
+    write_source(src, 0, 3)
+    splicer.fs.garbled = 1
+    await clock.advance(POLL_S)
+    assert listed(tmp_path)[-1] == "s0-index1.m4s"
+    await clock.advance(POLL_S)
+    assert listed(tmp_path)[-1] == "s0-index2.m4s"
+    await splicer.close()

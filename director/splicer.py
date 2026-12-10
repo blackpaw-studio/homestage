@@ -6,7 +6,7 @@ names (hardlinks, never copies: the HLS server serves flat names only), followin
 `splice_model`. A cut to a new source starts a discontinuity with that source's MAP. Once nothing a
 retired source published is kept, its pipeline dir is removed.
 
-File errors on a poll tick are logged and retried on the next tick; the model state is committed
+Any error on a poll tick is logged and the tick retried on the next one; the model state is committed
 only once a tick's links are in place, so a retry never skips or duplicates a segment.
 """
 
@@ -136,6 +136,8 @@ class Splicer:
                 self._tick()
             except OSError as exc:
                 _LOGGER.warning("splice tick failed, retrying: %s", exc)
+            except Exception:  # noqa: BLE001 - one bad tick must never end the session's playlist
+                _LOGGER.exception("splice tick failed unexpectedly, retrying")
 
     def _tick(self) -> None:
         active = self._state.active
