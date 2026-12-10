@@ -328,9 +328,11 @@ describe('rotation', () => {
     expect(view(rotating(), at('21:40')).meta).toBe('Rotating · 2 of 3 · next: Skycam in 3 min');
   });
 
-  it('under a minute left says <1 min', () => {
-    expect(view(rotating(), at('21:42')).meta).toBe('Rotating · 2 of 3 · next: Skycam in 1 min');
-    expect(view(rotating(), '2026-12-05T21:42:30Z').meta).toBe('Rotating · 2 of 3 · next: Skycam in <1 min');
+  it('under two minutes left counts seconds, rounding up and never showing 0', () => {
+    expect(view(rotating(), '2026-12-05T21:41:01Z').meta).toBe('Rotating · 2 of 3 · next: Skycam in 119 s');
+    expect(view(rotating(), at('21:40')).meta).toBe('Rotating · 2 of 3 · next: Skycam in 3 min');
+    expect(view(rotating(), '2026-12-05T21:42:30Z').meta).toBe('Rotating · 2 of 3 · next: Skycam in 30 s');
+    expect(view(rotating(), '2026-12-05T21:42:59.9Z').meta).toBe('Rotating · 2 of 3 · next: Skycam in 1 s');
   });
 
   it('falls back to the rule id when the next rule is gone', () => {

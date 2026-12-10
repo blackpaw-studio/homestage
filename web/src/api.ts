@@ -204,8 +204,8 @@ export interface RulesSettings {
   readonly map_tiles: MapTiles;
   /** The App Store country app icons are looked up in: two lowercase letters. */
   readonly icon_storefront: string;
-  /** Minutes each rotating rule holds the screen, 1 to 60. The server omits the default (5). */
-  readonly rotate_interval_min?: number;
+  /** Seconds each rotating rule holds the screen, 15 to 3600. The server omits the default (300). */
+  readonly rotate_interval_s?: number;
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
@@ -240,6 +240,10 @@ export interface RulesInfo {
   map_tiles_default: { url_template: string; attribution: string };
   /** The job file supplies a tile key through an env var (never the key itself). */
   map_key_from_env: boolean;
+  /** The rotation slot length in use: the stored value, held to 60 s while seamless switching is off. */
+  rotate_interval_effective_s: number;
+  /** True when the effective interval is longer than the stored one. */
+  rotate_interval_clamped: boolean;
 }
 
 export interface RulesSettingsResponse {

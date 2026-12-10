@@ -250,6 +250,8 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
 }
 
 const MINUTE_MS = 60_000;
+/** Under two minutes left, the rotation countdown counts seconds. */
+const SECONDS_BELOW_MS = 2 * MINUTE_MS;
 
 /** "Rotating · 2 of 3 · next: Skycam in 3 min": where the rotation stands while rotate rules take turns. */
 function rotationMeta(cur: CurrentShow, c: DashContext): string {
@@ -257,7 +259,7 @@ function rotationMeta(cur: CurrentShow, c: DashContext): string {
   if (!r) return '';
   const next = findRule(c.settings, r.next_rule_id)?.name ?? r.next_rule_id;
   const ms = new Date(r.slot_ends_at).getTime() - c.now.getTime();
-  const left = ms < MINUTE_MS ? '<1 min' : `${Math.round(ms / MINUTE_MS)} min`;
+  const left = ms < SECONDS_BELOW_MS ? `${Math.max(1, Math.ceil(ms / 1000))} s` : `${Math.round(ms / MINUTE_MS)} min`;
   return `Rotating · ${r.index} of ${r.count} · next: ${next} in ${left}`;
 }
 
