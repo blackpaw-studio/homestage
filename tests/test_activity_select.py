@@ -147,3 +147,12 @@ def test_the_reason_log_speaks_once_per_change(caplog):
     ha.data["sensor.note"] = ent("unknown")
     log.observe(select((text(),), ha, NOW))
     assert len(caplog.records) == 3  # it recovered in between, so this is a new change
+
+
+def test_a_stale_rain_reason_is_logged_once_however_many_minutes_pass(caplog):
+    log = ReasonLog()
+    caplog.set_level(logging.INFO)
+    stale = Ha(sensor__rain=ent("ok", forecast=forecast(NOW - timedelta(minutes=20), 2.0)))
+    for minutes in range(0, 6):
+        log.observe(select((rain(),), stale, NOW + timedelta(minutes=minutes)))
+    assert len(caplog.records) == 1

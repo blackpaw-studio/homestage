@@ -72,7 +72,8 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
         return Invalid(f"rain data missing: no usable {template.attribute!r} attribute")
     age = now - series[0][0]
     if age > RAIN_MAX_AGE:
-        return Invalid(f"rain data is {int(age.total_seconds() // 60)} min old")
+        # No age in the text: it would change every minute and the reason log would repeat it each time.
+        return Invalid(f"rain data stale (more than {int(RAIN_MAX_AGE.total_seconds() // 60)} min old)")
     coming = (mm for at, mm in series if now - MINUTE < at <= now + RAIN_WINDOW)
     return Valid(any(mm > RAIN_THRESHOLD_MM for mm in coming))
 
