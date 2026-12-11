@@ -119,9 +119,10 @@ case.
 to `SourceEditor.tsx`.
 - Starting test, `sourceForm.test.ts`: the payload carries `clock`, and it defaults to `true`.
 
-**2.4 Plain streams (decision pending from the user).** A feed that draws only the header (`HeaderedRenderer` over a
-transparent inner frame) is passed to the composite overlay path.
-- Starting test, `tests/test_remuxer.py`: the argv for a plain source includes the overlay input.
+**2.4 Plain streams.** Evan decided (2026-12-10): plain streams always go through the overlay/composite path
+(libx264); no restart-on-change. A feed that draws only the header (`HeaderedRenderer` over a transparent inner frame)
+is passed to the composite overlay path.
+- Starting test, `tests/test_remuxer.py`: a plain source's argv always includes the overlay input.
 
 ## M3: Activity model, selection, settings and web, island, text template (merge; deploy with M4)
 
