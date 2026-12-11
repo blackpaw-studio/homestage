@@ -18,7 +18,7 @@ for _p in (str(ROOT / "tests"), str(ROOT)):
         sys.path.insert(0, _p)
 
 from director.card.fonts import load_font  # noqa: E402
-from director.card.np_layout import CLOCK_HALO  # noqa: E402
+from director.card.header.tokens import CLOCK_HALO  # noqa: E402
 from director.card.render import _rgb  # noqa: E402
 
 FRAME, MARGIN, SS = 1088, 64, 2

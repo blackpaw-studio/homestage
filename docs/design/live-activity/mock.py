@@ -38,14 +38,14 @@ from prims import (  # noqa: E402
 )
 
 from director.card import delivery_render, np_layout, np_render, panel_render, progress_render, render  # noqa: E402
-from director.card.delivery_layout import CLOCK  # noqa: E402
+from director.card.delivery_layout import Run  # noqa: E402
 from director.card.fonts import load_font  # noqa: E402
 from director.card.format import wall_clock  # noqa: E402
 from director.card.layout import BG, GOLD, TEXT, TEXT2, Text  # noqa: E402
-from director.card.np_layout import Halo  # noqa: E402
 from director.card.panel_layout import FROST_SIGMA, HAIRLINE_ALPHA  # noqa: E402
 from director.card.render import _rgb, _square, rounded_mask  # noqa: E402
 
+CLOCK = Run(84, 600, 121)  # the per-layout clock this mock suppressed; production draws none now (shared header)
 RED = "#ff453a"
 RAIN = ("#a6d8ff", "#55a8ff", "#3b6cf5")  # light, moderate, heavy
 SECONDARY = 0.86  # the secondary run's size, as a share of the primary
@@ -336,8 +336,6 @@ def header(base: Image.Image, d: Direction, clock: str | None, activity: Activit
 # ---- the sources: real renderers, own clock suppressed -------------------------------------------------
 
 def _is_clock(op: object) -> bool:
-    if isinstance(op, Halo):
-        return _is_clock(op.text)
     return isinstance(op, Text) and op.size == CLOCK.size and op.base == CLOCK.base
 
 
