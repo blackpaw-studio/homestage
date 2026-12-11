@@ -1,0 +1,21 @@
+"""The header never teleports: per-frame traces of scripted scenarios through a real feed, on a fake clock.
+
+Each scenario is played once and held to every invariant: the clock and the island's edges move at most one eased
+step per frame, the island never blinks out and back, and each transition shows at least four distinct frames.
+"""
+
+import pytest
+
+from tests.header_trace import SCENARIOS, play, problems, rollover, swap
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda make: make.__name__)
+async def test_the_header_moves_smoothly_through_the_scenario(scenario):
+    assert problems(await play(scenario())) == {"jumps": [], "blinks": [], "thin": []}
+
+
+@pytest.mark.parametrize("scenario", (rollover, swap), ids=lambda make: make.__name__)
+async def test_the_island_never_disappears_while_it_is_only_changing(scenario):
+    trace = await play(scenario())
+    after_first = [tk for tk in trace.ticks if tk.t > trace.moves[0] + 0.1]
+    assert after_first and all(tk.visible for tk in after_first)

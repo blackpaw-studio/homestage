@@ -1,0 +1,262 @@
+"""Scripted header scenarios played through a real CardFeed, recording what the encoder would see, frame by frame.
+
+The feed is real (a card feed over a HeaderedRenderer with the activity header), the clock is a FakeClock, and Home
+Assistant is a fake whose entities the script changes. A sampler does what the remuxer's writer does: every
+1/ENCODE_FPS it takes the feed's latest frame. Each sample records the header pose that frame was painted with
+(read from the painter, not from pixels) and a digest of the frame itself, so a frame that repeats is not counted as
+a new one.
+
+The invariants are the plan's (docs/plans/2026-12-10-live-activities.md, 4.3), and they hold for every scenario:
+the clock's and the island's x move at most one eased step between frames, the island never blinks out and back,
+and every transition shows at least MIN_FRAMES distinct frames.
+"""
+
+from __future__ import annotations
+
+import zlib
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from PIL import Image
+
+from director.activities.board import ActivityBoard
+from director.activities.model import Activity
+from director.card import ENCODE_FPS
+from director.card.feed import CardFeed, FeedDeps
+from director.card.header import renderer as header_renderer
+from director.card.header.motion import DURATION_S, clock_left, ease_out
+from director.card.header.renderer import HeaderedRenderer
+from director.card.header.source import ActivityHeader
+from director.map_tiles import MapTiles
+from tests.fakes import FakeClock
+from tests.test_card_feed import SOURCE, FakeHa, FakeRenderer, ent
+
+TZ = ZoneInfo("America/New_York")
+UTC = timezone.utc
+FRAME_INTERVAL_S = 1.0 / ENCODE_FPS
+MIN_FRAMES = 4  # distinct frames in one transition (the plan's rule)
+EASED_STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
+SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
+BLINK_S = 1.0  # visible → hidden → visible within this long is a bug (rules/common/game-presentation.md)
+
+
+FRAME_PX = 272  # a quarter of the real frame: the poses are in 1088 units whatever the size, and this keeps it quick
+
+
+class BigInner(FakeRenderer):
+    """FakeRenderer with a frame big enough to paint a header on."""
+
+    def render(self, *args, **kwargs):
+        return replace(super().render(*args, **kwargs), image=Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)))
+
+
+def text_activity(id: str, entity: str, title: str) -> Activity:
+    return Activity(id=id, name=title, enabled=True, entity=entity,
+                    template={"type": "text", "title": title, "subtitle": "state"},
+                    active_when={"type": "ha_state", "entity_id": entity, "match": {"equals": "open"},
+                                 "hold_after_min": 5, "max_min": None})
+
+
+GARAGE = text_activity("garage", "cover.garage", "Garage door open")
+DOOR = text_activity("door", "binary_sensor.door", "Front door open")
+
+
+@dataclass(frozen=True)
+class Tick:
+    t: float  # seconds since the scenario began
+    digest: int  # of the frame's bytes
+    clock_x: float | None  # where the clock's text starts
+    x0: float | None  # the island's edges
+    x1: float | None
+    alpha: float | None  # the island's content alpha
+    visible: bool  # an island is painted
+
+
+@dataclass
+class Spy:
+    """Remembers the pose the painter was last given."""
+
+    pose: object = None
+
+
+@dataclass
+class Trace:
+    ticks: list[Tick] = field(default_factory=list)
+    moves: tuple[float, ...] = ()  # when something that should start a transition happened
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    start: datetime  # wall time at t = 0
+    activities: tuple[Activity, ...]
+    script: tuple[tuple[float, Callable[[FakeHa], None]], ...]  # (t, what HA does), in order
+    end: float
+    moves: tuple[float, ...]  # the times a transition begins, which the invariants then expect
+
+
+def open_(entity: str) -> Callable[[FakeHa], None]:
+    return lambda ha: ha.change(entity, ent("open"))
+
+
+def close(entity: str) -> Callable[[FakeHa], None]:
+    return lambda ha: ha.change(entity, ent("closed"))
+
+
+def _tick(t: float, frame: bytes, pose) -> Tick:
+    island = pose.island
+    return Tick(t, zlib.crc32(frame), None if pose.clock is None else clock_left(pose.clock),
+                None if island is None else island.geometry.x0, None if island is None else island.geometry.x1,
+                None if island is None else island.alpha, island is not None)
+
+
+async def play(scenario: Scenario) -> Trace:
+    clock, ha, spy = FakeClock(scenario.start), FakeHa(), Spy()
+    ha.data = {**ha.data, "cover.garage": ent("closed"), "binary_sensor.door": ent("closed")}
+    board = ActivityBoard(lambda: scenario.activities, ha)
+    renderer = HeaderedRenderer(BigInner(), ActivityHeader(TZ, board))
+    deps = FeedDeps(renderer=renderer, ha=ha, images=None, tiles=None, clock=clock,
+                    map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
+    real_paint = header_renderer.paint_header
+
+    def spying(base, pose):
+        spy.pose = pose
+        return real_paint(base, pose)
+
+    trace = Trace(moves=scenario.moves)
+
+    async def sample() -> None:
+        import asyncio
+
+        while True:
+            trace.ticks.append(_tick(clock.monotonic(), feed.frame_bytes(), spy.pose))
+            await clock.sleep(FRAME_INTERVAL_S)
+
+    import asyncio
+
+    with patch.object(header_renderer, "paint_header", spying):
+        feed = CardFeed(SOURCE, deps)
+        await feed.start()
+        sampler = asyncio.create_task(sample())
+        try:
+            for at, act in scenario.script:
+                await clock.advance(at - clock.monotonic())
+                act(ha)
+            await clock.advance(scenario.end - clock.monotonic())
+        finally:
+            sampler.cancel()
+            await asyncio.gather(sampler, return_exceptions=True)
+            await feed.stop()
+    return trace
+
+
+# ---- invariants --------------------------------------------------------------------------------------------------
+
+
+def _spans(moves: tuple[float, ...]) -> list[tuple[float, float]]:
+    """The time ranges transitions occupy: each move's 400 ms plus one frame, overlapping ones merged."""
+    spans: list[tuple[float, float]] = []
+    for t in sorted(moves):
+        lo, hi = t, t + DURATION_S + FRAME_INTERVAL_S
+        spans[-1:] = [(spans[-1][0], max(spans[-1][1], hi))] if spans and lo <= spans[-1][1] else [*spans[-1:], (lo, hi)]
+    return spans
+
+
+def _in(spans: list[tuple[float, float]], t: float) -> bool:
+    return any(lo <= t <= hi for lo, hi in spans)
+
+
+def _quantities(tick: Tick) -> dict[str, float | None]:
+    return {"clock_x": tick.clock_x, "island_x0": tick.x0, "island_x1": tick.x1}
+
+
+def eased_step() -> float:
+    """The largest share of a move one sampled frame may cover: the first step of the ease-out."""
+    return ease_out(EASED_STEP_JITTER * FRAME_INTERVAL_S / DURATION_S)
+
+
+def jumps(trace: Trace) -> list[str]:
+    """Frames where the clock or an island edge moved more than one eased step of its transition's travel, or
+    moved at all outside a transition."""
+    spans, found = _spans(trace.moves), []
+    for lo, hi in spans:
+        window = [tk for tk in trace.ticks if lo - FRAME_INTERVAL_S <= tk.t <= hi]
+        for name in ("clock_x", "island_x0", "island_x1"):
+            values = [v for v in (_quantities(tk)[name] for tk in window) if v is not None]
+            travel = max(values) - min(values) if values else 0.0
+            for a, b in zip(window, window[1:]):
+                va, vb = _quantities(a)[name], _quantities(b)[name]
+                if va is not None and vb is not None and abs(vb - va) > travel * eased_step() + SPAN_TOLERANCE_PX:
+                    found.append(f"{name} jumped {abs(vb - va):.1f} px of {travel:.1f} at t={b.t:.2f}")
+    for a, b in zip(trace.ticks, trace.ticks[1:]):
+        if _in(spans, a.t) or _in(spans, b.t):
+            continue
+        for name in ("clock_x", "island_x0", "island_x1"):
+            va, vb = _quantities(a)[name], _quantities(b)[name]
+            if va is not None and vb is not None and abs(vb - va) > SPAN_TOLERANCE_PX:
+                found.append(f"{name} moved {abs(vb - va):.1f} px at rest, t={b.t:.2f}")
+    return found
+
+
+def blinks(trace: Trace) -> list[str]:
+    """An island that was painted, went, and came back within BLINK_S."""
+    found, gone_at, seen = [], None, False
+    for tk in trace.ticks:
+        if tk.visible and gone_at is not None and tk.t - gone_at < BLINK_S:
+            found.append(f"the island blinked out at t={gone_at:.2f} and back at t={tk.t:.2f}")
+        if tk.visible:
+            seen, gone_at = True, None
+        elif seen and gone_at is None:
+            gone_at = tk.t
+    return found
+
+
+def thin_transitions(trace: Trace) -> list[str]:
+    """Transitions that showed fewer than MIN_FRAMES distinct frames."""
+    found = []
+    for lo, hi in _spans(trace.moves):
+        digests = [tk.digest for tk in trace.ticks if lo <= tk.t <= hi]
+        shown = 1 + sum(1 for a, b in zip(digests, digests[1:]) if a != b)
+        if shown < MIN_FRAMES:
+            found.append(f"only {shown} distinct frames in the transition at t={lo:.2f}")
+    return found
+
+
+def problems(trace: Trace) -> dict[str, list[str]]:
+    """Every invariant at once; all empty lists is a pass."""
+    return {"jumps": jumps(trace), "blinks": blinks(trace), "thin": thin_transitions(trace)}
+
+
+# ---- the scripted cases ------------------------------------------------------------------------------------------
+
+EVENING = datetime(2026, 12, 9, 2, 14, 5, tzinfo=UTC)  # 9:14:05 pm in New York
+BEFORE_TEN = datetime(2026, 12, 9, 2, 59, 52, tzinfo=UTC)  # 9:59:52 pm: the minute turns 8 s in
+LONG = 6.0  # seconds of stillness before and after a transition
+
+
+def off_on_off() -> Scenario:
+    return Scenario("off→on→off", EVENING, (GARAGE,), ((2.0, open_("cover.garage")), (5.0, close("cover.garage"))),
+                    end=8.0, moves=(2.0, 5.0))
+
+
+def rollover() -> Scenario:
+    return Scenario("9:59→10:00 with the island shown", BEFORE_TEN, (GARAGE,), ((1.0, open_("cover.garage")),),
+                    end=12.0, moves=(1.0, 8.05))
+
+
+def swap() -> Scenario:
+    return Scenario("text→text swap", EVENING, (DOOR, GARAGE),
+                    ((1.0, open_("cover.garage")), (4.0, open_("binary_sensor.door")),
+                     (7.0, close("binary_sensor.door"))),
+                    end=10.0, moves=(1.0, 4.0, 7.0))
+
+
+def retarget() -> Scenario:
+    return Scenario("closed again mid-entry", EVENING, (GARAGE,),
+                    ((2.0, open_("cover.garage")), (2.2, close("cover.garage"))), end=6.0, moves=(2.0, 2.2))
+
+
+SCENARIOS = (off_on_off, rollover, swap, retarget)
