@@ -21,9 +21,11 @@ from typing import Union
 
 WINDOW = 6
 TAKE_LAST = 2  # remuxer.READY_SEGMENTS: what a source has when it is cut in
-# TARGETDURATION for a whole session: RFC 8216 §6.2.1 says it MUST NOT change, and copy-remuxed
-# cameras cut on their GOP (often 4 s), so it is fixed above any source we expect from open.
-SPLICE_TARGET_DURATION = 6
+# TARGETDURATION for a whole session: RFC 8216 §6.2.1 says it MUST NOT change, so it is fixed from open.
+# Every source is re-encoded and cut every remuxer.SEGMENT_S (a card, the hold card, a composited stream),
+# and players start three target durations behind the live edge: 6 here over 2 s segments put them at the
+# back of the whole 12 s window. A segment that still comes out longer raises it (with a warning).
+SPLICE_TARGET_DURATION = 2
 _SAFE_URI = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")  # flat names only, as hls_server serves
 
 

@@ -107,8 +107,9 @@ CardFeeds = Callable[[str], CardFeedLike]
 CameraStreams = Callable[[str], AbstractAsyncContextManager[AsyncIterator[bytes]]]
 
 
+SEGMENT_S = 2  # every source cuts a segment this often; the splicer's fixed TARGETDURATION is this too
 _HLS_OUT = [
-    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
+    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", str(SEGMENT_S), "-hls_list_size", "6",
     "-hls_flags", "delete_segments", PLAYLIST,
 ]
 
