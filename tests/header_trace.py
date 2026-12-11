@@ -13,6 +13,7 @@ and every transition shows at least MIN_FRAMES distinct frames.
 
 from __future__ import annotations
 
+import asyncio
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -26,6 +27,9 @@ from director.activities.board import ActivityBoard
 from director.activities.model import Activity
 from director.card import ENCODE_FPS
 from director.card.feed import CardFeed, FeedDeps
+from director.card.header_feed import HeaderFeed, TransparentOverlay
+from director.card.np_feed import NowPlayingFeed, NpFeedDeps
+from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
 from director.card.header.motion import DURATION_S, clock_left, ease_out
 from director.card.header.renderer import HeaderedRenderer
@@ -33,6 +37,7 @@ from director.card.header.source import ActivityHeader
 from director.map_tiles import MapTiles
 from tests.fakes import FakeClock
 from tests.test_card_feed import SOURCE, FakeHa, FakeRenderer, ent
+from tests.test_np_feed import PLAYING, FakeLive
 
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
@@ -51,6 +56,13 @@ class BigInner(FakeRenderer):
 
     def render(self, *args, **kwargs):
         return replace(super().render(*args, **kwargs), image=Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)))
+
+
+class NpInner:
+    """A Now Playing renderer that draws a plain frame."""
+
+    def render(self, state, now, *, artwork, device):
+        return RenderResult(Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)), None, ())
 
 
 def text_activity(id: str, entity: str, title: str) -> Activity:
@@ -113,32 +125,36 @@ def _tick(t: float, frame: bytes, pose) -> Tick:
                 None if island is None else island.alpha, island is not None)
 
 
-async def play(scenario: Scenario) -> Trace:
+async def play(scenario: Scenario, feed_kind: str = "card") -> Trace:
+    """Run `scenario` through a `card`, `np` (Now Playing) or `overlay` (a plain stream's header-only) feed."""
     clock, ha, spy = FakeClock(scenario.start), FakeHa(), Spy()
     ha.data = {**ha.data, "cover.garage": ent("closed"), "binary_sensor.door": ent("closed")}
     board = ActivityBoard(lambda: scenario.activities, ha)
-    renderer = HeaderedRenderer(BigInner(), ActivityHeader(TZ, board))
-    deps = FeedDeps(renderer=renderer, ha=ha, images=None, tiles=None, clock=clock,
-                    map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
+    header = ActivityHeader(TZ, board)
     real_paint = header_renderer.paint_header
 
     def spying(base, pose):
         spy.pose = pose
         return real_paint(base, pose)
 
+    if feed_kind == "np":
+        live = FakeLive()
+        live.states["den"] = PLAYING
+        feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(NpInner(), header), live, clock))
+    elif feed_kind == "overlay":
+        feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header), clock)
+    else:
+        deps = FeedDeps(renderer=HeaderedRenderer(BigInner(), header), ha=ha, images=None, tiles=None, clock=clock,
+                        map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
+        feed = CardFeed(SOURCE, deps)
     trace = Trace(moves=scenario.moves)
 
     async def sample() -> None:
-        import asyncio
-
         while True:
             trace.ticks.append(_tick(clock.monotonic(), feed.frame_bytes(), spy.pose))
             await clock.sleep(FRAME_INTERVAL_S)
 
-    import asyncio
-
     with patch.object(header_renderer, "paint_header", spying):
-        feed = CardFeed(SOURCE, deps)
         await feed.start()
         sampler = asyncio.create_task(sample())
         try:

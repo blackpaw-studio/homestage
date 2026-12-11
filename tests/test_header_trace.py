@@ -6,12 +6,18 @@ step per frame, the island never blinks out and back, and each transition shows 
 
 import pytest
 
-from tests.header_trace import SCENARIOS, play, problems, rollover, swap
+from tests.header_trace import SCENARIOS, off_on_off, play, problems, rollover, swap
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda make: make.__name__)
 async def test_the_header_moves_smoothly_through_the_scenario(scenario):
     assert problems(await play(scenario())) == {"jumps": [], "blinks": [], "thin": []}
+
+
+@pytest.mark.parametrize("feed_kind", ("np", "overlay"))
+@pytest.mark.parametrize("scenario", (off_on_off, rollover), ids=lambda make: make.__name__)
+async def test_every_feed_kind_moves_the_header_smoothly_too(scenario, feed_kind):
+    assert problems(await play(scenario(), feed_kind)) == {"jumps": [], "blinks": [], "thin": []}
 
 
 @pytest.mark.parametrize("scenario", (rollover, swap), ids=lambda make: make.__name__)

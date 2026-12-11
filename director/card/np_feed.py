@@ -21,7 +21,7 @@ from typing import Protocol
 from PIL import Image
 
 from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S, to_next_minute, wait_dirty
-from director.card.header.watch import HEADER_INTERVAL_S, HeaderWatch
+from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
 from director.card.np_layout import APP_FALLBACK
 from director.card.render import RenderResult
 from director.clock import Clock
@@ -83,6 +83,8 @@ class NowPlayingFeed:
         self._remove_listener: Callable[[], None] | None = None
         self._full = False  # something other than the header changed: the next frame is a full render
         self._header_dirty = False
+        self._header_urgent = False  # the change in hand starts a transition: it waits for nothing
+        self._burst = False  # the header is mid-transition: its next step is due at the burst rate
         self._header_at = 0.0  # when the header was last painted (by a render or a repaint)
         self._header = HeaderWatch(deps.renderer, deps.clock, self._on_header)
 
@@ -118,9 +120,10 @@ class NowPlayingFeed:
             self._full = True
             self._dirty.set()
 
-    def _on_header(self) -> None:
+    def _on_header(self, urgent: bool) -> None:
         """An activity changed (or the list was edited): only the header needs painting."""
         self._header_dirty = True
+        self._header_urgent = self._header_urgent or urgent
         self._dirty.set()
 
     async def _loop(self) -> None:
@@ -133,18 +136,26 @@ class NowPlayingFeed:
                 await clock.sleep(wait)  # changes in the meantime fold into this one frame
             header_only = not timed and self._header_dirty and not self._full
             self._dirty.clear()
-            self._full = self._header_dirty = False
+            self._full = self._header_dirty = self._header_urgent = False
             if header_only:
                 self._repaint()
             else:
                 self._render()
 
     def _wait_s(self, mono: float) -> float:
-        """How long to hold off: a render keeps the frame rate, a header-only repaint keeps its own 1 Hz."""
-        until = self._rendered_at + MIN_RENDER_INTERVAL_S
+        """How long to hold off: a render keeps the frame rate; a header-only repaint keeps its own pace, 1 Hz for
+        a change within an activity and the burst rate for a transition (its start included)."""
         if self._header_dirty and not self._full:
-            until = max(until, self._header_at + HEADER_INTERVAL_S)
-        return until - mono
+            moving = self._header_urgent or self._burst
+            return self._header_at + (BURST_INTERVAL_S if moving else HEADER_INTERVAL_S) - mono
+        return self._rendered_at + MIN_RENDER_INTERVAL_S - mono
+
+    def _keep_moving(self) -> None:
+        """While the header is mid-transition, the next frame is its next step: repaint it at the burst rate."""
+        self._burst = self._header.animating()
+        if self._burst:
+            self._header_dirty = True
+            self._dirty.set()
 
     def _repaint(self) -> None:
         if self._error is not None:  # the last render failed: repainting would serve an old frame over it
@@ -161,6 +172,7 @@ class NowPlayingFeed:
         self._header_at = self._deps.clock.monotonic()
         self._frame = result.image.tobytes()
         self._error = None
+        self._keep_moving()
 
     def _next_tick(self) -> float:
         now = self._deps.clock.now()
@@ -182,3 +194,4 @@ class NowPlayingFeed:
         self._frame = result.image.tobytes()
         self._error = None
         self._animating = result.animating
+        self._keep_moving()

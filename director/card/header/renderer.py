@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
 
+from director.card.header.motion import MotionTracker
 from director.card.header.paint import paint_header
 from director.card.header.source import HeaderSource
 from director.card.render import RenderResult
@@ -32,6 +33,7 @@ class HeaderedRenderer:
         self._inner = inner
         self._source = source
         self._last: RenderResult | None = None  # the inner result, its image without the header
+        self._tracker = MotionTracker()  # turns the source's header into the one to paint, mid-transition or not
 
     def render(self, *args: Any, **kwargs: Any) -> RenderResult:
         now = _now(args)
@@ -50,6 +52,14 @@ class HeaderedRenderer:
         """What decides the header's look apart from the time; a change means a repaint is due."""
         return self._source.key(now)
 
+    def header_shown(self, key: object) -> object:
+        """Which activity `key` puts on show; a change starts a transition."""
+        return self._source.shown(key)
+
+    def header_animating(self, now: datetime) -> bool:
+        """Whether the header is mid-transition at `now`, so it wants repainting at the burst rate."""
+        return self._tracker.animating(now.timestamp())
+
     def add_header_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call `listener` when the header's key may have changed; returns the remover."""
         return self._source.add_listener(listener)
@@ -61,5 +71,5 @@ class HeaderedRenderer:
         return self._painted(self._last, now, None)
 
     def _painted(self, inner: RenderResult, now: datetime, header_motion: Any) -> RenderResult:
-        pose = self._source.pose(now, inner.content)
+        pose = self._tracker.pose(self._source.pose(now, inner.content), now.timestamp())
         return replace(inner, image=paint_header(inner.image, pose), motion=(inner.motion, header_motion))

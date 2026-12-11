@@ -6,7 +6,7 @@ list. With a crop, the square crop is re-encoded with libx264
 for the 1088x1088 screen. ffmpeg follows the source's cookie 302 itself.
 
 An info card has no URL: the director renders it (director.card.feed) and a feeder task
-writes raw RGB frames to ffmpeg's stdin at CARD_FPS, re-encoded like the crop path. The
+writes raw RGB frames to ffmpeg's stdin at ENCODE_FPS, re-encoded like the crop path. The
 feeder keeps frames flowing even when the card is unchanged, so the stall detector holds.
 
 The composite path (`composite_argv`) re-encodes a camera's MJPEG (piped in on stdin by the
@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from director.card import CARD_FPS, CARD_SIZE_DEFAULT
+from director.card import CARD_FPS, CARD_SIZE_DEFAULT, ENCODE_FPS
 from director.card.layout import BG
 from director.card.panel_layout import FROST_SIGMA, PH, PW, PX, PY
 from director.card.panel_render import OVERLAY_SIZE
@@ -289,7 +289,8 @@ class Remuxer:
         threads: int | None = None,
         card_feeds: CardFeeds | None = None,
         card_size: SizeConfig = CARD_SIZE_DEFAULT,
-        card_fps: int = CARD_FPS,
+        card_fps: int = ENCODE_FPS,
+        idle_fps: int = CARD_FPS,
         overlay_feeds: CardFeeds | None = None,
         camera_streams: CameraStreams | None = None,
         hold_feeds: CardFeeds | None = None,
@@ -303,7 +304,8 @@ class Remuxer:
         self._threads = threads
         self._card_feeds = card_feeds
         self._card_size = card_size
-        self._card_fps = card_fps
+        self._card_fps = card_fps  # the encoder's rate for a card; the pace frames are checked at for an overlay
+        self._idle_fps = idle_fps  # an overlay's rate when nothing moves
         self._feed: CardFeedLike | None = None
         self._out_dir = Path(out_dir)
         # A callable is read at every start: the HLS address follows the receiver slot.
@@ -339,7 +341,7 @@ class Remuxer:
         await self._spawn_ffmpeg(argv, stdin)
         if self._feed is not None:
             frame = self._card_size.w * self._card_size.h * 3
-            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._proc.stdin, frame)))
+            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._proc.stdin, frame, steady=True)))
         return await self._ready()
 
     async def _start_composite(self, params: CompositeParams) -> str:
@@ -355,7 +357,7 @@ class Remuxer:
         stdin = asyncio.subprocess.PIPE if chunks is not None else asyncio.subprocess.DEVNULL
         read_fd, write_fd = os.pipe()
         try:
-            argv = composite_argv(video, params.crop, read_fd, self._card_fps, self._threads)
+            argv = composite_argv(video, params.crop, read_fd, self._idle_fps, self._threads)
             await self._spawn_ffmpeg(argv, stdin, pass_fds=(read_fd,), on_fail=lambda: os.close(write_fd))
         finally:
             os.close(read_fd)  # the child has its own copy; the parent keeps only the write end
@@ -365,7 +367,7 @@ class Remuxer:
             await self.stop()
             raise
         frame = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
-        self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._overlay, frame)))
+        self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._overlay, frame, steady=False)))
         if chunks is not None:
             self._tasks.append(asyncio.create_task(self._pump_camera(chunks, self._proc.stdin)))
         return await self._ready()
@@ -468,18 +470,28 @@ class Remuxer:
             raise RemuxStartFailed(f"card feed failed to start: {type(exc).__name__}") from exc
         return feed
 
-    async def _feed_frames(self, feed: CardFeedLike, stdin: Any, expected: int) -> None:
-        """Write the feed's latest frame (`expected` bytes) every 1/fps on the clock, on a drift-free schedule."""
-        interval = 1.0 / self._card_fps
+    async def _feed_frames(self, feed: CardFeedLike, stdin: Any, expected: int, *, steady: bool) -> None:
+        """Hand ffmpeg the feed's latest frame (`expected` bytes), looking every 1/card_fps on a drift-free schedule.
+
+        `steady`: a frame every look, as a rawvideo pipe at a fixed -framerate needs. Otherwise (the overlay pipe,
+        whose frames are stamped when they arrive) a frame only when the feed has painted a new one, so a
+        transition's steps all reach the encoder at the burst rate, and at least every 1/idle_fps, so segments keep
+        coming when nothing moves. A feed signals a new frame by returning a new `bytes` object.
+        """
+        interval, keepalive = 1.0 / self._card_fps, 1.0 / self._idle_fps - 0.5 / self._card_fps
         next_at = self._clock.monotonic()
+        written_at, last = -keepalive, None
         try:
             while True:
                 frame = feed.frame_bytes()
                 if len(frame) != expected:
                     self._fail_card(f"card frame is {len(frame)} bytes, expected {expected}")
                     return
-                stdin.write(frame)
-                await stdin.drain()
+                now = self._clock.monotonic()
+                if steady or frame is not last or now - written_at >= keepalive:
+                    stdin.write(frame)
+                    await stdin.drain()
+                    last, written_at = frame, now
                 now = self._clock.monotonic()
                 next_at = max(next_at + interval, now - interval)  # never burst to catch up after a stall
                 await self._clock.sleep(max(0.0, next_at - now))

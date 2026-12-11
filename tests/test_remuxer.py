@@ -20,7 +20,7 @@ from director.remuxer import (
     ffmpeg_argv,
     ffmpeg_input_args,
 )
-from tests.fakes import FakeClock, FakeSpawn, settle
+from tests.fakes import FakeClock, FakeSpawn, FakeStdin, settle
 
 SRC = "https://cam.example.com/camera/index.m3u8"
 PARAMS = StreamParams(SRC, None)
@@ -836,3 +836,49 @@ def test_an_explicit_crop_still_fills_the_square_with_no_padding(video):
     video_graph = graph_of(video, CropConfig(x=200, y=0, w=1440, h=1440)).split(";")[0]
     assert video_graph.startswith("[0:v]crop=1440:1440:200:0,scale=1088:1088,fps=")
     assert "pad" not in video_graph and "force_original_aspect_ratio" not in video_graph
+
+
+class Painting:
+    """A feed whose frame is a new object only when `paint()` is called, as a real feed's is."""
+
+    def __init__(self, size: int) -> None:
+        self._size = size
+        self._frame = bytes(size)
+
+    def paint(self) -> None:
+        self._frame = bytes(self._size)
+
+    def frame_bytes(self) -> bytes:
+        return self._frame
+
+
+async def written_in(tmp_path, clock, feed, seconds: float, *, steady: bool, painted_every: float | None = None) -> int:
+    """How many frames the feeder writes in `seconds` at an encode rate of 15 and an idle rate of 2."""
+    stdin = FakeStdin()
+    rmx = remuxer(tmp_path, clock, FakeSpawn(), card_fps=15, idle_fps=2)
+    task = asyncio.create_task(rmx._feed_frames(feed, stdin, FRAME_BYTES, steady=steady))
+    elapsed = 0.0
+    while elapsed < seconds:
+        step = painted_every or seconds
+        await clock.advance(min(step, seconds - elapsed))
+        elapsed += step
+        if painted_every:
+            feed.paint()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    return len(stdin.writes)
+
+
+async def test_a_card_encoder_gets_a_frame_every_tick_at_the_encode_rate(tmp_path, clock):
+    count = await written_in(tmp_path, clock, Painting(FRAME_BYTES), 2.0, steady=True)
+    assert 29 <= count <= 31  # 15 per second: the encoder's fixed -framerate
+
+
+async def test_an_overlay_that_is_not_changing_is_refreshed_only_at_the_idle_rate(tmp_path, clock):
+    count = await written_in(tmp_path, clock, Painting(FRAME_BYTES), 4.0, steady=False)
+    assert 7 <= count <= 10  # about 2 per second so segments keep coming, not 15
+
+
+async def test_an_overlay_that_is_changing_gets_every_new_frame_at_the_encode_rate(tmp_path, clock):
+    count = await written_in(tmp_path, clock, Painting(FRAME_BYTES), 1.0, steady=False, painted_every=1 / 15)
+    assert count >= 13  # a transition's steps all reach the encoder

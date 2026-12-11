@@ -14,6 +14,7 @@ from director.activities.board import ActivityBoard
 from director.activities.model import Activity
 from director.card.feed import CardFeed, FeedDeps
 from director.card.header.renderer import HeaderedRenderer
+from director.card.header.watch import BURST_INTERVAL_S
 from director.card.header.source import ActivityHeader
 from director.card.header_feed import HeaderFeed, TransparentOverlay
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
@@ -82,12 +83,15 @@ async def card():
 
 async def test_ten_updates_in_a_second_cost_at_most_two_header_repaints_and_no_full_render(card):
     rig, _, renderer = card
+    rig.open_door()
+    await rig.clock.advance(1)  # the island's transition (its own burst of repaints) is over
+    settled = renderer.repaints
     for i in range(10):
         rig.open_door(n=i)
         await rig.clock.advance(0.09)
     await rig.clock.advance(2)
     assert len(rig.inner.calls) == 1  # the first frame: the inner card never ran again
-    assert 1 <= renderer.repaints <= 2  # one for the burst, then at most one for anything past the first second
+    assert 1 <= renderer.repaints - settled <= 2  # one for the burst, then at most one past the first second
     burst = renderer.repaints
     await rig.clock.advance(5)
     assert renderer.repaints == burst  # and it settles
@@ -115,7 +119,7 @@ async def test_an_edit_to_the_activities_list_takes_effect_without_a_restart(car
     rig.activities = [garage(enabled=False)]  # what a saved edit does to the provider's answer
     rig.board.edited()
     await rig.clock.advance(2)
-    assert renderer.repaints == repaints + 1 and len(rig.inner.calls) == 1
+    assert renderer.repaints > repaints and len(rig.inner.calls) == 1
     assert feed.frame_bytes() != before  # the island is gone
 
 
@@ -144,11 +148,12 @@ async def test_now_playing_repaints_only_the_header_for_an_activity():
     try:
         rig.open_door()
         await clock.advance(1.2)
-        assert inner.calls == 1 and renderer.repaints == 1
+        assert inner.calls == 1 and renderer.repaints >= 1
+        painted = renderer.repaints
         rig.activities = []
         rig.board.edited()
         await clock.advance(1.2)
-        assert inner.calls == 1 and renderer.repaints == 2
+        assert inner.calls == 1 and renderer.repaints > painted
     finally:
         await feed.stop()
 
@@ -166,7 +171,7 @@ async def test_a_header_only_stream_repaints_for_an_activity_and_not_for_an_unre
         assert renderer.repaints == 0
         rig.open_door()
         await clock.advance(2)
-        assert renderer.repaints == 1 and feed.frame_bytes() != before
+        assert renderer.repaints >= 1 and feed.frame_bytes() != before
     finally:
         await feed.stop()
 
@@ -219,3 +224,27 @@ async def test_now_playing_does_not_hide_a_failing_render_behind_an_activity_cha
             feed.frame_bytes()
     finally:
         await feed.stop()
+
+
+async def test_a_transition_starts_at_once_even_just_after_another_repaint(card):
+    """The 1 Hz throttle is for updates within an activity; the change that starts a transition is never held."""
+    rig, feed, renderer = card
+    rig.ha.change("sensor.pin", ent("9"))  # a full render, which counts as a header paint too
+    await rig.clock.advance(0.5)
+    before = feed.frame_bytes()
+    rig.open_door()
+    await rig.clock.advance(BURST_INTERVAL_S + 0.01)
+    assert feed.frame_bytes() != before  # the island's first frame, not a second later
+
+
+async def test_a_transition_repaints_at_the_burst_rate_for_its_400_ms_and_then_stops(card):
+    rig, _, renderer = card
+    rig.open_door()
+    await rig.clock.advance(0.01)
+    start = renderer.repaints
+    await rig.clock.advance(0.4)
+    assert renderer.repaints - start >= 4  # the plan's four frames in 400 ms
+    await rig.clock.advance(0.5)
+    settled = renderer.repaints
+    await rig.clock.advance(5)
+    assert renderer.repaints == settled and len(rig.inner.calls) == 1

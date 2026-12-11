@@ -29,6 +29,11 @@ class HeaderSource(Protocol):
         """The same source with the clock switched on or off (a source's own `clock` setting)."""
         ...
 
+    def shown(self, key: object) -> object:
+        """Which activity `key` has on show (None for none): a change here starts a transition, so it is never
+        held back by the repaint throttle."""
+        ...
+
     def key(self, now: datetime) -> object:
         """What, apart from the time, decides the header's look: equal keys mean an equal header."""
         ...
@@ -49,6 +54,9 @@ class ClockHeader:
         return ClockHeader(self._tz, on)
 
     def key(self, now: datetime) -> object:
+        return None
+
+    def shown(self, key: object) -> object:
         return None
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
@@ -74,6 +82,9 @@ class ActivityHeader:
 
     def key(self, now: datetime) -> object:
         return self._board.select(now, RENDERERS.keys())
+
+    def shown(self, key: object) -> object:
+        return key.activity.id if isinstance(key, Selected) else None
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return self._board.add_listener(listener)

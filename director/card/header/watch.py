@@ -1,7 +1,9 @@
 """HeaderWatch: tells a feed when the header alone changed, and repaints it without re-running the inner renderer.
 
 A feed owns one per renderer. When an activity starts, ends or changes, the header's key changes and the feed
-calls `repaint`: the cached inner frame with a fresh header, which costs a fraction of a full render. A renderer
+calls `repaint`: the cached inner frame with a fresh header, which costs a fraction of a full render. A change of
+activity starts a transition, so `on_change` is told it is urgent and the feed paints it at once; the header then
+reports `animating` until the transition settles, and the feed repaints at the burst rate meanwhile. A renderer
 with no header (a test double) never reports a change.
 """
 
@@ -14,11 +16,14 @@ from director.card.header.renderer import HeaderedRenderer
 from director.card.render import RenderResult
 from director.clock import Clock
 
-HEADER_INTERVAL_S = 1.0  # at most one header-only repaint per second
+from director.card import ENCODE_FPS
+
+HEADER_INTERVAL_S = 1.0  # at most one header-only repaint per second, for a change within the same activity
+BURST_INTERVAL_S = 1.0 / ENCODE_FPS  # while the header moves, and for the change that starts it
 
 
 class HeaderWatch:
-    def __init__(self, renderer: Any, clock: Clock, on_change: Callable[[], None]) -> None:
+    def __init__(self, renderer: Any, clock: Clock, on_change: Callable[[bool], None]) -> None:
         self._renderer = renderer if isinstance(renderer, HeaderedRenderer) else None
         self._clock = clock
         self._on_change = on_change
@@ -47,9 +52,14 @@ class HeaderWatch:
         self.sync()
         return self._renderer.repaint(self._clock.now())
 
+    def animating(self) -> bool:
+        """Whether the header is mid-transition now."""
+        return self._renderer is not None and self._renderer.header_animating(self._clock.now())
+
     def _heard(self) -> None:
         assert self._renderer is not None
         key = self._renderer.header_key(self._clock.now())
         if key != self._seen:
+            urgent = self._renderer.header_shown(key) != self._renderer.header_shown(self._seen)
             self._seen = key
-            self._on_change()
+            self._on_change(urgent)

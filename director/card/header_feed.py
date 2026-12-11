@@ -14,7 +14,7 @@ from typing import Any, Protocol
 from PIL import Image
 
 from director.card.feed import to_next_minute
-from director.card.header.watch import HEADER_INTERVAL_S, HeaderWatch
+from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
 from director.card.panel_render import OVERLAY_SIZE
 from director.card.render import RenderResult
 from director.clock import Clock
@@ -48,7 +48,9 @@ class HeaderFeed:
         self._last_error: tuple[type, str] | None = None
         self._dirty = asyncio.Event()  # an activity changed, or the list was edited
         self._painted_at = 0.0
-        self._watch = HeaderWatch(renderer, clock, self._dirty.set)
+        self._urgent = False  # the change in hand starts a transition: it waits for nothing
+        self._burst = False  # the header is mid-transition: its next step is due at the burst rate
+        self._watch = HeaderWatch(renderer, clock, self._heard)
 
     def frame_bytes(self) -> bytes:
         """The latest overlay frame as raw RGBA bytes."""
@@ -69,30 +71,44 @@ class HeaderFeed:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def _heard(self, urgent: bool) -> None:
+        self._urgent = self._urgent or urgent
+        self._dirty.set()
+
     async def _loop(self) -> None:
-        """Repaint as each minute turns, and when an activity changes (at most once a second). A failure is
+        """Repaint as each minute turns, and when an activity changes (at most once a second, but a transition
+        starts at once and is repainted at the burst rate until it settles). A failure is
         logged (once per distinct error), kept from killing the loop, and retried after RETRY_S, so the clock
         never freezes on a stale frame."""
         retry = False
         while True:
             await self._pause(RETRY_S if retry else to_next_minute(self._clock.now()))
             if self._dirty.is_set():
-                held = self._painted_at + HEADER_INTERVAL_S - self._clock.monotonic()
+                gap = BURST_INTERVAL_S if self._urgent or self._burst else HEADER_INTERVAL_S
+                held = self._painted_at + gap - self._clock.monotonic()
                 if held > 0:
                     await self._pause_plain(held)  # changes in the meantime fold into this repaint
             self._dirty.clear()
+            self._urgent = False
             try:
                 self._watch.sync()
                 repainted = self._renderer.repaint(self._clock.now())
                 self._painted_at = self._clock.monotonic()
                 if repainted is not None:
                     self._frame = repainted.image.tobytes()
+                self._keep_moving()
             except Exception as exc:
                 self._report(exc)
                 retry = True
             else:
                 self._last_error = None
                 retry = False
+
+    def _keep_moving(self) -> None:
+        """While the header is mid-transition, the next frame is its next step."""
+        self._burst = self._watch.animating()
+        if self._burst:
+            self._dirty.set()
 
     async def _pause(self, seconds: float) -> None:
         """Wait `seconds`, or less when the header is flagged as changed."""
