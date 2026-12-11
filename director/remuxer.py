@@ -46,6 +46,8 @@ READY_SEGMENTS = 2
 READY_TIMEOUT_S = 30.0
 STALL_TIMEOUT_S = 20.0
 POLL_S = 0.5
+CATCH_UP_S = 1.0  # the most wall time a stalled card feeder makes up for by rewriting frames
+CATCH_UP_LOG_S = 60.0  # a stall is logged at most this often
 KILL_GRACE_S = 5.0
 
 Spawn = Callable[..., Awaitable[Any]]
@@ -306,6 +308,8 @@ class Remuxer:
         self._card_size = card_size
         self._card_fps = card_fps  # the encoder's rate for a card; the pace frames are checked at for an overlay
         self._idle_fps = idle_fps  # an overlay's rate when nothing moves
+        self._catch_up_ticks = round(card_fps * CATCH_UP_S)
+        self._caught_up_at = -CATCH_UP_LOG_S
         self._feed: CardFeedLike | None = None
         self._out_dir = Path(out_dir)
         # A callable is read at every start: the HLS address follows the receiver slot.
@@ -493,12 +497,30 @@ class Remuxer:
                     await stdin.drain()
                     last, written_at = frame, now
                 now = self._clock.monotonic()
-                next_at = max(next_at + interval, now - interval)  # never burst to catch up after a stall
+                next_at += interval
+                if steady and now - next_at >= interval:
+                    # The loop stalled: a rawvideo pipe is timed by frame count, so a missed tick left unwritten
+                    # would leave media time behind wall time for good. Rewrite the frame for each one, up to a cap.
+                    owed = min(int((now - next_at) / interval), self._catch_up_ticks)
+                    for _ in range(owed):
+                        stdin.write(frame)
+                        await stdin.drain()
+                    self._note_catch_up(owed)
+                    next_at += owed * interval
+                    now = self._clock.monotonic()
+                next_at = max(next_at, now - interval)  # past the cap, give up the rest rather than burst forever
                 await self._clock.sleep(max(0.0, next_at - now))
         except (BrokenPipeError, ConnectionResetError):
             self._fail_card("ffmpeg closed its input pipe")
         except Exception as exc:
             self._fail_card(f"card feed failed: {type(exc).__name__}")
+
+    def _note_catch_up(self, ticks: int) -> None:
+        """Log a stall the feeder made up for, at most once a minute."""
+        now = self._clock.monotonic()
+        if now - self._caught_up_at >= CATCH_UP_LOG_S:
+            self._caught_up_at = now
+            _LOGGER.warning("card feed stalled: rewrote %d frame(s) to keep media time on wall time", ticks)
 
     def _fail_card(self, reason: str) -> None:
         self._fail(reason)

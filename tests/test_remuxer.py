@@ -882,3 +882,48 @@ async def test_an_overlay_that_is_not_changing_is_refreshed_only_at_the_idle_rat
 async def test_an_overlay_that_is_changing_gets_every_new_frame_at_the_encode_rate(tmp_path, clock):
     count = await written_in(tmp_path, clock, Painting(FRAME_BYTES), 1.0, steady=False, painted_every=1 / 15)
     assert count >= 13  # a transition's steps all reach the encoder
+
+
+class StallingStdin(FakeStdin):
+    """A pipe whose first drain after `at` writes blocks for `stall_s` of fake time, as a blocked event loop would."""
+
+    def __init__(self, clock, at: int, stall_s: float) -> None:
+        super().__init__()
+        self._clock, self._at, self._stall_s = clock, at, stall_s
+
+    async def drain(self) -> None:
+        if len(self.writes) == self._at:
+            await self._clock.sleep(self._stall_s)
+
+
+async def test_a_stalled_card_feeder_makes_up_the_frames_so_media_time_tracks_wall_time(tmp_path, clock):
+    stdin = StallingStdin(clock, at=10, stall_s=0.35)
+    rmx = remuxer(tmp_path, clock, FakeSpawn(), card_fps=10, idle_fps=2)
+    task = asyncio.create_task(rmx._feed_frames(Painting(FRAME_BYTES), stdin, FRAME_BYTES, steady=True))
+    await clock.advance(5.0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert 50 <= len(stdin.writes) <= 51  # 5 s at 10 fps: none of the stalled ticks is lost  # the encoder has seen as much time as the wall clock has
+
+
+async def test_a_stall_is_logged_at_most_once_a_minute(tmp_path, clock, caplog):
+    stdin = StallingStdin(clock, at=10, stall_s=0.35)
+    rmx = remuxer(tmp_path, clock, FakeSpawn(), card_fps=10, idle_fps=2)
+    with caplog.at_level("WARNING", logger="director.remuxer"):
+        rmx._note_catch_up(3)
+        await clock.advance(30)
+        rmx._note_catch_up(4)
+        assert len([r for r in caplog.records if "stalled" in r.message]) == 1
+        await clock.advance(31)
+        rmx._note_catch_up(2)
+        assert len([r for r in caplog.records if "stalled" in r.message]) == 2
+
+
+async def test_a_stall_longer_than_the_cap_is_not_made_up_with_a_burst_of_frames(tmp_path, clock):
+    stdin = StallingStdin(clock, at=10, stall_s=5.0)
+    rmx = remuxer(tmp_path, clock, FakeSpawn(), card_fps=10, idle_fps=2)
+    task = asyncio.create_task(rmx._feed_frames(Painting(FRAME_BYTES), stdin, FRAME_BYTES, steady=True))
+    await clock.advance(5.5)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert len(stdin.writes) <= 5.5 * 10 - 40  # about a second's worth was owed back, not all five
