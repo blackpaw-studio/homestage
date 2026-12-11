@@ -1,0 +1,119 @@
+"""The rain template: `Rain in 12 min` over `Heavy by 9:45` on the left, the next hour's intensity chart on the right.
+
+The headline falls back until the chart keeps its width: `Rain starting in 12 min` + symbol, `Rain in 12 min` +
+symbol, `Rain in 12 min`, `In 12 min`. The intensity line (the peak's band, in its colour, and when) always stays;
+its band word doubles as the chart's legend.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, tzinfo
+
+from director.activities.model import Activity, RainTemplate
+from director.activities.probe import RAIN_THRESHOLD_MM, rain_series, rain_window
+from director.card.fonts import SEMIBOLD
+from director.card.format import wall_clock
+from director.card.header.glyphs import cloud_rain
+from director.card.header.island import Content, Geometry
+from director.card.header.shapes import T
+from director.card.header.templates.rain_chart import BAND_HUES, band_name
+from director.card.header.tokens import BLUE, BODY, EDGE, LABEL, SECONDARY, SYMBOL, SYMBOL_GAP, TITLE
+from director.card.header.type import measure
+from director.ha import EntityData
+
+ACCENT = BLUE
+KEYLINE_ALPHA = 0.45
+CHART_GAP = 32  # headline → chart
+CHART_LONG, CHART_SYMBOL, CHART_MIN = 420, 300, 170  # the chart width each headline tier must leave
+DRY_TITLE = "No rain in the next hour"
+DRY_BODY = "All clear"
+
+
+@dataclass(frozen=True)
+class RainFacts:
+    start: int | None  # minutes until it starts (0: raining now); None: dry all hour
+    stop: int | None  # while raining: minutes until it stops; None: it doesn't within the hour
+    level: str  # the peak's intensity band
+    peak_at: str  # the peak's wall-clock time
+
+
+@dataclass(frozen=True)
+class Heads:
+    long: str
+    short: str
+    terse: str
+
+
+def rain_facts(window: Sequence[float], now: datetime, tz: tzinfo) -> RainFacts:
+    """What the headline says about `window` (one mm/h value per minute from the minute `now` is in)."""
+    start = next((i for i, v in enumerate(window) if v > RAIN_THRESHOLD_MM), None)
+    if start is None:
+        return RainFacts(None, None, band_name(0), "")
+    stop = next((i for i in range(start, len(window)) if window[i] <= RAIN_THRESHOLD_MM), None)
+    peak = max(range(len(window)), key=lambda i: window[i])
+    at = wall_clock(now.replace(second=0, microsecond=0) + timedelta(minutes=peak), tz)
+    return RainFacts(start, stop if start == 0 else None, band_name(window[peak]), at)
+
+
+def heads(facts: RainFacts) -> Heads:
+    """The long, short and terse titles: rain on the way, rain now and when it stops, or no rain."""
+    if facts.start is None:
+        return Heads(*(DRY_TITLE,) * 3)
+    if facts.start > 0:
+        return Heads(f"Rain starting in {facts.start} min", f"Rain in {facts.start} min", f"In {facts.start} min")
+    if facts.stop is None:
+        return Heads("Rain for the next hour", "Rain for the next hour", "Rain all hour")
+    return Heads(f"Rain stopping in {facts.stop} min", f"Rain stopping in {facts.stop} min",
+                 f"Stops in {facts.stop} min")
+
+
+def body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
+    """The intensity line as (text, colour) runs: the band word in its colour, then when."""
+    if facts.start is None:
+        return ((DRY_BODY, SECONDARY),)
+    return ((facts.level, BAND_HUES[facts.level]), (f" by {facts.peak_at}", SECONDARY))
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Which headline tier fits, and the room it leaves: `tx` is where the text starts, the chart spans x0..x1."""
+
+    head: str
+    symbol: bool
+    tx: float
+    chart_x0: float
+    chart_x1: float
+
+
+def plan(titles: Heads, lines: Sequence[tuple[str, str]], geo: Geometry) -> Plan:
+    """The first tier that leaves the chart its width; the terse one when none does."""
+    line_w = sum(measure(s, BODY, SEMIBOLD) for s, _ in lines)
+    chart_x1 = geo.x1 - EDGE
+    tiers = ((titles.long, True, CHART_LONG), (titles.short, True, CHART_SYMBOL), (titles.short, False, CHART_MIN),
+             (titles.terse, False, 0))
+    for head, symbol, need in tiers:
+        tx = geo.x0 + EDGE + (SYMBOL + SYMBOL_GAP if symbol else 0)
+        chart_x0 = tx + max(measure(head, TITLE, SEMIBOLD), line_w) + CHART_GAP
+        if chart_x1 - chart_x0 >= need:
+            break
+    return Plan(head, symbol, tx, chart_x0, chart_x1)
+
+
+def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo) -> Content:
+    template = activity.template
+    assert isinstance(template, RainTemplate)
+    series = rain_series(entity.attributes, template.attribute) or ()
+    window = tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in rain_window(series, now))
+    facts = rain_facts(window, now, tz)
+    lines = body(facts)
+    b1, b2 = geo.lines()
+    layout = plan(heads(facts), lines, geo)
+    prims = list(cloud_rain(geo.x0 + EDGE + SYMBOL / 2, geo.cy, SYMBOL, LABEL, BLUE)) if layout.symbol else []
+    prims.append(T(layout.tx, b1, TITLE, SEMIBOLD, LABEL, layout.head))
+    x = layout.tx
+    for text, colour in lines:
+        prims.append(T(x, b2, BODY, SEMIBOLD, colour, text))
+        x += measure(text, BODY, SEMIBOLD)
+    return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)

@@ -1,0 +1,179 @@
+"""The rain template: intensity bands, the headline and its width tiers, and the probe's data rules."""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
+
+import pytest
+
+from director.activities.model import Activity
+from director.activities.probe import Invalid, Valid, probe, rain_window
+from director.card.fonts import SEMIBOLD
+from director.card.header.island import Geometry
+from director.card.header.shapes import L, T
+from director.card.header.templates import RENDERERS
+from director.card.header.templates import rain as rain_template
+from director.card.header.templates.rain_chart import (
+    HEAVY_MM, LIGHT_MM, band_height, band_name,
+)
+from director.card.header.tokens import BODY, EDGE, SYMBOL, SYMBOL_GAP, TITLE
+from director.card.header.type import measure
+from director.ha import EntityData
+from tests.test_header_island import TIMES, TZ, Ha, header
+
+UTC = timezone.utc
+CHART_GAP = rain_template.CHART_GAP
+TIERS = rain_template.CHART_LONG, rain_template.CHART_SYMBOL, rain_template.CHART_MIN
+
+
+def rain_activity(attribute: str = "forecast", entity: str = "sensor.rain") -> Activity:
+    return Activity(id="rain", name="Rain", enabled=True, entity=entity,
+                    template={"type": "rain", "attribute": attribute})
+
+
+def series(start: datetime, mm: list[float]) -> list[dict]:
+    return [{"datetime": (start + timedelta(minutes=i)).isoformat(), "precipitation": v} for i, v in enumerate(mm)]
+
+
+def entity(start: datetime, mm: list[float], attribute: str = "forecast") -> EntityData:
+    return EntityData("ok", MappingProxyType({attribute: series(start, mm)}), None)
+
+
+def storm(starts_in: int = 12, hours: int = 60) -> list[float]:
+    """Dry until `starts_in`, a band that builds to heavy about 19 minutes later, and tails off."""
+    def at(m: int) -> float:
+        if m < starts_in or m > starts_in + 44:
+            return 0.0
+        return max(0.15, 6.8 * math.exp(-((m - starts_in - 19) / 9.0) ** 2) + 0.35)
+    return [at(m) for m in range(hours)]
+
+
+def scene(at: str, mm: list[float], clock: bool = True, minutes_old: int = 0):
+    """The header pose with the rain activity selected, `at` being a TIMES key (the forecast starts at that minute)."""
+    now = TIMES[at]
+    ha = Ha(sensor__rain=entity(now - timedelta(minutes=minutes_old), mm))
+    return header(rain_activity(), ha=ha, clock=clock).pose(now, None), now
+
+
+def texts(pose) -> list[T]:
+    return [p for p in pose.island.content.prims if isinstance(p, T)]
+
+
+# ---- bands ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mm,name", [(0.2, "Light"), (LIGHT_MM - 0.01, "Light"), (LIGHT_MM, "Moderate"),
+                                     (HEAVY_MM - 0.01, "Moderate"), (HEAVY_MM, "Heavy"), (20.0, "Heavy")])
+def test_the_band_edges_are_one_and_four_millimetres_an_hour(mm, name) -> None:
+    assert band_name(mm) == name
+
+
+def test_the_chart_stacks_the_three_bands_in_even_thirds_with_the_top_of_the_scale_at_eight() -> None:
+    assert band_height(0) == 0
+    assert band_height(LIGHT_MM) == pytest.approx(1 / 3)
+    assert band_height(HEAVY_MM) == pytest.approx(2 / 3)
+    assert band_height(8.0) == pytest.approx(1.0)
+    assert band_height(50.0) == 1.0  # past the top of the scale it stays on the chart
+    assert [band_height(v) for v in (0.2, 0.5, 2.0, 3.0, 5.0, 7.0)] == sorted(
+        band_height(v) for v in (0.2, 0.5, 2.0, 3.0, 5.0, 7.0))
+
+
+# ---- the data rules ------------------------------------------------------------------------------------
+
+def test_rain_data_covering_less_than_an_hour_is_invalid_and_a_full_hour_is_valid() -> None:
+    now = TIMES["9:14"]
+    short = probe(rain_activity(), entity(now, [2.0] * 59), now)
+    full = probe(rain_activity(), entity(now, [2.0] * 60), now)
+    assert isinstance(short, Invalid) and "60" in short.reason
+    assert full == Valid(True)
+
+
+def test_the_window_is_the_next_sixty_minutes_from_the_minute_now_is_in_and_gaps_are_dry() -> None:
+    now = datetime(2026, 12, 7, 2, 14, 40, tzinfo=UTC)
+    items = [(now.replace(second=0) + timedelta(minutes=m), 1.5) for m in (0, 5, 59, 60)]
+    window = rain_window(tuple(items), now)
+    assert len(window) == 60
+    assert [i for i, v in enumerate(window) if v] == [0, 5, 59]
+
+
+def test_the_header_draws_the_rain_the_probe_found_and_nothing_when_the_forecast_is_dry() -> None:
+    wet, _ = scene("9:14", storm())
+    dry, _ = scene("9:14", [0.0] * 60)
+    assert wet.island is not None and "rain" in RENDERERS
+    assert dry.island is None
+
+
+# ---- the headline --------------------------------------------------------------------------------------
+
+def test_the_title_counts_down_to_the_rain_over_the_peak_intensity_and_its_time() -> None:
+    pose, now = scene("9:14", storm(12))
+    title, level, tail = (t.s for t in texts(pose) if t.px in (TITLE, BODY))
+    assert title == "Rain in 12 min"
+    assert level == "Heavy" and tail.startswith(" by ")
+    peak = (now + timedelta(minutes=12 + 19)).astimezone(TZ)
+    assert tail == f" by {peak.hour % 12 or 12}:{peak.minute:02d}"
+
+
+def test_the_intensity_word_is_set_in_its_bands_colour_and_the_rest_in_secondary() -> None:
+    pose, _ = scene("9:14", storm())
+    word, tail = [t for t in texts(pose) if t.px == BODY]
+    assert word.color == rain_template.BAND_HUES["Heavy"] and tail.color != word.color
+
+
+def test_the_title_counts_down_a_minute_later() -> None:
+    now = TIMES["9:14"]
+    ha = Ha(sensor__rain=entity(now, storm(12)))
+    h = header(rain_activity(), ha=ha)
+    first = texts(h.pose(now, None))[0].s
+    later = texts(h.pose(now + timedelta(minutes=1), None))[0].s
+    assert (first, later) == ("Rain in 12 min", "Rain in 11 min")
+
+
+def test_while_it_is_raining_the_title_reads_rain_stopping_with_the_minutes_left() -> None:
+    mm = [1.2] * 20 + [0.0] * 40
+    pose, _ = scene("9:14", mm, clock=False)
+    assert texts(pose)[0].s == "Rain stopping in 20 min"
+    assert rain_template.heads(rain_template.rain_facts(tuple(mm), TIMES["9:14"], TZ)).terse == "Stops in 20 min"
+
+
+def test_rain_that_does_not_stop_within_the_hour_says_so() -> None:
+    facts = rain_template.rain_facts((0.5,) * 60, TIMES["9:14"], TZ)
+    assert facts.start == 0 and facts.stop is None
+    assert rain_template.heads(facts).long == "Rain for the next hour"
+
+
+def _x1_for(head: str, sub: str, symbol: bool, chart: float) -> float:
+    """The island's right end that leaves a chart of exactly `chart` px beside this headline."""
+    text_w = max(measure(head, TITLE, SEMIBOLD), measure(sub, BODY, SEMIBOLD))
+    return EDGE + (SYMBOL + SYMBOL_GAP if symbol else 0) + text_w + CHART_GAP + chart + EDGE
+
+
+def _drawn(x1: float):
+    """(title, has symbol) the template picks for an island from x=0 to `x1`."""
+    now = TIMES["9:14"]
+    act = rain_activity()
+    ent = entity(now, storm(12))
+    content = RENDERERS["rain"](act, ent, Geometry(0.0, x1), now, TZ)
+    title = next(p.s for p in content.prims if isinstance(p, T) and p.px == TITLE)
+    symbol = any(isinstance(p, L) for p in content.prims)  # the raindrops
+    return title, symbol
+
+
+def test_the_headline_takes_the_first_tier_that_leaves_the_chart_its_width() -> None:
+    sub = "Heavy by 9:45"
+    long, short, terse = "Rain starting in 12 min", "Rain in 12 min", "In 12 min"
+    need_long, need_symbol, need_plain = TIERS
+    assert _drawn(_x1_for(long, sub, True, need_long)) == (long, True)
+    assert _drawn(_x1_for(long, sub, True, need_long) - 2) == (short, True)
+    assert _drawn(_x1_for(short, sub, True, need_symbol)) == (short, True)
+    assert _drawn(_x1_for(short, sub, True, need_symbol) - 2) == (short, False)
+    assert _drawn(_x1_for(short, sub, False, need_plain)) == (short, False)
+    assert _drawn(_x1_for(short, sub, False, need_plain) - 2) == (terse, False)
+
+
+def test_the_intensity_line_stays_at_every_tier() -> None:
+    now = TIMES["9:14"]
+    for x1 in (200, 420, 560, 700, 1000):
+        content = RENDERERS["rain"](rain_activity(), entity(now, storm(12)), Geometry(0.0, x1), now, TZ)
+        assert any(isinstance(p, T) and p.s == "Heavy" for p in content.prims), x1

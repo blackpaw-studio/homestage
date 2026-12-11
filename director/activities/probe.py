@@ -15,7 +15,7 @@ from director.activities.model import Activity, RainTemplate, ScoreTemplate, Tex
 from director.ha import EntityData
 
 RAIN_THRESHOLD_MM = 0.1  # a minute above this counts as rain
-RAIN_WINDOW = timedelta(minutes=60)
+RAIN_MINUTES = 60  # the forecast must hold this many minutes, and the header shows this many
 RAIN_MAX_AGE = timedelta(minutes=15)  # the first forecast minute may be this far behind now
 MINUTE = timedelta(minutes=1)
 SCORE_REQUIRED = ("team_abbr", "opponent_abbr", "team_score", "opponent_score")
@@ -66,6 +66,18 @@ def rain_series(attributes: Mapping[str, Any], attribute: str) -> tuple[tuple[da
     return tuple(sorted(points))
 
 
+def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> tuple[float, ...]:
+    """mm/h for each of the next RAIN_MINUTES minutes, the first being the minute `now` is in; a minute the series
+    doesn't mention is dry."""
+    first = now.replace(second=0, microsecond=0)
+    slots = [0.0] * RAIN_MINUTES
+    for at, mm in series:
+        slot = (at - first) // MINUTE
+        if 0 <= slot < RAIN_MINUTES:
+            slots[slot] = max(slots[slot], mm)
+    return tuple(slots)
+
+
 def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
     series = rain_series(entity.attributes, template.attribute)
     if series is None:
@@ -74,8 +86,9 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
     if age > RAIN_MAX_AGE:
         # No age in the text: it would change every minute and the reason log would repeat it each time.
         return Invalid(f"rain data stale (more than {int(RAIN_MAX_AGE.total_seconds() // 60)} min old)")
-    coming = (mm for at, mm in series if now - MINUTE < at <= now + RAIN_WINDOW)
-    return Valid(any(mm > RAIN_THRESHOLD_MM for mm in coming))
+    if series[-1][0] - series[0][0] < (RAIN_MINUTES - 1) * MINUTE:
+        return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {template.attribute!r}")
+    return Valid(any(mm > RAIN_THRESHOLD_MM for mm in rain_window(series, now)))
 
 
 def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:

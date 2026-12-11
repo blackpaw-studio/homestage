@@ -1,7 +1,7 @@
 """Island templates: one `content` function per activity template that can be drawn.
 
 A template missing from `RENDERERS` is accepted by settings but never selected for the header, so the activity
-falls through to the next one (rain and score arrive with their templates).
+falls through to the next one (score arrives with its template).
 """
 
 from __future__ import annotations
@@ -11,9 +11,9 @@ from datetime import datetime, tzinfo
 
 from director.activities.model import Activity
 from director.card.header.island import Content, Geometry
-from director.card.header.templates import text
+from director.card.header.templates import rain, text
 from director.ha import EntityData
 
 Renderer = Callable[[Activity, EntityData, Geometry, datetime, tzinfo], Content]
 
-RENDERERS: dict[str, Renderer] = {"text": text.content}
+RENDERERS: dict[str, Renderer] = {"rain": rain.content, "text": text.content}
