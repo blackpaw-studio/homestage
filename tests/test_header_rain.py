@@ -94,7 +94,7 @@ def test_rain_data_covering_less_than_an_hour_is_invalid_and_a_full_hour_is_vali
 def test_the_window_is_the_next_sixty_minutes_from_the_minute_now_is_in_and_knows_how_much_of_it_is_data() -> None:
     now = datetime(2026, 12, 7, 2, 14, 40, tzinfo=UTC)
     first = now.replace(second=0)
-    items = tuple((first + timedelta(minutes=m), 1.5) for m in (-14, 0, 30, 46))
+    items = tuple((first + timedelta(minutes=m), 1.5) for m in (-14, -6, 0, 8, 16, 24, 32, 40, 46))
     window = rain_window(items, now)
     assert len(window.mm) == 60
     assert window.known == 47  # minutes 0..46 hold data; the rest of the hour is not in the feed
@@ -388,3 +388,41 @@ def test_a_peak_this_minute_reads_now() -> None:
 def test_rain_still_to_come_keeps_the_peak_and_its_time() -> None:
     word, tail = body_of(scene("9:14", [0.0] * 10 + [0.5] * 5 + [5.0] * 5 + [0.0] * 40, clock=False)[0])
     assert (word.s, tail.s) == ("Heavy", " by 9:29")
+
+
+# ---- a hold has a limit --------------------------------------------------------------------------------
+
+def test_a_gap_longer_than_the_hold_limit_ends_what_is_known_where_the_gap_starts() -> None:
+    now = TIMES["9:14"]
+    items = tuple((now + timedelta(minutes=m), 2.0) for m in (*range(0, 11), 40, 41, 42))  # nothing from 11 to 39
+    window = rain_window(items, now)
+    assert window.known == 11
+    assert window.mm[10] == 2.0 and set(window.mm[11:]) == {0.0}  # the later points are not mistaken for this stretch
+
+
+def test_nothing_is_claimed_inside_or_past_a_long_gap() -> None:
+    now = TIMES["9:14"]
+    items = [(now + timedelta(minutes=m), 2.0) for m in (*range(0, 11), *range(40, 61))]
+    window = rain_window(tuple(items), now)
+    facts = rain_template.rain_facts(window, now, TZ)
+    assert facts.stop is None and rain_template.heads(facts).long == "Rain for the next 11 min"
+    ha = Ha(sensor__rain=EntityData("ok", MappingProxyType({"forecast": [
+        {"datetime": at.isoformat(), "precipitation": v} for at, v in items]}), None))
+    drawn = header(rain_activity(), ha=ha, clock=False).pose(now, None)
+    assert texts(drawn)[0].s == "Rain for the next 11 min"
+
+
+def test_a_dry_stretch_before_a_long_gap_is_not_called_the_whole_hour() -> None:
+    now = TIMES["9:14"]
+    items = [(now + timedelta(minutes=m), 0.0) for m in (*range(0, 6), *range(40, 61))]
+    facts = rain_template.rain_facts(rain_window(tuple(items), now), now, TZ)
+    assert rain_template.heads(facts).long == "No rain for the next 6 min"
+
+
+def test_a_five_minute_step_is_within_the_hold_limit_and_a_feed_with_no_data_now_is_invalid() -> None:
+    now = TIMES["9:14"]
+    steps = tuple((now + timedelta(minutes=m), 2.0) for m in range(0, 61, 5))
+    assert rain_window(steps, now).known == 60
+    items = series(now - timedelta(minutes=14), [2.0, 2.0]) + series(now + timedelta(minutes=30), [2.0] * 31)
+    verdict = probe(rain_activity(), EntityData("ok", MappingProxyType({"forecast": items}), None), now)
+    assert isinstance(verdict, Invalid) and "gap" in verdict.reason

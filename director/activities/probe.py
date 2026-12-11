@@ -16,6 +16,7 @@ from director.activities.model import Activity, RainTemplate, ScoreTemplate, Tex
 from director.ha import EntityData
 
 RAIN_THRESHOLD_MM = 0.1  # a minute above this counts as rain
+RAIN_MAX_HOLD_MIN = 10  # a value holds across a gap this long (a 5-minute provider step, with slack), no longer
 RAIN_MINUTES = 60  # the forecast must hold this many minutes, and the header shows this many
 RAIN_MAX_AGE = timedelta(minutes=15)  # the first forecast minute may be this far behind now
 MINUTE = timedelta(minutes=1)
@@ -78,8 +79,9 @@ class RainWindow:
 
 def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> RainWindow:
     """A point's value holds until the next one (a provider reporting every 5 minutes, or a feed that dropped an
-    item, is not dry in between); only minutes past the last point are unknown. Several points in one minute keep
-    the largest."""
+    item, is not dry in between), across a gap of at most RAIN_MAX_HOLD_MIN minutes. A longer gap ends what is
+    known where it starts, like the end of the feed: later points say nothing about the minutes before them.
+    Several points in one minute keep the largest."""
     first = now.replace(second=0, microsecond=0)
     by_slot: dict[int, float] = {}
     for at, mm in series:
@@ -88,6 +90,8 @@ def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> Rain
     if not by_slot:
         return RainWindow((0.0,) * RAIN_MINUTES, 0)
     slots = sorted(by_slot)
+    cut = next((i for i, (a, b) in enumerate(zip(slots, slots[1:])) if b - a > RAIN_MAX_HOLD_MIN), len(slots) - 1)
+    slots = slots[:cut + 1]
     last = slots[-1]
     # The latest point at or before each minute; a minute before the first point takes the first value.
     mm = tuple(by_slot[slots[max(bisect_right(slots, i) - 1, 0)]] if i <= last else 0.0 for i in range(RAIN_MINUTES))
@@ -105,6 +109,8 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
     if series[-1][0] - series[0][0] < (RAIN_MINUTES - 1) * MINUTE:
         return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {template.attribute!r}")
     window = rain_window(series, now)
+    if window.known == 0:
+        return Invalid(f"rain data has a gap at the current minute in {template.attribute!r}")
     return Valid(any(mm > RAIN_THRESHOLD_MM for mm in window.mm[:window.known]))
 
 
