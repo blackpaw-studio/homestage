@@ -53,6 +53,7 @@ from director.api_receiver import install_receiver
 from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import CREDS_DIR, LIBRARY_FILE, AppleTv, AppleTvCreds, AppleTvStore, Paired
+from director.card.header_feed import TransparentOverlay
 from director.card.np_render import NowPlayingRenderer
 from director.card.test_card import TestCardInfo, test_card_feed
 from director.api_v2 import ApiV2, install_v2
@@ -411,6 +412,7 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
                   settings=store.current, key_env=None, environ={},
                   test_card=lambda: test_card_feed(new_renderer(), clock, cfg.location.zone, test_card_info),
                   new_renderer=new_renderer,
+                  new_header_renderer=lambda: with_header(TransparentOverlay(), tz),
                   now_playing=np_kit)
     pyatv = FakePyatv(list(FAKE_DEVICES), pin=PAIRING_PIN, credentials="E2E-FAKE-CREDS")
     gate = PairingGate(clock)  # one pairing at a time, as in production

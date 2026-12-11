@@ -71,14 +71,13 @@ class CardParams:
 
 @dataclass(frozen=True)
 class CompositeParams:
-    """A stream re-encoded by the composite path: a camera entity's MJPEG or a URL, and with `overlay`
-    the source's progress panel, whose frames come from `overlay_feeds`."""
+    """A stream re-encoded by the composite path: a camera entity's MJPEG or a URL, under the overlay
+    whose frames come from `overlay_feeds`: the source's progress panel, or just the shared header."""
 
     source_id: str
     url: str | None
     camera_entity: str | None
     crop: CropConfig | None
-    overlay: bool
 
 
 @dataclass(frozen=True)
@@ -181,10 +180,11 @@ class CameraIn:
     """A camera's MJPEG, piped to ffmpeg's stdin by the director."""
 
 
-def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd: int | None, overlay_fps: int,
+def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd: int, overlay_fps: int,
                    threads: int | None = None) -> list[str]:
     """The composite re-encode: the video's crop (else its centred full-height square) scaled to the
-    output square, and with `overlay_fd` the frosted panel overlay read from that pipe.
+    output square, under the overlay read from `overlay_fd` (the shared header, and a frosted panel
+    when the source has one).
 
     `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
     stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
@@ -201,17 +201,14 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
         fps = str(CAMERA_FPS)
     square = "crop='min(iw,ih)':'min(iw,ih)'" if crop is None else f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y}"
     video_chain = f"[0:v]{square},scale={side}:{side},fps=fps={fps}"
-    if overlay_fd is None:
-        graph = f"{video_chain},setpts=PTS-STARTPTS,format=yuv420p[out]"
-    else:
-        ow, oh = OVERLAY_SIZE
-        inputs += [*_PIPE_IN, "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{ow}x{oh}",
-                   "-framerate", str(overlay_fps), "-fpsprobesize", "0", "-i", f"pipe:{overlay_fd}"]
-        graph = (f"{video_chain},split=2[base][src];"
-                 f"[src]crop={PW}:{PH}:{PX}:{PY},gblur=sigma={FROST_SIGMA}[blur];"
-                 f"[1:v]split=2[o][m];[o]crop={side}:{side}:0:0[ov];[m]crop={PW}:{PH}:0:{side},alphaextract[mask];"
-                 f"[blur][mask]alphamerge[frost];[base][frost]overlay={PX}:{PY}[b];"
-                 "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
+    ow, oh = OVERLAY_SIZE
+    inputs += [*_PIPE_IN, "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{ow}x{oh}",
+               "-framerate", str(overlay_fps), "-fpsprobesize", "0", "-i", f"pipe:{overlay_fd}"]
+    graph = (f"{video_chain},split=2[base][src];"
+             f"[src]crop={PW}:{PH}:{PX}:{PY},gblur=sigma={FROST_SIGMA}[blur];"
+             f"[1:v]split=2[o][m];[o]crop={side}:{side}:0:0[ov];[m]crop={PW}:{PH}:0:{side},alphaextract[mask];"
+             f"[blur][mask]alphamerge[frost];[base][frost]overlay={PX}:{PY}[b];"
+             "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
     out_threads = [] if threads is None else ["-threads", str(threads)]
     return [
         "ffmpeg", "-nostdin", "-loglevel", "warning", *cap, *inputs, "-filter_complex", graph,
@@ -338,29 +335,25 @@ class Remuxer:
         broken card is a start failure; then hand ffmpeg the overlay pipe's read end by its fd."""
         try:
             chunks = None if params.camera_entity is None else await self._open_camera(params.camera_entity)
-            if params.overlay:
-                self._feed = await self._start_feed(params.source_id, self._overlay_feeds)
+            self._feed = await self._start_feed(params.source_id, self._overlay_feeds)
         except BaseException:
             await self.stop()
             raise
         video = CameraIn() if params.camera_entity is not None else UrlIn(params.url or "")
         stdin = asyncio.subprocess.PIPE if chunks is not None else asyncio.subprocess.DEVNULL
-        if not params.overlay:
-            await self._spawn_ffmpeg(composite_argv(video, params.crop, None, self._card_fps, self._threads), stdin)
-        else:
-            read_fd, write_fd = os.pipe()
-            try:
-                argv = composite_argv(video, params.crop, read_fd, self._card_fps, self._threads)
-                await self._spawn_ffmpeg(argv, stdin, pass_fds=(read_fd,), on_fail=lambda: os.close(write_fd))
-            finally:
-                os.close(read_fd)  # the child has its own copy; the parent keeps only the write end
-            try:
-                self._overlay = await _pipe_writer(write_fd)
-            except BaseException:
-                await self.stop()
-                raise
-            frame = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
-            self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._overlay, frame)))
+        read_fd, write_fd = os.pipe()
+        try:
+            argv = composite_argv(video, params.crop, read_fd, self._card_fps, self._threads)
+            await self._spawn_ffmpeg(argv, stdin, pass_fds=(read_fd,), on_fail=lambda: os.close(write_fd))
+        finally:
+            os.close(read_fd)  # the child has its own copy; the parent keeps only the write end
+        try:
+            self._overlay = await _pipe_writer(write_fd)
+        except BaseException:
+            await self.stop()
+            raise
+        frame = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
+        self._tasks.append(asyncio.create_task(self._feed_frames(self._feed, self._overlay, frame)))
         if chunks is not None:
             self._tasks.append(asyncio.create_task(self._pump_camera(chunks, self._proc.stdin)))
         return await self._ready()

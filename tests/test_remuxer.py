@@ -467,13 +467,6 @@ def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate()
         "-filter_complex", frost_graph("crop=1440:1440:200:0", "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
 
 
-def test_camera_alone_is_cropped_scaled_and_paced_with_no_overlay_input():
-    assert composite_argv(CameraIn(), None, overlay_fd=None, overlay_fps=2, threads=2) == [
-        *HEAD, *CAMERA_INPUT,
-        "-filter_complex", "[0:v]crop='min(iw,ih)':'min(iw,ih)',scale=1088:1088,fps=fps=5,"
-                           "setpts=PTS-STARTPTS,format=yuv420p[out]", *COMPOSITE_OUT]
-
-
 def test_uncapped_threads_leave_every_thread_option_out():
     argv = composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=None)
     assert "-threads" not in argv and "-filter_complex_threads" not in argv
@@ -509,10 +502,11 @@ from contextlib import asynccontextmanager  # noqa: E402
 
 from director.card.panel_render import OVERLAY_SIZE  # noqa: E402
 from director.ha_camera import CameraStreamFailed  # noqa: E402
+from director.rules import StreamSource  # noqa: E402
 from tests.fake_ha import TOKEN  # noqa: E402
 
 OVERLAY_BYTES = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
-CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, overlay=True)
+CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None)
 
 
 def mjpeg_part(body: bytes) -> bytes:
@@ -741,7 +735,7 @@ async def test_a_camera_stream_that_does_not_open_is_a_start_failure_without_spa
 
 async def test_a_url_overlay_reads_no_camera_and_has_no_stdin_pipe(tmp_path, clock):
     spawn, cameras = FakeSpawn(), FakeCameras()
-    params = CompositeParams("cam", url="rtsp://cam.lan/x", camera_entity=None, crop=None, overlay=True)
+    params = CompositeParams("cam", url="rtsp://cam.lan/x", camera_entity=None, crop=None)
     rmx, _ = await composite_started(tmp_path, clock, spawn, params=params, cameras=cameras)
     (fd,) = spawn.kwargs[-1]["pass_fds"]
     assert list(spawn.last.argv) == composite_argv(UrlIn("rtsp://cam.lan/x"), None, fd, 2, None)
@@ -749,12 +743,21 @@ async def test_a_url_overlay_reads_no_camera_and_has_no_stdin_pipe(tmp_path, clo
     await rmx.stop()
 
 
-async def test_a_camera_without_an_overlay_passes_no_pipe_and_starts_no_feed(tmp_path, clock):
+@pytest.mark.parametrize("source", [
+    StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x"),
+    StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=CropConfig(x=2, y=4, w=600, h=600)),
+    StreamSource(id="door", name="Door", camera_entity="camera.door"),
+])
+async def test_a_plain_source_always_gets_the_overlay_input_and_its_feed(tmp_path, clock, source):
+    from director.runner import remux_params
+
     spawn, feed = FakeSpawn(), overlay_feed()
-    params = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, overlay=False)
-    rmx, _ = await composite_started(tmp_path, clock, spawn, params=params, feed=feed)
-    assert "pass_fds" not in spawn.kwargs[-1] or spawn.kwargs[-1]["pass_fds"] == ()
-    assert list(spawn.last.argv) == composite_argv(CameraIn(), None, None, 2, None) and feed.started == 0
+    rmx, _ = await composite_started(tmp_path, clock, spawn, params=remux_params(source), feed=feed)
+    (fd,) = spawn.kwargs[-1]["pass_fds"]
+    argv = list(spawn.last.argv)
+    assert "rgba" in argv and f"pipe:{fd}" in argv  # the overlay input the header is drawn on
+    assert "copy" not in argv and "libx264" in argv  # never the copy path
+    assert feed.started == 1
     await rmx.stop()
 
 

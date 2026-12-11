@@ -16,6 +16,7 @@ from typing import Any
 
 from PIL import Image
 
+from director.card.header_feed import HeaderFeed
 from director.card.header.renderer import HeaderedRenderer, InnerRenderer
 from director.card.header.source import ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
@@ -77,6 +78,9 @@ class CardKit:
     # only previews and one-off frames. Unset: every feed shares them.
     new_renderer: Callable[[], Renderer] | None = None
     new_panel_renderer: Callable[[], Renderer] | None = None
+    # A fresh header-only renderer (a `HeaderedRenderer` over `TransparentOverlay`) per feed, for a stream
+    # with no overlay card: its composite still needs an overlay for the shared header.
+    new_header_renderer: Callable[[], Any] | None = None
     # Seamless switching's hold card (director.card.hold_card), by the label it shows.
     hold_card: Callable[[str], CardFeed] | None = None
 
@@ -132,13 +136,18 @@ class CardKit:
         source, current = self._card(source_id)
         return CardFeed(source, replace(self._deps(current), renderer=clocked(self._feed_renderer(), source.clock)))
 
-    def overlay_feed(self, source_id: str) -> CardFeed:
-        """A fresh feed of a stream's overlay panel, for one activation. Raises LookupError unless the
-        source is a saved stream with an overlay. The card's picture is dropped: the video is its picture."""
+    def overlay_feed(self, source_id: str) -> CardFeed | HeaderFeed:
+        """A fresh overlay feed for one activation of a saved stream: its progress panel (the card's
+        picture is dropped, the video is its picture), else a header-only frame. Raises LookupError
+        unless it is a saved stream."""
         current = self.settings()
         source = current.source(source_id)
-        if not isinstance(source, StreamSource) or source.overlay is None:
-            raise LookupError(f"no stream with an overlay {source_id!r}")
+        if not isinstance(source, StreamSource):
+            raise LookupError(f"no stream source {source_id!r}")
+        if source.overlay is None:
+            if self.new_header_renderer is None:
+                raise LookupError("stream headers are not wired")
+            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock)
         if self.panel_renderer is None:
             raise LookupError("stream overlays are not wired")
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})

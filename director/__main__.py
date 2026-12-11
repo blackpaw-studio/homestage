@@ -30,6 +30,7 @@ from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
+from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit, with_header
 from director.card.snapshots import CardSnapshots
@@ -248,6 +249,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    new_renderer=new_renderer, new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(new_renderer(), clock, cfg.location.zone, test_card_info),

@@ -9,7 +9,7 @@ import pytest
 from director.config import RetryConfig
 from director.end_reason import EndReason
 from director.evaluator import Suppression
-from director.remuxer import CardParams, HoldParams, RemuxStartFailed, StreamParams
+from director.remuxer import CardParams, CompositeParams, HoldParams, RemuxStartFailed
 from director.rules import Card, CardField, CardSource, NowPlaying, NowPlayingSource, Rule, StreamSource
 from director.runner import NoSource, Runner, UnknownSource
 from director.sender import CredentialsRejected, DeviceUnreachable, ReceiverBusy
@@ -24,6 +24,7 @@ NOISE = "binary_sensor.noise"
 RETRY = RetryConfig(count=3, delays_s=(15, 60, 180))
 FAKE_MAX_SLEEP_S = 3 * 24 * 3600
 HARBOR = StreamSource(id="camera", name="Camera", url="https://cam.example/x.m3u8")
+HARBOR_PARAMS = CompositeParams("camera", HARBOR.url, None, None)
 SKY = StreamSource(id="sky", name="Sky", url="rtsp://sky.lan/x")
 
 
@@ -80,6 +81,8 @@ class FakeNowPlaying:
     def set(self, device_id: str, state) -> None:
         self.devices[device_id] = state
         self.on_change()
+
+
 
 
 class Harness:
@@ -142,7 +145,7 @@ class Harness:
         return [p for r in self.factory.instances for p in r.params if not isinstance(p, HoldParams)]
 
     def urls(self) -> list[str]:
-        return [p.source_url for p in self.params()]
+        return [p.url for p in self.params()]
 
 
 async def test_the_migrated_rule_plays_through_its_window_then_stops(tmp_path):
@@ -606,8 +609,8 @@ async def test_a_switch_from_a_stream_to_a_card_and_back_cuts_inside_one_session
         assert h.factory.instances[0].stops == 1 and h.sender.calls == 1
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
-        assert h.params() == [StreamParams(HARBOR.url, None), CardParams("delivery"),
-                                    StreamParams(HARBOR.url, None)]
+        assert h.params() == [HARBOR_PARAMS, CardParams("delivery"),
+                                    HARBOR_PARAMS]
 
 
 async def test_a_card_start_failure_retries_like_a_stream(tmp_path):
@@ -739,7 +742,7 @@ async def test_a_switch_from_a_stream_to_now_playing_and_back_cuts_inside_one_se
         assert h.factory.instances[0].stops == 1 and h.sender.calls == 1
         await h.clock.advance_to(at(FRI, 19))
         assert h.playing == ("golden-hour", "camera")
-        assert h.params() == [StreamParams(HARBOR.url, None), CardParams("den-tv"), StreamParams(HARBOR.url, None)]
+        assert h.params() == [HARBOR_PARAMS, CardParams("den-tv"), HARBOR_PARAMS]
 
 
 SPEAKER = rule("speaker", {"type": "now_playing", "entity_id": "media_player.kitchen_speaker", "apps": ["Spotify"],
@@ -772,17 +775,17 @@ PANEL = StreamOverlay(card=Card(title="Print", layout="progress", progress={"end
 SQUARE = CropConfig(x=0, y=0, w=720, h=720)
 
 
-def test_a_plain_url_stream_keeps_the_copy_or_crop_path():
+def test_a_plain_url_stream_is_composited_too_for_the_shared_header():
     src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE)
-    assert remux_params(src) == StreamParams("rtsp://cam.lan/x", SQUARE)
+    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE)
 
 
 def test_a_url_stream_with_an_overlay_is_composited():
     src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE, overlay=PANEL)
-    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE, overlay=True)
+    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE)
 
 
 @pytest.mark.parametrize("overlay", [None, PANEL])
 def test_a_camera_stream_is_composited_with_or_without_its_overlay(overlay):
     src = StreamSource(id="printer", name="Printer", camera_entity="camera.printer", overlay=overlay)
-    assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None, overlay=overlay is not None)
+    assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None)

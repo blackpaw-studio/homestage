@@ -4,7 +4,7 @@ retries inside it, and everything closed when nothing is desired. Fake clock, no
 import pytest
 
 from director.end_reason import EndReason
-from director.remuxer import HoldParams, RemuxStartFailed, StreamParams
+from director.remuxer import CompositeParams, HoldParams, RemuxStartFailed
 from director.settings import EffectiveSettings
 from director.state_store import StateStore
 from tests.test_runner import FRI, HARBOR, NOISE, RETRY, SKY, Harness, at, rule
@@ -48,8 +48,8 @@ class SeamlessHarness(Harness):
         return {s.rule_id for s in StateStore(self.state_path).load().suppressions}
 
 
-def stream(source) -> StreamParams:
-    return StreamParams(source.url, source.crop)
+def stream(source) -> CompositeParams:
+    return CompositeParams(source.id, source.url, source.camera_entity, source.crop)
 
 
 async def test_rotation_over_two_cycles_is_one_session_with_one_cut_per_switch(tmp_path):
