@@ -2,7 +2,7 @@
 
 Pure: `ProgressContent` (already formatted strings) in, a flat tuple of draw ops out. Same
 conventions as the delivery layout: the renderer scales every number by size / 1088 and
-rounds once. The glow is the renderer's; this module draws the clock, the title (alone, from the left
+rounds once. The glow is the renderer's; this module draws the title (alone, from the left
 margin: there is no icon), the hero and detail lines, the bar and its times.
 """
 
@@ -11,13 +11,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, tzinfo
 
-from director.card.delivery_layout import BOLD, CLOCK, FRAME, MARGIN, SEMIBOLD, SEP, STAGE
+from director.card.delivery_layout import BOLD, FRAME, MARGIN, SEMIBOLD, SEP, STAGE
 from director.card.format import clock_time
 from director.card.layout import BG, GOLD, TEXT, TEXT2, Measure, Op, Rect, Text, ellipsize
 from director.card.np_layout import BAR_Y, TIMES, TRACK_ALPHA, WHITE
 from director.card.progress_state import ProgressContent
 
-CENTRE = FRAME / 2
 RIGHT = FRAME - MARGIN
 WIDTH = FRAME - 2 * MARGIN
 
@@ -40,8 +39,7 @@ CHIP_ALPHA = 0.62
 
 
 def layout_progress(c: ProgressContent, measure: Measure) -> tuple[Op, ...]:
-    ops: list[Op] = [Text(CENTRE, CLOCK.base, CLOCK.size, CLOCK.weight, TEXT, c.clock, "center"), _title(c, measure),
-                     _hero(c.hero, measure), *_details(c.details, measure), *_bar(c, measure)]
+    ops: list[Op] = [_title(c, measure), _hero(c.hero, measure), *_details(c.details, measure), *_bar(c, measure)]
     return tuple(ops)
 
 

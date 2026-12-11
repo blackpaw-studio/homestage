@@ -303,11 +303,16 @@ def simulate_frost(video: Image.Image, overlay: Image.Image) -> Image.Image:
     return Image.alpha_composite(base.convert("RGBA"), overlay.crop((0, 0, SIZE, SIZE))).convert("RGB")
 
 
-def render_panel_scene(scene: PanelScene) -> PanelFrame:
+def panel_overlay(scene: PanelScene) -> Image.Image:
+    """The scene's RGBA overlay frame, before it goes over any video."""
     from director.card.panel_render import PanelRenderer
     from director.card.progress_state import panel_content
 
-    overlay = PanelRenderer().render(panel_content(scene.card, scene.ha, NOW, TZ))
+    return PanelRenderer().render(panel_content(scene.card, scene.ha, NOW, TZ))
+
+
+def render_panel_scene(scene: PanelScene) -> PanelFrame:
+    overlay = panel_overlay(scene)
     video = Image.open(FIXTURES.parent / scene.picture).convert("RGB")
     return PanelFrame(simulate_frost(video, overlay))
 

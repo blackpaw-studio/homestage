@@ -22,7 +22,7 @@ def measure(s: str, size: float, weight: int) -> float:
 
 
 def content(**kw) -> PanelContent:
-    base = dict(clock="12:16", title="Printer", hero="Done 2:14 PM", details=("Stackable boxes", "Layer 61/270", "PLA"),
+    base = dict(title="Printer", hero="Done 2:14 PM", details=("Stackable boxes", "Layer 61/270", "PLA"),
                 fraction=0.38, percent="38%", remaining="−1 h 58 min")
     return PanelContent(**{**base, **kw})
 

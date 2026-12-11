@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from director.card.delivery_layout import FRAME, MARGIN, STAGE
+from director.card.header.tokens import RESERVE
+from director.card.header.type import CAP
 from director.card.layout import GOLD, TEXT, TEXT2, Rect, Text
 from director.card.np_layout import BAR_Y, TIMES
 from director.card.progress_layout import HEADER_H, HEADER_TOP, HERO_BASE, layout_progress, snapshot_chip
@@ -20,7 +22,7 @@ def measure(s: str, size: float, weight: int) -> float:
 
 
 def content(**kw) -> ProgressContent:
-    base = dict(clock="7:30", title="Laundry", hero="Done 7:48 PM", details=("Rinse", "Cottons Eco", "40 °C"),
+    base = dict(title="Laundry", hero="Done 7:48 PM", details=("Rinse", "Cottons Eco", "40 °C"),
                 fraction=0.64, elapsed="32 min", remaining="−18 min", done=False)
     return ProgressContent(**{**base, **kw})
 
@@ -108,10 +110,9 @@ def test_done_fills_the_whole_track_and_the_right_label_says_done():
     assert texts(ops)["Done"].align == "right"
 
 
-def test_the_clock_is_centred_and_the_title_stands_alone_from_the_left_margin():
+def test_the_title_stands_alone_from_the_left_margin_below_the_shared_header():
     ops = layout_progress(content(title=LONG), measure)
-    clock = texts(ops)["7:30"]
-    assert (clock.x, clock.align) == (FRAME / 2, "center")
+    assert all(o.base - CAP * o.size >= RESERVE for o in ops if isinstance(o, Text))
     title = [o for o in ops if isinstance(o, Text) and o.color == TEXT2 and o.size == 56 and o.base < 700][0]
     assert title.x == MARGIN and extent(title) <= RIGHT
     assert HEADER_TOP + HEADER_H < 760  # the header row sits above the hero's baseline

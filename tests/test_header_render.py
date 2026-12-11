@@ -118,3 +118,16 @@ def test_a_caller_without_motion_leaves_the_inner_renderer_none() -> None:
 def test_the_time_is_found_among_the_positional_arguments() -> None:
     with pytest.raises(TypeError):
         headered(SpyInner()).render("state", artwork=None)
+
+
+def test_the_clock_reads_the_injected_now_in_the_directors_zone() -> None:
+    source = ClockHeader(TZ)
+
+    def clock_at(now: datetime) -> str:
+        pose = source.pose(now, None)
+        assert pose.clock is not None
+        return pose.clock.text
+
+    assert clock_at(NOW) == "9:14"
+    assert clock_at(NOW + timedelta(seconds=59)) == "9:14"
+    assert clock_at(NOW + timedelta(seconds=60)) == "9:15"

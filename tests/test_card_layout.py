@@ -4,6 +4,7 @@ import itertools
 
 import pytest
 
+from director.card.header.tokens import BODY_TOP, RESERVE
 from director.card.layout import (
     DESIGN,
     CardContent,
@@ -15,6 +16,9 @@ from director.card.layout import (
     layout_card,
 )
 from director.rules import Card, CardField, CardMap
+
+
+SCALE = DESIGN / 1088  # design units per frame px
 
 
 def measure(s: str, size: float, weight: int) -> float:
@@ -97,8 +101,9 @@ def test_the_map_takes_about_40_percent_and_the_highlight_tile_sits_beside_it():
     ops = layout_card(content(), measure)
     (map_op,) = [op for op in ops if isinstance(op, Picture) and op.kind == "map"]
     (slot,) = [op for op in ops if isinstance(op, Rect)]
-    assert (map_op.x, map_op.y, map_op.h, map_op.r) == (72, 72, 864, 56)
-    assert 0.38 <= map_op.h / DESIGN <= 0.42
+    assert (map_op.x, map_op.y, map_op.r) == (72, BODY_TOP * SCALE, 56)
+    assert map_op.y + map_op.h == 72 + 864  # the text stack below keeps its place
+    assert 0.2 <= map_op.h / DESIGN <= 0.4  # the header takes the rest of the old 40 %
     assert (slot.y, slot.h, slot.fill) == (map_op.y, map_op.h, "#1c1c1f")
     assert slot.x > map_op.x + map_op.w and slot.x + slot.w == DESIGN - 72
     (image,) = [op for op in ops if isinstance(op, Picture) and op.kind == "image"]
@@ -126,7 +131,7 @@ def test_the_no_map_layout_uses_the_full_frame_and_bottom_slot():
     (slot,) = [op for op in ops if isinstance(op, Rect)]
     assert (slot.x, slot.w, slot.y + slot.h) == (120, 1920, DESIGN - 120)
     (image,) = [op for op in ops if isinstance(op, Picture)]
-    assert (image.x, image.y) == (120, 120)
+    assert (image.x, image.y) == (120, pytest.approx(BODY_TOP * SCALE))
 
 
 def _sizes(ops, lead="7:42"):
@@ -190,36 +195,34 @@ def test_without_a_tile_no_map_values_grow_to_fill_the_card_but_stay_well_below_
     assert max(op.base for op in texts.values()) >= DESIGN * 2 / 3  # no empty bottom third
 
 
-# ---- the clock ------------------------------------------------------------------------------------
+# ---- the shared header -----------------------------------------------------------------------------
+
+CAP = 0.73  # the face's cap height as a share of its size
+
+
+def _ink_top(op) -> float:
+    return op.base - CAP * op.size if isinstance(op, Text) else op.y
+
+
+@pytest.mark.parametrize("kw", [dict(), dict(map=False), dict(waiting=True), dict(image=False), dict(map=False, image=False)])
+def test_the_body_starts_at_214_under_the_shared_header(kw):
+    ink = min(_ink_top(op) for op in layout_card(content(**kw), measure))
+    assert RESERVE * SCALE <= ink
+    assert ink == pytest.approx(BODY_TOP * SCALE, abs=1e-6)
+
 
 @pytest.mark.parametrize("kw", [dict(), dict(map=False), dict(waiting=True), dict(image=False)])
-def test_the_clock_sits_right_aligned_in_the_header_row_between_title_and_lead_in_size(kw):
-    ops = layout_card(content(clock="12:58", **kw), measure)
-    texts = [op for op in ops if isinstance(op, Text)]
-    clock = next(op for op in texts if op.s == "12:58")
-    title = next(op for op in texts if op.s == "Delivery")
-    margin = 72 if kw.get("map", True) and not kw.get("waiting") else 120
-    assert clock.align == "right" and clock.x == DESIGN - margin
-    assert title.size < clock.size
-    lead = next((op for op in texts if op.s.startswith("7:42")), None)
-    assert lead is None or clock.size < lead.size
-    # the same row: the clock's glyphs straddle the title's baseline band
-    assert clock.base - clock.size * 0.73 < title.base and clock.base > title.base - title.size * 0.73
-    boxes = [b for op, b in _boxes(ops) if op in (clock, title)]
-    assert not _overlap(*boxes)
-
-
-def test_no_clock_draws_no_clock():
-    ops = layout_card(content(), measure)
+def test_the_card_draws_no_clock_of_its_own(kw):
+    ops = layout_card(content(**kw), measure)
     assert all(op.align != "right" for op in ops if isinstance(op, Text))
+    assert "clock" not in CardContent.__dataclass_fields__
 
 
-def test_the_clock_never_changes_the_title_size_as_the_minutes_change():
+def test_the_title_has_the_whole_row_to_itself():
     title = "Dinner from the noodle place is here"
-    sizes = {next(op.size for op in layout_card(content(title=title, clock=c), measure)
-                  if isinstance(op, Text) and op.weight == 700 and op.s[:6] == title[:6])
-             for c in ("1:11", "12:58", "10:00")}
-    assert len(sizes) == 1
+    wide = next(op.size for op in layout_card(content(title=title, map=False, image=False), measure)
+                if isinstance(op, Text) and op.weight == 700 and op.s[:6] == title[:6])
+    assert wide >= 80  # not shrunk to leave room for a clock
 
 
 LONG = "Corner Noodle Bar (Harbor Heights)"
@@ -290,7 +293,7 @@ def _overlap(a, b) -> bool:
 def test_slots_stay_inside_the_frame_and_never_overlap(n_fields, variant, highlight):
     fields = tuple(FieldView(f"Label {i}", f"Value number {i}") for i in range(n_fields))
     c = content(fields=fields, highlight=highlight if n_fields else None, lead=1 if n_fields > 1 else None,
-                map=variant == "map", clock="12:58")
+                map=variant == "map")
     boxes = list(_boxes(layout_card(c, measure)))
     for _, (x0, y0, x1, y1) in boxes:
         assert 0 <= x0 and 0 <= y0 and x1 <= DESIGN and y1 <= DESIGN

@@ -32,7 +32,6 @@ class Run(NamedTuple):
     base: float
 
 
-CLOCK = Run(84, SEMIBOLD, 121)  # NP v3: shared by the delivery and Now Playing cards; cap top stays ~60
 STATUS = Run(44, SEMIBOLD, 628)  # the phase label (gold); the detail after it is MEDIUM, text2
 HERO = Run(300, BOLD, 889)
 HERO_X = 52  # the hero's advance origin: the mockup's 300 px digits start 12 px left of the margin
@@ -69,7 +68,6 @@ STAGE = StageBar()
 
 @dataclass(frozen=True)
 class DeliveryContent:
-    clock: str  # "7:46"
     phase: Phase
     detail: str | None  # after the phase: restaurant, "From …" or "0.9 km away"; None draws the phase alone
     minutes: int | None  # the countdown; ≤ 0 once the ETA has passed; None without an ETA
@@ -79,7 +77,7 @@ class DeliveryContent:
 
 
 def layout_delivery(c: DeliveryContent, measure: Measure) -> tuple[Op, ...]:
-    ops: list[Op] = [_centred(c.clock, CLOCK, TEXT, measure)]
+    ops: list[Op] = []
     if c.attribution:
         base = ATTRIBUTION_DOOR_BASE if c.phase == "at_door" else ATTRIBUTION.base
         ops.append(_right(c.attribution, Run(ATTRIBUTION.size, ATTRIBUTION.weight, base), TEXT2, ATTRIBUTION_RIGHT,

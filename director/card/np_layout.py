@@ -3,14 +3,14 @@
 Pure: `NpMedia` or `NpIdle` in, draw ops out, in output px on the 1088 frame (the renderer scales
 by size / 1088 at paint time). The v3 mockup (docs/design/np-v3/mock.py) is normative: its
 constants, fitting and positions, rounded with Python's round() as it does. It shares the
-delivery card's clock run, stage-bar geometry and colours.
+delivery card's stage-bar geometry and colours. The clock is the shared header's (director.card.header).
 
 TV puts the series in the hero and `S2 · E5  Episode` in the detail line, so the hero never
 changes as metadata arrives; film shows its title alone; music keeps v2's title over
 artist · album. Live and idle keep v2's type scale.
 
-The ops come in two lists: `static` (wash, scrims, artwork, text block, clock) changes with the
-item and the minute, and `moving` (the bar and times, or Live / Paused) changes every second, so
+The ops come in two lists: `static` (wash, scrims, artwork, text block) changes with the
+item, and `moving` (the bar and times, or Live / Paused) changes every second, so
 the renderer can cache the static layer and redraw only the bottom band while something plays.
 """
 
@@ -20,7 +20,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from director.card.delivery_layout import CLOCK, FRAME, MARGIN, STAGE, Run
+from director.card.delivery_layout import FRAME, MARGIN, STAGE, Run
+from director.card.header.tokens import BODY_TOP, RESERVE
 from director.card.layout import BG, GOLD, LINE, TEXT, TEXT2, Dot, Rect, Text
 from director.card.layout import BASE as BASELINE
 from director.card.np_crop import PORTRAIT_CROP_BIAS
@@ -53,7 +54,7 @@ GAP_APP_HERO = 36  # app row bottom to hero cap top
 
 @dataclass(frozen=True)
 class ArtSpec:
-    top: int = 176  # the square tile's top, under the 84 px clock
+    top: int = RESERVE  # the square tile's top, under the shared header
     gap_to_text: int = 48
     radius: int = 24
     bleed_h: int = 660  # landscape art across the top
@@ -65,7 +66,7 @@ class ArtSpec:
 ART = ArtSpec()
 WASH_MIX = 0.4
 SCRIM_ALPHA, SCRIM_RAMP = 0.6, 200
-TOP_SCRIM = (0, 200, 0.72, 0.0)  # keeps the clock legible over a bleed
+TOP_SCRIM = (0, 200, 0.72, 0.0)  # keeps the shared header's clock legible over a bleed
 WIDE_MIN, PORTRAIT_MAX = 1.3, 0.9  # aspect: at least WIDE_MIN bleeds across the top, under PORTRAIT_MAX fills the frame
 
 
@@ -78,7 +79,6 @@ class NoArtSpec:
     one: tuple[int, ...] = (152, 136, 120)
     two: tuple[int, ...] = (120, 108, 96)
     detail: tuple[int, ...] = (64, 56, 48)
-    clock_gap: int = 40  # the block is centred between the clock baseline + this and the detail baseline
 
 
 NOART = NoArtSpec()
@@ -156,17 +156,8 @@ class Glow:
     color: str
 
 
-@dataclass(frozen=True)
-class Halo:
-    """A soft dark copy of `text`'s glyphs (Gaussian `blur`, opacity `alpha`), painted under the text itself."""
-    text: Text
-    blur: float
-    alpha: float
-
-
-CLOCK_HALO = (14.0, 0.9)  # blur (frame units) and opacity: lifts the clock off bright art without dimming the rest
 NEUTRAL_GLOW = "#3d3d3d"  # a grey icon's glow (np_icon.glow_color)
-NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed | Icon | Glow | Halo
+NpOp = Text | Rect | Dot | Wash | Scrim | Art | Bleed | Icon | Glow
 
 
 # ---- content ----------------------------------------------------------------------------------------
@@ -186,7 +177,6 @@ class IconInfo:
 
 @dataclass(frozen=True)
 class NpMedia:
-    now: str  # "9:14"
     app: str
     paused: bool = False
     title: str | None = None
@@ -242,7 +232,7 @@ def content_for(state: NpState, now: datetime, clock: str, device: str, art: Art
         position += max(0.0, (now - state.updated_at).total_seconds())
     if duration is not None:
         position = min(position, duration)
-    return NpMedia(now=clock, app=state.app_name or APP_FALLBACK, paused=paused, title=state.title,
+    return NpMedia(app=state.app_name or APP_FALLBACK, paused=paused, title=state.title,
                    series=state.series, season=state.season, episode=state.episode, artist=state.artist,
                    album=state.album, position=max(0.0, position), duration=duration, art=art,
                    app_id=state.app_id, media_type=state.media_type, icon=icon)
@@ -343,10 +333,6 @@ def rect(x: float, y: float, w: float, h: float, r: float, fill: str, alpha: flo
     return Rect(round(x), round(y), round(w), round(h), r, fill, alpha)
 
 
-def clock_op(np: NpMedia) -> Text:
-    return text(np.now, CLOCK.size, CLOCK.weight, TEXT, FRAME / 2, CLOCK.base, "center")
-
-
 def pause_glyph(base: float, cap: Cap) -> list[NpOp]:
     ch = cap(TIMES.size, TIMES.weight)
     return [rect(MARGIN, base - ch, PAUSE_W, ch, PAUSE_R, TEXT),
@@ -421,11 +407,6 @@ def text_block(np: NpMedia, measure: Measure, cap: Cap) -> tuple[list[NpOp], flo
     return ops, hero_top, app_bottom - APP_ICON
 
 
-def bleeds_under_clock(art: ArtInfo) -> bool:
-    aspect = art.w / art.h
-    return aspect >= WIDE_MIN or aspect < PORTRAIT_MAX
-
-
 def art_ops(art: ArtInfo, text_top: float) -> list[NpOp]:
     aspect = art.w / art.h
     wash = Wash(art.tint, WASH_MIX)
@@ -445,7 +426,7 @@ def art_ops(art: ArtInfo, text_top: float) -> list[NpOp]:
 
 
 def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
-    """The icon's glow (neutral without an icon), then the app row, hero and detail as one block centred under the clock."""
+    """The icon's glow (neutral without an icon), then the app row, hero and detail as one block centred under the shared header."""
     n = NOART
     hero, detail = hero_and_detail(np)
     hpx, lines = fit_title(hero, n.one, n.two, measure)
@@ -453,7 +434,7 @@ def noart_ops(np: NpMedia, measure: Measure, cap: Cap) -> list[NpOp]:
     dpx, runs = fit_detail(detail, n.detail, measure) if detail else (0, [])
     hero_h = cap(hpx, BOLD) + (len(lines) - 1) * lead
     block = n.icon + n.gap_to_hero + hero_h + (GAP_HERO_DETAIL + cap(dpx, SEMIBOLD) if detail else 0)
-    top_limit = CLOCK.base + n.clock_gap
+    top_limit = BODY_TOP
     top = top_limit + (DETAIL_BASE - top_limit - block) / 2
     ops: list[NpOp] = [Glow(np.icon.glow if np.icon is not None else NEUTRAL_GLOW),
                        *app_row(np, MARGIN, top + n.icon, n.icon, n.name_px, n.icon_gap, W, measure, cap)]
@@ -480,8 +461,6 @@ def layout_now_playing(np: NpContent, measure: Measure, cap: Cap) -> NpOps:
         return NpOps(tuple(idle_ops(np, measure)), ())
     moving = tuple(progress_ops(np, measure, cap))
     if np.art is None:
-        return NpOps((*noart_ops(np, measure, cap), clock_op(np)), moving)
+        return NpOps(tuple(noart_ops(np, measure, cap)), moving)
     block, _, text_top = text_block(np, measure, cap)
-    clock = clock_op(np)
-    under = (Halo(clock, *CLOCK_HALO),) if bleeds_under_clock(np.art) else ()  # art under the clock needs a lift
-    return NpOps((*art_ops(np.art, text_top), *block, *under, clock), moving)
+    return NpOps((*art_ops(np.art, text_top), *block), moving)

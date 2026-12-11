@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from PIL import Image, ImageDraw
 
 from director.card.fonts import load_font
-from director.card.format import field_value, is_instant, wall_clock
+from director.card.format import field_value, is_instant
 from director.card.geo import MAX_ZOOM, TILE, View, fit, tiles_for
 from director.card.layout import (
     BG,
@@ -121,8 +121,7 @@ class CardRenderer:
         timed = [is_instant(ha.entity(f.entity_id), f.attribute) for f in card.fields]
         tracker = coords(ha.entity(card.map.tracker_entity)) if card.map is not None else None
         content = decide(card, values, has_coords=tracker is not None, map_usable=map_tiles.usable(api_key),
-                         has_image=image is not None, ha_connected=ha.connected, timed=timed,
-                         clock=wall_clock(now, self._tz))
+                         has_image=image is not None, ha_connected=ha.connected, timed=timed)
         frame = Image.new("RGB", (self._size, self._size), _rgb(BG))
         missing: tuple[tuple[int, int, int], ...] = ()
         for op in layout_card(content, measure):

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from director.card.header.tokens import BODY_TOP, RESERVE
 from director.card.layout import TEXT, TEXT2, Dot, Rect, Text
 from director.card.np_layout import (
     FRAME,
@@ -31,17 +32,17 @@ from director.now_playing_state import NpState
 MEASURE, CAP = metrics(2.0)  # the design's paint scale: 2x at 1088
 ART = {"tv": ArtInfo(1920, 1080, "#192a2f"), "music": ArtInfo(1200, 1200, "#341b14"),
        "long": ArtInfo(1920, 1080, "#262b1c")}
-TV = NpMedia(now="9:14", app="Apple TV+", title="Woe’s Hollow", series="Severance", season=2, episode=4,
+TV = NpMedia(app="Apple TV+", title="Woe’s Hollow", series="Severance", season=2, episode=4,
              position=23 * 60 + 14, duration=41 * 60 + 2, art=ART["tv"])
 # v2's five states, as card content (still the layout's edge cases).
 STATES = {
     "tv": TV,
-    "music": NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
+    "music": NpMedia(app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
                      position=102, duration=231, art=ART["music"]),
     "paused": NpMedia(**{**TV.__dict__, "paused": True}),
-    "noart": NpMedia(now="9:14", app="Channels", title="The Keeper’s Log", series="Harbor Lights", season=1,
+    "noart": NpMedia(app="Channels", title="The Keeper’s Log", series="Harbor Lights", season=1,
                      episode=3, position=14 * 60 + 2, duration=38 * 60 + 47),
-    "long": NpMedia(now="9:14", app="Netflix", series="Harbor Lights: The Complete Coastal Chronicles", season=3,
+    "long": NpMedia(app="Netflix", series="Harbor Lights: The Complete Coastal Chronicles", season=3,
                     episode=11,
                     title="The Night Everyone at the Lighthouse Finally Remembered Why They Came Back",
                     position=5 * 60 + 40, duration=52 * 60 + 10, art=ART["long"]),
@@ -90,9 +91,10 @@ def test_every_run_stays_inside_the_margins_and_every_box_inside_the_frame(case:
 
 
 @pytest.mark.parametrize("case", [k for k, v in EDGE_CASES.items() if isinstance(v, NpMedia)])
-def test_the_clock_is_drawn_whole_centred_at_the_top(case: str) -> None:
-    clocks = [op for op in texts(EDGE_CASES[case]) if op.base == 121]
-    assert [(op.s, op.x, op.align, op.size, op.weight) for op in clocks] == [("9:14", FRAME / 2, "center", 84, 600)]
+def test_the_card_draws_no_clock_and_its_text_clears_the_shared_header(case: str) -> None:
+    runs = texts(EDGE_CASES[case])
+    assert not [op for op in runs if op.size == 84 or op.s == "9:14"]
+    assert all(op.base - CAP(op.size, op.weight) >= RESERVE for op in runs), case
 
 
 def test_a_long_episode_title_is_cut_but_the_season_and_episode_stay() -> None:
@@ -157,10 +159,10 @@ def test_an_episode_without_its_own_title_spells_out_season_and_episode() -> Non
 
 DS9 = "Star Trek: Deep Space Nine"
 HERO_STATES = {
-    "title-only": NpMedia(now="9:14", app="Example+", title=DS9, media_type="video"),
-    "partial": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, media_type="video"),
-    "season": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, season=2, media_type="video"),
-    "full": NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, season=2, episode=5,
+    "title-only": NpMedia(app="Example+", title=DS9, media_type="video"),
+    "partial": NpMedia(app="Example+", title="Cardassians", series=DS9, media_type="video"),
+    "season": NpMedia(app="Example+", title="Cardassians", series=DS9, season=2, media_type="video"),
+    "full": NpMedia(app="Example+", title="Cardassians", series=DS9, season=2, episode=5,
                     media_type="video"),
 }
 
@@ -179,15 +181,15 @@ def test_the_hero_never_changes_as_metadata_arrives(art) -> None:
     (HERO_STATES["season"], DS9, [("Season 2", TEXT2), ("  ", TEXT2), ("Cardassians", TEXT)]),
     (HERO_STATES["partial"], DS9, [("Cardassians", TEXT)]),
     (HERO_STATES["title-only"], DS9, []),
-    (NpMedia(now="9:14", app="Example+", series=DS9, season=2, episode=5), DS9, [("Season 2 · Episode 5", TEXT2)]),
-    (NpMedia(now="9:14", app="Example+", title="Cardassians", series=DS9, episode=5), DS9,
+    (NpMedia(app="Example+", series=DS9, season=2, episode=5), DS9, [("Season 2 · Episode 5", TEXT2)]),
+    (NpMedia(app="Example+", title="Cardassians", series=DS9, episode=5), DS9,
      [("E5", TEXT2), ("  ", TEXT2), ("Cardassians", TEXT)]),
-    (NpMedia(now="9:14", app="Example+", title="Metropolis", album="Restored", media_type="video"), "Metropolis", []),
-    (NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
+    (NpMedia(app="Example+", title="Metropolis", album="Restored", media_type="video"), "Metropolis", []),
+    (NpMedia(app="Music", title="Glass Horizon", artist="The Quiet Hours", album="Low Tide",
              media_type="music"), "Glass Horizon", [("The Quiet Hours · Low Tide", TEXT2)]),
-    (NpMedia(now="9:14", app="Music", title="Glass Horizon", artist="The Quiet Hours"), "Glass Horizon",
+    (NpMedia(app="Music", title="Glass Horizon", artist="The Quiet Hours"), "Glass Horizon",
      [("The Quiet Hours", TEXT2)]),
-    (NpMedia(now="9:14", app="Example+"), "Example+", []),
+    (NpMedia(app="Example+"), "Example+", []),
 ])
 def test_hero_and_detail(content: NpMedia, hero: str, detail: list) -> None:
     assert hero_and_detail(content) == (hero, detail)
@@ -256,7 +258,7 @@ def test_the_position_holds_while_paused_or_seeking() -> None:
 def test_media_content_carries_the_metadata_and_falls_back_for_a_missing_app_name() -> None:
     art = ArtInfo(1920, 1080, "#192a2f")
     content = content_for(playing(app_name=None, duration=None, media_type="tv"), NOW, "9:14", "Den", art)
-    assert content == NpMedia(now="9:14", app="Apple TV", title="Woe’s Hollow", position=100.0, duration=None,
+    assert content == NpMedia(app="Apple TV", title="Woe’s Hollow", position=100.0, duration=None,
                               art=art, app_id="com.apple.TVWatchList", media_type="tv")
 
 
@@ -299,10 +301,10 @@ def test_landscape_art_from_1_3_to_1_bleeds_across_the_top(w: int, h: int) -> No
 
 
 @pytest.mark.parametrize(("w", "h"), [(1290, 1000), (1, 1), (9, 10)])
-def test_near_square_art_is_a_centred_tile_from_176(w: int, h: int) -> None:
+def test_near_square_art_is_a_centred_tile_from_the_header_reserve(w: int, h: int) -> None:
     content = NpMedia(**{**TV.__dict__, "art": ArtInfo(w, h, "#192a2f")})
     (art,) = [op for op in static_of(content) if isinstance(op, Art)]
-    assert art.y == 176 and art.r == 24 and art.shadow is not None and art.fade is None
+    assert art.y == RESERVE == 190 and art.r == 24 and art.shadow is not None and art.fade is None
     assert abs(art.x + art.w / 2 - FRAME / 2) <= 0.5
     assert not [op for op in static_of(content) if isinstance(op, Bleed)]
 
@@ -338,8 +340,8 @@ def test_without_art_the_app_row_is_a_136_px_icon_then_the_name_at_56_and_a_glow
     assert hero.size == 152 and hero.base == round(icon.y + 136 + 64 + CAP(152, 700))  # text bases are whole px
     detail = [op for op in static_of(content) if isinstance(op, Text) and hero.base < op.base < 956]  # above the bar
     assert {op.size for op in detail} == {64}
-    # the block (icon top to detail baseline) is centred between the clock's foot and the bar's air
-    top_limit, bottom_limit = 121 + 40, 956 - 56
+    # the block (icon top to detail baseline) is centred between the header's body line and the bar's air
+    top_limit, bottom_limit = BODY_TOP, 956 - 56
     assert abs((icon.y - top_limit) - (bottom_limit - max(op.base for op in detail))) <= 1
 
 

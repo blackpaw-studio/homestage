@@ -14,7 +14,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 
-from director.card.format import clock_time, field_value, instant, minutes_left, percent_value, span, wall_clock
+from director.card.format import clock_time, field_value, instant, minutes_left, percent_value, span
 from director.card.render import HaView
 from director.rules import Card
 
@@ -25,7 +25,6 @@ SECONDS_PER_MIN = 60
 
 @dataclass(frozen=True)
 class ProgressContent:
-    clock: str  # "7:30"
     title: str  # the card's title, grey, alone at the left margin
     hero: str  # "Done 7:48 PM": the end field's label, then the end as a local time
     details: tuple[str, ...]  # formatted, hidden values dropped; at most 3
@@ -37,7 +36,6 @@ class ProgressContent:
 
 @dataclass(frozen=True)
 class PanelContent:
-    clock: str
     title: str
     hero: str | None  # "Done 2:14 PM"; None without an end
     details: tuple[str, ...]  # the first sits after the title, the rest on the bottom row
@@ -62,7 +60,7 @@ def panel_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> PanelCon
     else:
         percent = percent_value(*entity(roles.percent)) if roles.percent is not None else None
         fraction, hero, remaining = None if percent is None else percent / 100, None, None
-    return PanelContent(clock=wall_clock(now, tz), title=card.title, hero=hero, details=details, fraction=fraction,
+    return PanelContent(title=card.title, hero=hero, details=details, fraction=fraction,
                         percent=None if fraction is None else f"{round(fraction * 100)}%", remaining=remaining)
 
 
@@ -85,7 +83,6 @@ def progress_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> Progr
     fraction = _fraction(now, start, end, percent)
     details = tuple(v for i in roles.details if (v := field_value(*entity(i), now, tz)) is not None)
     return ProgressContent(
-        clock=wall_clock(now, tz),
         title=card.title,
         hero=card.fields[roles.end].label + (f" {clock_time(end, tz)}" if moment_known else ""),
         details=details,

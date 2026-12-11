@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple
 
 from director.card import DESIGN_SIZE
+from director.card.header.tokens import BODY_TOP, FRAME
 from director.rules import Card
 
 DESIGN = DESIGN_SIZE
@@ -104,9 +105,9 @@ FULL = Params(
     slot=Slot(w=0, h=440, gap=80, r=56, pad=72, label=56, value=(200, 184, 168, 152, 136, 120)))
 WAIT_HEADER = Header(image=200, image_gap=40, title=(120, 104, 88, 72), title2=(88, 72), gap=96)
 WAIT_SIZE, DOT, DOT_GAP = 80, 24, 24
-# The header clock: above the title, below the lead (69 px at 1088). Its cap height is centred on the
-# header row; Inter's digits stand CAP × size tall, so the row only grows if they outgrow it.
-CLOCK_SIZE, CLOCK_WEIGHT, CLOCK_GAP, CAP = 136, VALUE, 48, 0.73
+CAP = 0.73  # a face's cap height as a share of its size
+# The shared header (director.card.header) owns the top of the frame: the card's first ink starts at BODY_TOP.
+BODY_TOP_D = BODY_TOP * DESIGN / FRAME
 
 
 class Box(NamedTuple):
@@ -130,7 +131,6 @@ class CardContent:
     map: bool
     waiting: bool
     lead: int | None = None  # the field shown as the lead line
-    clock: str | None = None  # the header clock ("7:46"); None draws none
 
     @property
     def variant(self) -> Variant:
@@ -194,7 +194,7 @@ def visible(value: str | None) -> bool:
 
 
 def decide(card: Card, values: Sequence[str | None], *, has_coords: bool, map_usable: bool,
-           has_image: bool, ha_connected: bool, timed: Sequence[bool] = (), clock: str | None = None) -> CardContent:
+           has_image: bool, ha_connected: bool, timed: Sequence[bool] = ()) -> CardContent:
     """`values[i]` is field i's formatted value (None = hidden);
     `timed[i]` says it shows a moment. The first visible timed field that isn't the highlight leads."""
     fields = tuple(FieldView(f.label, v) for f, v in zip(card.fields, values, strict=True))
@@ -210,7 +210,6 @@ def decide(card: Card, values: Sequence[str | None], *, has_coords: bool, map_us
         map=card.map is not None and has_coords and map_usable,
         waiting=not ha_connected,
         lead=lead,
-        clock=clock,
     )
 
 
@@ -229,14 +228,16 @@ def layout_card(card: CardContent, measure: Measure) -> tuple[Op, ...]:
 
 def _map_layout(card: CardContent, hi: FieldView | None, lead: FieldView | None, rest: list[FieldView],
                 measure: Measure) -> tuple[Op, ...]:
-    """The map across the top (about 40 %), the highlight tile beside it, the text stack below."""
+    """The map under the shared header (about 40 %), the highlight tile beside it, the text stack below."""
     p, m = MAP, MAP.margin
     inner = DESIGN - 2 * m
     map_w = inner - p.slot.w - p.slot.gap if hi is not None else inner
     ranks = _rank(hi, lead, inner, p.slot.w, p, measure)
-    ops: list[Op] = [Picture("map", m, m, map_w, MAP_H, MAP_R)]
+    map_h = MAP_H - (BODY_TOP_D - m)  # starts under the shared header; the text stack keeps its place below
+    ops: list[Op] = [Picture("map", m, BODY_TOP_D, map_w, map_h, MAP_R)]
     if hi is not None:
-        ops += _highlight(Box(m + map_w + p.slot.gap, m, p.slot.w, MAP_H), hi, p.slot, ranks.highlight, measure)
+        ops += _highlight(Box(m + map_w + p.slot.gap, BODY_TOP_D, p.slot.w, map_h), hi, p.slot, ranks.highlight,
+                          measure)
     top = m + MAP_H + PANEL_GAP
     ops += _stack(Box(m, top, inner, DESIGN - m - top), card, lead, rest, p, ranks, measure, max_lines=1)
     return tuple(ops)
@@ -246,7 +247,7 @@ def _full_layout(card: CardContent, hi: FieldView | None, lead: FieldView | None
                  measure: Measure) -> tuple[Op, ...]:
     """The same stack scaled up to the whole frame, the highlight tile across the bottom."""
     p, m = FULL, FULL.margin
-    area = Box(m, m, DESIGN - 2 * m, DESIGN - 2 * m)
+    area = Box(m, BODY_TOP_D, DESIGN - 2 * m, DESIGN - m - BODY_TOP_D)
     ranks = _rank(hi, lead, area.w, area.w, p, measure)
     ops: list[Op] = []
     if hi is not None:
@@ -285,7 +286,7 @@ def _first_fit(s: str, ladder: Sequence[float], weight: int, w: float, measure: 
 def _stack(box: Box, card: CardContent, lead: FieldView | None, rest: list[FieldView], p: Params, ranks: Ranks,
            measure: Measure, max_lines: int) -> list[Op]:
     """Header, then the lead line, then the field rows, top-aligned in `box`."""
-    ops, head_h = _header(box, card.title, card.image, card.clock, p.header, measure, max_lines)
+    ops, head_h = _header(box, card.title, card.image, p.header, measure, max_lines)
     y = box.y + head_h + p.header.gap
     if lead is not None and ranks.lead is not None:
         lead_ops, lead_h = _lead(Box(box.x, y, box.w, 0), lead, ranks.lead, p.lead, measure)
@@ -299,8 +300,8 @@ def _stack(box: Box, card: CardContent, lead: FieldView | None, rest: list[Field
 
 def _waiting_layout(card: CardContent, measure: Measure) -> tuple[Op, ...]:
     p, m = FULL, FULL.margin
-    area = Box(m, m, DESIGN - 2 * m, DESIGN - 2 * m)
-    head_ops, head_h = _header(area, card.title, False, card.clock, WAIT_HEADER, measure, max_lines=2)  # no HA image
+    area = Box(m, BODY_TOP_D, DESIGN - 2 * m, DESIGN - m - BODY_TOP_D)
+    head_ops, head_h = _header(area, card.title, False, WAIT_HEADER, measure, max_lines=2)  # no HA image
     mid = area.y + head_h + (area.h - head_h) / 2  # centre of the space under the title
     # Three static dots, not a spinner: the frame can sit unchanged for 30 s.
     dots = tuple(Dot(DESIGN / 2 + i * (DOT + DOT_GAP) - DOT / 2, mid - 64 - DOT, DOT, TEXT3) for i in (-1, 0, 1))
@@ -308,11 +309,10 @@ def _waiting_layout(card: CardContent, measure: Measure) -> tuple[Op, ...]:
     return (*head_ops, *dots, line)
 
 
-def _header(box: Box, title: str, image: bool, clock: str | None, p: Header, measure: Measure,
+def _header(box: Box, title: str, image: bool, p: Header, measure: Measure,
             max_lines: int) -> tuple[list[Op], float]:
-    """Title row: an optional image (centre-cropped square, radius 25 %), the title, and the clock
-    right-aligned opposite. The title's width leaves room for the widest h:mm, so it never resizes
-    as the minutes change."""
+    """Title row: an optional image (centre-cropped square, radius 25 %) and the title. The row's first ink sits at
+    `box.y`: the image's top, or without an image the title's cap line."""
     ops: list[Op] = []
     x, w, img_h = box.x, box.w, 0.0
     if image:
@@ -320,27 +320,14 @@ def _header(box: Box, title: str, image: bool, clock: str | None, p: Header, mea
         x += p.image + p.image_gap
         w -= p.image + p.image_gap
         img_h = p.image
-    if clock is not None:
-        w -= _widest_clock(measure) + CLOCK_GAP
     size, lines = _fit_title(title, w, p, measure, max_lines)
     line_h = size * LINE
     text_h = line_h * len(lines)
-    h = max(img_h, text_h, CAP * CLOCK_SIZE if clock is not None else 0.0)
-    y0 = box.y + (h - text_h) / 2
+    lift = 0.0 if image else size * (BASE - CAP)  # the space above the first cap line
+    h = max(img_h, text_h - lift)
+    y0 = box.y + (h - text_h) / 2 if image else box.y - lift
     ops += [Text(x, y0 + i * line_h + size * BASE, size, TITLE, TEXT, s) for i, s in enumerate(lines)]
-    if clock is not None:
-        base = box.y + (h + CAP * CLOCK_SIZE) / 2
-        ops.append(Text(box.x + box.w, base, CLOCK_SIZE, CLOCK_WEIGHT, TEXT, clock, "right"))
     return ops, h
-
-
-def _widest_clock(measure: Measure) -> float:
-    """The widest h:mm. Kerning is off, so a string's advance is the sum of its characters'."""
-    def widest(chars: Sequence[str]) -> float:
-        return max(measure(c, CLOCK_SIZE, CLOCK_WEIGHT) for c in chars)
-
-    hour = widest([str(h) for h in range(1, 13)])
-    return hour + measure(":", CLOCK_SIZE, CLOCK_WEIGHT) + widest("012345") + widest("0123456789")
 
 
 def _fit_title(title: str, w: float, p: Header, measure: Measure, max_lines: int) -> tuple[float, list[str]]:

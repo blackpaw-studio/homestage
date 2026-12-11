@@ -20,7 +20,7 @@ from director.card.camera import Camera, PlacedTile, ease, project, target_camer
 from director.card.delivery_layout import DeliveryContent, layout_delivery
 from director.card.delivery_phase import countdown_minutes, distance_text, phase_for
 from director.card.fonts import load_font
-from director.card.format import clock_time, humanize_code, instant, raw_text, wall_clock
+from director.card.format import clock_time, humanize_code, instant, raw_text
 from director.card.geo import LatLon, haversine_m
 from director.card.layout import BG, TEXT, js_round
 from director.card.render import (
@@ -213,7 +213,6 @@ class DeliveryRenderer:
 
     def _content(self, phase: Phase, inputs: Inputs, now: datetime, attribution: str | None) -> DeliveryContent:
         return DeliveryContent(
-            clock=wall_clock(now, self._tz),
             phase=phase,
             detail=detail_line(phase, inputs),
             minutes=countdown_minutes(inputs.eta, now),

@@ -20,6 +20,7 @@ from director.card.delivery_layout import FRAME
 from director.card.camera import Camera, target_camera
 from director.card.delivery_render import fade_scrim, fade_t, map_points, read_inputs
 from director.card.feed import CardFeed, FeedDeps
+from director.card.format import wall_clock
 from director.card.render import CardRenderer
 from director.rules import CardSource
 from tests.card_scenes import D_ETA, D_HOME, MAPBOX, DELIVERY_APP, TZ, delivery_entities, fake_tile
@@ -119,7 +120,7 @@ class TracingRenderer:
         self.frames.append(Frame(self.clock.monotonic(), now, m.phase, m.fade.old if m.fade else None,
                                  fade_t(m.fade, now), m.camera.zoom if m.camera else None, m.camera, target,
                                  expected, painted,
-                                 result.animating, result.content.clock))
+                                 result.animating, wall_clock(now, TZ)))
         return result
 
 

@@ -4,12 +4,14 @@ Regenerate the baselines only with `uv run --frozen python scripts/card-baseline
 (orchestrator sign-off needed; see the script).
 """
 
+import math
+
 import pytest
 from PIL import Image, ImageChops
 
 from director.card.geo import fit
 from director.card.layout import DESIGN, Picture, layout_card
-from director.card.render import MAP_PAD, CardRenderer, measure
+from director.card.render import HOME_INNER, MAP_PAD, CardRenderer, measure
 from director.map_tiles import MapTiles
 from tests.card_scenes import (
     COURIER,
@@ -64,16 +66,25 @@ def _expected_px(point, view, area: Picture) -> tuple[float, float]:
     return (area.x + x) * k, (area.y + y) * k
 
 
-def _centroid(frame: Image.Image, color, box) -> tuple[float, float]:
+def _centroid(frame: Image.Image, color, box, within: float | None = None, tint: int = 0) -> tuple[float, float]:
+    """The centroid of the `color` pixels in `box`; `within` keeps only those this close to the box's centre
+    (a neighbouring marker's ring of the same colour can reach into the box), and `tint` accepts pixels off the
+    colour by up to that much per channel (a neighbouring marker's glow tints what it covers)."""
     xs, ys = [], []
     x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     for y in range(y0, y1):
         for x in range(x0, x1):
-            if frame.getpixel((x, y)) == color:
+            if within is not None and math.hypot(x + 0.5 - cx, y + 0.5 - cy) > within:
+                continue
+            if all(abs(a - b) <= tint for a, b in zip(frame.getpixel((x, y)), color)):
                 xs.append(x + 0.5)
                 ys.append(y + 0.5)
     assert xs, f"no {color} pixels in {box}"
     return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+HALO_TINT = 60  # per channel: the courier's halo (22 % gold) over the white disc, as the map is now shorter
 
 
 def test_markers_sit_exactly_on_their_own_coordinates():
@@ -85,7 +96,9 @@ def test_markers_sit_exactly_on_their_own_coordinates():
     gx, gy = _centroid(frame, GOLD, (int(cx) - 20, int(cy) - 20, int(cx) + 20, int(cy) + 20))
     assert abs(gx - cx) <= 1 and abs(gy - cy) <= 1
     hx, hy = _expected_px(HOME, view, area)
-    wx, wy = _centroid(frame, WHITE, (int(hx) - 30, int(hy) - 30, int(hx) + 30, int(hy) + 30))
+    disc = HOME_INNER / 2 * SIZE / DESIGN  # the home marker's white disc; the courier's ring is a marker away
+    wx, wy = _centroid(frame, WHITE, (round(hx) - 30, round(hy) - 30, round(hx) + 30, round(hy) + 30), within=disc + 1,
+                      tint=HALO_TINT)
     assert abs(wx - hx) <= 1 and abs(wy - hy) <= 1
 
 
@@ -119,21 +132,6 @@ def test_the_frame_is_the_requested_size():
     result = CardRenderer(720, TZ).render(scene.card, scene.ha, NOW, image=None, tile=lambda z, x, y: None,
                                           map_tiles=TILES, api_key=None)
     assert result.image.size == (720, 720)
-
-
-def test_the_clock_reads_the_injected_now_in_the_directors_zone():
-    from datetime import timedelta
-
-    scene = SCENES["map-highlight-image"]
-    renderer = CardRenderer(SIZE, TZ)
-
-    def clock_at(now):
-        return renderer.render(scene.card, scene.ha, now, image=None, tile=lambda z, x, y: None, map_tiles=TILES,
-                               api_key=None).content.clock
-
-    assert clock_at(NOW) == "7:30"
-    assert clock_at(NOW + timedelta(seconds=59)) == "7:30"
-    assert clock_at(NOW + timedelta(seconds=60)) == "7:31"
 
 
 # ---- the progress layout --------------------------------------------------------------------------

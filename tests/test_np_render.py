@@ -10,7 +10,6 @@ import json
 from dataclasses import replace
 from datetime import timedelta
 from functools import cache
-from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops, ImageFilter
@@ -141,7 +140,6 @@ def test_the_cache_follows_the_item_and_the_minute() -> None:
     artwork = NP_SCENES["np-tv"].artwork()
     first = renderer.render(TV, NOW, artwork=artwork, device=DEVICE)
     later = renderer.render(TV, NOW + timedelta(minutes=1), artwork=artwork, device=DEVICE)
-    assert first.content.now == "9:14" and later.content.now == "9:15"
     assert ImageChops.difference(later.image, reference(later, artwork)).getbbox() is None
     other = renderer.render(replace(TV, title="Hello, Ms. Cobel"), NOW, artwork=artwork, device=DEVICE)
     assert ImageChops.difference(other.image, reference(other, artwork)).getbbox() is None
@@ -159,32 +157,3 @@ def test_a_down_device_renders_its_idle_line() -> None:
     result = renderer.render(replace(TV, status="connecting", play_state="unknown"), NOW, artwork=None,
                              device=DEVICE)
     assert not isinstance(result.content, NpMedia) and result.content.line == "Waiting for Living Room"
-
-
-V3_SHOTS = Path(__file__).resolve().parents[1] / "docs/design/np-v3/shots"  # mock.py's renders, normative
-V3_STATES = {"a-tv-poster": "np-poster", "b-tv-noart": "np-tv-noart", "c-title-only": "np-title-only",
-             "c2-title-only-no-icon": "np-no-icon", "d-movie-still": "np-movie", "e-music": "np-music"}
-
-
-def _mock_inputs(scene):
-    """The scene's art and icon as mock.py feeds them: straight from the PNG, not through the decoder."""
-    art = None if scene.art is None else Image.open(ASSETS / f"art-{scene.art}.png").convert("RGB")
-    icon = None if scene.icon is None else Image.open(ASSETS / f"icon-{scene.icon}.png").convert("RGB")
-    return art, icon
-
-
-@pytest.mark.parametrize("shot", sorted(V3_STATES))
-def test_frames_match_the_v3_mockups(shot: str) -> None:
-    """Fed the mockup's own inputs, the card paints its shot exactly (pinned like the baselines)."""
-    scene = NP_SCENES[V3_STATES[shot]]
-    art, icon = _mock_inputs(scene)
-    renderer = NowPlayingRenderer(SIZE, TZ, icons=lambda _bundle: icon)
-    frame = renderer.render(scene.state, NOW, artwork=art, device=DEVICE).image
-    assert ImageChops.difference(frame, Image.open(V3_SHOTS / f"{shot}.png").convert("RGB")).getbbox() is None
-
-
-def test_the_delivery_card_matches_the_v3_mockup() -> None:
-    from tests.card_scenes import SCENES, render_scene
-
-    frame = render_scene(SCENES["delivery-near"], SIZE).image
-    assert ImageChops.difference(frame, Image.open(V3_SHOTS / "delivery-near.png").convert("RGB")).getbbox() is None

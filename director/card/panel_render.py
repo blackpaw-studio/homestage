@@ -1,8 +1,8 @@
 """Paints the live-video panel's overlay frame: straight-alpha RGBA for ffmpeg's overlay filter.
 
 The frame is FRAME wide and FRAME + PANEL_MAX_H tall:
-- the top FRAME rows are what goes over the video: the top scrim, the clock's soft shadow and the
-  clock, then the panel's tint, hairline edge and its text and bar. Everything else is clear;
+- the top FRAME rows are what goes over the video: the top scrim (the shared header paints the clock over it),
+  then the panel's tint, hairline edge and its text and bar. Everything else is clear;
 - the rows below are the mask strip ffmpeg clips the frosted blur with. Its first PW columns carry
   the panel's rounded shape in their ALPHA (ffmpeg's `alphaextract` reads alpha), placed at the
   panel's offset inside the tallest panel's box, so a shorter panel is clipped to its own shape.
@@ -16,9 +16,9 @@ from __future__ import annotations
 from datetime import datetime, tzinfo
 from typing import Any
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw
 
-from director.card.delivery_layout import CLOCK, FRAME
+from director.card.delivery_layout import FRAME
 from director.card.fonts import load_font
 from director.card.layout import BG, TEXT, Op, Rect, Text
 from director.card.panel_layout import (
@@ -30,7 +30,6 @@ from director.rules import Card
 OVERLAY_SIZE = (FRAME, FRAME + PANEL_MAX_H)
 # The top scrim behind the clock: bg at 0.70 held to row 150, then easing to clear at row 300.
 SCRIM_HOLD, SCRIM_END, SCRIM_ALPHA = 150, 300, 0.70
-SHADOW_ALPHA, SHADOW_BLUR, SHADOW_DROP = 150, 10, 2  # the clock's soft shadow, for a bright video
 BLACK = (0, 0, 0)
 
 
@@ -40,7 +39,6 @@ class PanelRenderer:
     def render(self, content: PanelContent) -> Image.Image:
         frame = Image.new("RGBA", OVERLAY_SIZE, (0, 0, 0, 0))
         _composite(frame, _scrim(), BG, (0, 0))
-        _clock(frame, content.clock)
         h, ops = layout_panel(content, measure)
         y0 = FRAME - PANEL_INSET - h
         shape = rounded_mask((PW, h), PANEL_R)
@@ -87,15 +85,6 @@ def _scrim() -> Image.Image:
     column = Image.new("L", (1, SCRIM_END))
     column.putdata([round(255 * alpha(y)) for y in range(SCRIM_END)])
     return column.resize((FRAME, SCRIM_END), Image.NEAREST)
-
-
-def _clock(frame: Image.Image, clock: str) -> None:
-    font = load_font(CLOCK.weight, CLOCK.size)
-    shadow = Image.new("L", (FRAME, SCRIM_END), 0)
-    ImageDraw.Draw(shadow).text((FRAME / 2, CLOCK.base + SHADOW_DROP), clock, font=font, fill=SHADOW_ALPHA,
-                                anchor="ms")
-    _composite(frame, shadow.filter(ImageFilter.GaussianBlur(SHADOW_BLUR)), BLACK, (0, 0))
-    _paint(frame, Text(FRAME / 2, CLOCK.base, CLOCK.size, CLOCK.weight, TEXT, clock, "center"))
 
 
 def _hairline(w: int, h: int) -> Image.Image:

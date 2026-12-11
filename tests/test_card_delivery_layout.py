@@ -12,6 +12,8 @@ from director.card.delivery_layout import (
     DeliveryContent,
     layout_delivery,
 )
+from director.card.header.tokens import RESERVE
+from director.card.header.type import CAP
 from director.card.layout import GOLD, TEXT, TEXT2, Rect, Text
 from director.card.render import measure
 
@@ -19,13 +21,13 @@ SPEC = json.loads((Path(__file__).parent / "fixtures/cards/type-spec-c.json").re
 ATTRIBUTION = "© Mapbox © OpenStreetMap"
 # the mockup's data
 SAMPLE = {
-    "prep": DeliveryContent(clock="7:10", phase="preparing", detail="Corner Noodle Bar", minutes=36,
+    "prep": DeliveryContent(phase="preparing", detail="Corner Noodle Bar", minutes=36,
                             eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
-    "otw": DeliveryContent(clock="7:30", phase="on_the_way", detail="From Corner Noodle Bar", minutes=16,
+    "otw": DeliveryContent(phase="on_the_way", detail="From Corner Noodle Bar", minutes=16,
                            eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
-    "near": DeliveryContent(clock="7:42", phase="nearby", detail="0.9 km away", minutes=4, eta="7:46 PM",
+    "near": DeliveryContent(phase="nearby", detail="0.9 km away", minutes=4, eta="7:46 PM",
                             pin="31", attribution=ATTRIBUTION),
-    "door": DeliveryContent(clock="7:46", phase="at_door", detail=None, minutes=0, eta="7:46 PM", pin="31",
+    "door": DeliveryContent(phase="at_door", detail=None, minutes=0, eta="7:46 PM", pin="31",
                             attribution=ATTRIBUTION),
 }
 FRAME = 1088
@@ -42,18 +44,19 @@ def texts(ops) -> list[Text]:
 @pytest.mark.parametrize("key", ["prep", "otw", "near", "door"])
 def test_every_text_run_matches_the_mockup(key):
     ops = texts(layout_delivery(SAMPLE[key], measure))
-    want = SPEC[f"c-lockscreen/{key}"]
+    want = SPEC[f"c-lockscreen/{key}"][1:]  # the mockup's first run is its clock; the shared header draws that now
     assert sorted(op.s for op in ops) == sorted(r["text"].replace(" ", " ") for r in want)
     for run in want:
         op = next(o for o in ops if o.s == run["text"])
         assert op.align == "left"
-        if op.s == SAMPLE[key].clock:  # NP v3 enlarged the shared clock: 84/600 on baseline 121, still centred
-            assert (op.size, op.weight, op.base) == (84, 600, 121), op
-            assert abs(op.x + measure(op.s, op.size, op.weight) / 2 - FRAME / 2) <= 1, op
-            continue
         assert (op.size, op.weight, rgb(op.color)) == (run["px"], int(run["weight"]), run["color"]), op
         assert abs(op.x - run["x"]) <= 1, (op.s, op.x, run["x"])
         assert abs(op.base - run["baseline"]) <= 1, (op.s, op.base, run["baseline"])
+
+
+@pytest.mark.parametrize("key", ["prep", "otw", "near", "door"])
+def test_nothing_is_drawn_in_the_shared_header_band(key):
+    assert all(op.base - CAP * op.size >= RESERVE for op in texts(layout_delivery(SAMPLE[key], measure)))
 
 
 @pytest.mark.parametrize("key,lit", [("prep", 1), ("otw", 2), ("near", 3), ("door", 4)])

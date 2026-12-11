@@ -38,7 +38,7 @@ def test_start_and_end_give_the_fraction_and_both_times():
     assert got.hero == "Done 7:48 PM"
     assert got.fraction == pytest.approx(32 / 50)
     assert (got.elapsed, got.remaining, got.done) == ("32 min", "−18 min", False)
-    assert (got.clock, got.title) == ("7:30", "Laundry")
+    assert got.title == "Laundry"
 
 
 def test_percent_wins_over_start_and_derives_the_elapsed_time():
@@ -132,7 +132,7 @@ def panel(c: Card, view: FakeHaView, now=NOW):
 def test_the_panel_has_the_progress_cards_hero_remaining_time_and_details():
     got = panel(card(start=1, details=(3, 4)), ha(end=stamp(18 * MIN), start=stamp(-32 * MIN),
                                                     cycle=ent("Rinse"), program=ent("Cottons")))
-    assert (got.clock, got.title, got.hero, got.remaining) == ("7:30", "Laundry", "Done 7:48 PM", "−18 min")
+    assert (got.title, got.hero, got.remaining) == ("Laundry", "Done 7:48 PM", "−18 min")
     assert got.details == ("Rinse", "Cottons")
     assert got.fraction == pytest.approx(32 / 50) and got.percent == "64%"
 

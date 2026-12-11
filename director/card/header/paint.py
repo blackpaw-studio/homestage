@@ -46,6 +46,13 @@ def _layer(color: tuple[int, int, int], alpha: Image.Image) -> Image.Image:
     return layer
 
 
+def ink_mask(pose: HeaderPose, size: tuple[int, int]) -> Image.Image:
+    """The header's glyphs as an L mask of `size` (the frame's top band), 255 where a glyph is drawn."""
+    if pose.clock is None:
+        return Image.new("L", size, 0)
+    return _glyph_mask(clock_glyphs(pose.clock), size, size[0] / FRAME)
+
+
 def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
     """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
     if pose.clock is None:

@@ -4,7 +4,7 @@ Every frame is painted at 2× and downsampled with LANCZOS, as the design is. Te
 go through the shared op painter; the wash, scrims and artwork are the design's recipes, the
 scrims built with the delivery card's row masks.
 
-The static layer (wash, scrims, artwork, text block, clock) is painted once per item and minute
+The static layer (wash, scrims, artwork, text block) is painted once per item
 and kept at both scales. While something plays, each frame repaints the moving ops (bar and times)
 over the 2× layer and downsamples only the bottom band, so a frame costs a band, not a card.
 `paint()` is the one-pass reference the cache must equal.
@@ -33,7 +33,6 @@ from director.card.np_layout import (
     Bleed,
     Cap,
     Glow,
-    Halo,
     Icon,
     IconInfo,
     Measure,
@@ -103,18 +102,6 @@ def _scrim(canvas: Image.Image, op: Scrim, k: float) -> None:
     canvas.paste(_rgb(op.color), (0, 0, *canvas.size), mask)
 
 
-def _halo(canvas: Image.Image, op: Halo, k: float) -> None:
-    """The text's glyphs as a blurred dark mask, in a band around the text only."""
-    pad = js_round((op.blur * 3 + op.text.size) * k)
-    y0 = max(0, js_round(op.text.base * k) - pad)
-    y1 = min(canvas.height, js_round(op.text.base * k) + pad)
-    band = Image.new("RGB", (canvas.width, y1 - y0), "black")
-    paint_op(band, replace(op.text, base=op.text.base - y0 / k, color="#ffffff"), k)
-    mask = band.convert("L").filter(ImageFilter.GaussianBlur(op.blur * k / 2))
-    mask = mask.point(lambda v: min(255, round(v * 2 * op.alpha)))  # the blur thins a small glyph: boost, capped
-    canvas.paste((0, 0, 0), (0, y0, canvas.width, y1), mask)
-
-
 def _art(canvas: Image.Image, op: Art, artwork: Image.Image, k: float) -> None:
     x, y, w, h = (js_round(v * k) for v in (op.x, op.y, op.w, op.h))
     mask = rounded_mask((w, h), op.r * k) if op.r else Image.new("L", (w, h), 255)
@@ -148,8 +135,6 @@ def _paint(canvas: Image.Image, ops: Iterable[NpOp], artwork: Image.Image | None
             canvas = _wash(op, artwork, canvas.size) if artwork is not None else canvas
         elif isinstance(op, Scrim):
             _scrim(canvas, op, k)
-        elif isinstance(op, Halo):
-            _halo(canvas, op, k)
         elif isinstance(op, Art):
             if artwork is not None:
                 _art(canvas, op, artwork, k)
