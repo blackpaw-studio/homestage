@@ -119,7 +119,7 @@ async def test_an_edit_to_the_activities_list_takes_effect_without_a_restart(car
     rig.activities = [garage(enabled=False)]  # what a saved edit does to the provider's answer
     rig.board.edited()
     await rig.clock.advance(2)
-    assert renderer.repaints > repaints and len(rig.inner.calls) == 1
+    assert repaints < renderer.repaints <= repaints + 10 and len(rig.inner.calls) == 1  # one transition's worth
     assert feed.frame_bytes() != before  # the island is gone
 
 
