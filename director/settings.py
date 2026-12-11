@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr, ValidationError
 
+from director.activities.model import TEMPLATE_TYPES, Activity, ActivityPatch, activity_to_dict
 from director.config import Config, CropConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.rules import (
@@ -45,6 +46,7 @@ SCHEMA = 2
 MAX_RETRY_COUNT = 10
 MAX_SOURCES = 20
 MAX_RULES = 20
+MAX_ACTIVITIES = 10
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
 URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
@@ -82,6 +84,7 @@ class EffectiveSettings:
     map_tiles: MapTiles = MapTiles()
     icon_storefront: str = DEFAULT_STOREFRONT  # the App Store country app icons are looked up in
     rotate_interval_s: int = DEFAULT_ROTATE_S  # one slot of a rotation, in seconds (the stored value)
+    activities: tuple[Activity, ...] = ()  # live activities, in priority order
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -98,7 +101,8 @@ class EffectiveSettings:
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
-        return frozenset((*rules, *cards, *overlays, *self.ha_players()))
+        activities = (e for a in self.activities for e in a.entities)
+        return frozenset((*rules, *cards, *overlays, *activities, *self.ha_players()))
 
     def ha_players(self) -> frozenset[str]:
         """The HA media players any Now Playing source or rule names."""
@@ -177,6 +181,8 @@ class SettingsPatch(_Model):
     # Absent or null keeps the current interval. `_min` is the legacy key, converted; not both.
     rotate_interval_s: StrictInt | None = None
     rotate_interval_min: StrictInt | None = None
+    # Absent or null keeps the current list; an empty list clears it.
+    activities: tuple[ActivityPatch, ...] | None = None
 
 
 class _WindowV1(_Model):
@@ -205,6 +211,8 @@ def _path(loc: tuple) -> str:
         if i and loc[i - 1] == "trigger" and text in _TRIGGER_TAGS:
             continue
         if i >= 2 and loc[i - 2] == "sources" and isinstance(loc[i - 1], int) and text in _SOURCE_TAGS:
+            continue
+        if i and loc[i - 1] == "template" and text in TEMPLATE_TYPES:
             continue
         if text in ("float", "int", "str", "bool") or "[" in text:
             continue
@@ -237,6 +245,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
     tiles = settings.map_tiles
     rotation = {} if settings.rotate_interval_s == DEFAULT_ROTATE_S else {
         "rotate_interval_s": settings.rotate_interval_s}
+    activities = {"activities": [activity_to_dict(a) for a in settings.activities]} if settings.activities else {}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -246,6 +255,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
                       "api_key_set": tiles.api_key is not None},
         "icon_storefront": settings.icon_storefront,
         **rotation,  # left out at its default, so settings saved before rotation keep their shape
+        **activities,  # likewise left out while empty
     }
 
 
@@ -373,7 +383,7 @@ def _check_card_crop(card: Card, prefix: str, frames: Mapping[str, FrameSize | t
 
 
 def _assign_ids(
-    items: tuple[SourcePatch, ...] | tuple[RulePatch, ...],
+    items: tuple[SourcePatch, ...] | tuple[RulePatch, ...] | tuple[ActivityPatch, ...],
     known: frozenset[str] | None,
     reserved: frozenset[str],
     prefix: str,
@@ -512,6 +522,19 @@ def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: Effe
     return rules
 
 
+def _check_activities(patch: SettingsPatch, current: EffectiveSettings | None,
+                      errors: dict[str, str]) -> tuple[Activity, ...]:
+    if patch.activities is None:
+        return () if current is None else current.activities
+    if len(patch.activities) > MAX_ACTIVITIES:
+        errors["activities"] = f"at most {MAX_ACTIVITIES} activities"
+        return ()
+    known = None if current is None else frozenset(a.id for a in current.activities)
+    ids = _assign_ids(patch.activities, known, frozenset({NEW_ID}), "activities", errors)
+    return tuple(Activity(id=aid, **a.model_dump(exclude={"id"}, round_trip=True))
+                 for a, aid in zip(patch.activities, ids))
+
+
 def validate(
     patch: SettingsPatch,
     cfg: Config,
@@ -544,6 +567,7 @@ def validate(
     map_tiles = _check_map_tiles(patch, cfg, current, errors)
     storefront = _check_storefront(patch, current, errors)
     rotate_interval_s = _check_rotate_interval(patch, current, errors)
+    activities = _check_activities(patch, current, errors)
     if errors:
         raise SettingsInvalid(errors)
     return EffectiveSettings(
@@ -554,6 +578,7 @@ def validate(
         map_tiles=map_tiles,
         icon_storefront=storefront,
         rotate_interval_s=rotate_interval_s,
+        activities=activities,
     )
 
 
