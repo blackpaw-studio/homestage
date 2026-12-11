@@ -110,7 +110,8 @@ class Spy:
 
 @dataclass
 class Trace:
-    ticks: list[Tick] = field(default_factory=list)
+    ticks: list[Tick] = field(default_factory=list)  # what the encoder would have seen: one per sampled frame
+    painted: list[Tick] = field(default_factory=list)  # every pose the painter was given, sampled or not
     moves: tuple[float, ...] = ()  # when something that should start a transition happened
 
 
@@ -164,9 +165,11 @@ async def play(scenario: Scenario, feed_kind: str = "card") -> Trace:
     board = ActivityBoard(lambda: scenario.activities, ha)
     header = ActivityHeader(TZ, board)
     real_paint = header_renderer.paint_header
+    trace = Trace(moves=scenario.moves)
 
     def spying(base, pose):
         spy.pose = pose
+        trace.painted.append(_tick(clock.monotonic(), b"", pose))
         return real_paint(base, pose)
 
     if feed_kind == "np":
@@ -182,7 +185,6 @@ async def play(scenario: Scenario, feed_kind: str = "card") -> Trace:
         deps = FeedDeps(renderer=HeaderedRenderer(inner, header, clock), ha=ha, images=None, tiles=None, clock=clock,
                         map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
         feed = CardFeed(SOURCE, deps)
-    trace = Trace(moves=scenario.moves)
 
     async def sample() -> None:
         while True:
@@ -229,15 +231,36 @@ def eased_step() -> float:
     return ease_out(EASED_STEP_JITTER * FRAME_INTERVAL_S / DURATION_S)
 
 
+def _travel(ticks: list[Tick], name: str) -> float:
+    values = [v for v in (_quantities(tk)[name] for tk in ticks) if v is not None]
+    return max(values) - min(values) if values else 0.0
+
+
+def _commanded_travel(painted: list[Tick], name: str, began: float) -> float:
+    """The travel a move that the next one cut short was asked for. It never reaches its target, so the range it
+    painted is only the eased share of it that it got to: the furthest it went, over the ease at that point."""
+    pairs = [(tk.t, v) for tk in painted if (v := _quantities(tk)[name]) is not None]
+    if not pairs:
+        return 0.0
+    start = pairs[0][1]
+    turned_at, extent = max(((t, abs(v - start)) for t, v in pairs), key=lambda pair: pair[1])
+    cut_progress = min(1.0, (turned_at - began) / DURATION_S)
+    return max(_travel(painted, name), extent / ease_out(cut_progress)) if cut_progress > 0 else 0.0
+
+
 def jumps(trace: Trace) -> list[str]:
     """Frames where the clock or an island edge moved more than one eased step of its transition's travel, or
     moved at all outside a transition."""
     spans, found = _spans(trace.moves), []
     for lo, hi in spans:
         window = [tk for tk in trace.ticks if lo - FRAME_INTERVAL_S <= tk.t <= hi]
+        # The travel is what the painter was asked for, not what the sampler happened to catch: at some frame
+        # rates the sampler never sees the island's first pose (the circle at its start), which would shrink the
+        # travel and make the first, legitimate eased step look like a jump.
+        painted = [tk for tk in trace.painted if lo - FRAME_INTERVAL_S <= tk.t <= hi]
+        retargeted = sum(lo <= m <= hi for m in trace.moves) > 1
         for name in ("clock_x", "island_x0", "island_x1"):
-            values = [v for v in (_quantities(tk)[name] for tk in window) if v is not None]
-            travel = max(values) - min(values) if values else 0.0
+            travel = _commanded_travel(painted, name, lo) if retargeted else _travel(painted, name)
             for a, b in zip(window, window[1:]):
                 va, vb = _quantities(a)[name], _quantities(b)[name]
                 if va is not None and vb is not None and abs(vb - va) > travel * eased_step() + SPAN_TOLERANCE_PX:
