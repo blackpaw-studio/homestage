@@ -845,3 +845,8 @@ def test_needs_picture_size_lists_a_camera_stream_whose_crop_changed():
 def test_ha_entities_include_the_overlay_cards_entities():
     s = check(raw(sources=[source("camera", crop=dict(CROP)), camera_source(overlay=OVERLAY)]))
     assert {"sensor.print_end", "sensor.print_layer"} <= s.ha_entities()
+
+
+def test_a_clock_off_source_keeps_its_choice_through_validation_and_a_default_stays_on():
+    s = check(raw(sources=[{**source("camera"), "clock": False}, source(None, name="Nursery", url=SKY_URL)]))
+    assert [x.clock for x in s.sources] == [False, True]

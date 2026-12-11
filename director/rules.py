@@ -366,6 +366,7 @@ class _StreamVideo(_Model):
     url: StrictStr | None = None
     camera_entity: CameraEntityId | None = None
     overlay: StreamOverlay | None = None
+    clock: StrictBool = True  # the shared header's clock; off leaves the header empty (until activities show)
 
     @model_validator(mode="after")
     def _exactly_one_video(self) -> "_StreamVideo":
@@ -391,6 +392,7 @@ class CardSourcePatch(_Model):
     name: Name
     kind: Literal["card"]
     card: Card
+    clock: StrictBool = True
 
 
 class NowPlaying(_PlayerKey):
@@ -402,6 +404,7 @@ class NowPlayingSourcePatch(_Model):
     name: Name
     kind: Literal["now_playing"]
     now_playing: NowPlaying
+    clock: StrictBool = True
 
 
 class StreamSource(_StreamVideo):
@@ -416,6 +419,7 @@ class CardSource(_Model):
     name: Name
     kind: Literal["card"]
     card: Card
+    clock: StrictBool = True
 
 
 class NowPlayingSource(_Model):
@@ -425,6 +429,7 @@ class NowPlayingSource(_Model):
     name: Name
     kind: Literal["now_playing"]
     now_playing: NowPlaying
+    clock: StrictBool = True
 
 
 SOURCE_KINDS = ("stream", "card", "now_playing")
@@ -489,11 +494,13 @@ def card_to_dict(card: Card) -> dict:
 
 
 def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict:
+    """`clock` is left out when it is on, so sources saved before the toggle keep their shape."""
+    clock = {} if source.clock else {"clock": False}
     if isinstance(source, CardSource):
-        return {"id": source.id, "name": source.name, "kind": "card", "card": card_to_dict(source.card)}
+        return {"id": source.id, "name": source.name, "kind": "card", "card": card_to_dict(source.card), **clock}
     if isinstance(source, NowPlayingSource):
         return {"id": source.id, "name": source.name, "kind": "now_playing",
-                "now_playing": source.now_playing.key_dict()}
+                "now_playing": source.now_playing.key_dict(), **clock}
     crop = source.crop
     video = {"url": source.url} if source.url is not None else {"camera_entity": source.camera_entity}
     overlay = {} if source.overlay is None else {"overlay": {"card": card_to_dict(source.overlay.card)}}
@@ -504,6 +511,7 @@ def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict
         **video,
         "crop": None if crop is None else {"x": crop.x, "y": crop.y, "size": crop.w},
         **overlay,
+        **clock,
     }
 
 

@@ -423,13 +423,14 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
             crop_errors = _check_card_crop(src.card, f"sources.{i}.card.image_crop", frames, wanted)
             errors.update(crop_errors)
             if not crop_errors:
-                sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card))
+                sources.append(CardSource(id=sid, name=src.name, kind="card", card=src.card, clock=src.clock))
             continue
         if isinstance(src, NowPlayingSourcePatch):
             device_id = src.now_playing.device_id
             if apple_tv_ids is not None and device_id is not None and device_id not in apple_tv_ids:
                 errors[f"sources.{i}.now_playing.device_id"] = UNKNOWN_APPLE_TV
-            sources.append(NowPlayingSource(id=sid, name=src.name, kind="now_playing", now_playing=src.now_playing))
+            sources.append(NowPlayingSource(id=sid, name=src.name, kind="now_playing", now_playing=src.now_playing,
+                                          clock=src.clock))
             continue
         if src.url is not None and (msg := _check_url(src.url)):
             errors[f"sources.{i}.url"] = msg
@@ -439,7 +440,8 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
         errors.update(crop_errors)
         if not crop_errors:
             sources.append(StreamSource(id=sid, name=src.name, url=src.url, camera_entity=src.camera_entity,
-                                        crop=_crop_from_patch(src.crop), overlay=src.overlay))
+                                        crop=_crop_from_patch(src.crop), overlay=src.overlay,
+                                        clock=src.clock))
     return sources
 
 

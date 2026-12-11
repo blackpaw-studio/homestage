@@ -594,3 +594,38 @@ def test_a_rotate_rule_round_trips_its_mode():
 def test_an_unknown_rule_mode_is_rejected(mode):
     with pytest.raises(ValidationError):
         RulePatch.model_validate(rule(SUN, mode=mode))
+
+
+# ---- the header clock toggle --------------------------------------------------------------------
+
+STREAM_SOURCE = {"id": "cam", "name": "Cam", "url": "rtsp://cam/x", "crop": None}
+CARD_SOURCE = {**card_source(), "id": "delivery"}
+SOURCES_BY_KIND = {"stream": STREAM_SOURCE, "card": CARD_SOURCE, "now_playing": NP_SOURCE}
+
+
+@pytest.mark.parametrize("kind", SOURCES_BY_KIND)
+def test_an_absent_clock_field_reads_as_true_on_sources_and_patches(kind):
+    raw = SOURCES_BY_KIND[kind]
+    assert SOURCE.validate_python(raw).clock is True
+    assert SOURCE_PATCH.validate_python({k: v for k, v in raw.items() if k != "id"}).clock is True
+
+
+@pytest.mark.parametrize("kind", SOURCES_BY_KIND)
+def test_clock_false_survives_a_patch_a_saved_source_and_a_reload(kind):
+    raw = {**SOURCES_BY_KIND[kind], "clock": False}
+    patch = SOURCE_PATCH.validate_python(raw)
+    assert patch.clock is False
+    saved = SOURCE.validate_python({**patch.model_dump(exclude_none=True, round_trip=True), "id": raw["id"]})
+    assert saved.clock is False
+    assert SOURCE.validate_python(source_to_dict(saved)).clock is False
+
+
+@pytest.mark.parametrize("kind", SOURCES_BY_KIND)
+def test_a_default_clock_is_left_out_of_the_saved_shape(kind):
+    assert "clock" not in source_to_dict(SOURCE.validate_python(SOURCES_BY_KIND[kind]))
+    assert source_to_dict(SOURCE.validate_python({**SOURCES_BY_KIND[kind], "clock": False}))["clock"] is False
+
+
+def test_a_clock_that_is_not_a_boolean_is_rejected():
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({**CARD_SOURCE, "clock": "no"})
