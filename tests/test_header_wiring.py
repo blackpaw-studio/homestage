@@ -113,5 +113,8 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
     kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
                          now_playing=FakeLive())
     assert kit.now_playing is not None
-    for renderer in (kit.renderer, kit.panel_renderer, kit.now_playing.renderer(), kit.now_playing.preview):
+    assert kit.new_renderer is not None and kit.new_panel_renderer is not None
+    for renderer in (kit.renderer, kit.panel_renderer, kit.now_playing.renderer(), kit.now_playing.preview,
+                     kit.new_renderer(), kit.new_panel_renderer()):
         assert isinstance(renderer, HeaderedRenderer)
+    assert kit.new_renderer() is not kit.new_renderer()  # one per feed

@@ -207,3 +207,26 @@ def test_only_a_stream_with_an_overlay_has_an_overlay_feed(source_id):
     kit_, _ = overlay_kit()
     with pytest.raises(LookupError):
         kit_.overlay_feed(source_id)
+
+
+def test_every_feed_gets_its_own_renderer_so_a_header_repaint_never_returns_another_feeds_frame():
+    from director.card.service import with_header
+
+    made = []
+
+    def new_renderer():
+        made.append(with_header(CardRenderer(96, TZ), TZ))
+        return made[-1]
+
+    other = CardSource(id="other", name="Other", kind="card", card=DELIVERY.model_copy(update={"title": "Other"}))
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, CARD, other), rules=(),
+                                 map_tiles=KEYED)
+    k = CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=DELIVERY_ENTITIES), images=None, tiles=Tiles(),
+                clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={}, new_renderer=new_renderer)
+    a, b = k.feed("delivery"), k.feed("other")
+    assert len(made) == 2 and made[0] is not made[1]
+    kw = dict(image=None, tile=lambda z, x, y: None, map_tiles=KEYED, api_key=None)
+    first = made[0].render(CARD.card, k.ha, T0, **kw)
+    made[1].render(other.card, k.ha, T0, **kw)
+    assert made[0].repaint(T0).image.tobytes() == first.image.tobytes()
+    assert a is not b

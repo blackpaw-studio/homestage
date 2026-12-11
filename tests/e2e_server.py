@@ -394,7 +394,11 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     slot = ReceiverSlot(lambda _runtime: FakeSender(), cfg.hls.url_for)
     await slot.apply(boot.runtime)
     tz = cfg.location.zone
-    renderer = with_header(CardRenderer(1088, tz), tz)
+
+    def new_renderer():
+        return with_header(CardRenderer(1088, tz), tz)
+
+    renderer = new_renderer()
     np_kit = NowPlayingKit(live=hub, renderer=lambda: with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz),
                            preview=with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz))
 
@@ -405,7 +409,8 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     # Real card previews; no picture source or tiles, so nothing reaches the network.
     kit = CardKit(renderer=renderer, ha=ha, images=None, tiles=None, clock=clock,
                   settings=store.current, key_env=None, environ={},
-                  test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
+                  test_card=lambda: test_card_feed(new_renderer(), clock, cfg.location.zone, test_card_info),
+                  new_renderer=new_renderer,
                   now_playing=np_kit)
     pyatv = FakePyatv(list(FAKE_DEVICES), pin=PAIRING_PIN, credentials="E2E-FAKE-CREDS")
     gate = PairingGate(clock)  # one pairing at a time, as in production

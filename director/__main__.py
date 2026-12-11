@@ -24,6 +24,7 @@ from director.app_icons.lookup import ItunesLookup
 from director.app_icons.resolver import IconResolver, TaskSpawner
 from director.app_icons.uploads import IconUploads
 from director.card import CARD_SIZE_DEFAULT
+from director.card.feed import Renderer
 from director.card.render import CardRenderer
 from director.card.history import HistoryCache
 from director.card.replay import CardReplay
@@ -231,7 +232,11 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     size, tz = card_size(cfg).w, cfg.location.zone
-    renderer = with_header(CardRenderer(size, tz), tz)
+
+    def new_renderer() -> Renderer:
+        return with_header(CardRenderer(size, tz), tz)
+
+    renderer = new_renderer()  # previews and one-off frames; each feed gets its own
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
@@ -242,10 +247,11 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=with_header(PanelCardRenderer(tz), tz),
+                   new_renderer=new_renderer, new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
-                   test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
-                   hold_card=lambda label: hold_card_feed(renderer, clock, cfg.location.zone, label),
+                   test_card=lambda: test_card_feed(new_renderer(), clock, cfg.location.zone, test_card_info),
+                   hold_card=lambda label: hold_card_feed(new_renderer(), clock, cfg.location.zone, label),
                    now_playing=np_kit)
 
 

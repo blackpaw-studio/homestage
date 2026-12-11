@@ -65,6 +65,11 @@ class CardKit:
     camera: Camera | None = None
     # Draws a stream overlay's progress card as the panel's RGBA overlay (panel_render.PanelCardRenderer).
     panel_renderer: Renderer | None = None
+    # A fresh renderer per feed, for renderers that keep per-frame state (HeaderedRenderer's inner frame): a
+    # shared one would hand a header repaint another feed's frame. `renderer` and `panel_renderer` then serve
+    # only previews and one-off frames. Unset: every feed shares them.
+    new_renderer: Callable[[], Renderer] | None = None
+    new_panel_renderer: Callable[[], Renderer] | None = None
     # Seamless switching's hold card (director.card.hold_card), by the label it shows.
     hold_card: Callable[[str], CardFeed] | None = None
 
@@ -94,6 +99,9 @@ class CardKit:
                         clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ),
                         camera=self.camera)
 
+    def _feed_renderer(self) -> Renderer:
+        return self.renderer if self.new_renderer is None else self.new_renderer()
+
     def api_key(self) -> str | None:
         return resolve_key(self.settings().map_tiles, self.key_env, self.environ)
 
@@ -115,7 +123,7 @@ class CardKit:
             source, np = playing
             return NowPlayingFeed(source.now_playing.key, NpFeedDeps(np.renderer(), np.live, self.clock))
         source, current = self._card(source_id)
-        return CardFeed(source, self._deps(current))
+        return CardFeed(source, replace(self._deps(current), renderer=self._feed_renderer()))
 
     def overlay_feed(self, source_id: str) -> CardFeed:
         """A fresh feed of a stream's overlay panel, for one activation. Raises LookupError unless the
@@ -128,7 +136,8 @@ class CardKit:
             raise LookupError("stream overlays are not wired")
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})
         panel = CardSource(id=source.id, name=source.name, kind="card", card=card)
-        return CardFeed(panel, replace(self._deps(current), renderer=self.panel_renderer))
+        renderer = self.panel_renderer if self.new_panel_renderer is None else self.new_panel_renderer()
+        return CardFeed(panel, replace(self._deps(current), renderer=renderer))
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
               now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:
