@@ -7,13 +7,14 @@ from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 
 import pytest
+from PIL import Image
 
 from director.activities.model import Activity
 from director.activities.probe import Invalid, Valid, probe, rain_window
 from director.card.fonts import SEMIBOLD
 from director.card.header.island import Geometry
-from director.card.header.shapes import L, T
-from director.card.header.templates import RENDERERS
+from director.card.header.shapes import D, L, P, R, T, mask, rgb
+from director.card.header.templates import RENDERERS, rain_chart
 from director.card.header.templates import rain as rain_template
 from director.card.header.templates.rain_chart import (
     HEAVY_MM, LIGHT_MM, band_height, band_name,
@@ -21,6 +22,7 @@ from director.card.header.templates.rain_chart import (
 from director.card.header.tokens import BODY, EDGE, SYMBOL, SYMBOL_GAP, TITLE
 from director.card.header.type import measure
 from director.ha import EntityData
+from tests.island_padding import insets
 from tests.test_header_island import TIMES, TZ, Ha, header
 
 UTC = timezone.utc
@@ -177,3 +179,93 @@ def test_the_intensity_line_stays_at_every_tier() -> None:
     for x1 in (200, 420, 560, 700, 1000):
         content = RENDERERS["rain"](rain_activity(), entity(now, storm(12)), Geometry(0.0, x1), now, TZ)
         assert any(isinstance(p, T) and p.s == "Heavy" for p in content.prims), x1
+
+
+# ---- the chart -----------------------------------------------------------------------------------------
+
+CHART = dict(x0=0.0, x1=300.0, top=0.0, base=60.0, label_base=90.0)
+HUE_TOLERANCE = 0x20  # per channel: a slice is the gradient at its midpoint, so the ends are near the stops, not on
+CHART_BOX = (320, 100)  # a canvas the chart sits in with room to spare
+
+
+def _ink(prims) -> Image.Image:
+    return mask(prims, CHART_BOX).point(lambda v: 255 if v > 64 else 0)
+
+
+def _chart(mm: list[float], **over):
+    return rain_chart.chart(mm, **{**CHART, **over})
+
+
+def test_a_dry_minute_draws_no_ink_in_the_area() -> None:
+    mm = [0.0] * 30 + [3.0] * 20 + [0.0] * 10
+    area = _ink(_chart(mm).area)
+    for minute in (3, 10, 20, 58):  # well inside the dry stretches, clear of the curve's skirt
+        x = round((minute + 0.5) / 60 * CHART["x1"])
+        assert area.crop((x - 1, 0, x + 2, CHART_BOX[1])).getbbox() is None, minute
+    assert area.getbbox() is not None  # and the wet stretch did draw
+
+
+def test_a_dry_hour_draws_nothing_but_the_guides_and_the_axis() -> None:
+    assert _chart([0.0] * 60).area == ()
+
+
+def test_a_heavy_minute_reaches_the_top_third_and_a_light_one_stays_in_the_bottom_third() -> None:
+    height = CHART["base"] - CHART["top"]
+    heavy = _ink(_chart([0.0] * 20 + [8.0] * 20 + [0.0] * 20).area).getbbox()
+    light = _ink(_chart([0.0] * 20 + [0.4] * 20 + [0.0] * 20).area).getbbox()
+    assert heavy[1] <= CHART["top"] + height / 3
+    assert light[1] >= CHART["base"] - height / 3
+
+
+def _near(hue: str, want: str) -> bool:
+    return all(abs(a - b) <= HUE_TOLERANCE for a, b in zip(rgb(hue), rgb(want)))
+
+
+def test_the_area_runs_from_cyan_at_the_baseline_through_blue_to_indigo_at_the_top() -> None:
+    hues = [p.color for p in _chart([0.0] * 10 + [8.0] * 40 + [0.0] * 10).area]  # bottom slice first
+    assert _near(hues[0], rain_chart.CYAN) and _near(hues[-1], rain_chart.INDIGO)
+    assert any(_near(h, rain_chart.BLUE) for h in hues)
+
+
+def test_no_slice_of_the_area_is_painted_over_another_but_by_the_slice_above() -> None:
+    zs = [p.z for p in _chart([0.0] * 10 + [8.0] * 40 + [0.0] * 10).area]
+    assert zs == sorted(set(zs))
+
+
+def test_the_axis_labels_are_now_30m_60m_and_drop_the_middle_one_when_the_chart_is_narrow() -> None:
+    assert rain_chart.axis_labels(404) == ("Now", "30m", "60m")
+    assert rain_chart.axis_labels(174) == ("Now", "60m")
+    assert rain_chart.axis_labels(rain_chart.min_width() - 1) == ()  # too narrow for even two: the ticks remain
+
+
+@pytest.mark.parametrize("width", range(rain_chart.MIN_CHART, 520, 7))
+def test_axis_labels_never_overlap_and_keep_their_gap(width) -> None:
+    labels = _chart([1.0] * 60, x1=float(width)).labels
+    spans = []
+    for t in labels:
+        w = measure(t.s, t.px, t.weight)
+        left = {"ls": t.x, "ms": t.x - w / 2, "rs": t.x - w}[t.anchor]
+        spans.append((left, left + w))
+    gaps = [b[0] - a[1] for a, b in zip(spans, spans[1:])]
+    assert all(g >= rain_chart.AXIS_GAP for g in gaps), (width, gaps)
+    assert not spans or spans[0][0] >= 0 and spans[-1][1] <= width + 0.01
+
+
+def test_two_dotted_guides_mark_the_band_edges_over_a_baseline_with_ticks_at_15_30_45() -> None:
+    guides = _chart([1.0] * 60).guides
+    dots = [p for p in guides if isinstance(p, D)]
+    rows = sorted({round(p.cy, 3) for p in dots})
+    height = CHART["base"] - CHART["top"]
+    assert rows == [round(CHART["base"] - height * f, 3) for f in (2 / 3, 1 / 3)]
+    ticks = sorted(p.x + p.w / 2 for p in guides if isinstance(p, R) and p.h > 2)
+    assert ticks == pytest.approx([CHART["x1"] * q for q in (0.25, 0.5, 0.75)])
+
+
+def test_the_drawn_island_carries_the_chart_inside_its_padding_at_every_hour_with_the_clock_on_and_off() -> None:
+    for at in TIMES:
+        for clock in (True, False):
+            for mm in (storm(12), [1.2] * 20 + [0.0] * 40, storm(0)):
+                pose, _ = scene(at, mm, clock=clock)
+                got = insets(pose.island)
+                assert got.ok(), (at, clock, got)
+                assert any(isinstance(p, P) for p in pose.island.content.prims)  # the chart is there

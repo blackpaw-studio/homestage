@@ -18,14 +18,15 @@ from director.card.format import wall_clock
 from director.card.header.glyphs import cloud_rain
 from director.card.header.island import Content, Geometry
 from director.card.header.shapes import T
-from director.card.header.templates.rain_chart import BAND_HUES, band_name
+from director.card.header.templates.rain_chart import BAND_HUES, CAPTION, MIN_CHART, band_name, chart
 from director.card.header.tokens import BLUE, BODY, EDGE, LABEL, SECONDARY, SYMBOL, SYMBOL_GAP, TITLE
-from director.card.header.type import measure
+from director.card.header.type import cap, measure
 from director.ha import EntityData
 
 ACCENT = BLUE
 KEYLINE_ALPHA = 0.45
 CHART_GAP = 32  # headline → chart
+AXIS_LIFT = 12  # the axis labels' cap top → the chart's baseline
 CHART_LONG, CHART_SYMBOL, CHART_MIN = 420, 300, 170  # the chart width each headline tier must leave
 DRY_TITLE = "No rain in the next hour"
 DRY_BODY = "All clear"
@@ -116,4 +117,8 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     for text, colour in lines:
         prims.append(T(x, b2, BODY, SEMIBOLD, colour, text))
         x += measure(text, BODY, SEMIBOLD)
+    if layout.chart_x1 - layout.chart_x0 >= MIN_CHART:
+        # The area spans the headline's cap-to-cap block; the axis labels sit on the body's baseline.
+        prims += chart(window, layout.chart_x0, layout.chart_x1, b1 - cap(TITLE), b2 - cap(CAPTION) - AXIS_LIFT,
+                       b2).prims
     return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)
