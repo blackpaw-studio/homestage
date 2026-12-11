@@ -239,10 +239,12 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     def new_renderer() -> Renderer:
         return with_header(CardRenderer(size, tz), tz, board)
 
-    renderer = new_renderer()  # previews and one-off frames; each feed gets its own
-
-    def plain_renderer() -> Renderer:  # the setup test card and the hold card show the clock, never an activity
+    def plain_renderer() -> Renderer:
+        """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
+        or a replay is not "now", so it must not show the live activity or touch the board's reason log."""
         return with_header(CardRenderer(size, tz), tz)
+
+    renderer = plain_renderer()  # previews and one-off frames; each feed gets its own
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
@@ -250,9 +252,9 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board),
-        preview=with_header(NowPlayingRenderer(size, tz, icons), tz, board))
+        preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
-                   panel_renderer=with_header(PanelCardRenderer(tz), tz, board),
+                   panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    new_renderer=new_renderer,
                    new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board),
                    new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from PIL import Image, ImageChops
 
 from director.card.feed import CardFeed, FeedDeps
@@ -118,6 +119,29 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
                      kit.new_renderer(), kit.new_panel_renderer()):
         assert isinstance(renderer, HeaderedRenderer)
     assert kit.new_renderer() is not kit.new_renderer()  # one per feed
+
+
+def test_previews_and_replays_draw_no_island_but_feeds_do(tmp_path) -> None:
+    """A replayed or previewed frame is not "now": it must not show the live activity or touch the shared reason log."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from director.__main__ import build_card_kit
+
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
+                          map_tiles=None)
+    kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
+                         now_playing=FakeLive())
+    assert kit.board is not None and kit.now_playing is not None
+    for preview in (kit.renderer, kit.panel_renderer, kit.now_playing.preview):
+        assert preview.header_key(START) is None  # a clock-only header: it never reads the board
+    kit.board.select = MagicMock(side_effect=AssertionError("a preview read the live board"))  # type: ignore[method-assign]
+    for preview in (kit.renderer, kit.now_playing.preview):
+        preview.header_key(START)
+    feeds = (kit.new_renderer(), kit.new_panel_renderer(), kit.now_playing.renderer(), kit.new_header_renderer())
+    for feed_renderer in feeds:
+        with pytest.raises(AssertionError):
+            feed_renderer.header_key(START)  # feeds read the board
 
 
 def test_the_now_playing_idle_face_gets_no_header_clock() -> None:
