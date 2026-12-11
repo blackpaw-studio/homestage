@@ -1,0 +1,209 @@
+"""The header's motion model: a 400 ms ease-out between two header poses, as a pure function of time."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from director.card.header.clock import ClockPose, clock_pose, clock_slot, slot_width
+from director.card.header.island import Content, Geometry, IslandPose
+from director.card.header.motion import (
+    DURATION_S, HeaderMotion, MotionTracker, clock_left, ease_out, follow, pose_at, settled,
+)
+from director.card.header.paint import HeaderPose
+from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, MARGIN
+
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo("America/New_York")
+UTC = timezone.utc
+T0 = 100.0
+RAIN = Content(prims=(), keyline="#0091ff")
+NOTE = Content(prims=(), keyline="#ffb547")
+
+
+def at(hour: int, minute: int = 14) -> datetime:
+    return datetime(2026, 12, 8, hour + 5, minute, tzinfo=UTC)  # New York is UTC-5 in December
+
+
+def idle(now: datetime) -> HeaderPose:
+    return HeaderPose(clock_pose(clock_slot(now, TZ), docked=False))
+
+
+def island(now: datetime, content: Content = RAIN, key: str | None = "rain") -> HeaderPose:
+    slot = clock_slot(now, TZ)
+    geo = Geometry(MARGIN + slot.width + ISLAND_GAP)
+    return HeaderPose(clock_pose(slot, docked=True), IslandPose(geo, content, key))
+
+
+def entry(now: datetime = at(9)) -> HeaderMotion:
+    return HeaderMotion(idle(now), island(now), T0)
+
+
+def exit_(now: datetime = at(9)) -> HeaderMotion:
+    return HeaderMotion(island(now), idle(now), T0)
+
+
+def progress(fractions=(0.0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0)):
+    return [T0 + f * DURATION_S for f in fractions]
+
+
+def test_the_easing_starts_fast_and_lands_exactly():
+    assert ease_out(0.0) == 0.0 and ease_out(1.0) == 1.0
+    steps = [ease_out((i + 1) / 10) - ease_out(i / 10) for i in range(10)]
+    assert steps == sorted(steps, reverse=True) and all(s > 0 for s in steps)
+
+
+def test_it_starts_as_a_circle_as_tall_as_the_island():
+    pose = pose_at(entry(), T0)
+    assert pose.island is not None
+    assert pose.island.geometry.w == pytest.approx(ISLAND_H) and pose.island.geometry.h == ISLAND_H
+    assert pose.island.alpha == 0.0
+
+
+def test_it_ends_as_the_full_island_exactly():
+    m = entry()
+    assert pose_at(m, T0 + DURATION_S) == m.target
+    assert pose_at(m, T0 + 10 * DURATION_S) == m.target
+    assert settled(m, T0 + DURATION_S) and not settled(m, T0 + DURATION_S / 2)
+
+
+def test_the_clock_moves_from_the_centre_to_the_margin_and_the_island_stays_beside_it():
+    m = entry(at(10))
+    width = slot_width(m.target.clock.text)
+    lefts, gaps = [], []
+    for t in progress():
+        pose = pose_at(m, t)
+        lefts.append(clock_left(pose.clock))
+        gaps.append(pose.island.geometry.x0 - (lefts[-1] + width))
+    assert lefts[0] == pytest.approx(FRAME / 2 - slot_width(m.target.clock.text) / 2, abs=40)  # centred as at rest
+    assert lefts[-1] == MARGIN
+    assert lefts == sorted(lefts, reverse=True)
+    assert gaps == [pytest.approx(ISLAND_GAP)] * len(gaps)  # the island grows out of the clock's side
+
+
+def test_the_island_grows_monotonically_to_the_right_margin():
+    m = entry()
+    widths = [pose_at(m, t).island.geometry.w for t in progress()]
+    assert widths == sorted(widths) and widths[-1] == pytest.approx(m.target.island.geometry.w)
+    assert pose_at(m, T0 + 0.9 * DURATION_S).island.geometry.x1 <= FRAME - MARGIN + 1e-6
+
+
+def test_the_content_fades_in_over_the_last_60_percent_only():
+    m = entry()
+    alphas = [pose_at(m, t).island.alpha for t in progress()]
+    assert alphas[:4] == [0.0] * 4  # up to 40 % of the time: no content
+    assert alphas == sorted(alphas) and alphas[-1] == 1.0 and 0.0 < alphas[5] < 1.0
+
+
+def test_the_exit_is_the_entry_played_backwards():
+    enter, leave = entry(), exit_()
+    for f in (0.0, 0.2, 0.5, 0.8, 0.99):  # at 1.0 the exit has no island at all, the entry's first is a circle
+        a, b = pose_at(enter, T0 + (1 - f) * DURATION_S), pose_at(leave, T0 + f * DURATION_S)
+        ga, gb = a.island.geometry, b.island.geometry
+        assert (ga.x0, ga.x1, ga.h) == pytest.approx((gb.x0, gb.x1, gb.h))
+        assert a.island.alpha == pytest.approx(b.island.alpha)
+        assert clock_left(a.clock) == pytest.approx(clock_left(b.clock))
+
+
+def test_the_exit_ends_with_no_island_and_the_clock_centred():
+    leave = exit_()
+    assert pose_at(leave, T0 + DURATION_S) == leave.target and leave.target.island is None
+
+
+def test_the_rollover_to_10_oclock_animates_the_island_narrower_over_the_same_time():
+    start, target = island(at(9, 59)), island(at(10, 0))
+    m = HeaderMotion(start, target, T0)
+    x0s = [pose_at(m, t).island.geometry.x0 for t in progress()]
+    assert x0s[0] == start.island.geometry.x0 and x0s[-1] == target.island.geometry.x0
+    assert x0s[-1] > x0s[0] and x0s == sorted(x0s)  # the 10:xx slot is wider, so the island starts later
+    assert {pose_at(m, t).island.geometry.x1 for t in progress()} == {FRAME - MARGIN}
+    assert all(clock_left(pose_at(m, t).clock) == MARGIN for t in progress())  # the clock stays docked
+
+
+def test_switching_activities_keeps_the_islands_edges_and_cross_fades_the_content():
+    start, target = island(at(9), RAIN, "rain"), island(at(9), NOTE, "garage")
+    m = HeaderMotion(start, target, T0)
+    for t in progress():
+        pose = pose_at(m, t)
+        assert pose.island.geometry == target.island.geometry
+        below = sum(layer.alpha for layer in pose.island.below)
+        assert below + pose.island.alpha == pytest.approx(1.0)  # one island's worth of ink throughout
+    first, last = pose_at(m, T0), pose_at(m, T0 + DURATION_S)
+    assert first.island.alpha == 0.0 and first.island.below[0].content is RAIN
+    assert last.island == target.island
+
+
+def test_a_new_target_mid_flight_starts_from_where_it_is():
+    m = entry()
+    now = T0 + 0.1
+    here = pose_at(m, now)
+    back = follow(m, idle(at(9)), now)
+    assert pose_at(back, now) == here  # no jump at the retarget
+    assert back.t0 == now and not back.from_rest
+    ends = [pose_at(back, now + f * DURATION_S) for f in (0.5, 1.0)]
+    assert ends[-1] == back.target and clock_left(ends[0].clock) < clock_left(ends[1].clock)  # on its way back to the centre
+
+
+def test_a_retarget_mid_entry_to_no_island_fades_the_content_out_over_the_first_60_percent():
+    m = HeaderMotion(idle(at(9)), island(at(9)), T0)
+    now = T0 + 0.3 * DURATION_S
+    back = follow(m, idle(at(9)), now)
+    start_alpha = pose_at(back, now).island.alpha
+    alphas = [pose_at(back, now + f * DURATION_S).island.alpha for f in (0.0, 0.3, 0.6, 0.9)]
+    assert alphas[0] == start_alpha and alphas == sorted(alphas, reverse=True) and alphas[2] == 0.0
+
+
+class TestTracker:
+    def test_the_first_target_is_shown_as_it_is(self):
+        tracker = MotionTracker()
+        assert tracker.pose(island(at(9)), T0) == island(at(9)) and not tracker.animating(T0)
+
+    def test_a_new_island_animates_and_then_settles(self):
+        tracker = MotionTracker()
+        tracker.pose(idle(at(9)), T0)
+        first = tracker.pose(island(at(9)), T0 + 1)
+        assert first.island.alpha == 0.0 and tracker.animating(T0 + 1)
+        assert tracker.animating(T0 + 1 + DURATION_S / 2) and not tracker.animating(T0 + 1 + DURATION_S)
+        assert tracker.pose(island(at(9)), T0 + 1 + DURATION_S) == island(at(9))
+
+    def test_a_clock_tick_alone_is_no_motion(self):
+        tracker = MotionTracker()
+        tracker.pose(idle(at(9, 14)), T0)
+        assert tracker.pose(idle(at(9, 15)), T0 + 60) == idle(at(9, 15)) and not tracker.animating(T0 + 60)
+
+    def test_new_content_in_the_same_activity_and_place_replaces_it_without_motion(self):
+        tracker = MotionTracker()
+        tracker.pose(island(at(9), RAIN), T0)
+        tracker.pose(island(at(9), replace(RAIN, keyline="#ffffff")), T0 + 1)
+        assert not tracker.animating(T0 + 1)
+
+    def test_the_clock_text_follows_the_newest_target_during_a_motion(self):
+        tracker = MotionTracker()
+        tracker.pose(idle(at(9, 14)), T0)
+        tracker.pose(island(at(9, 14)), T0 + 1)
+        later = tracker.pose(island(at(9, 15)), T0 + 1.1)
+        assert later.clock.text.endswith("15")
+        assert tracker.animating(T0 + 1.1)
+
+
+def test_a_moving_island_paints_no_content_before_the_fade_and_none_outside_its_capsule():
+    from director.card.header.island import island_layer
+    from director.card.header.shapes import T
+
+    word = Content(prims=(T(FRAME - MARGIN - 100, 110, 52, 600, "#f3f3f3", "Rain in 12 min", anchor="rs"),),
+                   keyline="#0091ff")
+    m = HeaderMotion(idle(at(9)), island(at(9), word), T0)
+
+    def bright(t: float):
+        pose = pose_at(m, t).island
+        layer = island_layer(pose, (FRAME, 190))
+        light = layer.convert("L").point(lambda v: 255 if v > 150 else 0)
+        return pose.geometry, light.getbbox()
+
+    _, early = bright(T0 + 0.1 * DURATION_S)
+    assert early is None  # the capsule is black: nothing is drawn in it until the content fades in
+    geo, mid = bright(T0 + 0.8 * DURATION_S)
+    assert mid is not None and mid[0] >= geo.x0 and mid[2] <= geo.x1

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 from PIL import Image, ImageChops
 
@@ -54,9 +55,35 @@ class Content:
 
 
 @dataclass(frozen=True)
+class Layer:
+    """Content seen through the capsule: at `alpha`, shifted `dx` px from where its template laid it out."""
+
+    content: Content
+    alpha: float = 1.0
+    dx: float = 0.0
+
+
+@dataclass(frozen=True)
 class IslandPose:
+    """The capsule and what shows in it. `content` is drawn at `alpha` over the `below` layers (a cross-fade's
+    outgoing content, bottom first); `key` is the activity's id, so a motion knows when the activity changed.
+    Everything beyond `geometry` and `content` is for motion and is the rest value (a lone, opaque, unshifted
+    content) while the island sits still."""
+
     geometry: Geometry
     content: Content
+    key: str | None = None
+    alpha: float = 1.0
+    dx: float = 0.0
+    below: tuple[Layer, ...] = ()
+
+    @property
+    def layers(self) -> tuple[Layer, ...]:
+        return (*self.below, Layer(self.content, self.alpha, self.dx))
+
+    @property
+    def at_rest(self) -> bool:
+        return self.alpha == 1.0 and self.dx == 0.0 and not self.below
 
 
 def outline(geo: Geometry, steps: int = 48) -> tuple[tuple[float, float], ...]:
@@ -75,14 +102,44 @@ def _inset(geo: Geometry, by: float) -> Geometry:
     return Geometry(geo.x0 + by, geo.x1 - by, geo.top + by, geo.h - 2 * by)
 
 
+@lru_cache(maxsize=8)
+def _ink(content: Content, size: tuple[int, int]) -> Image.Image:
+    """The content's prims as one RGBA layer over the band. Never modified."""
+    ink = Image.new("RGBA", size, (0, 0, 0, 0))
+    paint(ink, content.prims, size[0] / FRAME)
+    return ink
+
+
+def _through(layer: Layer, capsule: Image.Image, line: Image.Image, k: float) -> Image.Image:
+    """One content layer as the capsule shows it: its key line, and its ink shifted, clipped to the capsule and
+    faded."""
+    out = layer_of(rgb(layer.content.keyline), line, layer.content.keyline_alpha * layer.alpha)
+    ink = _ink(layer.content, capsule.size)
+    if layer.dx:
+        moved = Image.new("RGBA", ink.size, (0, 0, 0, 0))
+        moved.paste(ink, (round(layer.dx * k), 0))
+        ink = moved
+    visible = ImageChops.multiply(ink.getchannel("A"), capsule).point(lambda v: round(v * layer.alpha))
+    ink = ink.copy()
+    ink.putalpha(visible)
+    out.alpha_composite(ink)
+    return out
+
+
 def island_layer(pose: IslandPose, size: tuple[int, int]) -> Image.Image:
-    """The island as an RGBA layer over a band of `size`: the black capsule, its key line, then the content."""
+    """The island as an RGBA layer over a band of `size`: the black capsule, its key line, then the content.
+    A moving island (a layer that is faded, shifted or stacked) is clipped to the capsule as it grows."""
     k = size[0] / FRAME
     geo, content = pose.geometry, pose.content
     capsule = mask([shape(geo)], size, k)
     line = ImageChops.subtract(capsule, mask([shape(_inset(geo, KEYLINE))], size, k))
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
     layer.alpha_composite(layer_of(rgb(ISLAND_FILL), capsule))
-    layer.alpha_composite(layer_of(rgb(content.keyline), line, content.keyline_alpha))
-    paint(layer, content.prims, k)
+    if pose.at_rest:
+        layer.alpha_composite(layer_of(rgb(content.keyline), line, content.keyline_alpha))
+        paint(layer, content.prims, k)
+        return layer
+    for lay in pose.layers:
+        if lay.alpha > 0:
+            layer.alpha_composite(_through(lay, capsule, line, k))
     return layer

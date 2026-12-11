@@ -95,4 +95,4 @@ class ActivityHeader:
         except Exception as exc:  # a bad value in one entity must not take the card down with it
             _LOGGER.warning("activity %s could not be drawn: %s", chosen.activity.id, type(exc).__name__)
             return None
-        return IslandPose(geo, drawn)
+        return IslandPose(geo, drawn, key=chosen.activity.id)

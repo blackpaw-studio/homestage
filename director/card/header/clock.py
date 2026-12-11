@@ -32,12 +32,16 @@ class ClockPose:
     weight: int = CLOCK_WEIGHT
 
 
+def slot_width(text: str) -> float:
+    """The width reserved for the time `text`: its hour as shown, a colon and the two widest digits."""
+    hour = text.split(":")[0]
+    return measure(hour, CLOCK_PX, CLOCK_WEIGHT) + measure(":", CLOCK_PX, CLOCK_WEIGHT) \
+        + 2 * figure_w(CLOCK_PX, CLOCK_WEIGHT)
+
+
 def clock_slot(now: datetime, tz: tzinfo) -> Slot:
     text = wall_clock(now, tz)
-    hour = text.split(":")[0]
-    width = measure(hour, CLOCK_PX, CLOCK_WEIGHT) + measure(":", CLOCK_PX, CLOCK_WEIGHT) \
-        + 2 * figure_w(CLOCK_PX, CLOCK_WEIGHT)
-    return Slot(text, width)
+    return Slot(text, slot_width(text))
 
 
 def clock_pose(slot: Slot, docked: bool) -> ClockPose:
