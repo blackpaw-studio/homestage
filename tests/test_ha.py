@@ -324,6 +324,20 @@ async def test_a_state_change_fires_both_listeners_and_on_change(env):
     assert heard.calls == 1 and env.changes == before + 1
 
 
+async def test_last_changed_comes_from_the_initial_load_and_moves_only_with_the_state(env):
+    env.fake.states.append({**state("sensor.garage", "closed"), "lc": 1_000.0})
+    env.start(entities=("sensor.garage",))
+    await env.connected()
+    first = env.client.entity("sensor.garage").last_changed
+    assert first == datetime.fromtimestamp(1_000.0, timezone.utc)
+    await env.fake.change("sensor.garage", None, {"note": "x"}, lc=2_000.0)  # attributes alone: lu moves, lc not
+    await until(lambda: env.client.entity("sensor.garage").attributes.get("note") == "x")
+    assert env.client.entity("sensor.garage").last_changed == first
+    await env.fake.change("sensor.garage", "open", lc=3_000.0)
+    await until(lambda: env.client.entity("sensor.garage").state == "open")
+    assert env.client.entity("sensor.garage").last_changed == datetime.fromtimestamp(3_000.0, timezone.utc)
+
+
 async def test_an_attribute_removal_drops_the_key(env):
     env.start(entities=(COURIER,))
     await env.connected()

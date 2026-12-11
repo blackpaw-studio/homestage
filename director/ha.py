@@ -49,14 +49,16 @@ class Entity(NamedTuple):
 
 
 class EntityData(NamedTuple):
-    """A tracked entity's state and attributes. `attributes` is read-only."""
+    """A tracked entity's state and attributes. `attributes` is read-only. `last_changed` is when the state last
+    changed (HA's `lc`, not `lu`: attribute updates leave it alone); None when HA didn't say."""
 
     state: str
     attributes: Mapping[str, Any]
+    last_changed: datetime | None = None
 
 
-def _entity_data(state: str, attributes: Mapping[str, Any]) -> EntityData:
-    return EntityData(state, MappingProxyType(dict(attributes)))
+def _entity_data(state: str, attributes: Mapping[str, Any], last_changed: datetime | None = None) -> EntityData:
+    return EntityData(state, MappingProxyType(dict(attributes)), last_changed)
 
 
 class HistoryRecord(NamedTuple):
@@ -519,7 +521,8 @@ class HaClient:
             for entity_id, full in added.items():
                 if self._tracked(entity_id) and isinstance(full, dict) and isinstance(full.get("s"), str):
                     attrs = full.get("a")
-                    result[entity_id] = _entity_data(full["s"], attrs if isinstance(attrs, dict) else {})
+                    result[entity_id] = _entity_data(full["s"], attrs if isinstance(attrs, dict) else {},
+                                                     _instant(full.get("lc")))
         changed = event.get("c")
         if isinstance(changed, dict):
             for entity_id, diff in changed.items():
@@ -620,4 +623,6 @@ def _merge(current: EntityData | None, diff: dict) -> EntityData | None:
         for key in gone:
             if isinstance(key, str):
                 attrs.pop(key, None)
-    return _entity_data(state if state is not None else current.state, attrs)
+    moved = _instant(plus.get("lc"))
+    last_changed = moved if moved is not None else (current.last_changed if current is not None else None)
+    return _entity_data(state if state is not None else current.state, attrs, last_changed)

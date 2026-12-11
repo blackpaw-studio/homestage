@@ -44,12 +44,12 @@ class FakeHa:
         return [m for m in self.received if m.get("type") == kind]
 
     async def change(self, entity_id: str, state: str | None, attributes: dict[str, Any] | None = None,
-                     removed_attributes: list[str] | None = None) -> None:
+                     removed_attributes: list[str] | None = None, lc: float = 1.0) -> None:
         """A compressed change: `"+"` carries the new state and/or changed attributes, `"-"` removals.
 
         The `"+".a` / `"-".a` keys mirror HA's subscribe_entities diff format (plan risk 3).
         """
-        plus: dict[str, Any] = {"lc": 1.0} if state is not None else {"lu": 1.0}
+        plus: dict[str, Any] = {"lc": lc} if state is not None else {"lu": lc}
         if state is not None:
             plus["s"] = state
         if attributes:
@@ -114,7 +114,8 @@ class FakeHa:
             ids = list(msg.get("entity_ids") or [])
             self._subscriptions[ws] = (msg_id, ids)
             await ws.send_json({"id": msg_id, "type": "result", "success": True, "result": None})
-            initial = {s["entity_id"]: {"s": s["state"], "a": s.get("attributes", {})}
+            initial = {s["entity_id"]: {"s": s["state"], "a": s.get("attributes", {}),
+                                        **({"lc": s["lc"]} if "lc" in s else {})}
                        for s in self.states if s["entity_id"] in ids}
             await ws.send_json({"id": msg_id, "type": "event", "event": {"a": initial}})
         elif kind == "history/history_during_period":
