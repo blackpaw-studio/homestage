@@ -118,3 +118,16 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
                      kit.new_renderer(), kit.new_panel_renderer()):
         assert isinstance(renderer, HeaderedRenderer)
     assert kit.new_renderer() is not kit.new_renderer()  # one per feed
+
+
+def test_the_now_playing_idle_face_gets_no_header_clock() -> None:
+    from dataclasses import replace
+
+    idle = replace(PLAYING, status="connecting", play_state="unknown")
+    bare = NowPlayingRenderer(SIZE, TZ).render(idle, START, artwork=None, device="Den")
+    headered = with_header(NowPlayingRenderer(SIZE, TZ), TZ).render(idle, START, artwork=None, device="Den")
+    assert not isinstance(bare.content, type(None)) and bare.content.line  # the idle face: its own 322 px clock
+    assert headered.image.tobytes() == bare.image.tobytes()  # so the header adds nothing, band included
+    media = with_header(NowPlayingRenderer(SIZE, TZ), TZ).render(PLAYING, START, artwork=None, device="Den")
+    plain = NowPlayingRenderer(SIZE, TZ).render(PLAYING, START, artwork=None, device="Den")
+    assert ImageChops.difference(band(media.image), band(plain.image)).getbbox() is not None  # while media does
