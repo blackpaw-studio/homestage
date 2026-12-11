@@ -11,6 +11,8 @@ export interface SourceDraft {
   readonly id: string | null;
   readonly name: string;
   readonly kind: SourceKind;
+  /** Whether the shared header draws the clock; every kind has it. */
+  readonly clock: boolean;
   /** Where a stream's video comes from; the draft keeps both, only the chosen one is sent. */
   readonly video: StreamVideo;
   readonly url: string;
@@ -40,12 +42,12 @@ export const URL_SCHEMES: readonly string[] = ['http:', 'https:', 'rtsp:', 'rtsp
 
 export const emptySource = (): SourceDraft =>
   ({
-    id: null, name: '', kind: 'stream', video: 'url', url: '', cameraEntity: '', crop: null, overlayOn: false,
+    id: null, name: '', kind: 'stream', clock: true, video: 'url', url: '', cameraEntity: '', crop: null, overlayOn: false,
     overlay: emptyOverlay(), card: emptyCard(), npBackend: 'apple_tv', deviceId: '', entityId: '',
   });
 
 export function toDraft(s: Source): SourceDraft {
-  const base = { ...emptySource(), id: s.id, name: s.name };
+  const base = { ...emptySource(), id: s.id, name: s.name, clock: s.clock ?? true };
   switch (s.kind) {
     case 'card': return { ...base, kind: 'card', card: s.card };
     case 'now_playing': return {
@@ -114,7 +116,7 @@ export const sourceErrorsFromServer = (fields: FieldErrors, index: number): Fiel
   scopedErrors(fields, 'sources', index);
 
 export function toSourcePayload(s: SourceDraft): Source {
-  const base = { id: s.id, name: s.name.trim() };
+  const base = { id: s.id, name: s.name.trim(), clock: s.clock };
   switch (s.kind) {
     case 'card': return { ...base, kind: 'card', card: toCardPayload(s.card) };
     case 'now_playing': return {

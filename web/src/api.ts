@@ -89,6 +89,8 @@ export interface StreamSource {
   readonly crop: CropSquare | null;
   /** A progress card drawn as a frosted panel over the video; absent: none. */
   readonly overlay?: StreamOverlay | null;
+  /** The shared header's clock; the server omits it when on, and off leaves the header empty. */
+  readonly clock?: boolean;
 }
 
 export interface StreamOverlay { readonly card: Card }
@@ -147,6 +149,8 @@ export interface CardSource {
   readonly name: string;
   readonly kind: 'card';
   readonly card: Card;
+  /** The shared header's clock; the server omits it when on, and off leaves the header empty. */
+  readonly clock?: boolean;
 }
 
 /** Drawn by the director from what an Apple TV or HA media player is playing; no URL and no crop. */
@@ -155,6 +159,8 @@ export interface NowPlayingSource {
   readonly name: string;
   readonly kind: 'now_playing';
   readonly now_playing: PlayerKey;
+  /** The shared header's clock; the server omits it when on, and off leaves the header empty. */
+  readonly clock?: boolean;
 }
 
 /** GET /api/ha-players/{entity_id}: a configured HA player's live state. `apps` are trigger values

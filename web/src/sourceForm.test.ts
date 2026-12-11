@@ -100,13 +100,13 @@ describe('toSourcePayload', () => {
   it('trims the name and URL and returns a new object', () => {
     const draft = { ...SOURCE, name: '  Camera ', url: ' rtsp://cam/x ' };
     const out = toSourcePayload(draft);
-    expect(out).toEqual({ ...STREAM, url: 'rtsp://cam/x' });
+    expect(out).toEqual({ ...STREAM, url: 'rtsp://cam/x', clock: true });
     expect(draft.name).toBe('  Camera ');
   });
 
   it('sends a card without the URL or crop kept in its draft', () => {
     const draft = { ...toDraft(CARD), url: 'rtsp://cam/x', crop: { x: 0, y: 0, size: 720 } };
-    expect(toSourcePayload(draft)).toEqual(CARD);
+    expect(toSourcePayload(draft)).toEqual({ ...CARD, clock: true });
   });
 });
 
@@ -123,7 +123,7 @@ describe('the Now Playing kind', () => {
   it('round-trips a Now Playing source and sends only its device', () => {
     const draft = toDraft(NP);
     expect(draft).toMatchObject({ kind: 'now_playing', deviceId: 'living-room', url: '', crop: null, card: emptyCard() });
-    expect(toSourcePayload(draft)).toEqual(NP);
+    expect(toSourcePayload(draft)).toEqual({ ...NP, clock: true });
   });
 
   it('needs a name and an Apple TV, never a URL, crop or card', () => {
@@ -151,7 +151,7 @@ describe('a Now Playing source on an HA media player', () => {
   it('round-trips and sends only the entity', () => {
     const draft = toDraft(HA_NP);
     expect(draft).toMatchObject({ npBackend: 'ha', entityId: 'media_player.kitchen_speaker', deviceId: '' });
-    expect(toSourcePayload(draft)).toEqual(HA_NP);
+    expect(toSourcePayload(draft)).toEqual({ ...HA_NP, clock: true });
     expect(toDraft(NP).npBackend).toBe('apple_tv');
   });
 
@@ -160,7 +160,7 @@ describe('a Now Playing source on an HA media player', () => {
     expect(validateSource(draft)).toEqual({ 'now_playing.entity_id': 'Pick a media player.' });
     expect(validateSource({ ...draft, entityId: 'light.kitchen' })).toHaveProperty('now_playing.entity_id');
     expect(validateSource({ ...draft, entityId: 'media_player.den' })).toEqual({});
-    expect(toSourcePayload({ ...draft, npBackend: 'apple_tv' })).toEqual(NP);
+    expect(toSourcePayload({ ...draft, npBackend: 'apple_tv' })).toEqual({ ...NP, clock: true });
   });
 });
 
@@ -175,13 +175,13 @@ describe('a stream from a camera entity, with an overlay card', () => {
     const draft = toDraft(CAMERA);
     expect(draft.video).toBe('camera');
     expect(draft.overlayOn).toBe(true);
-    expect(toSourcePayload(draft)).toEqual(CAMERA);
+    expect(toSourcePayload(draft)).toEqual({ ...CAMERA, clock: true });
     expect(toSourcePayload(draft)).not.toHaveProperty('url');
   });
 
-  it('sends a URL stream without an overlay in its exact old shape', () => {
-    expect(toSourcePayload(SOURCE)).toEqual(STREAM);
-    expect(Object.keys(toSourcePayload(SOURCE)).sort()).toEqual(['crop', 'id', 'kind', 'name', 'url']);
+  it('sends a URL stream without an overlay, with only the clock added to its old shape', () => {
+    expect(toSourcePayload(SOURCE)).toEqual({ ...STREAM, clock: true });
+    expect(Object.keys(toSourcePayload(SOURCE)).sort()).toEqual(['clock', 'crop', 'id', 'kind', 'name', 'url']);
   });
 
   it('sends only the chosen video: the camera, not a URL kept in the draft', () => {
@@ -220,5 +220,30 @@ describe('a stream from a camera entity, with an overlay card', () => {
     const sent = toSourcePayload(draft);
     expect(sent.kind === 'stream' && sent.overlay?.card).toMatchObject({ layout: 'progress', image_entity: null });
     expect(sent.kind === 'stream' && sent.overlay?.card).not.toHaveProperty('image_crop');
+  });
+});
+
+describe('the header clock setting', () => {
+  const KINDS: readonly [string, StreamSource | CardSource | NowPlayingSource][] = [['stream', STREAM], ['card', CARD], ['now_playing', NP]];
+
+  it.each(KINDS)('reads an absent clock as on for a %s source and a new draft', (_kind, source) => {
+    expect(toDraft(source).clock).toBe(true);
+    expect(emptySource().clock).toBe(true);
+  });
+
+  it.each(KINDS)('sends the clock with a %s source, defaulting to true', (_kind, source) => {
+    expect(toSourcePayload(toDraft(source))).toHaveProperty('clock', true);
+  });
+
+  it.each(KINDS)('keeps an off clock through a %s source’s draft and payload', (_kind, source) => {
+    const draft = toDraft({ ...source, clock: false });
+    expect(draft.clock).toBe(false);
+    expect(toSourcePayload(draft)).toHaveProperty('clock', false);
+  });
+
+  it('keeps the choice when the kind changes, and never makes it invalid', () => {
+    const off = { ...SOURCE, clock: false };
+    expect(setKind(off, 'card').clock).toBe(false);
+    expect(validateSource(off)).toEqual({});
   });
 });

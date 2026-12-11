@@ -271,6 +271,14 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
                   ))}
                 </div>
               </li>
+              <li>
+                <label class="k" for="clock-on">Show clock</label>
+                <span class="switch">
+                  <input type="checkbox" role="switch" id="clock-on" checked={draft.clock}
+                    onChange={(e) => set({ clock: e.currentTarget.checked })} />
+                  <span />
+                </span>
+              </li>
             </ul>
             {errors.name ? <GroupFoot id="name-msg" error={errors.name} /> : null}
             {KIND_FOOT[draft.kind] ? <p class="group__foot">{KIND_FOOT[draft.kind]}</p> : null}
