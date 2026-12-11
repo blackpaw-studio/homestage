@@ -573,13 +573,23 @@ def _migrated_rule(before_min: int, after_min: int) -> tuple[Rule, ...]:
                  source_id=MIGRATED_SOURCE_ID, trigger=trigger, active_hours=None),)
 
 
+def _squared(crop: CropConfig | None) -> CropConfig | None:
+    """`crop` as the square of its shorter side, centred in it (offsets snapped to even pixels). Every stream is
+    scaled to a square, so a non-square YAML crop would otherwise stretch. The result lies inside `crop`."""
+    if crop is None or crop.w == crop.h:
+        return crop
+    side = min(crop.w, crop.h)
+    even = lambda n: n - n % 2  # noqa: E731
+    return CropConfig(x=crop.x + even((crop.w - side) // 2), y=crop.y + even((crop.h - side) // 2), w=side, h=side)
+
+
 def from_config(cfg: Config) -> EffectiveSettings:
     """The YAML's single source and sunset window, as one source and one 'Golden hour' rule."""
     return EffectiveSettings(
         enabled=True,
         retry=cfg.retry,
         sources=(StreamSource(id=MIGRATED_SOURCE_ID, name=MIGRATED_SOURCE_NAME, url=cfg.source_url,
-                              crop=cfg.crop),),
+                              crop=_squared(cfg.crop)),),
         rules=_migrated_rule(cfg.window.before_min, cfg.window.after_min),
         map_tiles=default_map_tiles(cfg),
     )

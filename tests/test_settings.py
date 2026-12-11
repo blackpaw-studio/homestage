@@ -81,6 +81,31 @@ def test_from_config_migrates_the_yaml_into_one_source_and_one_sun_rule():
     assert r.trigger == SunTrigger(type="sun", event="sunset", start_offset_min=-45, end_offset_min=15)
 
 
+@pytest.mark.parametrize(("crop", "expected"), [
+    ({"x": 100, "y": 50, "w": 400, "h": 300}, CropConfig(x=150, y=50, w=300, h=300)),  # landscape: shorter side wins
+    ({"x": 100, "y": 50, "w": 300, "h": 400}, CropConfig(x=100, y=100, w=300, h=300)),  # portrait
+    ({"x": 0, "y": 0, "w": 402, "h": 300}, CropConfig(x=50, y=0, w=300, h=300)),  # an odd centre offset snaps even
+    ({"x": 200, "y": 0, "w": 1440, "h": 1440}, CropConfig(x=200, y=0, w=1440, h=1440)),  # already square: unchanged
+])
+def test_a_migrated_yaml_crop_is_squared_around_its_centre(crop, expected):
+    from director.settings import from_config
+
+    data = copy.deepcopy(VALID)
+    data["crop"], data["output_size"] = crop, OUT
+    (src,) = from_config(Config.model_validate(data)).sources
+    assert src.crop == expected
+    assert src.crop.w == src.crop.h  # the composite scales to a square, so a non-square crop would stretch
+
+
+def test_a_squared_migrated_crop_stays_inside_the_yaml_crop():
+    from director.settings import from_config
+
+    data = copy.deepcopy(VALID)
+    data["crop"], data["output_size"] = {"x": 10, "y": 20, "w": 398, "h": 302}, OUT
+    c = from_config(Config.model_validate(data)).sources[0].crop
+    assert 10 <= c.x and c.x + c.w <= 10 + 398 and 20 <= c.y and c.y + c.h <= 20 + 302
+
+
 def test_from_config_clamps_yaml_offsets_to_the_rule_limit():
     from director.settings import from_config
 
