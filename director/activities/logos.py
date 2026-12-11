@@ -90,7 +90,10 @@ def logo_scheduler() -> Schedule:
 
 
 def allowed(url: str, hosts: Collection[str]) -> bool:
-    """Whether `url` is an https URL for a plain host on the list: no credentials, no port but 443."""
+    """Whether `url` is an https URL for a plain host on the list: no credentials, no port but 443.
+
+    The list is the operator's: a host they add is trusted to resolve to a public address (the name is not
+    re-checked against private ranges), and the default ESPN host is unaffected."""
     if not url or any(ord(c) <= 0x20 or ord(c) >= 0x7F for c in url):
         return False
     try:

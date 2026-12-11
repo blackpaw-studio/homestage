@@ -237,3 +237,11 @@ def test_a_logo_arriving_changes_the_header_key_so_the_feed_repaints_without_any
     logos.add("https://a.espncdn.com/i/teamlogos/nhl/500/har.png", (1, 2, 3, 255))
     after = h.key(TIMES["9:14"])
     assert after != before and h.shown(after) == h.shown(before) == "game"  # a repaint, not a transition
+
+
+def test_a_team_whose_colours_are_all_too_dark_for_the_black_island_gets_the_neutral_colour() -> None:
+    from director.card.header.templates.score import NEUTRAL, team_colour
+
+    assert team_colour(["#000000", "#050505"]) == NEUTRAL
+    assert team_colour(["#000000", TEAL]) == TEAL  # a usable one still wins
+    assert team_colour(["#000000", "#ffffff"]) == "#ffffff"

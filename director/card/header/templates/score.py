@@ -54,10 +54,11 @@ def _luma(colour: str) -> float:
 
 
 def team_colour(raw: object) -> str:
-    """The first usable colour in Team Tracker's list that shows on black, else the brightest usable, else grey."""
+    """The first colour in Team Tracker's list that shows on black, else grey: a team colour that vanishes against
+    the island (a crest in #000000) is worse than a neutral one."""
     items = raw if isinstance(raw, (list, tuple)) else ()
     usable = [c for c in items if isinstance(c, str) and _HEX.match(c)]
-    return next((c for c in usable if _luma(c) >= MIN_LUMA), max(usable, key=_luma, default=NEUTRAL))
+    return next((c for c in usable if _luma(c) >= MIN_LUMA), NEUTRAL)
 
 
 def _score_text(raw: object) -> str:
