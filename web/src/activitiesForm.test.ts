@@ -4,6 +4,8 @@ import {
   MAX_ACTIVITIES,
   activityErrorsFromServer,
   addActivity,
+  newRow,
+  rowsOf,
   emptyActivity,
   moveActivity,
   removeActivity,
@@ -105,5 +107,19 @@ describe('payload and server errors', () => {
   it('reads server errors under one activity, relative to it', () => {
     const fields = { 'activities.1.template.title': 'Too long.', 'activities.0.name': 'Nope.', 'activities.1.active_when': 'No hold.' };
     expect(activityErrorsFromServer(fields, 1)).toEqual({ 'template.title': 'Too long.', active_when: 'No hold.' });
+  });
+});
+
+describe('rows: a stable client key per entry', () => {
+  it('keys a saved activity by its id and mints a distinct key for each unsaved one', () => {
+    const rows = [...rowsOf([named('a')]), newRow(emptyActivity()), newRow(emptyActivity())];
+    expect(rows[0]?.key).toBe('a');
+    expect(new Set(rows.map((r) => r.key)).size).toBe(3);
+  });
+
+  it('keeps each unsaved entry with its key through a reorder, so its picker state follows it', () => {
+    const [x, y] = [newRow({ ...emptyActivity(), name: 'x' }), newRow({ ...emptyActivity(), name: 'y' })];
+    const moved = moveActivity([x, y], 0, 1);
+    expect(moved.map((r) => [r.key, r.activity.name])).toEqual([[y.key, 'y'], [x.key, 'x']]);
   });
 });

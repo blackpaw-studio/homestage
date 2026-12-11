@@ -39,9 +39,19 @@ export const emptyActivity = (): Activity => ({
 export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity =>
   activity.template.type === type ? activity : { ...activity, template: DEFAULT_TEMPLATES[type] };
 
-export const addActivity = (list: readonly Activity[], activity: Activity): readonly Activity[] => [...list, activity];
-export const removeActivity = (list: readonly Activity[], index: number): readonly Activity[] => list.filter((_, i) => i !== index);
-export const moveActivity = (list: readonly Activity[], from: number, to: number): readonly Activity[] => moveTo(list, from, to);
+export const addActivity = <T>(list: readonly T[], item: T): readonly T[] => [...list, item];
+export const removeActivity = <T>(list: readonly T[], index: number): readonly T[] => list.filter((_, i) => i !== index);
+export const moveActivity = <T>(list: readonly T[], from: number, to: number): readonly T[] => moveTo(list, from, to);
+
+/** An activity in the draft, with a key that stays with it through reorders (a saved one's id, else minted). */
+export interface Row {
+  readonly key: string;
+  readonly activity: Activity;
+}
+
+let minted = 0;
+export const newRow = (activity: Activity): Row => ({ key: activity.id ?? `new-${++minted}`, activity });
+export const rowsOf = (list: readonly Activity[]): readonly Row[] => list.map(newRow);
 
 /** `attribute:<name>` → the name; the other subtitles have none. */
 export const subtitleAttribute = (subtitle: string): string | null =>

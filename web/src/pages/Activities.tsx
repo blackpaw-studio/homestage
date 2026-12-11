@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Activity, ActivityTemplateType, HaEntity } from '../api';
 import {
-  MAX_ACTIVITIES, TEMPLATE_LABELS, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, removeActivity,
-  setTemplateType, toActivityPayload, validateAll,
+  MAX_ACTIVITIES, TEMPLATE_LABELS, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
+  rowsOf, setTemplateType, toActivityPayload, validateAll,
 } from '../activitiesForm';
 import { countChanges } from '../changes';
 import { ConditionFields, TemplateFields } from '../components/ActivityFields';
@@ -23,7 +23,10 @@ const TEMPLATE_TYPES = Object.keys(TEMPLATE_LABELS) as ActivityTemplateType[];
 
 export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }: ActivitiesPageProps) {
   const [original, setOriginal] = useState(() => pick(loaded));
-  const [draft, setDraft] = useState(original);
+  // The draft is rows: each keeps its key through reorders, so a picker's state stays with its activity.
+  const [rows, setRows] = useState(() => rowsOf(original));
+  const draft = rows.map((r) => r.activity);
+  const setDraft = (list: readonly Activity[]) => setRows(rowsOf(list));
   const [picked, setPicked] = useState<Readonly<Record<string, HaEntity>>>({});
   const [tried, setTried] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -37,7 +40,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
   const clientErrors = tried ? validateAll(draft) : {};
   const errors = { ...clientErrors, ...save.fields };
   const errorCount = Object.keys(errors).length;
-  const replace = (i: number, next: Activity) => setDraft(draft.map((a, j) => (j === i ? next : a)));
+  const replace = (i: number, next: Activity) => setRows(rows.map((r, j) => (j === i ? { ...r, activity: next } : r)));
 
   const submit = async (e?: Event) => {
     e?.preventDefault();
@@ -61,7 +64,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
   const full = draft.length >= MAX_ACTIVITIES;
   const add = (
     <button class="btn btn--primary" type="button" disabled={full} title={full ? `You’ve reached ${MAX_ACTIVITIES} activities.` : undefined}
-      onClick={() => setDraft(addActivity(draft, emptyActivity()))}>{Icon.plus()}Add activity</button>
+      onClick={() => setRows(addActivity(rows, newRow(emptyActivity())))}>{Icon.plus()}Add activity</button>
   );
 
   return (
@@ -77,13 +80,13 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
             <p>An activity puts a Home Assistant value beside the clock: a garage door left open, rain on the way, a live score. Until you add one, the header is just the clock.</p>
           </div>
         ) : null}
-        {draft.map((activity, i) => {
+        {rows.map(({ key, activity }, i) => {
           const id = `act-${i}`;
           const own = activityErrorsFromServer(errors, i);
           const entity = known(activity.entity);
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
-            <section class="group" key={activity.id ?? `new-${i}`} aria-labelledby={`${id}-title`}>
+            <section class="group" key={key} aria-labelledby={`${id}-title`}>
               <h2 class="group__label" id={`${id}-title`}>{i + 1}. {activity.name.trim() || 'New activity'}</h2>
               <ul class={`list surface${activity.enabled ? '' : ' is-off'}`}>
                 <li>
@@ -126,11 +129,11 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                   <span class="k">Priority</span>
                   <span class="reorder">
                     <button class="icon-btn" type="button" aria-label={`Move ${activity.name || 'activity'} up`} disabled={i === 0}
-                      onClick={() => setDraft(moveActivity(draft, i, i - 1))}>{Icon.up()}</button>
+                      onClick={() => setRows(moveActivity(rows, i, i - 1))}>{Icon.up()}</button>
                     <button class="icon-btn" type="button" aria-label={`Move ${activity.name || 'activity'} down`} disabled={i === draft.length - 1}
-                      onClick={() => setDraft(moveActivity(draft, i, i + 1))}>{Icon.down()}</button>
+                      onClick={() => setRows(moveActivity(rows, i, i + 1))}>{Icon.down()}</button>
                     <button class="icon-btn" type="button" aria-label={`Remove ${activity.name || 'activity'}`}
-                      onClick={() => setDraft(removeActivity(draft, i))}>{Icon.trash()}</button>
+                      onClick={() => setRows(removeActivity(rows, i))}>{Icon.trash()}</button>
                   </span>
                 </li>
               </ul>
