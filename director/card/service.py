@@ -11,10 +11,12 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, tzinfo
 
 from PIL import Image
 
+from director.card.header.renderer import HeaderedRenderer, InnerRenderer
+from director.card.header.source import ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
 from director.card.render import HaView, RenderResult
@@ -27,6 +29,12 @@ from director.settings import EffectiveSettings
 _LOGGER = logging.getLogger(__name__)
 # A preview waits this long for missing tiles and the picture, then renders what it has.
 PREVIEW_FETCH_TIMEOUT_S = 3.0
+
+
+def with_header(renderer: InnerRenderer, tz: tzinfo) -> HeaderedRenderer:
+    """`renderer` with the shared header (the clock) painted over its frames. Every card, Now Playing and
+    stream-overlay renderer goes through this, so no layout draws a clock of its own."""
+    return HeaderedRenderer(renderer, ClockHeader(tz))
 
 
 @dataclass(frozen=True)

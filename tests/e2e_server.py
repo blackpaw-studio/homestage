@@ -67,7 +67,7 @@ from director.evaluator import next_local_midnight
 from director.card.history import HistoryCache
 from director.card.render import CardRenderer
 from director.card.replay import CardReplay
-from director.card.service import CardKit, NowPlayingKit
+from director.card.service import CardKit, NowPlayingKit, with_header
 from director.card.snapshots import CardSnapshots
 from director.ha import CONNECTED, Entity, EntityData, HistoryRecord
 from director.now_playing import NowPlayingService
@@ -393,10 +393,10 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     # The wizard plays its test card on a fake sender and remuxer; nothing reaches a receiver.
     slot = ReceiverSlot(lambda _runtime: FakeSender(), cfg.hls.url_for)
     await slot.apply(boot.runtime)
-    renderer = CardRenderer(1088, cfg.location.zone)
     tz = cfg.location.zone
-    np_kit = NowPlayingKit(live=hub, renderer=lambda: NowPlayingRenderer(1088, tz, icons.icon_for),
-                           preview=NowPlayingRenderer(1088, tz, icons.icon_for))
+    renderer = with_header(CardRenderer(1088, tz), tz)
+    np_kit = NowPlayingKit(live=hub, renderer=lambda: with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz),
+                           preview=with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz))
 
     def test_card_info() -> TestCardInfo | None:
         runtime = slot.current

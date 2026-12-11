@@ -1,0 +1,117 @@
+"""The shared header on the real feeds: the clock rides every frame, follows the minute, and touches nothing below it."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image, ImageChops
+
+from director.card.feed import CardFeed, FeedDeps
+from director.card.header.tokens import RESERVE
+from director.card.np_feed import NowPlayingFeed, NpFeedDeps
+from director.card.np_render import NowPlayingRenderer
+from director.card.render import CardRenderer
+from director.card.service import with_header
+from director.rules import CardSource
+from tests.card_scenes import D_COURIER, SCENES, TILES, TZ, FakeHaView
+from tests.fakes import FakeClock, settle
+from tests.test_np_feed import PLAYING, FakeLive
+
+SIZE = 544  # the header scales with the frame; half size keeps the real renders cheap
+START = datetime(2026, 12, 7, 2, 14, 45, tzinfo=timezone.utc)  # 9:14:45 PM in New York: the minute turns in 15 s
+
+
+class ListenableHa(FakeHaView):
+    def add_listener(self, listener):
+        return lambda: None
+
+
+def frame_of(feed) -> Image.Image:
+    return Image.frombytes("RGB", (SIZE, SIZE), feed.frame_bytes())
+
+
+def band(image: Image.Image) -> Image.Image:
+    return image.crop((0, 0, SIZE, round(RESERVE * SIZE / 1088)))
+
+
+def body(image: Image.Image) -> Image.Image:
+    return image.crop((0, round(RESERVE * SIZE / 1088), SIZE, SIZE))
+
+
+async def test_a_card_feed_paints_the_clock_and_repaints_it_when_the_minute_turns() -> None:
+    scene = SCENES["nomap-many"]
+    clock = FakeClock(START)
+    deps = FeedDeps(renderer=with_header(CardRenderer(SIZE, TZ), TZ), ha=ListenableHa(entities=scene.ha.entities),
+                    images=None, tiles=None, clock=clock, map_tiles=TILES, api_key=None)
+    feed = CardFeed(CardSource(id="laundry", name="Laundry", kind="card", card=scene.card), deps)
+    await feed.start()
+    try:
+        before = frame_of(feed)
+        assert band(before).convert("L").getextrema()[1] > 200  # the clock's glyphs, in the header band
+        await clock.advance(16)
+        await settle()
+        after = frame_of(feed)
+        assert ImageChops.difference(band(before), band(after)).getbbox() is not None  # 9:14 → 9:15
+        assert ImageChops.difference(body(before), body(after)).getbbox() is None  # nothing else moved
+    finally:
+        await feed.stop()
+
+
+async def test_a_now_playing_feed_paints_the_clock_and_repaints_it_when_the_minute_turns() -> None:
+    clock, live = FakeClock(START), FakeLive()
+    live.states["den"] = PLAYING
+    deps = NpFeedDeps(renderer=with_header(NowPlayingRenderer(SIZE, TZ), TZ), live=live, clock=clock)
+    feed = NowPlayingFeed("den", deps)
+    await feed.start()
+    try:
+        before = frame_of(feed)
+        assert band(before).convert("L").getextrema()[1] > 200
+        await clock.advance(16)
+        await settle()
+        after = frame_of(feed)
+        assert ImageChops.difference(band(before), band(after)).getbbox() is not None
+    finally:
+        await feed.stop()
+
+
+def test_the_header_changes_nothing_below_its_band_and_the_delivery_motion_survives_it() -> None:
+    scene = SCENES["delivery-near"]
+    inner, headered = CardRenderer(SIZE, TZ), with_header(CardRenderer(SIZE, TZ), TZ)
+    kw = dict(image=None, tile=lambda z, x, y: None, map_tiles=scene.map_tiles, api_key=None)
+    now = scene.now
+    plain_motion = headered_motion = None
+    for step in range(3):  # the camera eases from frame to frame: the motion has to come back round
+        at = now + timedelta(seconds=step)
+        plain = inner.render(scene.card, scene.ha, at, motion=plain_motion, **kw)
+        wrapped = headered.render(scene.card, scene.ha, at, motion=headered_motion, **kw)
+        plain_motion, headered_motion = plain.motion, wrapped.motion
+        assert ImageChops.difference(body(plain.image), body(wrapped.image)).getbbox() is None, step
+        assert wrapped.animating == plain.animating and wrapped.motion[0] == plain.motion
+
+
+def test_the_stream_overlay_panel_takes_the_header_too() -> None:
+    from director.card.panel_render import PanelCardRenderer
+    from tests.card_scenes import PANEL_CARD, PANEL_SCENES
+
+    scene = PANEL_SCENES["panel-bright"]
+    result = with_header(PanelCardRenderer(TZ), TZ).render(PANEL_CARD, scene.ha, START)
+    assert result.image.mode == "RGBA"
+    top = result.image.crop((0, 0, 1088, RESERVE)).getchannel("A")
+    plain = PanelCardRenderer(TZ).render(PANEL_CARD, scene.ha, START).image.crop((0, 0, 1088, RESERVE)).getchannel("A")
+    assert ImageChops.difference(top, plain).getbbox() is not None  # the clock is on the overlay
+
+
+def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from director.__main__ import build_card_kit
+    from director.card.header.renderer import HeaderedRenderer
+
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
+                          map_tiles=None)
+    kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
+                         now_playing=FakeLive())
+    assert kit.now_playing is not None
+    for renderer in (kit.renderer, kit.panel_renderer, kit.now_playing.renderer(), kit.now_playing.preview):
+        assert isinstance(renderer, HeaderedRenderer)

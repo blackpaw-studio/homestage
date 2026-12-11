@@ -30,7 +30,7 @@ from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
 from director.card.panel_render import PanelCardRenderer
-from director.card.service import CardKit, NowPlayingKit
+from director.card.service import CardKit, NowPlayingKit, with_header
 from director.card.snapshots import CardSnapshots
 from director.card.tiles import TileCache, http_fetch
 from director.api_v2 import ApiV2, install_v2
@@ -230,18 +230,18 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    camera: HaCamera | None = None) -> CardKit:
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
-    renderer = CardRenderer(card_size(cfg).w, cfg.location.zone)
+    size, tz = card_size(cfg).w, cfg.location.zone
+    renderer = with_header(CardRenderer(size, tz), tz)
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
         return None if runtime is None else TestCardInfo(runtime.device.client_name, runtime.bind_ip)
 
-    size, tz = card_size(cfg).w, cfg.location.zone
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: NowPlayingRenderer(size, tz, icons),
-        preview=NowPlayingRenderer(size, tz, icons))
+        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz),
+        preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
-                   panel_renderer=PanelCardRenderer(cfg.location.zone),
+                   panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(renderer, clock, cfg.location.zone, test_card_info),
