@@ -1,0 +1,52 @@
+"""HeaderedRenderer: any card renderer, with the shared header painted over its frame.
+
+It keeps the inner frame as drawn without the header, so the header can be repainted alone (`repaint`) without
+running the inner renderer again. Callers' `motion` is a pair here: (the inner renderer's, the header's).
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from typing import Any, Protocol
+
+from director.card.header.paint import paint_header
+from director.card.header.source import HeaderSource
+from director.card.render import RenderResult
+
+
+class InnerRenderer(Protocol):
+    def render(self, *args: Any, **kwargs: Any) -> RenderResult: ...
+
+
+def _now(args: tuple) -> datetime:
+    for arg in args:
+        if isinstance(arg, datetime):
+            return arg
+    raise TypeError("render() needs the current time among its positional arguments")
+
+
+class HeaderedRenderer:
+    def __init__(self, inner: InnerRenderer, source: HeaderSource) -> None:
+        self._inner = inner
+        self._source = source
+        self._last: RenderResult | None = None  # the inner result, its image without the header
+
+    def render(self, *args: Any, **kwargs: Any) -> RenderResult:
+        now = _now(args)
+        if "motion" in kwargs:
+            inner_motion, _header_motion = kwargs["motion"] or (None, None)
+            kwargs = {**kwargs, "motion": inner_motion}
+        result = self._inner.render(*args, **kwargs)
+        self._last = result
+        return self._painted(result, now, None)
+
+    def repaint(self, now: datetime) -> RenderResult | None:
+        """The last inner frame with the header repainted for `now`; None before the first render."""
+        if self._last is None:
+            return None
+        return self._painted(self._last, now, None)
+
+    def _painted(self, inner: RenderResult, now: datetime, header_motion: Any) -> RenderResult:
+        pose = self._source.pose(now, inner.content)
+        return replace(inner, image=paint_header(inner.image, pose), motion=(inner.motion, header_motion))

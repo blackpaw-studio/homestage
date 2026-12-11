@@ -1,0 +1,62 @@
+"""Paints the header over a finished frame: the clock's soft halo, then its glyphs.
+
+Glyphs are drawn at SS× into an L mask covering the header band only, downsampled with Lanczos and composited with
+straight alpha, so the same painter serves an opaque RGB card and a stream overlay's RGBA frame.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from PIL import Image, ImageDraw, ImageFilter
+
+from director.card.fonts import load_font
+from director.card.header.clock import ClockPose, clock_glyphs
+from director.card.header.tokens import CLOCK_HALO, FRAME, LABEL, RESERVE
+from director.card.header.type import Glyph
+
+SS = 2
+HALO_BLUR, HALO_ALPHA = CLOCK_HALO
+
+
+@dataclass(frozen=True)
+class HeaderPose:
+    """Where everything in the header is right now. `clock` None draws no clock."""
+
+    clock: ClockPose | None
+
+
+def _rgb(hex_color: str) -> tuple[int, int, int]:
+    return int(hex_color[1:3], 16), int(hex_color[3:5], 16), int(hex_color[5:7], 16)
+
+
+def _glyph_mask(glyphs: Sequence[Glyph], size: tuple[int, int], k: float) -> Image.Image:
+    big = Image.new("L", (size[0] * SS, size[1] * SS), 0)
+    draw = ImageDraw.Draw(big)
+    for g in glyphs:
+        draw.text((g.x * k * SS, g.base * k * SS), g.char, font=load_font(g.weight, round(g.px * k * SS)), fill=255,
+                  anchor="ms")
+    return big.resize(size, Image.LANCZOS)
+
+
+def _layer(color: tuple[int, int, int], alpha: Image.Image) -> Image.Image:
+    layer = Image.new("RGBA", alpha.size, (*color, 0))
+    layer.putalpha(alpha)
+    return layer
+
+
+def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
+    """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
+    if pose.clock is None:
+        return base.copy()
+    k = base.width / FRAME
+    size = (base.width, min(base.height, round(RESERVE * k)))
+    glyphs = _glyph_mask(clock_glyphs(pose.clock), size, k)
+    halo = glyphs.filter(ImageFilter.GaussianBlur(HALO_BLUR * k)).point(lambda v: round(v * HALO_ALPHA))
+    band = base.crop((0, 0, *size)).convert("RGBA")
+    band.alpha_composite(_layer((0, 0, 0), halo))
+    band.alpha_composite(_layer(_rgb(LABEL), glyphs))
+    out = base.copy()
+    out.paste(band.convert(base.mode), (0, 0))
+    return out
