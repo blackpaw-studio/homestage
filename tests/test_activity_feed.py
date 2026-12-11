@@ -174,7 +174,48 @@ async def test_a_header_only_stream_repaints_for_an_activity_and_not_for_an_unre
 class SpyNp:
     def __init__(self) -> None:
         self.calls = 0
+        self.fail = False
 
     def render(self, state, now, *, artwork, device):
+        if self.fail:
+            raise RuntimeError("render failed")
         self.calls += 1
         return RenderResult(Image.new("RGB", (544, 544), (30, 30, 40)), None, ())
+
+
+async def test_an_activity_change_does_not_hide_a_failing_card_render(card):
+    rig, feed, renderer = card
+    rig.inner.fail = RuntimeError("tile decode")
+    rig.ha.change("sensor.pin", ent("1234"))
+    await rig.clock.advance(1)
+    with pytest.raises(RuntimeError):
+        feed.frame_bytes()
+    rig.open_door()
+    await rig.clock.advance(2)
+    with pytest.raises(RuntimeError):  # the repaint did not serve the last good frame over the error
+        feed.frame_bytes()
+    rig.inner.fail = None
+    rig.open_door(n=2)
+    await rig.clock.advance(2)
+    feed.frame_bytes()  # a full render was attempted and recovered
+
+
+async def test_now_playing_does_not_hide_a_failing_render_behind_an_activity_change():
+    clock, live, ha = FakeClock(START), FakeLive(), FakeHa()
+    live.states["den"] = PLAYING
+    rig = Rig(clock, ha, [garage()])
+    inner = SpyNp()
+    feed = NowPlayingFeed("den", NpFeedDeps(renderer=rig.renderer(inner), live=live, clock=clock))
+    await feed.start()
+    try:
+        inner.fail = True
+        live.notify("den")
+        await clock.advance(1)
+        with pytest.raises(RuntimeError):
+            feed.frame_bytes()
+        rig.open_door()
+        await clock.advance(2)
+        with pytest.raises(RuntimeError):
+            feed.frame_bytes()
+    finally:
+        await feed.stop()

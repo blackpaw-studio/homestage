@@ -147,6 +147,9 @@ class NowPlayingFeed:
         return until - mono
 
     def _repaint(self) -> None:
+        if self._error is not None:  # the last render failed: repainting would serve an old frame over it
+            self._render()
+            return
         try:
             result = self._header.repaint()
         except Exception as exc:  # fall back to a full render, which keeps and reports its own failure

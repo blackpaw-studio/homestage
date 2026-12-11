@@ -181,6 +181,9 @@ class CardFeed:
         return until - mono
 
     def _repaint(self) -> None:
+        if self._error is not None:  # the last render failed: repainting would serve an old frame over it
+            self._render()
+            return
         deps = self._deps
         try:
             result = self._header.repaint()
