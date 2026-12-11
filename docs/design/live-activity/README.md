@@ -2,103 +2,180 @@
 
 `mock.py` renders every source with its real renderer and fixture scene (`tests/np_scenes.py`,
 `tests/card_scenes.py`), with that source's own clock suppressed, then paints the proposed shared header over it.
-The activity data is fixture data (nothing calls HA). The team monograms and the garage pictogram are drawn here.
+The activity data is fixture data (nothing calls HA). The symbols and team crests are drawn here (`glyphs.py`); no
+Apple assets are used.
 
-    uv run --frozen python docs/design/live-activity/mock.py docs/design/live-activity/shots
+    uv run --frozen python docs/design/live-activity/mock.py OUT_DIR [DIRECTION ...]   # default: Bplus ios
 
-Outputs: `<A|B|C|Bplus>-<shot>.png` (1088 × 1088), `contact-<dir>.png` (all 16 shots of one direction) and
-`compare.png` (rain over NP, score over NP, text over a card, and clock-off rain, across A / B / C / B+).
-Only `shots/compare.png` and `shots/contact-Bplus.png` are committed; run the script to regenerate the rest
-into any directory.
+Outputs: `<dir>-<shot>.png` (1088 × 1088), `contact-<dir>.png` (all 17 shots of one direction), `compare.png`
+(B+ vs ios on the same five inputs) and `crops-ios.png` (the ios header at 1:1 frame pixels, including the 12:14
+hour rollover). Committed: `shots/compare.png`, `shots/contact-ios.png`, `shots/crops-ios.png`.
 
-## Chosen: B+ (Glass, large type)
+| File | What |
+|---|---|
+| `mock.py` | Sources, shots, sheets, and directions A / B / C / B+ |
+| `ios.py` | Direction `ios`: tokens, the island, the rain / score / text templates |
+| `glyphs.py` | Symbol-like glyphs (cloud.rain, garage) and the synthetic team crests |
+| `prims.py`, `activities.py` | Drawing primitives (incl. tabular figures); activity models and fixtures |
 
-Evan picked **B+**: direction B's 110 px clock and frosted capsule (the stream panel's blur and hairline), with the
-activity type raised to C's scale (52 px primary) so it reads across the room. The capsule grows to fit.
+## Proposed: `ios` (Lock Screen clock, Dynamic Island beside it)
+
+Evan's verdict on B+ was "low quality … make it look native iOS". B+'s faults: a cramped pill with tight padding,
+mixed baselines, small secondary text, thin noisy rain bars with no time axis, letter-in-circle team badges,
+inconsistent margins, and a pill that hugged its content and floated. `ios` rebuilds the header on the HIG rules
+below.
+
+- **Idle**: the clock is centred, like the Lock Screen's time.
+- **Active**: the clock sits at the 64 px margin, and an *island* fills the rest of the row out to the right margin.
+  The island is an opaque black capsule with a key line tinted to its content, which is how the Dynamic Island draws
+  in dark mode. Content follows the Live Activity layout: a leading symbol or mark on the end-cap centre, then
+  leading text, with the trailing element at the far end.
+- **Clock off**: the island runs from margin to margin (64 → 1024).
+
+### HIG rules applied
+
+| Rule (HIG page) | Applied as |
+|---|---|
+| Keep content snug within a margin concentric to the outer edge; use even, matching margins between rounded shapes and the edge; don't draw to the edge (Live Activities) | The island is a capsule, H 128, radius 64. Margins are 20 px top and bottom. A leading symbol or crest is centred on the end cap's centre (x0 + 64), so its outline is concentric with the curve. Text and the chart start 40 px from a straight end: the 20 px margin plus the curve's 16 px at the content's ±42 px height |
+| The Dynamic Island uses a black opaque background; in dark mode a key line appears around it, tinted to your content (Live Activities) | `#000` capsule; 2 px key line inside the edge: blue at 45 % for rain, gold at 40 % for a note, label at 18 % for a score |
+| Leading and trailing elements read as one piece of information. Don't leave empty space beside the camera. The expanded presentation keeps compact's relative placement (Live Activities) | Rain: headline leading, chart trailing. Score: away · status · home, mirrored. The island always reaches the right margin, so its right edge sits on the content grid instead of floating |
+| Use large, heavier-weight text, medium or above; use small text sparingly (Live Activities, Typography: avoid Light/Thin) | All text is 600, and the score is 700. The type scale is Hero 76/700 · Title 52 · Body 44 · Footnote 40 · Caption 34. Only the chart's axis labels are below 40 |
+| Use hierarchy through weight, size and colour; label vs secondaryLabel (Typography, Materials) | Title in label (`#f3f3f3`); detail in secondaryLabel (`#ebebf5` at 60 % over black = `#8e8e93`). No tertiary text, because it's too faint to read across a room |
+| Numbers that update use monospaced digits; numeric transitions on score changes (Live Activities) | Scores and the game clock use tabular figures: each digit is centred in a cell as wide as the widest digit. Colons in times sit at the cap centre, as SF's do (and Inter's contextual colon) |
+| Logo marks without a container; don't use the whole app icon (Live Activities) | Team marks are bare crests in the team colour (stand-ins for Team Tracker's logo images), not letters in discs |
+| Use colour sparingly, with consistent meaning, and never as the only signal (Color) | iOS dark system colours: red `#ff4245` (live), cyan / blue / indigo `#3cd3fe` / `#0091ff` / `#6d7cff` (rain bands), and the app's gold (note accent, "Power play"). Each colour has one meaning, and every colour is paired with a word or a height |
+| SF Symbols weights match the adjacent text; palette rendering; outline vs fill; enclosed only for small sizes (SF Symbols) | The symbols are drawn with Inter SemiBold's stem weight (~0.12 em) at 60 px, roughly the "large" scale beside 52 px text. `cloud.rain`-style symbols use palette rendering (cloud in label, drops in blue); the garage is a filled single-colour symbol with negative space. No enclosing circles |
+| Animate existing elements to new positions rather than removing and re-adding them; ≤ 2 s; no overlapping during transitions (Live Activities) | See *Motion* below |
+| StandBy: Lock Screen presentation scaled 2×, default black background blends with the bezel, standard margins, no graphics to the edge (Live Activities, Widgets) | The island's black matches StandBy's. Its margins and type are StandBy-scaled: 20 px margins (Lock Screen 14 pt), and 52 / 44 px text, above the 34 / 30 px that the Lock Screen's 17 pt headline and 15 pt subhead reach at 2×, to allow for distance |
+
+Sources: HIG [Live Activities](https://developer.apple.com/design/human-interface-guidelines/live-activities),
+[Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
+[Materials](https://developer.apple.com/design/human-interface-guidelines/materials),
+[Color](https://developer.apple.com/design/human-interface-guidelines/color),
+[Widgets](https://developer.apple.com/design/human-interface-guidelines/widgets),
+[SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols). Real activities:
+[Apple Sports](https://www.macrumors.com/2024/09/16/apple-sports-app-live-activities/) (mark + score at each end, status
+centred, team-colour backgrounds), CARROT Weather's next-hour precipitation activity
+([9to5Mac](https://9to5mac.com/2022/10/24/carrot-weather-live-activities/)), and Apple Weather's next-hour chart
+(intensity drawn in light / moderate / heavy regions).
+
+**Departures, deliberately.** (1) The island doesn't hug its content. HomeView is a fixed display, not a phone where
+the island sits under a camera, so an island anchored to both the clock slot and the right margin reads as part of
+the grid. B+'s hugging pill read as floating. (2) Liquid Glass and the standard materials are for controls and the
+functional layer. A passive status surface that must stay legible over any camera frame is better served by the
+Dynamic Island's opaque black, which needs no blur. (3) The team-colour wash at the island's ends comes from the
+Apple Sports Lock Screen activity, not from the Dynamic Island, which is pure black.
+
+### Font: Inter Display (already bundled, OFL 1.1)
+
+SF Pro can't ship in this public repo (Apple's licence). Inter is the closest open neo-grotesque to SF Pro: it was
+drawn for screens, with a large x-height, SF-like figures (a flagged `1`, open `4`, round `0`), and similar widths.
+Its Display cut is the optical-size twin of SF Pro Display, which iOS uses at these sizes. It is already the
+project's face, so the header matches the cards and no new font files are added. I considered Geist (more geometric,
+narrower), Figtree and Manrope (rounder, friendlier, less SF), and Roboto Flex (reads as Android); each is further from
+SF than Inter. The tracking is 0, which matches SF Pro's table at ≥ 80 pt and is close at 48 pt (+8/1000 em).
+
+Inter has `tnum` and a contextual cap-height colon, but Pillow's basic layout engine (what `director/card/fonts` uses, for
+deterministic rasterizing) can't apply OpenType features. `prims.numeric()` therefore lays out tabular figures itself,
+one digit per fixed cell, and lifts colons by 0.118 em. The production header painter should do the same.
+
+### Tokens (frame px)
 
 | | |
 |---|---|
-| Clock | 110 / 600, baseline 140 (cap top ~60, as in every direction) |
-| Capsule | Band 42–158 (centred on the clock's cap), 14 px padding → capsule 28–172. Hugs its content; a rain chart fills the row |
-| Type | Primary 52 px; secondary 0.86 × (45 px) |
-| Idle | Clock centred |
-| Active | Clock at the 64 px margin; the capsule follows directly after the widest-clock slot, left-aligned |
-| Clock off | The capsule spans the full header width (64 → 1024) |
-| Rain headline | Intensity beats wording. Tiers, first that fits: `Rain starting in 12 min · Heavy by 9:45` → `Rain in 12 min · …` → `In 12 min · Heavy by 9:45` → `Heavy rain by 9:45` → the heads alone. With the clock on, B+ lands on `In 12 min · Heavy by 9:45`; clock off gets the full long form |
-| Scoreboard | One row: `[H] HAR  3 – 2  SUM [S]   ● P2 12:41`. The score (52 px bold) is the largest element; monograms (44 px discs) and abbreviations mirror either side. Period and clock are in text, not text2, inside the capsule, so they hold over the bright moon. The first variant that fits wins: abbreviations and status at 45 px, then status at 40, then both at 40, then the status stacked in two lines (`● P2` over `12:41`). With the clock off there's room for the note: `● P2 12:41 · Power play` (note in gold) |
-| Header bottom | ~188 (the info card's body shifts to clear it) |
-
-### Collisions checked
-
-- **Square NP art** (`text-np-square`; art top at 176): a first pass at band 36–164 with 12 px padding put the
-  capsule's bottom edge on the art's top edge. Band 116 (42–158) with 10 px padding cleared it by 8 px but left
-  the headline 10 px from the capsule's top edge, which read cramped. **Chosen:** 14 px padding (capsule 28–172)
-  and NP's square art moved down 8 px (`ArtSpec.top` 176 → 184; the mock patches it for B+ only, and the tile
-  shrinks by 8 px because its box is fixed at the bottom). The capsule now sits 12 px clear of the art.
-  Production change: `ArtSpec.top = 184` in `director/card/np_layout.py`.
-- **Info card** (`score-info`): no collision; the body moves down under the header as in the other directions.
-
-## What's decided (from the brief)
-
-- One header, painted by the header and not by each layout. A source can turn the clock off.
-- An active HA-driven activity moves the clock to the left margin and shows beside it. Only the highest-priority
-  activity shows: no rotation and no stacking.
-- Templates: rain next hour, scoreboard, generic text.
-
-## Behaviour shared by all three directions
-
-| | |
-|---|---|
-| Idle | The clock is centred, at the same cap top (~60 px) as today, so idle NP and delivery barely change |
-| Active | The clock sits at the 64 px margin. The activity starts after a slot as wide as the clock's widest value for its hour digits (the info card's `_widest_clock` rule), so it only moves when 9:59 turns 10:00, not every minute |
-| Clock off + activity | The activity takes the full 960 px; the rain headline gets its intensity tail back |
-| Legibility | The NP clock's halo (`CLOCK_HALO`, blur 14, 0.9) now sits under the whole header: the clock, the activity text and the rain bars. Streams keep the panel overlay's top scrim (0.70 held to row 150, clear by 300). NP keeps its own `TOP_SCRIM` over bleeds |
-| Type floor | Activity primary text is 40–52 px, at or above the NP times (48) and the app row (44). The secondary run is 0.86 × that. Nothing in the header goes below 34 px except the monogram letters |
-| Motion (not shown) | Idle → active: the clock slides from centre to the margin while the activity fades in behind it (~400 ms ease-out). It reverses when the activity ends. A swap from one activity to a higher-priority one crossfades in place and the clock doesn't move |
+| Clock | 110 / 600, baseline 140, cap centre 100. Proportional digits, colon lifted. Slot = hour as shown + `:` + 2 widest digits (unchanged rule) |
+| Island | 36–164 (H 128, capsule), centred on the clock's cap. x0 = slot end + 32; x1 = 1024. Clock off: 64 → 1024 |
+| Margins | 20 top/bottom; 40 from a straight end for text and charts; leading graphics on the end-cap centre (x0 + 64), 60 px symbols, 64 px crests |
+| Two-line block | Title 52 over body 44, cap blocks 18 apart, centred on the island: baselines cy − 6 and cy + 44 |
+| Colours | label `#f3f3f3`, secondaryLabel `#8e8e93`, island `#000`, guides `#ebebf5` at 26–38 % |
+| Header bottom | 180 (island bottom + 16) |
 
 ### Templates
 
-- **Rain next hour**: a headline (`Rain starting in 12 min`, then ` · Heavy by 9:45` in text2), over a 60-minute bar
-  chart. Bar height is the √ of mm/h, capped at 8 mm/h. Bar colour is the intensity band: light < 1 mm/h,
-  moderate < 4, heavy ≥ 4. Dry minutes leave the baseline bare, and ticks mark +15, +30 and +45. When it doesn't fit,
-  the headline falls back to `Rain in 12 min · Heavy by …`, then drops the tail.
-- **Scoreboard** (A / B / C; B+ uses the one-row bug above): a two-row TV scorebug. Each row has a monogram disc in the team colour, the abbreviation and the
-  score, with the leader's score in text and the trailer's in text2. A status column follows: a live dot, the period,
-  then the game clock.
-- **Generic text**: an accent disc with a pictogram, then a title and a detail line, both ellipsized.
+- **Rain**: `Rain in 12 min` (title) over `Heavy by 9:45` (body). "Heavy" is set in the heavy band's colour, and
+  this word is the chart's legend. The chart trails the headline:
+  - Next-hour intensity as a smooth area: Gaussian-smoothed per-minute mm/h, with dry minutes kept dry so the curve
+    starts where the rain does.
+  - Its height is band-scaled into even thirds (light < 1 mm/h, moderate < 4, heavy ≥ 4, top at 8), and it is
+    filled by height through cyan → blue → indigo.
+  - Two dotted guides mark the band boundaries, over a baseline with ticks at +15/+30/+45 and axis labels
+    `Now · 30m · 60m` (`Now · 60m` when the chart is narrower than the three labels need).
+  - Headline tiers, the first that leaves the chart its width: `Rain starting in 12 min` + symbol (chart ≥ 420) →
+    `Rain in 12 min` + symbol (≥ 300) → `Rain in 12 min` (≥ 200) → `In 12 min`.
+  - With the clock on, every hour lands on `Rain in 12 min` without the symbol (chart 218–288 px). With the clock
+    off, the `cloud.rain` symbol joins it.
+  - While it's raining: `Rain stopping in 20 min`.
+- **Score**: `[crest] HAR 3 · ● P2 / 12:41 · 2 SUM [crest]`, mirrored like Apple Sports.
+  - The score is 76 / 700 tabular, the largest thing in the island. Abbreviations are footnote, in secondaryLabel.
+  - The status block is centred: a red live dot, `P2` in label over `12:41` in secondaryLabel, both tabular.
+  - Each end of the island takes a 34 % wash of its team's colour, fading out by 42 % of the width.
+  - When a two-digit hour (10–12) narrows the island, the abbreviations go and the crest carries the team's identity.
+    The switch is deterministic by hour digits, with no per-minute flicker.
+  - Clock off: `● P2  12:41` on one line, with the note (`Power play`, gold) below.
+- **Text**: the symbol on the end-cap centre in the note's accent, then the title over the subtitle, both ellipsized.
 
-## Directions
+### Self-critique rounds
 
-| | Clock | Activity | Header bottom | Notes |
-|---|---|---|---|---|
-| **A · Compact** | 84 / 600 (today's NP and delivery size) | Flush on the halo, after a 2 px hairline divider (text at 0.28); band 40–144, primary 44 px | ~160 | No body layout changes. The divider ties the clock to the activity without a surface |
-| **B · Glass** | 110 / 600 | A frosted capsule (backdrop blur σ 28 like the stream panel, bg at 0.62, 2 px hairline at 0.14) that hugs its content; band 54–146, primary 40 px | ~176 | The capsule gives text2 a known backdrop, so secondary text stays legible over bright art. It shares the stream panel's material, so it reads as one system |
-| **C · Bold** | 136 / 600 (the info card's header size) | Flush, no divider; band 44–176, primary 52 px | ~192 | The most readable from across the room. It needs body changes: NP's square-art top (176) collides with the header (`C-text-np-square`), and the info card's body moves down further |
+1. First render: the type came out smaller than B+'s (48 / 40), which moved away from the brief. At 9:14 the rain
+   headline fell to `In 12 min`, losing "rain". The garage read as a drawer, and three dotted guides were busy.
+2. The scale went up to 52 / 44 and the guides down to two. Then the score dropped its abbreviations at 9:14 but kept
+   them at 7:30, a flip caused by the width of one digit. The rain symbol appeared only at 1:xx.
+3. Hero back to 76 and the clearance tuned, so the abbreviations show for every 1–9 hour and drop for 10–12. The rain
+   symbol needs a 300 px chart, so it never shows with the clock on. The headline-to-chart gap is 32. Checked across
+   all 12 hours.
+4. At native pixels the garage's door panels were inset on all sides and still read as a drawer. They now span the
+   doorway, which is cut through to the ground.
 
-## Findings worth a look
+## What `ios` implies for the spec
 
-- `C-score-np-landscape`: text2 (`12:41`) over the pale moon is barely legible even with the halo. A and C both rely
-  on the halo alone. B doesn't have the problem. A flush direction would need secondary text in text at reduced
-  opacity, or a stronger halo.
-- `*-score-info` / `*-idle-info`: the info card loses its 136 px title-row clock. Its body moves down under the
-  header (the mock shifts the rendered body, so its title row now sits just under the header). In production, the
-  info layout's box top would move instead.
-- The rain chart is the widest template and always fills the space. The scorebug and the note are narrow, so in A
-  and C they leave the right half of the header empty; B's capsule makes that read as intentional.
+1. **Header height**: the reserve drops from ~188 to **180**, with the island at 36–164. NP's square art keeps
+   `ArtSpec.top` 176, 12 px clear of the island, so B+'s 176 → 184 change and the 8 px smaller tile go away. The info
+   card's body starts at 188.
+2. **Surface**: an opaque black capsule with a tinted 2 px key line replaces the frosted pill. It needs no backdrop
+   blur.
+3. **Width**: the island runs from the clock slot + 32 to the right margin. It does not hug its content.
+4. **Numerals**: the header clock lifts its colons. Scores and the game clock use tabular figures, laid out per digit.
+5. **Rain**:
+   - The headline is two lines (title + body) instead of one with ` · `, and the tiers are as above.
+   - The chart is a smoothed area with band-scaled height and colour (the √ scale and 60 bars go), plus a
+     `Now · 30m · 60m` axis.
+   - The level word is coloured as the legend.
+6. **Score**:
+   - The layout is mirrored, and the "secondary shrinks to 40, then stacks" ladder is replaced by "drop the
+     abbreviations for two-digit hours".
+   - Production should read Team Tracker's `team_logo` / `opponent_logo` images (new attributes; cache them). The
+     crests here stand in for those. Fallback with no logo: abbreviations only, keeping the colour wash.
+7. **Motion** (the 400 ms timing is unchanged):
+   - The clock slides as specified.
+   - The island grows out from its leading edge, from a 128 px circle beside the clock to full width, the way the
+     Dynamic Island expands. It does not slide in.
+   - Content fades in over the last 60 %. When the activity ends, this reverses.
+   - Swapping activities crossfades the content, and the key line's tint changes with it.
+8. **Type floor**: 40 px everywhere, except the 34 px chart axis.
 
-## Decided
+## Earlier directions (A, B, C, B+)
 
-Direction B+; idle clock centred; activity left-aligned after the clock; rain keeps intensity over long wording;
-with the clock off the capsule takes the full header width.
+Run `mock.py OUT_DIR A B C Bplus` to render them.
 
-## Still open
+| | Clock | Activity | Header bottom |
+|---|---|---|---|
+| **A · Compact** | 84 / 600 | Flush on the halo after a 2 px divider; primary 44 px | ~160 |
+| **B · Glass** | 110 / 600 | Frosted capsule hugging its content (blur σ 28, bg 0.62, 2 px hairline 0.14); primary 40 px | ~176 |
+| **B+ · Glass, large type** | 110 / 600 | B's capsule with C's 52 px type, 14 px padding (capsule 28–172), one-row scorebug; NP square art moved to 184 | ~188 |
+| **C · Bold** | 136 / 600 | Flush, no divider; primary 52 px | ~192 |
 
-1. Does the header own a top scrim on every image source (NP bleed, delivery map, camera), or does each source keep
-   its own scrim, as mocked? (Less pressing in B+: the capsule carries its own backdrop.)
-2. Moving NP's square art to 184 also shrinks it 8 px. Fine, or should the text block below give up the 8 px instead?
-3. Hour rollover: at 10:00+ the widest-clock slot grows ~45 px and the capsule moves right; the rain row narrows
-   (568 px) and stays on `In 12 min · Heavy by …`. Is that move acceptable, or should the slot always reserve two
-   hour digits?
-4. The scorebug's stacked-status fallback (10:00+ clock, narrower row) breaks the one-row look. Acceptable, or
-   should the status drop the period first?
-5. `In 12 min` relies on the chart to say "rain". Confirm that reads, or prefer `Heavy rain by 9:45`.
+Shared by all of them, and kept by `ios`:
+
+- One header, painted by the header and not by each layout. Idle centres the clock.
+- An active activity moves the clock to the 64 px margin, and the activity starts after the widest-clock slot.
+- Only the highest-priority activity shows. The clock-off case spans the full width.
+- The NP clock's halo (`CLOCK_HALO`) stays under the clock.
+
+### Still open
+
+1. Does the header own a top scrim on every image source, or does each source keep its own, as mocked? (Less
+   pressing now: the island is opaque.)
+2. Team logos: fetch Team Tracker's image URLs (network and cache), or ship with abbreviations and the colour wash
+   only?
+3. The text template leaves the island's right end empty when its title is short. Acceptable, or should the subtitle
+   move to the trailing end when it's a duration (`14 min`), as Dynamic Island timers do?

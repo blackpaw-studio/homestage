@@ -2,23 +2,23 @@
 
 Renders each source with the project's real renderers and fixture scenes (tests/np_scenes.py,
 tests/card_scenes.py), with the source's own clock suppressed, then paints the proposed shared
-header over it in four directions (A, B, C and the chosen B+). Activity data is fixture data; nothing
-calls HA.
+header over it. Directions: A, B, C, B+ (here) and ios (ios.py, the current proposal). Activity data
+is fixture data; nothing calls HA.
 
-    uv run --frozen python docs/design/live-activity/mock.py OUT_DIR
+    uv run --frozen python docs/design/live-activity/mock.py OUT_DIR [DIRECTION ...]   # default: Bplus ios
 
-writes <dir>-<shot>.png for every direction and shot, contact-<dir>.png per direction and
-compare.png (the same four activity shots across the directions) into OUT_DIR. Only compare.png and
-contact-Bplus.png are committed (shots/); run this to regenerate the rest.
+writes <dir>-<shot>.png for each direction and shot, contact-<dir>.png per direction, crops-ios.png (the
+ios header at 1:1) and compare.png (the same activity shots across the directions) into OUT_DIR. Only
+compare.png, contact-ios.png and crops-ios.png are committed (shots/).
 """
 
 from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -27,23 +27,27 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+import ios  # noqa: E402
+from activities import (  # noqa: E402
+    CHART_MAX_MM, HEAVY_MM, LIGHT_MM, NOTE_FIX, RAIN_FIX, SCORE_FIX, Activity, Note, RainNextHour, Scoreboard,
+    rain_headline,
+)
+from prims import (  # noqa: E402
+    BOLD, FRAME, MARGIN, MEDIUM, SEMIBOLD, D, P, Prim, R, T, cap, ellipsize, halo, measure, over, paint,
+)
+
 from director.card import delivery_render, np_layout, np_render, panel_render, progress_render, render  # noqa: E402
 from director.card.delivery_layout import CLOCK  # noqa: E402
 from director.card.fonts import load_font  # noqa: E402
 from director.card.format import wall_clock  # noqa: E402
 from director.card.layout import BG, GOLD, TEXT, TEXT2, Text  # noqa: E402
-from director.card.np_layout import CLOCK_HALO, Halo  # noqa: E402
+from director.card.np_layout import Halo  # noqa: E402
 from director.card.panel_layout import FROST_SIGMA, HAIRLINE_ALPHA  # noqa: E402
 from director.card.render import _rgb, _square, rounded_mask  # noqa: E402
 
-FRAME, MARGIN, SS = 1088, 64, 2
-MEDIUM, SEMIBOLD, BOLD = 500, 600, 700
-CAP = 0.727  # Inter's cap height per px
-HALO_BLUR, HALO_ALPHA = CLOCK_HALO  # the NP clock's halo (14, 0.9), now under the whole header
 RED = "#ff453a"
 RAIN = ("#a6d8ff", "#55a8ff", "#3b6cf5")  # light, moderate, heavy
 SECONDARY = 0.86  # the secondary run's size, as a share of the primary
-LIGHT_MM, HEAVY_MM, CHART_MAX_MM = 1.0, 4.0, 8.0  # mm/h: the intensity bands and the chart's full height
 
 
 # ---- the header directions -----------------------------------------------------------------------------
@@ -57,7 +61,7 @@ class Direction:
     band: tuple[int, int]  # the activity's box, top and height: centred on the clock's cap
     gap: int  # clock (widest for its hour digits) to activity
     px: int  # the activity's primary type size; secondary runs at SECONDARY of it
-    style: Literal["flush", "pill"]
+    style: Literal["flush", "pill", "island"]
     divider: bool = False
     pill_pad: int = 0  # the capsule's padding beyond the band, all round (horizontal gets +8)
     pill_tint: float = 0.0
@@ -75,120 +79,17 @@ DIRECTIONS = (
               art_drop=8),
     Direction("C", "Bold", "136 px clock (the info card's size) · flush, no divider, larger activity type",
               (136, 159), (44, 132), 44, 52, "flush"),
+    Direction("ios", "iOS", "Lock Screen clock · a Dynamic Island beside it: black capsule, concentric margins, "
+              "SF-style symbols, tabular figures", (ios.CLOCK_PX, ios.CLOCK_BASE), (ios.TOP, ios.H), ios.GAP,
+              ios.TITLE, "island"),
 )
 
 
 def header_bottom(d: Direction) -> int:
+    if d.style == "island":
+        return ios.HEADER_BOTTOM
     top, h = d.band
     return top + h + d.pill_pad + 16
-
-
-# ---- primitives: drawn at SS×, grouped into masks, composited at 1× ------------------------------------
-
-@dataclass(frozen=True)
-class T:  # text
-    x: float
-    base: float
-    px: float
-    weight: int
-    color: str
-    s: str
-    anchor: str = "ls"
-    alpha: float = 1.0
-    z: int = 1
-
-
-@dataclass(frozen=True)
-class R:  # rounded rect
-    x: float
-    y: float
-    w: float
-    h: float
-    r: float
-    color: str
-    alpha: float = 1.0
-    z: int = 0
-
-
-@dataclass(frozen=True)
-class D:  # disc
-    cx: float
-    cy: float
-    d: float
-    color: str
-    alpha: float = 1.0
-    z: int = 0
-
-
-@dataclass(frozen=True)
-class P:  # polygon
-    pts: tuple[tuple[float, float], ...]
-    color: str
-    alpha: float = 1.0
-    z: int = 2
-
-
-Prim = T | R | D | P
-
-
-def measure(s: str, px: float, weight: int) -> float:
-    return load_font(weight, round(px)).getlength(s)
-
-
-def cap(px: float) -> float:
-    return px * CAP
-
-
-def ellipsize(s: str, px: float, weight: int, w: float) -> str:
-    if measure(s, px, weight) <= w:
-        return s
-    while s and measure(s + "…", px, weight) > w:
-        s = s[:-1]
-    return s.rstrip() + "…"
-
-
-def _draw(draw: ImageDraw.ImageDraw, p: Prim) -> None:
-    k = SS
-    if isinstance(p, T):
-        draw.text((p.x * k, p.base * k), p.s, font=load_font(p.weight, round(p.px * k)), fill=255, anchor=p.anchor)
-    elif isinstance(p, R):
-        draw.rounded_rectangle((p.x * k, p.y * k, (p.x + p.w) * k - 1, (p.y + p.h) * k - 1), radius=p.r * k, fill=255)
-    elif isinstance(p, D):
-        r = p.d * k / 2
-        draw.ellipse((p.cx * k - r, p.cy * k - r, p.cx * k + r, p.cy * k + r), fill=255)
-    else:
-        draw.polygon([(x * k, y * k) for x, y in p.pts], fill=255)
-
-
-def _mask(prims: Iterable[Prim]) -> Image.Image:
-    big = Image.new("L", (FRAME * SS, FRAME * SS), 0)
-    draw = ImageDraw.Draw(big)
-    for p in prims:
-        _draw(draw, p)
-    return big.resize((FRAME, FRAME), Image.LANCZOS)
-
-
-def _over(base: Image.Image, color: str | tuple[int, int, int], mask: Image.Image, alpha: float = 1.0) -> Image.Image:
-    if alpha < 1:
-        mask = mask.point(lambda v: round(v * alpha))
-    rgb = _rgb(color) if isinstance(color, str) else color
-    return Image.composite(Image.new("RGB", base.size, rgb), base, mask)
-
-
-def paint(base: Image.Image, prims: Sequence[Prim]) -> Image.Image:
-    groups: dict[tuple[int, str, float], list[Prim]] = {}
-    for p in prims:
-        groups.setdefault((p.z, p.color, p.alpha), []).append(p)
-    for (_, color, alpha), ps in sorted(groups.items(), key=lambda kv: kv[0][0]):
-        base = _over(base, color, _mask(ps), alpha)
-    return base
-
-
-def halo(base: Image.Image, prims: Sequence[Prim]) -> Image.Image:
-    """The NP clock's halo: a soft dark copy of the glyphs (and chart bars) under them."""
-    if not prims:
-        return base
-    return _over(base, (0, 0, 0), _mask(prims).filter(ImageFilter.GaussianBlur(HALO_BLUR)), HALO_ALPHA)
 
 
 def frost(base: Image.Image, box: tuple[int, int, int, int], tint: float) -> Image.Image:
@@ -207,65 +108,15 @@ def frost(base: Image.Image, box: tuple[int, int, int, int], tint: float) -> Ima
     ring = ImageChops.subtract(shape, inner).point(lambda v: round(v * HAIRLINE_ALPHA))
     layer = Image.new("L", base.size, 0)
     layer.paste(ring, (x0, y0))
-    return _over(out, "#ffffff", layer)
+    return over(out, "#ffffff", layer)
 
 
-# ---- activities: fixture data and templates ------------------------------------------------------------
-
-@dataclass(frozen=True)
-class RainNextHour:
-    mm: tuple[float, ...]  # mm/h for each of the next 60 minutes
-
-
-@dataclass(frozen=True)
-class Scoreboard:
-    teams: tuple[tuple[str, str, str, int], ...]  # (abbr, monogram, colour, score) × 2, away first
-    period: str
-    clock: str
-    live: bool = True
-    note: str = ""  # a short status ("Power play"), shown only where it fits
-
-
-@dataclass(frozen=True)
-class Note:
-    title: str
-    detail: str
-    accent: str
-
-
-Activity = RainNextHour | Scoreboard | Note
-
-
-def rain_fixture() -> RainNextHour:
-    """Dry for 12 minutes, then a band that builds to heavy around +30 and tails off by +56."""
-    def mm(m: int) -> float:
-        if m < 12 or m > 56:
-            return 0.0
-        return max(0.15, 6.8 * math.exp(-((m - 31) / 9.0) ** 2) + 0.35 + 0.25 * math.sin(m * 1.7))
-    return RainNextHour(tuple(mm(m) for m in range(60)))
-
-
-RAIN_FIX = rain_fixture()
-SCORE_FIX = Scoreboard((("HAR", "H", "#1f8a8a", 3), ("SUM", "S", "#c8293c", 2)), "P2", "12:41",
-                       note="Power play")
-NOTE_FIX = Note("Garage door open", "Open for 14 min", GOLD)
-
+# ---- activity templates (A, B, C, B+) ------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Drawn:
     prims: tuple[Prim, ...]
     w: float  # natural width: a pill hugs it
-
-
-def rain_headline(a: RainNextHour, now: datetime) -> tuple[str, str]:
-    start = next((i for i, v in enumerate(a.mm) if v > 0), None)
-    peak = max(range(60), key=lambda i: a.mm[i])
-    level = "Heavy" if a.mm[peak] >= HEAVY_MM else "Moderate" if a.mm[peak] >= LIGHT_MM else "Light"
-    at = wall_clock(now + timedelta(minutes=peak), now.tzinfo)  # type: ignore[arg-type]
-    if start is None:
-        return "No rain for the next hour", ""
-    head = "Rain now" if start == 0 else f"Rain starting in {start} min"
-    return head, f" · {level} by {at}"
 
 
 def _rain_colour(v: float) -> str:
@@ -444,6 +295,8 @@ def widest_clock(clock: str, px: int) -> float:
 
 def header(base: Image.Image, d: Direction, clock: str | None, activity: Activity | None,
            now: datetime) -> Image.Image:
+    if d.style == "island":
+        return ios.header(base, clock, activity, now)
     px, clock_base = d.clock
     top, h = d.band
     glyphs: list[Prim] = []  # haloed
@@ -515,7 +368,7 @@ def _plain_stream(picture: Image.Image) -> Image.Image:
     scrim = panel_render._scrim()
     mask = Image.new("L", (FRAME, FRAME), 0)
     mask.paste(scrim, (0, 0))
-    return _over(frame, BG, mask)
+    return over(frame, BG, mask)
 
 
 def sources() -> dict[str, Source]:
@@ -580,11 +433,14 @@ class Shot:
     source: str
     activity: Activity | None
     clock_on: bool = True
+    clock: str | None = None  # overrides the source's time
+
 
     def label(self, srcs: dict[str, Source]) -> str:
         what = {RainNextHour: "Rain", Scoreboard: "Score", Note: "Text"}.get(type(self.activity), "No activity")
         clock = "" if self.clock_on else " · clock off"
-        return f"{what} · {srcs[self.source].label}{clock}"
+        at = f" · {self.clock}" if self.clock else ""
+        return f"{what} · {srcs[self.source].label}{clock}{at}"
 
 
 SHOTS = (
@@ -612,7 +468,7 @@ COMPARE = ("rain-np-poster", "score-np-landscape", "text-np-square", "clock-off-
 
 def shot(s: Shot, d: Direction, srcs: dict[str, Source]) -> Image.Image:
     src = srcs[s.source]
-    return header(body(src, d), d, src.clock if s.clock_on else None, s.activity, src.now)
+    return header(body(src, d), d, (s.clock or src.clock) if s.clock_on else None, s.activity, src.now)
 
 
 TILE, PAD, LABEL, TITLE_H = 400, 20, 44, 120
@@ -638,22 +494,55 @@ def sheet(title: str, subtitle: str, tiles: Sequence[tuple[str, Image.Image]], c
     return out
 
 
-def main(out_dir: Path) -> None:
+CROPS = ("rain-np-poster", "rain-delivery", "rollover-rain-stream", "score-np-landscape", "score-info",
+         "rollover-score-stream", "text-np-square", "text-stream-panel", "clock-off-rain-stream",
+         "clock-off-score-np-landscape", "idle-np-landscape")
+EXTRA = (  # crop sheet only: the hour gains a digit, so the clock slot widens and the island narrows
+    Shot("rollover-rain-stream", "stream", RAIN_FIX, clock="12:14"),
+    Shot("rollover-score-stream", "stream", SCORE_FIX, clock="12:14"),
+)
+CROP_H, CROP_LABEL = 200, 40
+
+
+def crop_sheet(title: str, rows: Sequence[tuple[str, Image.Image]]) -> Image.Image:
+    """The header of each shot at 1:1 frame pixels."""
+    h = TITLE_H + len(rows) * (CROP_LABEL + CROP_H + PAD) + PAD
+    out = Image.new("RGB", (FRAME + 2 * PAD, h), (24, 24, 28))
+    draw = ImageDraw.Draw(out)
+    _caption(draw, PAD, 56, title, 40, TEXT, BOLD)
+    _caption(draw, PAD, 98, "Frame pixels at 1:1 (rows 0–200 of the 1088 × 1088 frame)", 24, TEXT2, MEDIUM)
+    for i, (label, im) in enumerate(rows):
+        y = TITLE_H + PAD + i * (CROP_LABEL + CROP_H + PAD)
+        _caption(draw, PAD, y + 28, label, 22, TEXT2, MEDIUM)
+        out.paste(im.crop((0, 0, FRAME, CROP_H)), (PAD, y + CROP_LABEL))
+    return out
+
+
+def main(out_dir: Path, keys: Sequence[str]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     srcs = sources()
+    dirs = [d for d in DIRECTIONS if d.key in keys]
     rendered: dict[tuple[str, str], Image.Image] = {}
-    for d in DIRECTIONS:
+    for d in dirs:
         for s in SHOTS:
             im = shot(s, d, srcs)
             rendered[(d.key, s.key)] = im
             im.save(out_dir / f"{d.key}-{s.key}.png", optimize=True)
         tiles = [(s.label(srcs), rendered[(d.key, s.key)]) for s in SHOTS]
         sheet(f"{d.key} · {d.name}", d.blurb, tiles, 4).save(out_dir / f"contact-{d.key}.png", optimize=True)
-    tiles = [(f"{d.key} — {next(s for s in SHOTS if s.key == k).label(srcs)}", rendered[(d.key, k)])
-             for k in COMPARE for d in DIRECTIONS]
-    sheet("Live activity header: A vs B vs C vs B+", "Same input per row; columns are the four directions (B+ chosen)",
-          tiles, len(DIRECTIONS)).save(out_dir / "compare.png", optimize=True)
+    if "ios" in keys:
+        d = next(d for d in DIRECTIONS if d.key == "ios")
+        extra = {s.key: (s, shot(s, d, srcs)) for s in EXTRA}
+        byk = {s.key: (s, rendered[(d.key, s.key)]) for s in SHOTS} | extra
+        rows = [(byk[k][0].label(srcs), byk[k][1]) for k in CROPS]
+        crop_sheet("ios · the header at 1:1", rows).save(out_dir / "crops-ios.png", optimize=True)
+    if len(dirs) > 1:
+        names = " vs ".join(d.key for d in dirs)
+        tiles = [(f"{d.key} — {next(s for s in SHOTS if s.key == k).label(srcs)}", rendered[(d.key, k)])
+                 for k in COMPARE for d in dirs]
+        sheet(f"Live activity header: {names}", "Same input per row; one column per direction", tiles,
+              len(dirs)).save(out_dir / "compare.png", optimize=True)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
+    main(Path(sys.argv[1] if len(sys.argv) > 1 else "."), sys.argv[2:] or ("Bplus", "ios"))
