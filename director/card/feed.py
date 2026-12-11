@@ -165,24 +165,32 @@ class CardFeed:
         while True:
             await self._wait_dirty(min(REFRESH_S, to_next_minute(clock.now())))
             timed = not self._dirty.is_set()  # a timer woke us: the clock or a stale value, so a full render
-            wait = self._wait_s(clock.monotonic())
+            _, wait = self._plan(clock.monotonic(), timed)
             if wait > 0:
                 await clock.sleep(wait)  # events in the meantime fold into this one frame
-            header_only = not timed and self._header_dirty and not self._full
+            header_only, _ = self._plan(clock.monotonic(), timed)
             self._dirty.clear()
-            self._full = self._header_dirty = self._header_urgent = False
+            self._header_dirty = self._header_urgent = False
             if header_only:
-                self._repaint()
+                self._repaint()  # a full render still pending stays pending
+                if self._full:
+                    self._dirty.set()
             else:
                 self._render()
 
-    def _wait_s(self, mono: float) -> float:
-        """How long to hold off: a render keeps the frame rate; a header-only repaint keeps its own pace, 1 Hz for
-        a change within an activity and the burst rate for a transition (its start included)."""
-        if self._header_dirty and not self._full:
-            moving = self._header_urgent or self._burst
-            return self._header_at + (BURST_INTERVAL_S if moving else HEADER_INTERVAL_S) - mono
-        return self._rendered_at + MIN_RENDER_INTERVAL_S - mono
+    def _plan(self, mono: float, timed: bool) -> tuple[bool, float]:
+        """(whether the next frame is a header-only repaint, how long to hold off for it). A render keeps the frame
+        rate. A repaint keeps its own pace: 1 Hz for a change within an activity, the burst rate for a transition
+        (its start included). A transition is never held back by a full render that is pending but not yet due:
+        the header repaints at the burst rate meanwhile and the render stays pending."""
+        render_wait = self._rendered_at + MIN_RENDER_INTERVAL_S - mono
+        if timed or not self._header_dirty:
+            return False, render_wait
+        moving = self._header_urgent or self._burst
+        header_wait = self._header_at + (BURST_INTERVAL_S if moving else HEADER_INTERVAL_S) - mono
+        if not self._full or (moving and render_wait > header_wait):
+            return True, header_wait
+        return False, render_wait
 
     def _keep_moving(self) -> None:
         """While the header is mid-transition, the next frame is its next step: repaint it at the burst rate."""
@@ -231,6 +239,7 @@ class CardFeed:
     # ---- rendering ------------------------------------------------------------------------------
 
     def _render(self) -> None:
+        self._full = False  # whatever made the frame stale is about to be drawn
         deps = self._deps
         self._rendered_at = self._header_at = deps.clock.monotonic()
         self._header.sync()

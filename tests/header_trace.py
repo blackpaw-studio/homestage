@@ -59,10 +59,24 @@ class BigInner(FakeRenderer):
 
 
 class NpInner:
-    """A Now Playing renderer that draws a plain frame."""
+    """A Now Playing renderer that draws a plain frame, and reports `animating` while `busy` renders remain."""
+
+    def __init__(self) -> None:
+        self.busy = 0
 
     def render(self, state, now, *, artwork, device):
-        return RenderResult(Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)), None, ())
+        animating = self.busy > 0
+        self.busy = max(0, self.busy - 1)
+        return RenderResult(Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)), None, (), animating=animating)
+
+
+@dataclass
+class Rig:
+    """What a script can reach besides HA: the inner renderer, to keep it animating, and a card change to make."""
+
+    inner: object
+    live: object = None
+    changes: int = 0
 
 
 def text_activity(id: str, entity: str, title: str) -> Activity:
@@ -114,6 +128,24 @@ def open_(entity: str) -> Callable[[FakeHa], None]:
     return lambda ha: ha.change(entity, ent("open"))
 
 
+def busy_open(entity: str, renders: int = 6) -> Callable[[FakeHa], None]:
+    """The activity starts in the same event that changes the card itself, which then animates for `renders`
+    frames: the header's transition must not wait for the card's full renders."""
+
+    def act(ha: FakeHa) -> None:
+        rig = ha.rig
+        rig.changes += 1
+        if rig.live is not None:
+            rig.inner.busy = renders
+            rig.live.notify("den")
+        else:
+            rig.inner.animate_frames = renders
+            ha.change("sensor.pin", ent(str(1000 + rig.changes)))
+        ha.change(entity, ent("open"))
+
+    return act
+
+
 def close(entity: str) -> Callable[[FakeHa], None]:
     return lambda ha: ha.change(entity, ent("closed"))
 
@@ -138,13 +170,16 @@ async def play(scenario: Scenario, feed_kind: str = "card") -> Trace:
         return real_paint(base, pose)
 
     if feed_kind == "np":
-        live = FakeLive()
+        live, inner = FakeLive(), NpInner()
         live.states["den"] = PLAYING
-        feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(NpInner(), header), live, clock))
+        ha.rig = Rig(inner, live)
+        feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(inner, header), live, clock))
     elif feed_kind == "overlay":
         feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header), clock)
     else:
-        deps = FeedDeps(renderer=HeaderedRenderer(BigInner(), header), ha=ha, images=None, tiles=None, clock=clock,
+        inner = BigInner()
+        ha.rig = Rig(inner)
+        deps = FeedDeps(renderer=HeaderedRenderer(inner, header), ha=ha, images=None, tiles=None, clock=clock,
                         map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
         feed = CardFeed(SOURCE, deps)
     trace = Trace(moves=scenario.moves)
@@ -275,4 +310,10 @@ def retarget() -> Scenario:
                     ((2.0, open_("cover.garage")), (2.2, close("cover.garage"))), end=6.0, moves=(2.0, 2.2))
 
 
-SCENARIOS = (off_on_off, rollover, swap, retarget)
+def animating_card() -> Scenario:
+    """The card's own content animates (full renders pending) while the island comes and goes."""
+    return Scenario("off→on→off while the card animates", EVENING, (GARAGE,),
+                    ((2.0, busy_open("cover.garage")), (5.0, close("cover.garage"))), end=8.0, moves=(2.0, 5.0))
+
+
+SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card)
