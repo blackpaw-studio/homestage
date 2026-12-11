@@ -81,12 +81,13 @@ def mapbox_tiles(token: str) -> Tile:
 def delivery_card(tile: Tile, key: str = "near", status: str = "out_for_delivery", courier: str | None = "near") -> Image.Image:
     """A baseline delivery frame (delivery-<key>), moved to ANCHOR, on real tiles."""
     from director.card.render import CardRenderer
+    from director.card.service import with_header
 
     position = None if courier is None else moved(D_COURIER[courier])
     entities = {**delivery_entities(status, position),
                 "sensor.delivery_restaurant": ent(ORIGIN, latitude=moved(D_STORE)[0], longitude=moved(D_STORE)[1])}
     ha = FakeHaView(home=ANCHOR, entities=entities)
-    renderer = CardRenderer(1088, TZ)
+    renderer = with_header(CardRenderer(1088, TZ), TZ)  # the header draws the clock
     return renderer.render(DELIVERY_APP, ha, D_NOW[key], image=None, tile=tile, map_tiles=MAPBOX,
                            api_key=None).image
 

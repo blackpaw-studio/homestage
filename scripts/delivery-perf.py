@@ -26,7 +26,9 @@ sys.path.insert(0, str(ROOT))
 from PIL import Image  # noqa: E402
 
 from director.card.delivery_render import CROSSFADE_S, Fade  # noqa: E402
+from director.card.header.renderer import HeaderedRenderer  # noqa: E402
 from director.card.render import CardRenderer  # noqa: E402
+from director.card.service import with_header  # noqa: E402
 from tests.card_scenes import D_COURIER, D_HOME, SCENES, TZ, fake_tile_2x, ent  # noqa: E402
 
 SETTLED_BUDGET_MS, ANIMATING_BUDGET_MS = 40.0, 120.0
@@ -50,7 +52,7 @@ def timed(fn) -> float:
     return (time.perf_counter() - t) * 1000
 
 
-def settled(renderer: CardRenderer, name: str, frames: int) -> list[float]:
+def settled(renderer: HeaderedRenderer, name: str, frames: int) -> list[float]:
     s = SCENES[name]
     kw = dict(image=None, tile=tile, map_tiles=s.map_tiles, api_key=None)
     motion = renderer.render(s.card, s.ha, s.now, **kw).motion
@@ -58,7 +60,7 @@ def settled(renderer: CardRenderer, name: str, frames: int) -> list[float]:
             for _ in range(frames)]
 
 
-def animating(renderer: CardRenderer, name: str, key: str, frames: int) -> list[float]:
+def animating(renderer: HeaderedRenderer, name: str, key: str, frames: int) -> list[float]:
     s = SCENES[name]
     kw = dict(image=None, tile=tile, map_tiles=s.map_tiles, api_key=None)
     lat0, lon = D_COURIER[key]
@@ -76,16 +78,16 @@ def animating(renderer: CardRenderer, name: str, key: str, frames: int) -> list[
     return out
 
 
-def crossfade(renderer: CardRenderer, frames: int) -> list[float]:
+def crossfade(renderer: HeaderedRenderer, frames: int) -> list[float]:
     s = SCENES["delivery-near"]
     kw = dict(image=None, tile=tile, map_tiles=s.map_tiles, api_key=None)
-    base = renderer.render(s.card, s.ha, s.now, **kw).motion
-    motion = replace(base, fade=Fade("on_the_way", s.now - timedelta(seconds=CROSSFADE_S / 2)))
+    base, _ = renderer.render(s.card, s.ha, s.now, **kw).motion  # (delivery motion, header motion)
+    motion = (replace(base, fade=Fade("on_the_way", s.now - timedelta(seconds=CROSSFADE_S / 2))), None)
     return [timed(lambda: renderer.render(s.card, s.ha, s.now, motion=motion, **kw)) for _ in range(frames)]
 
 
 def warm_up(frames: int) -> None:
-    renderer = CardRenderer(1088, TZ)
+    renderer = with_header(CardRenderer(1088, TZ), TZ)
     for name, key in (("delivery-otw", "otw"), ("delivery-near", "near"), ("delivery-door", "door")):
         animating(renderer, name, key, frames)
 
@@ -96,8 +98,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--resample", choices=("lanczos", "bilinear"), default="lanczos")
     args = parser.parse_args(argv)
     warm_up(args.frames)  # draw every procedural tile first, so the timings are of rendering alone
-    renderer = CardRenderer(1088, TZ)
-    renderer._delivery.resample = Image.BILINEAR if args.resample == "bilinear" else Image.LANCZOS  # noqa: SLF001
+    inner = CardRenderer(1088, TZ)
+    inner._delivery.resample = Image.BILINEAR if args.resample == "bilinear" else Image.LANCZOS  # noqa: SLF001
+    renderer = with_header(inner, TZ)  # the budgets count the header too
     rows, ok = [], True
     for name in ("delivery-prep", "delivery-otw", "delivery-near", "delivery-door"):
         rows.append((f"settled {name}", settled(renderer, name, args.frames), SETTLED_BUDGET_MS))
