@@ -174,6 +174,38 @@ by activities are throttled to 1 Hz. Edits to the activities list reach running 
 option, on Dionysus. Choose `ENCODE_FPS` and keep it separate from the render throttle.
 - This step only reports numbers; it has no test.
 
+**4.1 result (measured 2026-12-10, ffmpeg 9.0.2, Dionysus at load ~9, one 12 s run per cell).** CPU is the ffmpeg
+process tree as a share of one core, with the header strip changing in every frame (the worst case for a transition).
+The `heavy` queue was full of hour-long jobs for the whole session, so these are short direct runs (a few CPU-seconds
+each, far under the 2-minute threshold), not the ~2 min of CPU the brief asked for. Treat them as ±5 points.
+
+| path | 2 fps | 10 fps | 15 fps |
+| --- | --- | --- | --- |
+| `card_argv` (rawvideo on stdin, fixed `-framerate`) | 5 % | 14 % | 24 % (15 % in a shorter run) |
+| `card_argv` + `-use_wallclock_as_timestamps 1` + `fps=15` (VFR in, CFR out) | 22 % at a 2 Hz input, 20 % at 15 Hz | | |
+| `composite_argv`, overlay pipe rate (1080p source, 30 fps) | 49 % | 54 % | 51 % |
+
+- **Card path:** the cost follows the *encoder's* frame rate, not the input rate. Duplicated frames cost about as much as
+  new ones, so the VFR-in/CFR-out variant is no cheaper than a fixed rate.
+- **Composite path:** the overlay rate is free. The output is driven by the video's frames (`fps=clip(source_fps,2,30)`),
+  the overlay input is timestamped on arrival (`-use_wallclock_as_timestamps 1`), and the difference between 2 and 15 fps
+  is inside the noise. Overlay frames can therefore be written only when the header changes, with no restart and
+  without changing the output's constant frame rate.
+- **Variable frame rate output** (feed `card_argv` by arrival time and let it encode only what arrives) would keep the
+  card at about 5 % when idle. Nothing in the code or docs says the Apple TV / AirPlay HLS pipeline tolerates a VFR
+  fMP4 stream, and this session could not test one, so it is not used.
+
+**Decision.**
+- `ENCODE_FPS = 10`, separate from `CARD_FPS = 2`, which still throttles full renders and is the overlay's idle rate.
+  That is the lowest fixed rate that shows 4 frames in a 400 ms transition. Going to 15 fps would give a smoother first
+  step (42 % of the travel against 58 %) for roughly 10 more points of a core; it is a one-line change.
+- Card, Now Playing and hold streams (`card_argv`) encode at `ENCODE_FPS` all the time: switching a CFR encoder's rate
+  needs a restart.
+- Composite streams write overlay frames when the feed has painted a new one (at most `ENCODE_FPS` a second) and at
+  least every `1 / CARD_FPS`. A transition's steps reach the encoder at the burst rate and nothing costs more at rest.
+- Feeds repaint only the header strip, at `ENCODE_FPS`, while the header is moving. The change that starts a transition
+  skips the 1 Hz throttle; updates within an activity keep it.
+
 **4.2 Motion model.** In `header/motion.py`: `HeaderMotion(start, target, t0)`, and a pure `pose_at(motion, now)`.
 - A 400 ms ease-out. Content alpha rises over the last 60 %. A new target given mid-motion starts from the current
   pose.
