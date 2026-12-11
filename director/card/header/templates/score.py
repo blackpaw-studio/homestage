@@ -13,11 +13,12 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any
 
+from director.activities.logos import Logos
 from director.activities.model import Activity, ScoreTemplate
 from director.card.fonts import BOLD, SEMIBOLD
 from director.card.header.glyphs import crest
 from director.card.header.island import Content, Geometry, Wash
-from director.card.header.shapes import D, Prim, T
+from director.card.header.shapes import D, Logo, Prim, T
 from director.card.header.tokens import (
     EDGE, FOOTNOTE, HERO, LABEL, LINE_GAP, RED, SECONDARY,
 )
@@ -78,9 +79,16 @@ def team(attrs: Mapping[str, Any], prefix: str) -> Team:
                 team_colour(attrs.get(f"{prefix}_colors")), logo if isinstance(logo, str) and logo else None)
 
 
-def _side(t: Team, cx: float, cy: float, sign: int, show_abbr: bool, hero: float) -> tuple[list[Prim], float]:
-    """One team from its end-cap centre inwards: crest, abbreviation, score. Returns the prims and the inner edge."""
-    out = crest(cx, cy, CREST, t.colour)
+def _mark(t: Team, cx: float, cy: float, logos: Logos) -> list[Prim]:
+    """The team's logo when it has arrived (in the crest's footprint), else a crest in the team's colour."""
+    logo = None if t.logo is None else logos.get(t.logo)
+    return crest(cx, cy, CREST, t.colour) if logo is None else [Logo(cx, cy, CREST_W, t.logo, logo)]
+
+
+def _side(t: Team, cx: float, cy: float, sign: int, show_abbr: bool, hero: float,
+          logos: Logos) -> tuple[list[Prim], float]:
+    """One team from its end-cap centre inwards: mark, abbreviation, score. Returns the prims and the inner edge."""
+    out = _mark(t, cx, cy, logos)
     x = cx + sign * (CREST_W / 2 + SIDE_GAP)
     if show_abbr:
         out.append(T(x, cy + cap(FOOTNOTE) / 2, FOOTNOTE, SEMIBOLD, SECONDARY, t.abbr, "ls" if sign > 0 else "rs"))
@@ -129,7 +137,7 @@ def _note(template: ScoreTemplate, attrs: Mapping[str, Any]) -> str:
     return "" if template.note_attribute is None else _text(attrs.get(template.note_attribute), 80)
 
 
-def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo) -> Content:
+def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, logos: Logos) -> Content:
     template = activity.template
     assert isinstance(template, ScoreTemplate)
     attrs = entity.attributes
@@ -143,8 +151,8 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     block, sw = _status(status, mid, cy, wide, "")
     fits = ((hero, abbr) for hero in HERO_STEPS for abbr in ((True, False) if wide else (False,)))
     for hero, show_abbr in fits:  # abbreviations go first when the row is tight, then the numerals shrink
-        left, lx = _side(away, geo.x0 + EDGE + CREST_W / 2, cy, 1, show_abbr, hero)
-        right, rx = _side(home, geo.x1 - EDGE - CREST_W / 2, cy, -1, show_abbr, hero)
+        left, lx = _side(away, geo.x0 + EDGE + CREST_W / 2, cy, 1, show_abbr, hero, logos)
+        right, rx = _side(home, geo.x1 - EDGE - CREST_W / 2, cy, -1, show_abbr, hero, logos)
         if mid - sw / 2 - lx >= SCORE_CLEAR and rx - (mid + sw / 2) >= SCORE_CLEAR:
             break
     if wide and note:  # the note takes only the room between the scores

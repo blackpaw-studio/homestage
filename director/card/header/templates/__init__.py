@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, tzinfo
 
+from director.activities.logos import Logos
 from director.activities.model import Activity
 from director.card.header.island import Content, Geometry
 from director.card.header.templates import rain, score, text
 from director.ha import EntityData
 
-Renderer = Callable[[Activity, EntityData, Geometry, datetime, tzinfo], Content]
+Renderer = Callable[[Activity, EntityData, Geometry, datetime, tzinfo, Logos], Content]
 
 RENDERERS: dict[str, Renderer] = {"rain": rain.content, "score": score.content, "text": text.content}

@@ -385,3 +385,16 @@ def test_hls_still_rejects_unknown_keys(tmp_path):
     with pytest.raises(ConfigError) as err:
         load_config(write(tmp_path, with_change("hls", "seamless_switching", True)))
     assert "hls.seamless_switching" in str(err.value)
+
+
+def test_logo_hosts_default_to_espns_cdn_and_can_be_listed_in_any_case(tmp_path):
+    assert load_config(write(tmp_path, VALID)).logo_hosts == ("a.espncdn.com",)
+    cfg = load_config(write(tmp_path, with_change("logo_hosts", None, ["Logos.Example.com", "a.espncdn.com"])))
+    assert cfg.logo_hosts == ("logos.example.com", "a.espncdn.com")
+
+
+@pytest.mark.parametrize("host", ["https://a.espncdn.com", "a.espncdn.com:443", "a.espncdn.com/x", "localhost",
+                                  "-bad.example.com", "a b.example.com", ""])
+def test_a_logo_host_must_be_a_bare_dotted_host_name(tmp_path, host):
+    with pytest.raises(ConfigError, match="logo_hosts"):
+        load_config(write(tmp_path, {**VALID, "logo_hosts": [host]}))

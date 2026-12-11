@@ -17,6 +17,7 @@ from typing import Any
 from PIL import Image
 
 from director.activities.board import ActivityBoard
+from director.activities.logos import NO_LOGOS, Logos
 from director.card.header_feed import HeaderFeed
 from director.card.header.renderer import HeaderedRenderer, InnerRenderer
 from director.card.header.source import ActivityHeader, ClockHeader
@@ -41,11 +42,12 @@ def clocked(renderer: Any, on: bool) -> Any:
 
 
 def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,
-                clock: Clock | None = None) -> HeaderedRenderer:
+                clock: Clock | None = None, logos: Logos = NO_LOGOS) -> HeaderedRenderer:
     """`renderer` with the shared header painted over its frames: the clock, and beside it the island of the
     activity `board` selects (none: the clock alone). Every card, Now Playing and stream-overlay renderer goes
-    through this, so no layout draws a clock of its own. `clock` times the header's transitions."""
-    return HeaderedRenderer(renderer, ClockHeader(tz) if board is None else ActivityHeader(tz, board), clock)
+    through this, so no layout draws a clock of its own. `clock` times the header's transitions; `logos` serves the
+    teams' logos to a score."""
+    return HeaderedRenderer(renderer, ClockHeader(tz) if board is None else ActivityHeader(tz, board, logos=logos), clock)
 
 
 @dataclass(frozen=True)

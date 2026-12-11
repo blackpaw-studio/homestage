@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, tzinfo
 
+from director.activities.logos import Logos
 from director.activities.model import Activity, TextTemplate, subtitle_attribute
 from director.card.fonts import SEMIBOLD
 from director.card.format import field_value, humanize_code, span
@@ -43,7 +44,7 @@ def subtitle(template: TextTemplate, entity: EntityData, now: datetime, tz: tzin
     return _sentence(field_value(entity, subtitle_attribute(template.subtitle), now, tz) or "")
 
 
-def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo) -> Content:
+def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
     template = activity.template
     assert isinstance(template, TextTemplate)
     b1, b2 = geo.lines()

@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 
+from director.activities.logos import Logos
 from director.activities.model import Activity, RainTemplate
 from director.activities.probe import RAIN_MINUTES, RAIN_THRESHOLD_MM, RainWindow, rain_series, rain_window
 from director.card.fonts import SEMIBOLD
@@ -116,7 +117,7 @@ def plan(titles: Heads, lines: Sequence[tuple[str, str]], geo: Geometry) -> Plan
     return Plan(head, symbol, tx, chart_x0, chart_x1)
 
 
-def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo) -> Content:
+def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
     template = activity.template
     assert isinstance(template, RainTemplate)
     series = rain_series(entity.attributes, template.attribute) or ()

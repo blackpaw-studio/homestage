@@ -8,12 +8,15 @@ from types import MappingProxyType
 import pytest
 from PIL import Image
 
+from director.activities.board import ActivityBoard
 from director.activities.model import Activity
 from director.activities.probe import Invalid, Valid, probe
 from director.card.header.paint import paint_header
-from director.card.header.shapes import D, T
+from director.card.header.shapes import D, Logo, P, T
+from director.card.header.source import ActivityHeader
+from director.card.header.templates.score import CREST_W
 from director.card.header.templates import RENDERERS
-from director.card.header.tokens import FOOTNOTE, FRAME, HERO, ISLAND_H, ISLAND_TOP, RESERVE
+from director.card.header.tokens import EDGE, FOOTNOTE, FRAME, HERO, ISLAND_H, ISLAND_TOP, RESERVE
 from director.card.layout import GOLD
 from director.ha import EntityData
 from tests.island_padding import insets
@@ -170,3 +173,67 @@ def test_the_wash_fades_with_its_content_in_a_transition() -> None:
     half = HeaderPose(p.clock, replace(p.island, alpha=0.5))
     full, faded = _tint(p, 90, True), _tint(half, 90, True)
     assert 0 < faded[1] < full[1]
+
+
+# ---- logos ---------------------------------------------------------------------------------------------
+
+class FakeLogos:
+    """A logo source whose contents a test controls; `version` moves when one is added."""
+
+    def __init__(self) -> None:
+        self.have: dict[str, Image.Image] = {}
+        self.version = 0
+
+    def get(self, url: str):
+        return self.have.get(url)
+
+    def add(self, url: str, colour: tuple[int, int, int, int]) -> None:
+        self.have[url] = Image.new("RGBA", (96, 96), colour)
+        self.version += 1
+
+
+def logo_pose(logos, at: str = "9:14", clock: bool = True):
+    ha = Ha(sensor__game=game())
+    h = ActivityHeader(TZ, ActivityBoard(lambda: (score_activity(),), ha), clock, logos)
+    return h, h.pose(TIMES[at], None)
+
+
+def _mark_pixel(p, left: bool) -> tuple[int, int, int]:
+    base = Image.new("RGB", (FRAME, FRAME))
+    geo = p.island.geometry
+    cx = geo.x0 + EDGE + CREST_W / 2 if left else geo.x1 - EDGE - CREST_W / 2
+    return paint_header(base, p).getpixel((round(cx), round(geo.cy)))
+
+
+def test_without_the_logo_the_crest_is_drawn_in_the_team_colour_and_with_it_the_logo_replaces_it() -> None:
+    logos = FakeLogos()
+    _, p = logo_pose(logos)
+    assert not any(isinstance(x, Logo) for x in p.island.content.prims)
+    assert any(isinstance(x, P) and x.color == TEAL for x in p.island.content.prims)  # the shield
+    logos.add("https://a.espncdn.com/i/teamlogos/nhl/500/har.png", (250, 0, 250, 255))
+    _, p = logo_pose(logos)
+    assert sum(isinstance(x, Logo) for x in p.island.content.prims) == 1
+    assert not any(isinstance(x, P) and x.color == TEAL for x in p.island.content.prims)
+    r, g, b = _mark_pixel(p, left=True)
+    assert r > 200 and b > 200 and g < 60  # the logo's own colour, not the wash's
+    assert insets(p.island).ok()
+
+
+@pytest.mark.parametrize("at", TIMES)
+@pytest.mark.parametrize("clock", [True, False])
+def test_a_logo_that_fills_its_box_still_keeps_the_end_padding(at, clock) -> None:
+    logos = FakeLogos()
+    for suffix in ("har", "sum"):
+        logos.add(f"https://a.espncdn.com/i/teamlogos/nhl/500/{suffix}.png", (255, 255, 255, 255))
+    _, p = logo_pose(logos, at, clock)
+    assert insets(p.island).ok(), insets(p.island)
+
+
+def test_a_logo_arriving_changes_the_header_key_so_the_feed_repaints_without_any_state_change() -> None:
+    logos = FakeLogos()
+    h, _ = logo_pose(logos)
+    before = h.key(TIMES["9:14"])
+    assert h.key(TIMES["9:14"]) == before
+    logos.add("https://a.espncdn.com/i/teamlogos/nhl/500/har.png", (1, 2, 3, 255))
+    after = h.key(TIMES["9:14"])
+    assert after != before and h.shown(after) == h.shown(before) == "game"  # a repaint, not a transition

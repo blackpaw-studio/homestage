@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, Protocol
 
 from director.activities.board import ActivityBoard
-from director.activities.select import Selected
+from director.activities.logos import NO_LOGOS, Logos
+from director.activities.model import ScoreTemplate
+from director.activities.select import Inactive, Selected
 from director.card.header.clock import Slot, clock_pose, clock_slot
 from director.card.header.island import Geometry, IslandPose
 from director.card.header.paint import HeaderPose
@@ -68,23 +71,35 @@ class ClockHeader:
         return HeaderPose(clock_pose(clock_slot(now, self._tz), docked=False))
 
 
+@dataclass(frozen=True)
+class HeaderKey:
+    """What decides the island's look: the selection, and for a score the logos that have arrived (a logo showing
+    up redraws the same selection)."""
+
+    chosen: Selected | Inactive
+    logos: int = 0
+
+
 class ActivityHeader:
     """The clock, and beside it the selected activity's island. With an island the clock docks at the margin and
     the island fills the rest of the row; without a clock the island spans margin to margin."""
 
-    def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True) -> None:
+    def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True, logos: Logos = NO_LOGOS) -> None:
         self._tz = tz
         self._board = board
         self._clock = clock
+        self._logos = logos
 
     def with_clock(self, on: bool) -> "ActivityHeader":
-        return ActivityHeader(self._tz, self._board, on)
+        return ActivityHeader(self._tz, self._board, on, self._logos)
 
-    def key(self, now: datetime) -> object:
-        return self._board.select(now, RENDERERS.keys())
+    def key(self, now: datetime) -> HeaderKey:
+        chosen = self._board.select(now, RENDERERS.keys())
+        scored = isinstance(chosen, Selected) and isinstance(chosen.activity.template, ScoreTemplate)
+        return HeaderKey(chosen, self._logos.version if scored else 0)
 
     def shown(self, key: object) -> object:
-        return key.activity.id if isinstance(key, Selected) else None
+        return key.chosen.activity.id if isinstance(key, HeaderKey) and isinstance(key.chosen, Selected) else None
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return self._board.add_listener(listener)
@@ -97,12 +112,13 @@ class ActivityHeader:
         return HeaderPose(clock, island)
 
     def _island(self, now: datetime, slot: Slot, clock_shown: bool) -> IslandPose | None:
-        chosen = self.key(now)
+        chosen = self.key(now).chosen
         if not isinstance(chosen, Selected):
             return None
         geo = Geometry(MARGIN + slot.width + ISLAND_GAP if clock_shown else MARGIN)
         try:
-            drawn = RENDERERS[chosen.activity.template.type](chosen.activity, chosen.entity, geo, now, self._tz)
+            drawn = RENDERERS[chosen.activity.template.type](chosen.activity, chosen.entity, geo, now, self._tz,
+                                                                  self._logos)
         except Exception as exc:  # a bad value in one entity must not take the card down with it
             _LOGGER.warning("activity %s could not be drawn: %s", chosen.activity.id, type(exc).__name__)
             return None

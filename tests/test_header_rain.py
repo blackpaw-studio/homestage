@@ -9,6 +9,7 @@ from types import MappingProxyType
 import pytest
 from PIL import Image
 
+from director.activities.logos import NO_LOGOS
 from director.activities.model import Activity
 from director.activities.probe import RainWindow, rain_series, Invalid, Valid, probe, rain_window
 from director.card.fonts import SEMIBOLD
@@ -158,7 +159,7 @@ def _drawn(x1: float):
     now = TIMES["9:14"]
     act = rain_activity()
     ent = entity(now, storm(12))
-    content = RENDERERS["rain"](act, ent, Geometry(0.0, x1), now, TZ)
+    content = RENDERERS["rain"](act, ent, Geometry(0.0, x1), now, TZ, NO_LOGOS)
     title = next(p.s for p in content.prims if isinstance(p, T) and p.px == TITLE)
     symbol = any(isinstance(p, L) for p in content.prims)  # the raindrops
     return title, symbol
@@ -179,7 +180,7 @@ def test_the_headline_takes_the_first_tier_that_leaves_the_chart_its_width() -> 
 def test_the_intensity_line_stays_at_every_tier() -> None:
     now = TIMES["9:14"]
     for x1 in (200, 420, 560, 700, 1000):
-        content = RENDERERS["rain"](rain_activity(), entity(now, storm(12)), Geometry(0.0, x1), now, TZ)
+        content = RENDERERS["rain"](rain_activity(), entity(now, storm(12)), Geometry(0.0, x1), now, TZ, NO_LOGOS)
         assert any(isinstance(p, T) and p.s == "Heavy" for p in content.prims), x1
 
 

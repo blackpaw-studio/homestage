@@ -52,3 +52,5 @@ ffmpeg_threads: 2
 #   url_template: https://tiles.example.com/{z}/{x}/{y}.png?key={key}
 #   attribution: "© Example Maps"
 #   key_env: HOMEVIEW_TILE_KEY
+# Hosts a score activity may fetch team logos from (https only; no redirects are followed). Default: ESPN's CDN.
+# logo_hosts: [a.espncdn.com]

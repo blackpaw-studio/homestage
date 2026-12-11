@@ -8,9 +8,9 @@ onto an RGBA band with straight alpha, so the same code serves an opaque card an
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from director.card.fonts import load_font
 
@@ -69,7 +69,20 @@ class L:  # polyline with round joins and caps
     z: int = 2
 
 
-Prim = T | R | D | P | L
+@dataclass(frozen=True)
+class Logo:
+    """A raster mark (a team's logo) fitted into a square of side `size` centred on (cx, cy). It is identified by
+    `key` (the URL it came from), so equal logos hash equal and a painted island can be cached."""
+
+    cx: float
+    cy: float
+    size: float
+    key: str
+    pixels: Image.Image = field(compare=False, hash=False, repr=False)
+    z: int = 3
+
+
+Prim = T | R | D | P | L | Logo
 
 
 def rgb(hex_color: str) -> tuple[int, int, int]:
@@ -95,12 +108,26 @@ def _draw(draw: ImageDraw.ImageDraw, p: Prim, k: float) -> None:
         draw.polygon([(x * s, y * s) for x, y in p.pts], fill=255)
 
 
+def _logo(p: Logo, scale: float) -> tuple[Image.Image, tuple[int, int]]:
+    """The logo's pixels fitted into its square at `scale`, and where its top left lands."""
+    side = max(1, round(p.size * scale))
+    fitted = p.pixels.copy()
+    fitted.thumbnail((side, side), Image.LANCZOS)
+    return fitted, (round(p.cx * scale - fitted.width / 2), round(p.cy * scale - fitted.height / 2))
+
+
 def mask(prims: Iterable[Prim], size: tuple[int, int], k: float = 1.0) -> Image.Image:
     """The union of `prims` as an L mask of `size` (pixels), at scale `k`."""
     big = Image.new("L", (size[0] * SS, size[1] * SS), 0)
     draw = ImageDraw.Draw(big)
     for p in prims:
-        _draw(draw, p, k)
+        if isinstance(p, Logo):
+            fitted, at = _logo(p, k * SS)
+            alpha = fitted.getchannel("A")
+            box = (*at, at[0] + alpha.width, at[1] + alpha.height)
+            big.paste(ImageChops.lighter(big.crop(box), alpha), at)
+        else:
+            _draw(draw, p, k)
     return big.resize(size, Image.LANCZOS)
 
 
@@ -114,6 +141,11 @@ def paint(band: Image.Image, prims: Sequence[Prim], k: float = 1.0) -> None:
     """Composite `prims` onto the RGBA `band` in place, grouped by (z, colour, opacity) and in z order."""
     groups: dict[tuple[int, str, float], list[Prim]] = {}
     for p in prims:
-        groups.setdefault((p.z, p.color, p.alpha), []).append(p)
+        if not isinstance(p, Logo):
+            groups.setdefault((p.z, p.color, p.alpha), []).append(p)
     for (_, color, alpha), group in sorted(groups.items(), key=lambda kv: kv[0][0]):
         band.alpha_composite(layer_of(rgb(color), mask(group, band.size, k), alpha))
+    for p in prims:
+        if isinstance(p, Logo):  # a raster mark keeps its own colours
+            fitted, at = _logo(p, k)
+            band.alpha_composite(fitted, dest=at)

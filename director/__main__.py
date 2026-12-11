@@ -18,6 +18,7 @@ from aiohttp import web
 
 from director.api import build_api_app
 from director.activities.board import ActivityBoard
+from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
@@ -235,9 +236,10 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     size, tz = card_size(cfg).w, cfg.location.zone
     board = ActivityBoard(lambda: settings.current().activities, ha)  # one for every feed: edits reach them all
+    logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
 
     def new_renderer() -> Renderer:
-        return with_header(CardRenderer(size, tz), tz, board, clock)
+        return with_header(CardRenderer(size, tz), tz, board, clock, logos)
 
     def plain_renderer() -> Renderer:
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
@@ -251,13 +253,13 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         return None if runtime is None else TestCardInfo(runtime.device.client_name, runtime.bind_ip)
 
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock),
+        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock, logos),
         preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    new_renderer=new_renderer,
-                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock),
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock, logos),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock, logos),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),

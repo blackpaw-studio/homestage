@@ -110,7 +110,8 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
     from director.card.header.renderer import HeaderedRenderer
 
     cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
-                          map_tiles=None)
+                          map_tiles=None,
+                          logo_hosts=("a.espncdn.com",))
     kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
                          now_playing=FakeLive())
     assert kit.now_playing is not None
@@ -129,7 +130,8 @@ def test_previews_and_replays_draw_no_island_but_feeds_do(tmp_path) -> None:
     from director.__main__ import build_card_kit
 
     cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
-                          map_tiles=None)
+                          map_tiles=None,
+                          logo_hosts=("a.espncdn.com",))
     kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
                          now_playing=FakeLive())
     assert kit.board is not None and kit.now_playing is not None

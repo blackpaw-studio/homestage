@@ -62,6 +62,8 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+_LOGO_HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+DEFAULT_LOGO_HOSTS = ("a.espncdn.com",)  # ESPN's CDN: where Team Tracker's team logos live
 DEFAULT_CLIENT_NAME = "HomeStage"
 CLIENT_NAME_MAX = 64
 
@@ -308,6 +310,18 @@ class Config(_Frozen):
     ha: HaConfig | None = None
     # Map tile defaults for info cards; absent = CARTO Dark Matter (director.map_tiles).
     map_tiles: MapTilesConfig | None = None
+    # Hosts a score activity may fetch team logos from (https only, no redirects); the logo URLs come from Home
+    # Assistant, so anything not listed falls back to a crest.
+    logo_hosts: tuple[StrictStr, ...] = DEFAULT_LOGO_HOSTS
+
+    @field_validator("logo_hosts")
+    @classmethod
+    def _logo_hosts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        hosts = tuple(v.strip().lower() for v in value)
+        for host in hosts:
+            if not _LOGO_HOST.match(host):
+                raise ValueError(f"{host!r} must be a bare host name, without scheme, port or path")
+        return hosts
 
     @field_validator("allowed_hosts")
     @classmethod
