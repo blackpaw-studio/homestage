@@ -26,8 +26,9 @@ FADE_SPAN = 0.6  # the content's share of the time: the last 60 % on the way in,
 
 
 def ease_out(p: float) -> float:
-    """Cubic ease-out: the largest step is the first."""
-    return 1 - (1 - p) ** 3
+    """Quadratic ease-out: the largest step is the first. (Cubic's first step at 10 fps covers 58 % of the travel,
+    quadratic's 44 %: at the encoder's frame rate a gentler curve reads as motion rather than as a jump.)"""
+    return 1 - (1 - p) ** 2
 
 
 def _clamp(v: float) -> float:

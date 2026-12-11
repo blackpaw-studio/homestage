@@ -198,12 +198,13 @@ each, far under the 2-minute threshold), not the ~2 min of CPU the brief asked f
 **Decision.**
 - `ENCODE_FPS = 10`, separate from `CARD_FPS = 2`, which still throttles full renders and is the overlay's idle rate.
   That is the lowest fixed rate that shows 4 frames in a 400 ms transition. Going to 15 fps would give a smoother first
-  step (42 % of the travel against 58 %) for roughly 10 more points of a core; it is a one-line change.
+  step (31 % of the travel against 44 % with the quadratic ease-out) for roughly 10 more points of a core; it is a
+  one-line change.
 - Card, Now Playing and hold streams (`card_argv`) encode at `ENCODE_FPS` all the time: switching a CFR encoder's rate
   needs a restart.
 - Composite streams write overlay frames when the feed has painted a new one (at most `ENCODE_FPS` a second) and at
   least every `1 / CARD_FPS`. A transition's steps reach the encoder at the burst rate and nothing costs more at rest.
-- Feeds repaint only the header strip, at `ENCODE_FPS`, while the header is moving. The change that starts a transition
+- Feeds repaint only the header strip, twice per encoded frame (a paint is ~10 ms), while the header is moving. The change that starts a transition
   skips the 1 Hz throttle; updates within an activity keep it.
 
 **4.2 Motion model.** In `header/motion.py`: `HeaderMotion(start, target, t0)`, and a pure `pose_at(motion, now)`.

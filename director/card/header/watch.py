@@ -19,7 +19,9 @@ from director.clock import Clock
 from director.card import ENCODE_FPS
 
 HEADER_INTERVAL_S = 1.0  # at most one header-only repaint per second, for a change within the same activity
-BURST_INTERVAL_S = 1.0 / ENCODE_FPS  # while the header moves, and for the change that starts it
+# While the header moves, and for the change that starts it: two paints per encoded frame, so the frame the encoder
+# takes is always a fresh one (a header-only paint costs ~10 ms) and no pose is ever written twice.
+BURST_INTERVAL_S = 0.5 / ENCODE_FPS
 
 
 class HeaderWatch:
