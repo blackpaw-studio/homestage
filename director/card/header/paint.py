@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -53,17 +54,25 @@ def ink_mask(pose: HeaderPose, size: tuple[int, int]) -> Image.Image:
     return _glyph_mask(clock_glyphs(pose.clock), size, size[0] / FRAME)
 
 
+@lru_cache(maxsize=16)
+def _overlay(clock: ClockPose, size: tuple[int, int]) -> Image.Image:
+    """The clock's halo and glyphs as one RGBA layer over the header band. It changes once a minute, not once a
+    frame, so it is built once per (clock, size) and only composited after that. Never modified."""
+    k = size[0] / FRAME
+    glyphs = _glyph_mask(clock_glyphs(clock), size, k)
+    halo = glyphs.filter(ImageFilter.GaussianBlur(HALO_BLUR * k)).point(lambda v: round(v * HALO_ALPHA))
+    layer = _layer((0, 0, 0), halo)
+    layer.alpha_composite(_layer(_rgb(LABEL), glyphs))
+    return layer
+
+
 def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
     """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
     if pose.clock is None:
         return base.copy()
-    k = base.width / FRAME
-    size = (base.width, min(base.height, round(RESERVE * k)))
-    glyphs = _glyph_mask(clock_glyphs(pose.clock), size, k)
-    halo = glyphs.filter(ImageFilter.GaussianBlur(HALO_BLUR * k)).point(lambda v: round(v * HALO_ALPHA))
+    size = (base.width, min(base.height, round(RESERVE * base.width / FRAME)))
     band = base.crop((0, 0, *size)).convert("RGBA")
-    band.alpha_composite(_layer((0, 0, 0), halo))
-    band.alpha_composite(_layer(_rgb(LABEL), glyphs))
+    band.alpha_composite(_overlay(pose.clock, size))
     out = base.copy()
     out.paste(band.convert(base.mode), (0, 0))
     return out

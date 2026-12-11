@@ -131,3 +131,26 @@ def test_the_clock_reads_the_injected_now_in_the_directors_zone() -> None:
     assert clock_at(NOW) == "9:14"
     assert clock_at(NOW + timedelta(seconds=59)) == "9:14"
     assert clock_at(NOW + timedelta(seconds=60)) == "9:15"
+
+
+def test_the_header_layers_are_built_once_per_pose_and_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    from director.card.header import paint
+
+    paint._overlay.cache_clear()
+    built: list[int] = []
+    real = paint._glyph_mask
+
+    def counting(*args: Any) -> Image.Image:
+        built.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(paint, "_glyph_mask", counting)
+    base = Image.new("RGB", (FRAME, FRAME), GREY)
+    other = Image.new("RGB", (FRAME, FRAME), (200, 200, 210))
+    first = paint_header(base, pose())
+    paint_header(other, pose())  # another frame under the same header
+    assert len(built) == 1
+    paint_header(base, pose(docked=True))  # a new pose
+    paint_header(Image.new("RGB", (544, 544), GREY), pose())  # a new size
+    assert len(built) == 3
+    assert paint_header(base, pose()).tobytes() == first.tobytes()  # and the cached layer paints the same pixels
