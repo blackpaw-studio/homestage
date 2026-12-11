@@ -444,6 +444,7 @@ OVERLAY_INPUT = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", 
                  "-i", "pipe:7"]
 
 
+SQUARE_CROP_CFG = CropConfig(x=200, y=0, w=1440, h=1440)
 SQUARE_CROP = "crop=1440:1440:200:0,scale=1088:1088"  # an explicit crop: that square, scaled to the output
 # No crop: the whole picture scaled to fit (even sides), centred on the card background (#0b0b0d).
 FIT = ("scale=1088:1088:force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -458,30 +459,48 @@ def frost_graph(fit: str, fps: str) -> str:
             "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
 
 
+HEADER_ONLY_GRAPH_TAIL = (";[1:v]crop=1088:1088:0:0[ov];"
+                          "[base][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
+
+
+@pytest.mark.parametrize("video, crop", [(CameraIn(), None), (UrlIn("rtsp://cam.lan/x"), SQUARE_CROP_CFG)])
+def test_a_header_only_overlay_has_no_frost_branch(video, crop):
+    """Without a panel the mask strip is always transparent, so the blur would be computed for every frame
+    and clipped away: the graph is the video under the header and nothing else."""
+    graph = graph_of(video, crop, panel=False)
+    for word in ("gblur", "alphamerge", "alphaextract", "split=2[base][src]"):
+        assert word not in graph
+    assert graph.endswith("[base]" + HEADER_ONLY_GRAPH_TAIL)
+
+
+def test_a_panel_overlay_keeps_the_frost_branch():
+    assert "gblur=sigma=28" in graph_of(CameraIn(), None, panel=True)
+
+
 def test_camera_with_overlay_argv_is_the_locked_b0_command():
     assert CAMERA_FPS == 5
-    assert composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=2) == [
+    assert composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=2, panel=True) == [
         *HEAD, *CAMERA_INPUT, *OVERLAY_INPUT,
         "-filter_complex", frost_graph(FIT, "5"), *COMPOSITE_OUT]
 
 
 def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate():
     crop = CropConfig(x=200, y=0, w=1440, h=1440)
-    assert composite_argv(UrlIn("rtsp://cam.lan/x"), crop, overlay_fd=7, overlay_fps=2, threads=2) == [
+    assert composite_argv(UrlIn("rtsp://cam.lan/x"), crop, overlay_fd=7, overlay_fps=2, threads=2, panel=True) == [
         *HEAD, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rtsp_transport", "tcp", "-threads", "2",
         "-use_wallclock_as_timestamps", "1", "-i", "rtsp://cam.lan/x", *OVERLAY_INPUT,
         "-filter_complex", frost_graph(SQUARE_CROP, "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
 
 
 def test_uncapped_threads_leave_every_thread_option_out():
-    argv = composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=None)
+    argv = composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=None, panel=False)
     assert "-threads" not in argv and "-filter_complex_threads" not in argv
 
 
 @pytest.mark.parametrize("video", [CameraIn(), UrlIn("https://cam.example.com/x.m3u8"), UrlIn("rtsp://cam.lan/x")])
 @pytest.mark.parametrize("overlay_fd", [None, 7])
 def test_every_composite_input_has_its_own_whitelist(video, overlay_fd):
-    argv = composite_argv(video, None, overlay_fd=overlay_fd, overlay_fps=2, threads=2)
+    argv = composite_argv(video, None, overlay_fd=overlay_fd, overlay_fps=2, threads=2, panel=False)
     inputs = [i for i, a in enumerate(argv) if a == "-i"]
     previous = 0
     for i in inputs:
@@ -495,7 +514,7 @@ def test_every_composite_input_has_its_own_whitelist(video, overlay_fd):
 
 @pytest.mark.parametrize("overlay_fd", [None, 7])
 def test_a_camera_argv_never_names_home_assistant_or_a_credential(overlay_fd):
-    text = " ".join(composite_argv(CameraIn(), None, overlay_fd=overlay_fd, overlay_fps=2, threads=2))
+    text = " ".join(composite_argv(CameraIn(), None, overlay_fd=overlay_fd, overlay_fps=2, threads=2, panel=False))
     for word in ("http", "Authorization", "Bearer", "camera_proxy", "-headers", "token"):
         assert word not in text
 
@@ -513,7 +532,7 @@ from director.rules import StreamSource  # noqa: E402
 from tests.fake_ha import TOKEN  # noqa: E402
 
 OVERLAY_BYTES = OVERLAY_SIZE[0] * OVERLAY_SIZE[1] * 4
-CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None)
+CAMERA = CompositeParams("printer", url=None, camera_entity="camera.printer", crop=None, panel=False)
 
 
 def mjpeg_part(body: bytes) -> bytes:
@@ -611,7 +630,7 @@ async def test_a_camera_overlay_start_hands_ffmpeg_the_overlay_pipe_by_its_fd(tm
     spawn = FakeSpawn()
     rmx, url = await composite_started(tmp_path, clock, spawn)
     (fd,) = spawn.kwargs[-1]["pass_fds"]
-    assert list(spawn.last.argv) == composite_argv(CameraIn(), None, overlay_fd=fd, overlay_fps=2, threads=None)
+    assert list(spawn.last.argv) == composite_argv(CameraIn(), None, overlay_fd=fd, overlay_fps=2, threads=None, panel=False)
     assert spawn.kwargs[-1]["stdin"] == asyncio.subprocess.PIPE and url == f"{BASE}/index.m3u8"
     await rmx.stop()
 
@@ -745,10 +764,10 @@ async def test_a_camera_stream_that_does_not_open_is_a_start_failure_without_spa
 
 async def test_a_url_overlay_reads_no_camera_and_has_no_stdin_pipe(tmp_path, clock):
     spawn, cameras = FakeSpawn(), FakeCameras()
-    params = CompositeParams("cam", url="rtsp://cam.lan/x", camera_entity=None, crop=None)
+    params = CompositeParams("cam", url="rtsp://cam.lan/x", camera_entity=None, crop=None, panel=False)
     rmx, _ = await composite_started(tmp_path, clock, spawn, params=params, cameras=cameras)
     (fd,) = spawn.kwargs[-1]["pass_fds"]
-    assert list(spawn.last.argv) == composite_argv(UrlIn("rtsp://cam.lan/x"), None, fd, 2, None)
+    assert list(spawn.last.argv) == composite_argv(UrlIn("rtsp://cam.lan/x"), None, fd, 2, None, panel=False)
     assert spawn.kwargs[-1]["stdin"] == asyncio.subprocess.DEVNULL and cameras.opened == []
     await rmx.stop()
 
@@ -821,8 +840,8 @@ async def test_a_hold_start_without_hold_feeds_fails_to_start(tmp_path, clock):
     assert spawn.processes == []
 
 
-def graph_of(video, crop) -> str:
-    argv = composite_argv(video, crop, overlay_fd=7, overlay_fps=2, threads=None)
+def graph_of(video, crop, panel: bool = False) -> str:
+    argv = composite_argv(video, crop, overlay_fd=7, overlay_fps=2, threads=None, panel=panel)
     return argv[argv.index("-filter_complex") + 1]
 
 

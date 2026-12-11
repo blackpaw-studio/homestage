@@ -49,7 +49,7 @@ class SeamlessHarness(Harness):
 
 
 def stream(source) -> CompositeParams:
-    return CompositeParams(source.id, source.url, source.camera_entity, source.crop)
+    return CompositeParams(source.id, source.url, source.camera_entity, source.crop, source.overlay is not None)
 
 
 async def test_rotation_over_two_cycles_is_one_session_with_one_cut_per_switch(tmp_path):

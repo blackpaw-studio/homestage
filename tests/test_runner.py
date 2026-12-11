@@ -24,7 +24,7 @@ NOISE = "binary_sensor.noise"
 RETRY = RetryConfig(count=3, delays_s=(15, 60, 180))
 FAKE_MAX_SLEEP_S = 3 * 24 * 3600
 HARBOR = StreamSource(id="camera", name="Camera", url="https://cam.example/x.m3u8")
-HARBOR_PARAMS = CompositeParams("camera", HARBOR.url, None, None)
+HARBOR_PARAMS = CompositeParams("camera", HARBOR.url, None, None, panel=False)
 SKY = StreamSource(id="sky", name="Sky", url="rtsp://sky.lan/x")
 
 
@@ -777,15 +777,15 @@ SQUARE = CropConfig(x=0, y=0, w=720, h=720)
 
 def test_a_plain_url_stream_is_composited_too_for_the_shared_header():
     src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE)
-    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE)
+    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE, panel=False)
 
 
 def test_a_url_stream_with_an_overlay_is_composited():
     src = StreamSource(id="cam", name="Cam", url="rtsp://cam.lan/x", crop=SQUARE, overlay=PANEL)
-    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE)
+    assert remux_params(src) == CompositeParams("cam", "rtsp://cam.lan/x", None, SQUARE, panel=True)
 
 
 @pytest.mark.parametrize("overlay", [None, PANEL])
 def test_a_camera_stream_is_composited_with_or_without_its_overlay(overlay):
     src = StreamSource(id="printer", name="Printer", camera_entity="camera.printer", overlay=overlay)
-    assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None)
+    assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None, panel=overlay is not None)

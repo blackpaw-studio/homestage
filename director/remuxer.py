@@ -81,6 +81,7 @@ class CompositeParams:
     url: str | None
     camera_entity: str | None
     crop: CropConfig | None
+    panel: bool  # the overlay carries a live panel: its box of the video is frosted (else only the header is laid on)
 
 
 @dataclass(frozen=True)
@@ -197,7 +198,7 @@ def _fit(side: int) -> str:
 
 
 def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd: int, overlay_fps: int,
-                   threads: int | None = None) -> list[str]:
+                   threads: int | None = None, *, panel: bool) -> list[str]:
     """The composite re-encode: the video's crop scaled to the output square (else the whole picture, fitted
     with dark bars), under the overlay read from `overlay_fd` (the shared header, and a frosted panel
     when the source has one).
@@ -205,6 +206,9 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
     stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
     `-filter_complex_threads` caps the graph (`-filter_threads` only covers simple filtergraphs).
+
+    The frost (split, crop, blur and mask the panel's box of every frame) is built only with a `panel`: a
+    header-only overlay's mask strip is transparent, so it would cost a third more CPU to blur nothing.
     """
     side = COMPOSITE_SIDE
     cap = [] if threads is None else ["-filter_complex_threads", str(threads)]
@@ -219,11 +223,14 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     ow, oh = OVERLAY_SIZE
     inputs += [*_PIPE_IN, "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{ow}x{oh}",
                "-framerate", str(overlay_fps), "-fpsprobesize", "0", "-i", f"pipe:{overlay_fd}"]
-    graph = (f"{video_chain},split=2[base][src];"
-             f"[src]crop={PW}:{PH}:{PX}:{PY},gblur=sigma={FROST_SIGMA}[blur];"
-             f"[1:v]split=2[o][m];[o]crop={side}:{side}:0:0[ov];[m]crop={PW}:{PH}:0:{side},alphaextract[mask];"
-             f"[blur][mask]alphamerge[frost];[base][frost]overlay={PX}:{PY}[b];"
-             "[b][ov]overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]")
+    finish = "overlay=0:0:eof_action=endall,setpts=PTS-STARTPTS,format=yuv420p[out]"
+    if panel:
+        graph = (f"{video_chain},split=2[base][src];"
+                 f"[src]crop={PW}:{PH}:{PX}:{PY},gblur=sigma={FROST_SIGMA}[blur];"
+                 f"[1:v]split=2[o][m];[o]crop={side}:{side}:0:0[ov];[m]crop={PW}:{PH}:0:{side},alphaextract[mask];"
+                 f"[blur][mask]alphamerge[frost];[base][frost]overlay={PX}:{PY}[b];[b][ov]{finish}")
+    else:
+        graph = f"{video_chain}[base];[1:v]crop={side}:{side}:0:0[ov];[base][ov]{finish}"
     out_threads = [] if threads is None else ["-threads", str(threads)]
     return [
         "ffmpeg", "-nostdin", "-loglevel", "warning", *cap, *inputs, "-filter_complex", graph,
@@ -362,7 +369,7 @@ class Remuxer:
         stdin = asyncio.subprocess.PIPE if chunks is not None else asyncio.subprocess.DEVNULL
         read_fd, write_fd = os.pipe()
         try:
-            argv = composite_argv(video, params.crop, read_fd, self._idle_fps, self._threads)
+            argv = composite_argv(video, params.crop, read_fd, self._idle_fps, self._threads, panel=params.panel)
             await self._spawn_ffmpeg(argv, stdin, pass_fds=(read_fd,), on_fail=lambda: os.close(write_fd))
         finally:
             os.close(read_fd)  # the child has its own copy; the parent keeps only the write end

@@ -620,4 +620,4 @@ def remux_params(source: Source) -> RemuxParams:
     can be drawn over it; one with no overlay card gets a header-only overlay."""
     if isinstance(source, (CardSource, NowPlayingSource)):
         return CardParams(source.id)
-    return CompositeParams(source.id, source.url, source.camera_entity, source.crop)
+    return CompositeParams(source.id, source.url, source.camera_entity, source.crop, source.overlay is not None)
