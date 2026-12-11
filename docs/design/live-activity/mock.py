@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 import ios  # noqa: E402
+import padding  # noqa: E402
 from activities import (  # noqa: E402
     CHART_MAX_MM, HEAVY_MM, LIGHT_MM, NOTE_FIX, RAIN_FIX, SCORE_FIX, Activity, Note, RainNextHour, Scoreboard,
     rain_headline,
@@ -81,7 +82,7 @@ DIRECTIONS = (
               (136, 159), (44, 132), 44, 52, "flush"),
     Direction("ios", "iOS", "Lock Screen clock · a Dynamic Island beside it: black capsule, concentric margins, "
               "SF-style symbols, tabular figures", (ios.CLOCK_PX, ios.CLOCK_BASE), (ios.TOP, ios.H), ios.GAP,
-              ios.TITLE, "island"),
+              ios.TITLE, "island", art_drop=ios.HEADER_BOTTOM - np_layout.ART.top),
 )
 
 
@@ -359,7 +360,7 @@ class Source:
     clock: str
     now: datetime
     shift: bool = False  # the info card's body moves down under the header
-    dropped: Image.Image | None = None  # square NP art moved down (see Direction.art_drop)
+    dropped: dict[int, Image.Image] = field(default_factory=dict)  # square NP art moved down, by drop
 
 
 def _plain_stream(picture: Image.Image) -> Image.Image:
@@ -393,7 +394,7 @@ def sources() -> dict[str, Source]:
         finally:
             np_layout.ART = art
 
-    drop = max(d.art_drop for d in DIRECTIONS)
+    drops = {d.art_drop for d in DIRECTIONS if d.art_drop}
 
     def card(name: str) -> Image.Image:
         return cs.render_scene(cs.SCENES[name]).image.convert("RGB")
@@ -402,7 +403,7 @@ def sources() -> dict[str, Source]:
         Source("np-landscape", "Now Playing · landscape bleed", np("np-tv"), "9:14", np_now),
         Source("np-poster", "Now Playing · portrait bleed-under", np("np-poster"), "9:14", np_now),
         Source("np-square", "Now Playing · square art", np("np-music"), "9:14", np_now,
-               dropped=np_dropped("np-music", drop)),
+               dropped={k: np_dropped("np-music", k) for k in drops}),
         Source("info", "Info card", card("nomap-many"), "7:30", card_now, shift=True),
         Source("delivery", "Delivery card", card("delivery-near"), wall_clock(near_now, cs.TZ), near_now),
         Source("progress", "Progress card · camera", card("progress-camera"), "7:30", card_now),
@@ -414,12 +415,13 @@ def sources() -> dict[str, Source]:
 
 def body(src: Source, d: Direction) -> Image.Image:
     """The source's frame; the info card's body moved down to clear the shared header."""
-    if d.art_drop and src.dropped is not None:
-        return src.dropped
+    if d.art_drop in src.dropped:
+        return src.dropped[d.art_drop]
     if not src.shift:
         return src.image
     bbox = ImageChops.difference(src.image, Image.new("RGB", src.image.size, _rgb(BG))).getbbox()
-    dy = max(0, header_bottom(d) + 8 - (bbox[1] if bbox else 0))
+    top = ios.TEXT_TOP if d.style == "island" else header_bottom(d) + 8
+    dy = max(0, top - (bbox[1] if bbox else 0))
     out = Image.new("RGB", src.image.size, _rgb(BG))
     out.paste(src.image.crop((0, 0, FRAME, FRAME - dy)), (0, dy))
     return out
@@ -501,7 +503,7 @@ EXTRA = (  # crop sheet only: the hour gains a digit, so the clock slot widens a
     Shot("rollover-rain-stream", "stream", RAIN_FIX, clock="12:14"),
     Shot("rollover-score-stream", "stream", SCORE_FIX, clock="12:14"),
 )
-CROP_H, CROP_LABEL = 200, 40
+CROP_H, CROP_LABEL = 270, 40
 
 
 def crop_sheet(title: str, rows: Sequence[tuple[str, Image.Image]]) -> Image.Image:
@@ -510,12 +512,23 @@ def crop_sheet(title: str, rows: Sequence[tuple[str, Image.Image]]) -> Image.Ima
     out = Image.new("RGB", (FRAME + 2 * PAD, h), (24, 24, 28))
     draw = ImageDraw.Draw(out)
     _caption(draw, PAD, 56, title, 40, TEXT, BOLD)
-    _caption(draw, PAD, 98, "Frame pixels at 1:1 (rows 0–200 of the 1088 × 1088 frame)", 24, TEXT2, MEDIUM)
+    _caption(draw, PAD, 98, f"Frame pixels at 1:1 (rows 0–{CROP_H} of the 1088 × 1088 frame)", 24, TEXT2, MEDIUM)
     for i, (label, im) in enumerate(rows):
         y = TITLE_H + PAD + i * (CROP_LABEL + CROP_H + PAD)
         _caption(draw, PAD, y + 28, label, 22, TEXT2, MEDIUM)
         out.paste(im.crop((0, 0, FRAME, CROP_H)), (PAD, y + CROP_LABEL))
     return out
+
+
+def padding_report(shots: Sequence[Shot], srcs: dict[str, Source]) -> None:
+    """Prints the measured ink insets of every ios scene as a Markdown table (see padding.py)."""
+    print(f"| Scene | Top | Bottom | Left | Right | Curve | ≥ {ios.INSET_V} / {ios.EDGE} |")
+    print("|---|---|---|---|---|---|---|")
+    for s in shots:
+        src = srcs[s.source]
+        i = padding.insets(s.activity, (s.clock or src.clock) if s.clock_on else None, src.now)  # type: ignore[arg-type]
+        print(f"| {s.label(srcs)} | {i.top:.0f} | {i.bottom:.0f} | {i.left:.0f} | {i.right:.0f} | {i.curve:.0f} "
+              f"| {'ok' if i.ok() else 'FAIL'} |")
 
 
 def main(out_dir: Path, keys: Sequence[str]) -> None:
@@ -536,6 +549,7 @@ def main(out_dir: Path, keys: Sequence[str]) -> None:
         byk = {s.key: (s, rendered[(d.key, s.key)]) for s in SHOTS} | extra
         rows = [(byk[k][0].label(srcs), byk[k][1]) for k in CROPS]
         crop_sheet("ios · the header at 1:1", rows).save(out_dir / "crops-ios.png", optimize=True)
+        padding_report([byk[k][0] for k in byk if byk[k][0].activity is not None], srcs)
     if len(dirs) > 1:
         names = " vs ".join(d.key for d in dirs)
         tiles = [(f"{d.key} — {next(s for s in SHOTS if s.key == k).label(srcs)}", rendered[(d.key, k)])

@@ -2,8 +2,9 @@
 
 Idle, the clock is centred like the Lock Screen's. When an activity starts, the clock moves to the margin and an
 island (an opaque black capsule with a tinted key line, as the Dynamic Island draws in dark mode) fills the rest of
-the row to the right margin. Content inside the island follows the Live Activity rules: a margin concentric with
-the capsule, a leading symbol on the end-cap centre, medium-or-heavier type, tabular figures. See README.md.
+the row to the right margin. Content inside the island follows the Live Activity rules: at least INSET_V of ink
+inset top and bottom, at least the concentric inner radius + 12 from either end, medium-or-heavier type, tabular
+figures. padding.py measures it. See README.md.
 """
 
 from __future__ import annotations
@@ -35,21 +36,26 @@ BAND_HUES = {"Light": CYAN, "Moderate": BLUE, "Heavy": INDIGO}
 
 CLOCK_PX, CLOCK_BASE = 110, 140  # 600 weight; cap top 60, as today
 CAP_MID = CLOCK_BASE - cap(CLOCK_PX) / 2  # 100: the island centres on the clock's cap
-H = 128  # island height: a capsule, radius H / 2
-TOP = round(CAP_MID - H / 2)  # 36 → bottom 164
+H = 148  # island height
+RADIUS = H / 2  # a capsule
+TOP = round(CAP_MID - H / 2)  # 26 → bottom 174
 GAP = 32  # clock slot → island
-INSET = 20  # the concentric margin: top and bottom, and round the end caps
-EDGE = 40  # text and chart from a straight end: INSET plus the capsule's curve at the content's height (±42)
-SYMBOL = 60  # leading symbol, centred on the end-cap centre (concentric)
-HEADER_BOTTOM = TOP + H + 16  # 180: what every layout reserves
+INSET_V = 24  # the least ink inset, top and bottom: cap height or descender to the island's edge
+INNER_R = RADIUS - INSET_V  # the concentric inner shape's corner radius
+EDGE = round(INNER_R + 12)  # every element starts this far in from either end of the island
+SYMBOL = 60  # leading symbol
+HEADER_BOTTOM = TOP + H + 16  # 190: what every layout reserves; NP's square art starts here
+TEXT_TOP = HEADER_BOTTOM + 24  # 214: a text body's first cap line (the info card)
 
 # Type scale (px). Title, body, footnote and caption at 600 (SemiBold), the hero numerals at 700 (Bold)
 HERO, TITLE, BODY, FOOTNOTE, CAPTION = 76, 52, 44, 40, 34
-LINE_GAP = 18  # title cap block → body cap block
+LINE_GAP = 16  # title cap block → body cap block
+DESCENDER = 0.21  # Inter's y/g descender, per px
 KEYLINE = 2  # px, inside the capsule's edge
 CHART_GAP = 32  # headline → chart
 AXIS_GAP = 16  # the least space between two axis labels
-CHART_MIN, CHART_SYMBOL, CHART_LONG = 200, 300, 420  # chart widths that the headline tiers must leave
+DOT = 3  # chart guide dots
+CHART_MIN, CHART_SYMBOL, CHART_LONG = 170, 300, 420  # chart widths that the headline tiers must leave
 
 
 @dataclass(frozen=True)
@@ -68,8 +74,8 @@ class Island:
         return self.top + self.h / 2
 
     def lines(self) -> tuple[float, float]:
-        """Baselines of a title over a body line, the two cap blocks centred on the island."""
-        block = cap(TITLE) + LINE_GAP + cap(BODY)
+        """Baselines of a title over a body line: the ink block, cap top to the body's descender, centred."""
+        block = cap(TITLE) + LINE_GAP + cap(BODY) + DESCENDER * BODY
         b1 = self.cy - block / 2 + cap(TITLE)
         return b1, b1 + LINE_GAP + cap(BODY)
 
@@ -153,7 +159,7 @@ def _chart(a: RainNextHour, x0: float, x1: float, top: float, base: float, label
     area = P(tuple(curve), "#ffffff")
     under: list[Prim] = []
     for f in (1 / 3, 2 / 3):  # the band boundaries: light | moderate | heavy
-        under += [D(x, base - h * f, 3, GUIDE, 0.26) for x in _dots(x0, x1, 11)]
+        under += [D(x, base - h * f, DOT, GUIDE, 0.26) for x in _dots(x0 + DOT / 2, x1 - DOT / 2, 11)]
     under.append(R(x0, base - 1, w, 2, 1, GUIDE, 0.38))
     under += [R(x0 + w * q - 1, base + 1, 2, 7, 1, GUIDE, 0.38) for q in (0.25, 0.5, 0.75)]
     fill = (mask([area]), _gradient(top, base, ((0, CYAN), (0.36, BLUE), (0.72, INDIGO), (1, INDIGO))))
@@ -189,25 +195,27 @@ def rain(a: RainNextHour, isl: Island, now: datetime) -> Content:
     # The first that leaves the chart its width: long + symbol, short + symbol, short alone, terse alone
     for head, symbol, need in ((long, True, CHART_LONG), (short, True, CHART_SYMBOL), (short, False, CHART_MIN),
                                (terse, False, 0)):
-        tx = isl.x0 + (isl.h / 2 + SYMBOL / 2 + 22 if symbol else EDGE)
+        tx = isl.x0 + EDGE + (SYMBOL + 22 if symbol else 0)
         text_w = max(measure(head, TITLE, SEMIBOLD), measure(sub, BODY, SEMIBOLD))
         cx0, cx1 = tx + text_w + CHART_GAP, isl.x1 - EDGE
         if cx1 - cx0 >= need:
             break
     level_w = measure(f.level, BODY, SEMIBOLD)
-    prims: list[Prim] = cloud_rain(isl.x0 + isl.h / 2, isl.cy, SYMBOL, LABEL, BLUE) if symbol else []
+    prims: list[Prim] = cloud_rain(isl.x0 + EDGE + SYMBOL / 2, isl.cy, SYMBOL, LABEL, BLUE) if symbol else []
     prims += [T(tx, b1, TITLE, SEMIBOLD, LABEL, head),
               T(tx, b2, BODY, SEMIBOLD, BAND_HUES[f.level], f.level),  # the word is the chart's legend
               T(tx + level_w, b2, BODY, SEMIBOLD, SECONDARY, sub[len(f.level):])]
     axis = ("Now", "30m", "60m")
     three = cx1 - cx0 >= sum(measure(s, CAPTION, SEMIBOLD) for s in axis) + 2 * AXIS_GAP
-    under, text, fills = _chart(a, cx0, cx1, b1 - cap(TITLE), isl.cy + 8, b2, axis if three else ("Now", "60m"))
+    labels = axis if three else ("Now", "60m")
+    under, text, fills = _chart(a, cx0, cx1, b1 - cap(TITLE), b2 - cap(CAPTION) - 12, b2, labels)
     return Content(prims + text, BLUE, 0.45, under, fills, meta={"head": head, "chart": round(cx1 - cx0)})
 
 
 # ---- score: away | status | home, mirrored like Apple Sports ---------------------------------------------
 
 CREST = 64
+CREST_W = 0.84 * CREST  # the shield spans 0.08–0.92 of its box
 SCORE_CLEAR = 20  # min space between a score and the status block
 
 
@@ -215,7 +223,7 @@ def _side(abbr: str, colour: str, score: int, cx: float, cy: float, sign: int,
           show_abbr: bool) -> tuple[list[Prim], float]:
     """One team, from its end-cap centre inwards: crest, abbreviation, score. Returns the prims and the inner edge."""
     out = crest(cx, cy, CREST, abbr, colour)
-    x = cx + sign * (CREST * 0.45 + 16)
+    x = cx + sign * (CREST_W / 2 + 16)
     if show_abbr:
         out.append(T(x, cy + cap(FOOTNOTE) / 2, FOOTNOTE, SEMIBOLD, SECONDARY, abbr, "ls" if sign > 0 else "rs"))
         x += sign * (measure(abbr, FOOTNOTE, SEMIBOLD) + 20)
@@ -278,8 +286,8 @@ def score(a: Scoreboard, isl: Island, wide: bool) -> Content:
     cy, mid = isl.cy, (isl.x0 + isl.x1) / 2
     status, sw = _status(a, mid, cy, wide)
     for show_abbr in (True, False):  # abbreviations go first when the row is tight
-        left, lx = _side(aw, ac, asc, isl.x0 + isl.h / 2, cy, 1, show_abbr)
-        right, rx = _side(hw, hc, hsc, isl.x1 - isl.h / 2, cy, -1, show_abbr)
+        left, lx = _side(aw, ac, asc, isl.x0 + EDGE + CREST_W / 2, cy, 1, show_abbr)
+        right, rx = _side(hw, hc, hsc, isl.x1 - EDGE - CREST_W / 2, cy, -1, show_abbr)
         if mid - sw / 2 - lx >= SCORE_CLEAR and rx - (mid + sw / 2) >= SCORE_CLEAR:
             break
     return Content(left + right + status, LABEL, 0.18, glow=_team_glow((ac, hc), 0.42, 0.34),
@@ -290,9 +298,9 @@ def score(a: Scoreboard, isl: Island, wide: bool) -> Content:
 
 def note(a: Note, isl: Island) -> Content:
     b1, b2 = isl.lines()
-    tx = isl.x0 + isl.h / 2 + SYMBOL / 2 + 22
+    tx = isl.x0 + EDGE + SYMBOL + 22
     tw = isl.x1 - EDGE - tx
-    return Content([*garage(isl.x0 + isl.h / 2, isl.cy, SYMBOL, a.accent, ISLAND),
+    return Content([*garage(isl.x0 + EDGE + SYMBOL / 2, isl.cy, SYMBOL, a.accent, ISLAND),
                     T(tx, b1, TITLE, SEMIBOLD, LABEL, ellipsize(a.title, TITLE, SEMIBOLD, tw)),
                     T(tx, b2, BODY, SEMIBOLD, SECONDARY, ellipsize(a.detail, BODY, SEMIBOLD, tw))], a.accent, 0.40)
 
@@ -311,13 +319,21 @@ def clock_prims(clock: str, centred: bool) -> list[Prim]:
     return numeric(x, CLOCK_BASE, CLOCK_PX, SEMIBOLD, LABEL, clock, "m" if centred else "l", tabular=False)
 
 
-def _capsule(isl: Island) -> Image.Image:
-    return mask([R(isl.x0, isl.top, isl.w, isl.h, isl.h / 2, ISLAND)])
+def outline(isl: Island, steps: int = 48) -> list[tuple[float, float]]:
+    """The capsule's outline, clockwise from the top of the right end."""
+    x0, x1, r, cy = isl.x0, isl.x1, isl.h / 2, isl.cy
+    arc = [math.pi * (i / steps - 0.5) for i in range(steps + 1)]  # top → bottom round the right end
+    return ([(x1 - r + r * math.cos(t), cy + r * math.sin(t)) for t in arc]
+            + [(x0 + r - r * math.cos(t), cy - r * math.sin(t)) for t in arc])
+
+
+def _shape(isl: Island) -> Image.Image:
+    return mask([P(tuple(outline(isl)), ISLAND)])
 
 
 def _keyline(isl: Island) -> Image.Image:
     inner = Island(isl.x0 + KEYLINE, isl.x1 - KEYLINE, isl.top + KEYLINE, isl.h - 2 * KEYLINE)
-    return ImageChops.subtract(_capsule(isl), _capsule(inner))
+    return ImageChops.subtract(_shape(isl), _shape(inner))
 
 
 def content(activity: Activity, isl: Island, now: datetime, wide: bool) -> Content:
@@ -336,7 +352,7 @@ def header(base: Image.Image, clock: str | None, activity: Activity | None, now:
     x0 = MARGIN + widest_clock(clock) + GAP if clock else MARGIN
     isl = Island(x0, FRAME - MARGIN)
     c = content(activity, isl, now, wide=clock is None)
-    capsule = _capsule(isl)
+    capsule = _shape(isl)
     out = over(halo(base, clk), ISLAND, capsule)
     if c.glow:
         out = c.glow(out, capsule)
