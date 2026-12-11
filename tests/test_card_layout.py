@@ -102,8 +102,9 @@ def test_the_map_takes_about_40_percent_and_the_highlight_tile_sits_beside_it():
     (map_op,) = [op for op in ops if isinstance(op, Picture) and op.kind == "map"]
     (slot,) = [op for op in ops if isinstance(op, Rect)]
     assert (map_op.x, map_op.y, map_op.r) == (72, BODY_TOP * SCALE, 56)
-    assert map_op.y + map_op.h == 72 + 864  # the text stack below keeps its place
-    assert 0.2 <= map_op.h / DESIGN <= 0.4  # the header takes the rest of the old 40 %
+    assert 0.3 <= map_op.h / DESIGN <= 0.4  # still a large map: the header only costs it a little
+    stack = [op for op in ops if isinstance(op, Text) and op.base > map_op.y + map_op.h]
+    assert stack and max(op.base for op in stack) >= DESIGN * 0.85  # the text stack fills the card down to its foot
     assert (slot.y, slot.h, slot.fill) == (map_op.y, map_op.h, "#1c1c1f")
     assert slot.x > map_op.x + map_op.w and slot.x + slot.w == DESIGN - 72
     (image,) = [op for op in ops if isinstance(op, Picture) and op.kind == "image"]
@@ -177,12 +178,21 @@ def test_short_fields_share_rows_in_their_configured_order_when_a_row_each_would
     assert [v.x for v in row] == sorted(v.x for v in row)
 
 
-@pytest.mark.parametrize("variant", [True, False])
-def test_few_fields_take_a_row_each_when_the_height_allows(variant):
+def test_few_fields_take_a_row_each_when_the_height_allows():
     fields = (FieldView("ETA", "7:42 PM · in 12 min"), FieldView("Status", "Ready"), FieldView("PIN", "31"))
-    ops = layout_card(content(fields=fields, highlight=None, lead=0, map=variant), measure)
+    ops = layout_card(content(fields=fields, highlight=None, lead=0, map=False), measure)
     values = [op for op in ops if isinstance(op, Text) and op.s in ("Ready", "31")]
     assert values[0].x == values[1].x and values[0].base < values[1].base
+
+
+def test_under_the_map_the_stack_compresses_before_it_overflows():
+    """The map keeps most of its height, so the text stack below it has less room than a map-less card: two
+    short values share a row instead of dropping a row each, and nothing runs past the foot margin."""
+    fields = (FieldView("ETA", "7:42 PM · in 12 min"), FieldView("Status", "Ready"), FieldView("PIN", "31"))
+    ops = layout_card(content(fields=fields, highlight=None, lead=0), measure)
+    values = [op for op in ops if isinstance(op, Text) and op.s in ("Ready", "31")]
+    assert len(values) == 2 and values[0].base == values[1].base
+    assert max(b[3] for _, b in _boxes(ops)) <= DESIGN - 72
 
 
 def test_without_a_tile_no_map_values_grow_to_fill_the_card_but_stay_well_below_the_lead():

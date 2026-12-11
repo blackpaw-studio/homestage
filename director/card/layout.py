@@ -96,6 +96,7 @@ MAP = Params(
               col_gap=80, label_gap=0.12, row_gap=0.4, long_share=0.5),
     slot=Slot(w=560, h=0, gap=48, r=48, pad=56, label=48, value=(192, 176, 160, 144, 128, 112, 96)))
 MAP_H, MAP_R, PANEL_GAP = 864, 56, 56
+MAP_SHRINK = 200  # the map gives up this much of MAP_H to the shared header; its text stack gives up the rest
 FULL = Params(
     margin=120,
     header=Header(image=160, image_gap=40, title=(112, 96, 88, 80), title2=(88, 72), gap=64),
@@ -233,12 +234,12 @@ def _map_layout(card: CardContent, hi: FieldView | None, lead: FieldView | None,
     inner = DESIGN - 2 * m
     map_w = inner - p.slot.w - p.slot.gap if hi is not None else inner
     ranks = _rank(hi, lead, inner, p.slot.w, p, measure)
-    map_h = MAP_H - (BODY_TOP_D - m)  # starts under the shared header; the text stack keeps its place below
+    map_h = MAP_H - MAP_SHRINK  # starts under the shared header; the stack below it gives up the rest of the band
     ops: list[Op] = [Picture("map", m, BODY_TOP_D, map_w, map_h, MAP_R)]
     if hi is not None:
         ops += _highlight(Box(m + map_w + p.slot.gap, BODY_TOP_D, p.slot.w, map_h), hi, p.slot, ranks.highlight,
                           measure)
-    top = m + MAP_H + PANEL_GAP
+    top = BODY_TOP_D + map_h + PANEL_GAP
     ops += _stack(Box(m, top, inner, DESIGN - m - top), card, lead, rest, p, ranks, measure, max_lines=1)
     return tuple(ops)
 
