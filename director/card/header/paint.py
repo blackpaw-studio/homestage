@@ -1,7 +1,8 @@
 """Paints the header over a finished frame: the clock's soft halo, then its glyphs.
 
 Glyphs are drawn at SS× into an L mask covering the header band only, downsampled with Lanczos and composited with
-straight alpha, so the same painter serves an opaque RGB card and a stream overlay's RGBA frame.
+straight alpha, so the same painter serves an opaque RGB card and a stream overlay's RGBA frame. The island, when
+there is one, goes over the clock's halo.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from director.card.fonts import load_font
 from director.card.header.clock import ClockPose, clock_glyphs
+from director.card.header.island import IslandPose, island_layer
 from director.card.header.tokens import CLOCK_HALO, FRAME, LABEL, RESERVE
 from director.card.header.type import Glyph
 
@@ -23,9 +25,10 @@ HALO_BLUR, HALO_ALPHA = CLOCK_HALO
 
 @dataclass(frozen=True)
 class HeaderPose:
-    """Where everything in the header is right now. `clock` None draws no clock."""
+    """Where everything in the header is right now. `clock` None draws no clock, `island` None no island."""
 
     clock: ClockPose | None
+    island: IslandPose | None = None
 
 
 def _rgb(hex_color: str) -> tuple[int, int, int]:
@@ -66,13 +69,23 @@ def _overlay(clock: ClockPose, size: tuple[int, int]) -> Image.Image:
     return layer
 
 
+@lru_cache(maxsize=8)
+def _island(island: IslandPose, size: tuple[int, int]) -> Image.Image:
+    """The island as one RGBA layer over the header band. It changes when its activity does, so it is built once
+    per (island, size). Never modified."""
+    return island_layer(island, size)
+
+
 def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
     """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
-    if pose.clock is None:
+    if pose.clock is None and pose.island is None:
         return base.copy()
     size = (base.width, min(base.height, round(RESERVE * base.width / FRAME)))
     band = base.crop((0, 0, *size)).convert("RGBA")
-    band.alpha_composite(_overlay(pose.clock, size))
+    if pose.clock is not None:
+        band.alpha_composite(_overlay(pose.clock, size))
+    if pose.island is not None:
+        band.alpha_composite(_island(pose.island, size))
     out = base.copy()
     out.paste(band.convert(base.mode), (0, 0))
     return out

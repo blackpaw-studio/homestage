@@ -1,0 +1,151 @@
+"""The island and the text template: where the capsule sits, what the text activity says, and the padding rule."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
+from zoneinfo import ZoneInfo
+
+import pytest
+from PIL import Image
+
+from director.activities.board import ActivityBoard
+from director.activities.model import Activity
+from director.card.header import source as header_source
+from director.card.header.paint import paint_header
+from director.card.header.shapes import T
+from director.card.header.source import ActivityHeader
+from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, ISLAND_TOP, MARGIN, RESERVE
+from director.ha import EntityData
+from tests.island_padding import insets
+
+TZ = ZoneInfo("America/New_York")
+UTC = timezone.utc
+# 9:14 PM, 10:30 PM and 12:14 AM in New York: the hour's width, and so the island's, differs.
+TIMES = {"9:14": datetime(2026, 12, 7, 2, 14, tzinfo=UTC), "10:30": datetime(2026, 12, 7, 3, 30, tzinfo=UTC),
+         "12:14": datetime(2026, 12, 7, 5, 14, tzinfo=UTC)}
+OPENED = datetime(2026, 12, 7, 2, 0, tzinfo=UTC)
+
+
+def garage(title="Garage door open", subtitle="since_change", symbol="garage", when="open") -> Activity:
+    return Activity(id="garage", name="Garage", enabled=True, entity="cover.garage",
+                    template={"type": "text", "title": title, "subtitle": subtitle, "symbol": symbol},
+                    active_when={"type": "ha_state", "entity_id": "cover.garage", "match": {"equals": when},
+                                 "hold_after_min": 5, "max_min": None})
+
+
+class Ha:
+    def __init__(self, **entities: EntityData) -> None:
+        self.data = {k.replace("__", "."): v for k, v in entities.items()}
+        self.listeners: list = []
+
+    def entity(self, entity_id):
+        return self.data.get(entity_id)
+
+    def add_listener(self, listener):
+        self.listeners.append(listener)
+        return lambda: self.listeners.remove(listener)
+
+
+def cover(state="open", changed=OPENED, **attrs) -> EntityData:
+    return EntityData(state, MappingProxyType(attrs), changed)
+
+
+def header(*activities: Activity, ha: Ha | None = None, clock: bool = True) -> ActivityHeader:
+    ha = ha or Ha(cover__garage=cover())
+    return ActivityHeader(TZ, ActivityBoard(lambda: tuple(activities), ha), clock)
+
+
+def texts(pose) -> list[str]:
+    return [p.s for p in pose.island.content.prims if isinstance(p, T)]
+
+
+@pytest.mark.parametrize("symbol", ["garage", "bell", "cloud_rain"])
+@pytest.mark.parametrize("clock", [True, False])
+@pytest.mark.parametrize("at", TIMES)
+def test_the_islands_ink_keeps_its_padding_at_every_hour_with_the_clock_on_and_off(at, clock, symbol) -> None:
+    pose = header(garage(symbol=symbol), clock=clock).pose(TIMES[at] + timedelta(minutes=14), None)
+    got = insets(pose.island)
+    assert got.ok(), got
+
+
+def test_a_long_title_and_subtitle_are_ellipsized_and_still_keep_the_end_padding() -> None:
+    ha = Ha(cover__garage=cover(next_service="a very long description of the next scheduled service " * 4))
+    long = garage(title="The garage door has been left open for a very long time now, again"[:60], subtitle="attribute:next_service")
+    pose = header(long, ha=ha).pose(TIMES["10:30"], None)
+    assert [s.endswith("…") for s in texts(pose)] == [True, True]
+    assert insets(pose.island).ok()
+
+
+def test_the_subtitle_can_be_the_time_since_the_change_an_attribute_or_the_state() -> None:
+    now = OPENED + timedelta(minutes=14, seconds=20)
+    ha = Ha(cover__garage=cover(note="Door 2"))
+    for subtitle, shown in (("since_change", "Open for 14 min"), ("attribute:note", "Door 2"), ("state", "Open")):
+        assert texts(header(garage(subtitle=subtitle), ha=ha).pose(now, None))[-1] == shown
+
+
+def test_a_state_that_changed_seconds_ago_reads_just_now_and_one_that_held_for_hours_reads_hours() -> None:
+    fresh = Ha(cover__garage=cover(changed=OPENED))
+    assert texts(header(garage(), ha=fresh).pose(OPENED + timedelta(seconds=20), None))[-1] == "Open just now"
+    assert texts(header(garage(), ha=fresh).pose(OPENED + timedelta(minutes=95), None))[-1] == "Open for 1 h 35 min"
+
+
+def test_without_a_last_changed_the_since_subtitle_is_just_the_state() -> None:
+    ha = Ha(cover__garage=cover(changed=None))
+    assert texts(header(garage(), ha=ha).pose(TIMES["9:14"], None))[-1] == "Open"
+
+
+def test_with_an_island_the_clock_docks_and_the_island_fills_the_row_after_the_clock_slot() -> None:
+    from director.card.header.clock import clock_slot
+
+    now = TIMES["9:14"]
+    pose = header(garage()).pose(now, None)
+    assert pose.clock is not None and pose.clock.x == MARGIN and pose.clock.anchor == "l"
+    geo = pose.island.geometry
+    assert geo.x0 == MARGIN + clock_slot(now, TZ).width + ISLAND_GAP and geo.x1 == FRAME - MARGIN
+    assert (geo.top, geo.h) == (ISLAND_TOP, ISLAND_H)
+
+
+def test_the_island_is_narrower_at_ten_because_the_hour_gains_a_digit() -> None:
+    nine = header(garage()).pose(TIMES["9:14"], None).island.geometry
+    ten = header(garage()).pose(TIMES["10:30"], None).island.geometry
+    assert ten.x0 > nine.x0 and ten.x1 == nine.x1
+
+
+def test_with_the_clock_off_the_island_spans_margin_to_margin_and_there_is_no_clock() -> None:
+    pose = header(garage(), clock=False).pose(TIMES["9:14"], None)
+    assert pose.clock is None
+    assert (pose.island.geometry.x0, pose.island.geometry.x1) == (MARGIN, FRAME - MARGIN)
+
+
+def test_with_no_active_activity_the_clock_is_centred_and_there_is_no_island() -> None:
+    pose = header(garage(when="closed")).pose(TIMES["9:14"], None)
+    assert pose.island is None and pose.clock.anchor == "m"
+
+
+def test_an_activity_whose_template_cannot_be_drawn_yet_is_skipped_for_the_next_one() -> None:
+    rain = Activity(id="rain", name="Rain", enabled=True, entity="cover.garage", template={"type": "rain"})
+    pose = header(rain, garage()).pose(TIMES["9:14"], None)
+    assert texts(pose)[0] == "Garage door open"
+
+
+def test_a_template_that_fails_to_draw_leaves_the_clock_and_no_island(monkeypatch) -> None:
+    def broken(*_):
+        raise ValueError("bad value")
+
+    monkeypatch.setitem(header_source.RENDERERS, "text", broken)
+    pose = header(garage()).pose(TIMES["9:14"], None)
+    assert pose.island is None and pose.clock is not None
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+def test_the_island_is_opaque_over_bright_art_and_leaves_the_row_outside_it_alone(mode) -> None:
+    bright = (250, 250, 250) if mode == "RGB" else (250, 250, 250, 255)
+    base = Image.new(mode, (FRAME, FRAME), bright)
+    pose = header(garage()).pose(TIMES["9:14"], None)
+    out = paint_header(base, pose)
+    geo = pose.island.geometry
+    y = round(geo.cy)
+    assert out.getpixel((round(geo.x1) - 10, y))[:3] == (0, 0, 0)  # inside the right end cap, past the content
+    assert out.getpixel((round(geo.x0) + 5, ISLAND_TOP - 4))[:3] == (250, 250, 250)  # above the capsule: untouched
+    assert out.crop((0, RESERVE, FRAME, FRAME)).tobytes() == base.crop((0, RESERVE, FRAME, FRAME)).tobytes()
