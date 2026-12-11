@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from director.activities.model import Activity
-from director.activities.probe import RainWindow, Invalid, Valid, probe, rain_window
+from director.activities.probe import RainWindow, rain_series, Invalid, Valid, probe, rain_window
 from director.card.fonts import SEMIBOLD
 from director.card.header.island import Geometry
 from director.card.header.shapes import D, L, P, R, T, mask, rgb
@@ -303,3 +303,56 @@ def test_the_area_stops_at_the_end_of_the_known_minutes_and_the_rest_of_the_hour
     ink = _ink(_chart([2.0] * 60, known=47).area).getbbox()
     assert ink is not None and ink[2] <= edge + 1
     assert _chart([2.0] * 60, known=47).guides == _chart([2.0] * 60).guides  # the guides and axis still span the hour
+
+
+# ---- gaps inside the feed ------------------------------------------------------------------------------
+
+def _series_of(entity: EntityData) -> tuple:
+    return rain_series(entity.attributes, "forecast")
+
+
+def stepped(start: datetime, mm: list[float], step: int) -> EntityData:
+    items = [{"datetime": (start + timedelta(minutes=i * step)).isoformat(), "precipitation": v}
+             for i, v in enumerate(mm)]
+    return EntityData("ok", MappingProxyType({"forecast": items}), None)
+
+
+def stepped_scene(mm: list[float], step: int, at: str = "9:14", clock: bool = False):
+    now = TIMES[at]
+    ha = Ha(sensor__rain=stepped(now, mm, step))
+    return header(rain_activity(), ha=ha, clock=clock).pose(now, None), now
+
+
+def test_a_value_holds_until_the_next_point_so_a_gap_is_not_dry_and_only_minutes_past_the_last_point_are_unknown() -> None:
+    now = datetime(2026, 12, 7, 2, 14, 40, tzinfo=UTC)
+    first = now.replace(second=0)
+    items = tuple((first + timedelta(minutes=m), v) for m, v in ((-3, 1.0), (5, 3.0), (10, 0.0), (20, 2.0)))
+    window = rain_window(items, now)
+    assert window.mm[0:5] == (1.0,) * 5  # held from the point three minutes ago
+    assert window.mm[5:10] == (3.0,) * 5
+    assert window.mm[10:20] == (0.0,) * 10
+    assert window.known == 21 and window.mm[20] == 2.0
+
+
+def test_steady_rain_reported_every_five_minutes_is_continuous_rain_with_no_stop() -> None:
+    pose, _ = stepped_scene([2.0] * 13, 5)  # 0, 5, ..., 60 min
+    assert texts(pose)[0].s == "Rain for the next hour"
+    window = rain_window(tuple(_series_of(stepped(TIMES["9:14"], [2.0] * 13, 5))), TIMES["9:14"])
+    assert window.known == 60 and set(window.mm) == {2.0}
+
+
+def test_the_chart_of_steady_rain_reported_every_five_minutes_is_one_unbroken_area() -> None:
+    mm = [2.0] * 13
+    series = _series_of(stepped(TIMES["9:14"], mm, 5))
+    window = rain_window(tuple(series), TIMES["9:14"])
+    area = _ink(_chart(list(window.mm), known=window.known).area)
+    height = CHART["base"] - CHART["top"]
+    row = round(CHART["base"] - height * 0.4)  # inside the moderate band, below its level
+    assert all(area.getpixel((x, row)) > 0 for x in range(6, int(CHART["x1"]) - 6))
+
+
+def test_a_dropped_item_in_a_minutely_feed_holds_the_previous_minute() -> None:
+    now = TIMES["9:14"]
+    items = [(now + timedelta(minutes=m), 2.0) for m in range(61) if m != 20]
+    window = rain_window(tuple(items), now)
+    assert window.mm[20] == 2.0 and window.known == 60

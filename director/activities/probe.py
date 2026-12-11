@@ -6,6 +6,7 @@ runs for every enabled activity on every selection, so it stays cheap and pure.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -76,15 +77,21 @@ class RainWindow:
 
 
 def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> RainWindow:
+    """A point's value holds until the next one (a provider reporting every 5 minutes, or a feed that dropped an
+    item, is not dry in between); only minutes past the last point are unknown. Several points in one minute keep
+    the largest."""
     first = now.replace(second=0, microsecond=0)
-    slots = [0.0] * RAIN_MINUTES
-    last = -1
+    by_slot: dict[int, float] = {}
     for at, mm in series:
         slot = (at - first) // MINUTE
-        last = max(last, slot)
-        if 0 <= slot < RAIN_MINUTES:
-            slots[slot] = max(slots[slot], mm)
-    return RainWindow(tuple(slots), min(max(last + 1, 0), RAIN_MINUTES))
+        by_slot[slot] = max(by_slot.get(slot, 0.0), mm)
+    if not by_slot:
+        return RainWindow((0.0,) * RAIN_MINUTES, 0)
+    slots = sorted(by_slot)
+    last = slots[-1]
+    # The latest point at or before each minute; a minute before the first point takes the first value.
+    mm = tuple(by_slot[slots[max(bisect_right(slots, i) - 1, 0)]] if i <= last else 0.0 for i in range(RAIN_MINUTES))
+    return RainWindow(mm, min(max(last + 1, 0), RAIN_MINUTES))
 
 
 def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
