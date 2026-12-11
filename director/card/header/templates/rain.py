@@ -37,8 +37,8 @@ class RainFacts:
     start: int | None  # minutes until it starts (0: raining now); None: dry all hour
     stop: int | None  # while raining: minutes until it stops; None: it doesn't within the known minutes
     known: int  # minutes of the next hour the feed actually covers
-    level: str  # the peak's intensity band
-    peak_at: str  # the peak's wall-clock time
+    level: str  # the intensity band the line names: the peak's, or while raining the current one
+    peak_at: str | None  # when the peak comes; None: the line says "now" (it is raining and no heavier band follows)
 
 
 @dataclass(frozen=True)
@@ -54,11 +54,14 @@ def rain_facts(window: RainWindow, now: datetime, tz: tzinfo) -> RainFacts:
     mm, known = window.mm[:window.known], window.known
     start = next((i for i, v in enumerate(mm) if v > RAIN_THRESHOLD_MM), None)
     if start is None:
-        return RainFacts(None, None, known, band_name(0), "")
+        return RainFacts(None, None, known, band_name(0), None)
     stop = next((i for i in range(start, known) if mm[i] <= RAIN_THRESHOLD_MM), None)
     peak = max(range(known), key=lambda i: mm[i])
     at = wall_clock(now.replace(second=0, microsecond=0) + timedelta(minutes=peak), tz)
-    return RainFacts(start, stop if start == 0 else None, known, band_name(mm[peak]), at)
+    level = band_name(mm[peak])
+    if start == 0 and band_name(mm[0]) == level:  # raining already, and it gets no stronger a band
+        return RainFacts(start, stop, known, level, None)
+    return RainFacts(start, stop if start == 0 else None, known, level, at)
 
 
 def _span(known: int) -> str:
@@ -81,10 +84,11 @@ def heads(facts: RainFacts) -> Heads:
 
 
 def body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
-    """The intensity line as (text, colour) runs: the band word in its colour, then when."""
+    """The intensity line as (text, colour) runs: the band word in its colour, then "now" or "by 9:45"."""
     if facts.start is None:
         return ((DRY_BODY, SECONDARY),)
-    return ((facts.level, BAND_HUES[facts.level]), (f" by {facts.peak_at}", SECONDARY))
+    when = " now" if facts.peak_at is None else f" by {facts.peak_at}"
+    return ((facts.level, BAND_HUES[facts.level]), (when, SECONDARY))
 
 
 @dataclass(frozen=True)

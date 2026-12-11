@@ -356,3 +356,35 @@ def test_a_dropped_item_in_a_minutely_feed_holds_the_previous_minute() -> None:
     items = [(now + timedelta(minutes=m), 2.0) for m in range(61) if m != 20]
     window = rain_window(tuple(items), now)
     assert window.mm[20] == 2.0 and window.known == 60
+
+
+# ---- the intensity line while it is raining ------------------------------------------------------------
+
+def body_of(pose) -> list[T]:
+    return [t for t in texts(pose) if t.px == BODY]
+
+
+def test_while_raining_at_the_strongest_the_hour_gets_the_line_reads_the_band_and_now() -> None:
+    pose, _ = scene("9:14", [2.0] * 20 + [0.0] * 40, clock=False)
+    word, tail = body_of(pose)
+    assert (word.s, tail.s) == ("Moderate", " now")
+    assert word.color == rain_template.BAND_HUES["Moderate"]
+
+
+def test_while_raining_it_names_a_later_peak_only_when_it_is_a_heavier_band() -> None:
+    light_then_heavy = [0.5] * 10 + [6.0] * 10 + [0.0] * 40
+    word, tail = body_of(scene("9:14", light_then_heavy, clock=False)[0])
+    assert (word.s, tail.s) == ("Heavy", " by 9:24") and word.color == rain_template.BAND_HUES["Heavy"]
+    same_band = [2.0] * 10 + [3.5] * 10 + [0.0] * 40
+    word, tail = body_of(scene("9:14", same_band, clock=False)[0])
+    assert (word.s, tail.s) == ("Moderate", " now")
+
+
+def test_a_peak_this_minute_reads_now() -> None:
+    word, tail = body_of(scene("9:14", [5.0] * 5 + [0.5] * 55, clock=False)[0])
+    assert (word.s, tail.s) == ("Heavy", " now")
+
+
+def test_rain_still_to_come_keeps_the_peak_and_its_time() -> None:
+    word, tail = body_of(scene("9:14", [0.0] * 10 + [0.5] * 5 + [5.0] * 5 + [0.0] * 40, clock=False)[0])
+    assert (word.s, tail.s) == ("Heavy", " by 9:29")
