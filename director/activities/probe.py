@@ -90,7 +90,8 @@ def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> Rain
     if not by_slot:
         return RainWindow((0.0,) * RAIN_MINUTES, 0)
     slots = sorted(by_slot)
-    cut = next((i for i, (a, b) in enumerate(zip(slots, slots[1:])) if b - a > RAIN_MAX_HOLD_MIN), len(slots) - 1)
+    cut = next((i for i, (a, b) in enumerate(zip(slots, slots[1:])) if b - a > RAIN_MAX_HOLD_MIN and b > 0),
+               len(slots) - 1)  # a gap that closed before this minute is history
     slots = slots[:cut + 1]
     last = slots[-1]
     # The latest point at or before each minute; a minute before the first point takes the first value.

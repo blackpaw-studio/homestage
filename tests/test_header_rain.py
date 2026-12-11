@@ -426,3 +426,10 @@ def test_a_five_minute_step_is_within_the_hold_limit_and_a_feed_with_no_data_now
     items = series(now - timedelta(minutes=14), [2.0, 2.0]) + series(now + timedelta(minutes=30), [2.0] * 31)
     verdict = probe(rain_activity(), EntityData("ok", MappingProxyType({"forecast": items}), None), now)
     assert isinstance(verdict, Invalid) and "gap" in verdict.reason
+
+
+def test_a_long_gap_that_ends_before_the_current_minute_is_history_and_does_not_cut_the_window() -> None:
+    now = TIMES["9:14"]
+    items = tuple((now + timedelta(minutes=m), 2.0) for m in (-14, -3, 0, 5))  # 11 minutes between -14 and -3
+    window = rain_window(items, now)
+    assert window.known == 6 and window.mm[:6] == (2.0,) * 6
