@@ -201,6 +201,29 @@ export interface Rule {
 
 export type RuleMode = 'takeover' | 'rotate';
 
+/** The text template's symbols (director/activities/model.py TEXT_SYMBOLS). */
+export type ActivitySymbol = 'bell' | 'garage' | 'cloud_rain';
+
+/** What an activity draws, by `type`; each carries only its own options. */
+export type ActivityTemplate =
+  | { readonly type: 'rain'; readonly attribute: string }
+  /** `subtitle`: "state", "since_change" or "attribute:<name>". */
+  | { readonly type: 'text'; readonly title: string; readonly subtitle: string; readonly symbol: ActivitySymbol }
+  | { readonly type: 'score'; readonly note_attribute: string | null };
+
+export type ActivityTemplateType = ActivityTemplate['type'];
+
+/** A live activity: the island beside the header clock. A list in priority order; the first active one shows.
+ * `id` is null until the server assigns one. `active_when` null means the template's own default condition. */
+export interface Activity {
+  readonly id: string | null;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly entity: string;
+  readonly template: ActivityTemplate;
+  readonly active_when: HaStateTrigger | null;
+}
+
 /** Rules are in priority order: the first matching rule wins. */
 export interface RulesSettings {
   readonly enabled: boolean;
@@ -212,6 +235,8 @@ export interface RulesSettings {
   readonly icon_storefront: string;
   /** Seconds each rotating rule holds the screen, 15 to 3600. The server omits the default (300). */
   readonly rotate_interval_s?: number;
+  /** Live activities in priority order. The server omits the list while it is empty. */
+  readonly activities?: readonly Activity[];
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */

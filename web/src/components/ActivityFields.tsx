@@ -1,0 +1,111 @@
+// One activity's template options and its "Active when" condition, as rows of a settings list.
+// Each part takes its slice of the draft and reports a new one; errors are activity-relative paths ("template.title").
+import type { Activity, ActivitySymbol, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
+import { TEXT_SYMBOLS, emptyCondition, subtitleAttribute } from '../activitiesForm';
+import type { FieldErrors } from '../formRules';
+import { SensorFields } from '../pages/ruleFields';
+import { unitOf } from '../ruleFoot';
+
+const SYMBOL_LABELS: Readonly<Record<ActivitySymbol, string>> = { bell: 'Bell', garage: 'Garage', cloud_rain: 'Rain cloud' };
+const has = (errors: FieldErrors, key: string) => (key in errors ? 'true' : undefined);
+
+type SubtitleKind = 'state' | 'since_change' | 'attribute';
+const subtitleKind = (subtitle: string): SubtitleKind => (subtitleAttribute(subtitle) !== null ? 'attribute' : subtitle === 'since_change' ? 'since_change' : 'state');
+
+export interface TemplateFieldsProps {
+  readonly id: string;
+  readonly template: ActivityTemplate;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: ActivityTemplate) => void;
+}
+
+export function TemplateFields({ id, template, errors, onChange }: TemplateFieldsProps) {
+  const field = (key: string, label: string, value: string, set: (v: string) => void, hint?: string) => (
+    <li>
+      <label class="k" for={`${id}-${key}`}>{label}</label>
+      <span>
+        <input class="text" id={`${id}-${key}`} type="text" autocomplete="off" spellcheck={false} value={value}
+          placeholder={hint} aria-invalid={has(errors, `template.${key}`)} onInput={(e) => set(e.currentTarget.value)} />
+      </span>
+    </li>
+  );
+  if (template.type === 'rain') {
+    return field('attribute', 'Forecast attribute', template.attribute, (attribute) => onChange({ ...template, attribute }));
+  }
+  if (template.type === 'score') {
+    return field('note_attribute', 'Note attribute', template.note_attribute ?? '', (v) => onChange({ ...template, note_attribute: v }), 'optional, e.g. power_play');
+  }
+  const kind = subtitleKind(template.subtitle);
+  return (
+    <>
+      {field('title', 'Title', template.title, (title) => onChange({ ...template, title }), 'Garage door open')}
+      <li>
+        <label class="k" for={`${id}-subtitle`}>Second line</label>
+        <span>
+          <select class="select" id={`${id}-subtitle`} value={kind}
+            onChange={(e) => {
+              const next = e.currentTarget.value as SubtitleKind;
+              onChange({ ...template, subtitle: next === 'attribute' ? 'attribute:' : next });
+            }}>
+            <option value="state">The state</option>
+            <option value="since_change">Time since it changed</option>
+            <option value="attribute">An attribute</option>
+          </select>
+        </span>
+      </li>
+      {kind === 'attribute'
+        ? field('subtitle', 'Attribute', subtitleAttribute(template.subtitle) ?? '', (v) => onChange({ ...template, subtitle: `attribute:${v}` }))
+        : null}
+      <li>
+        <label class="k" for={`${id}-symbol`}>Symbol</label>
+        <span>
+          <select class="select" id={`${id}-symbol`} value={template.symbol}
+            onChange={(e) => onChange({ ...template, symbol: e.currentTarget.value as ActivitySymbol })}>
+            {TEXT_SYMBOLS.map((s) => <option key={s} value={s}>{SYMBOL_LABELS[s]}</option>)}
+          </select>
+        </span>
+      </li>
+    </>
+  );
+}
+
+export interface ConditionFieldsProps {
+  readonly api: Api;
+  readonly id: string;
+  readonly activity: Activity;
+  readonly watched: HaEntity | null;
+  readonly errors: FieldErrors;
+  readonly onChange: (when: HaStateTrigger | null) => void;
+  readonly onPick: (e: HaEntity) => void;
+}
+
+const DEFAULTS: Readonly<Record<Activity['template']['type'], string>> = {
+  rain: 'Active while rain is forecast in the next hour.',
+  text: 'Active whenever the entity has a value.',
+  score: 'Active while the game is in progress.',
+};
+
+/** The default condition, or a custom one on any entity (matched by state only: no hold, no time limit). */
+export function ConditionFields({ api, id, activity, watched, errors, onChange, onPick }: ConditionFieldsProps) {
+  const custom = activity.active_when !== null;
+  // Condition errors come in as `active_when.*`; the sensor rows read them as `trigger.*`.
+  const asTrigger = Object.fromEntries(Object.entries(errors).filter(([k]) => k.startsWith('active_when.')).map(([k, v]) => [k.replace('active_when.', 'trigger.'), v]));
+  return (
+    <>
+      <li class="stack-sm">
+        <span class="k" id={`${id}-when`}>Active when</span>
+        <span class="ctrl">
+          <span class="seg seg--sm" role="radiogroup" aria-labelledby={`${id}-when`}>
+            <label><input type="radio" name={`${id}-when`} checked={!custom} onChange={() => onChange(null)} /><span>Default</span></label>
+            <label><input type="radio" name={`${id}-when`} checked={custom} onChange={() => onChange(emptyCondition(activity.entity))} /><span>Custom</span></label>
+          </span>
+        </span>
+        {custom ? null : <span class="hint">{DEFAULTS[activity.template.type]}</span>}
+      </li>
+      {activity.active_when ? (
+        <SensorFields api={api} idPrefix={`${id}-`} held={false} trigger={activity.active_when} entity={watched}
+          unit={watched ? unitOf(watched.state) : ''} errors={asTrigger} onChange={onChange} onPick={onPick} />
+      ) : null}
+    </>
+  );
+}

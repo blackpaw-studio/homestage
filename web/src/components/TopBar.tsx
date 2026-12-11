@@ -1,11 +1,12 @@
 import type { AppLocation } from '../navigation';
 
-export type Section = 'dashboard' | 'rules' | 'sources' | 'settings';
+export type Section = 'dashboard' | 'rules' | 'sources' | 'activities' | 'settings';
 
 export const SECTIONS: readonly { readonly section: Section; readonly label: string; readonly hash: string }[] = [
   { section: 'dashboard', label: 'Dashboard', hash: '#/' },
   { section: 'rules', label: 'Rules', hash: '#/rules' },
   { section: 'sources', label: 'Sources', hash: '#/sources' },
+  { section: 'activities', label: 'Activities', hash: '#/activities' },
   { section: 'settings', label: 'Settings', hash: '#/settings' },
 ];
 
@@ -14,6 +15,7 @@ export function sectionOf(loc: AppLocation): Section {
   switch (loc.page) {
     case 'rules': case 'rule': return 'rules';
     case 'sources': case 'source': case 'source-crop': return 'sources';
+    case 'activities': return 'activities';
     case 'settings': return 'settings';
     default: return 'dashboard';
   }

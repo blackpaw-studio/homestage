@@ -30,6 +30,12 @@ describe('param routes (v3)', () => {
     expect(parseHash('#/rules/new')).toEqual({ page: 'rule', id: 'new' });
   });
 
+  it('has one Activities page, with no item routes', () => {
+    expect(parseHash('#/activities')).toEqual({ page: 'activities' });
+    expect(parseHash('#/activities/anything')).toEqual({ page: 'dashboard' });
+    expect(hashFor({ page: 'activities' })).toBe('#/activities');
+  });
+
   it('keeps Settings, sends the old crop page to Sources, and sends unknown hashes to the dashboard', () => {
     expect(parseHash('#/settings')).toEqual({ page: 'settings' });
     expect(parseHash('#/crop')).toEqual({ page: 'sources' }); // old v2 bookmark

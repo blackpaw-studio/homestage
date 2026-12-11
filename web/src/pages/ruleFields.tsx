@@ -168,28 +168,34 @@ export interface SensorFieldsProps {
   readonly errors: FieldErrors;
   readonly onChange: (t: HaStateTrigger) => void;
   readonly onPick: (e: HaEntity) => void;
+  /** Distinguishes the field ids when several conditions share a page. */
+  readonly idPrefix?: string;
+  /** Show the hold and cap rows. A condition that only gates something (an activity) has neither. */
+  readonly held?: boolean;
 }
 
-export function SensorFields({ api, trigger, entity, unit, errors, onChange, onPick }: SensorFieldsProps) {
+export function SensorFields({ api, trigger, entity, unit, errors, onChange, onPick, idPrefix = '', held = true }: SensorFieldsProps) {
+  const entId = `${idPrefix}ent-label`;
+  const condId = `${idPrefix}cond-label`;
   const kind = matchKind(trigger.match);
   const value = 'equals' in trigger.match ? trigger.match.equals : shown('above' in trigger.match ? trigger.match.above : trigger.match.below);
   return (
     <>
       <li class="stack">
-        <span class="k" id="ent-label">Home Assistant entity</span>
-        <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy="ent-label"
+        <span class="k" id={entId}>Home Assistant entity</span>
+        <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy={entId}
           onPick={(e) => {
             onPick(e);
             onChange({ ...trigger, entity_id: e.entity_id });
           }} />
       </li>
       <li class="stack-sm">
-        <span class="k" id="cond-label">Matches when it’s</span>
+        <span class="k" id={condId}>Matches when it’s</span>
         <span class="ctrl">
-          <span class="seg seg--sm" role="radiogroup" aria-labelledby="cond-label">
+          <span class="seg seg--sm" role="radiogroup" aria-labelledby={condId}>
             {(['equals', 'above', 'below'] as const).map((c) => (
               <label key={c}>
-                <input type="radio" name="cond" checked={c === kind} onChange={() => onChange({ ...trigger, match: setMatch(c, kind === 'equals' && c !== 'equals' ? '' : value) })} />
+                <input type="radio" name={`${idPrefix}cond`} checked={c === kind} onChange={() => onChange({ ...trigger, match: setMatch(c, kind === 'equals' && c !== 'equals' ? '' : value) })} />
                 <span>{c[0]?.toUpperCase()}{c.slice(1)}</span>
               </label>
             ))}
@@ -206,8 +212,10 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
           </span>
         </span>
       </li>
-      <HeldRows trigger={trigger} errors={errors} onChange={onChange}
-        holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
+      {held ? (
+        <HeldRows trigger={trigger} errors={errors} onChange={onChange}
+          holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
+      ) : null}
     </>
   );
 }

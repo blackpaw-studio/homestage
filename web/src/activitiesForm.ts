@@ -1,0 +1,124 @@
+// The Activities page's draft: pure edits on the ordered list, validation that mirrors director/activities/model.py
+// and director/settings.py, and the payload the server takes. List order is priority.
+import type { Activity, ActivitySymbol, ActivityTemplate, ActivityTemplateType, HaStateTrigger } from './api';
+import { nameError, scopedErrors, type FieldErrors } from './formRules';
+import { DEFAULT_HOLD_MIN, haErrors } from './ruleForm';
+import { moveTo } from './ruleOrder';
+
+export const MAX_ACTIVITIES = 10;
+export const MAX_TITLE_LENGTH = 60;
+export const DEFAULT_RAIN_ATTRIBUTE = 'forecast';
+export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud_rain'];
+export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
+  rain: 'Rain in the next hour',
+  text: 'Text',
+  score: 'Live score',
+};
+
+const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+const ATTRIBUTE = /^[a-z0-9_]{1,64}$/;
+const SUBTITLE = /^(?:state|since_change|attribute:[a-z0-9_]{1,64})$/;
+const ATTRIBUTE_PREFIX = 'attribute:';
+
+const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTemplate>> = {
+  rain: { type: 'rain', attribute: DEFAULT_RAIN_ATTRIBUTE },
+  text: { type: 'text', title: '', subtitle: 'state', symbol: 'bell' },
+  score: { type: 'score', note_attribute: null },
+};
+
+/** A condition to start from when "Active when" moves from the template's default to a custom one. */
+export const emptyCondition = (entity: string): HaStateTrigger => ({
+  type: 'ha_state', entity_id: entity, match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null,
+});
+
+export const emptyActivity = (): Activity => ({
+  id: null, name: '', enabled: true, entity: '', template: DEFAULT_TEMPLATES.text, active_when: null,
+});
+
+/** The same activity on another template, with that template's defaults. */
+export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity =>
+  activity.template.type === type ? activity : { ...activity, template: DEFAULT_TEMPLATES[type] };
+
+export const addActivity = (list: readonly Activity[], activity: Activity): readonly Activity[] => [...list, activity];
+export const removeActivity = (list: readonly Activity[], index: number): readonly Activity[] => list.filter((_, i) => i !== index);
+export const moveActivity = (list: readonly Activity[], from: number, to: number): readonly Activity[] => moveTo(list, from, to);
+
+/** `attribute:<name>` → the name; the other subtitles have none. */
+export const subtitleAttribute = (subtitle: string): string | null =>
+  subtitle.startsWith(ATTRIBUTE_PREFIX) ? subtitle.slice(ATTRIBUTE_PREFIX.length) : null;
+
+type Errors = Record<string, string>;
+
+function templateErrors(t: ActivityTemplate): Errors {
+  const attribute = 'Use lowercase letters, digits and underscores.';
+  if (t.type === 'rain') return ATTRIBUTE.test(t.attribute) ? {} : { 'template.attribute': attribute };
+  if (t.type === 'score') {
+    return t.note_attribute === null || t.note_attribute.trim() === '' || ATTRIBUTE.test(t.note_attribute)
+      ? {} : { 'template.note_attribute': attribute };
+  }
+  const errors: Errors = {};
+  const title = t.title.trim();
+  if (!title) errors['template.title'] = 'Give it a title.';
+  else if (title.length > MAX_TITLE_LENGTH) errors['template.title'] = `Keep the title to ${MAX_TITLE_LENGTH} characters.`;
+  if (!SUBTITLE.test(t.subtitle)) errors['template.subtitle'] = 'Name an attribute: lowercase letters, digits and underscores.';
+  return errors;
+}
+
+/** Only the entity and the match are evaluated for an activity, so hold and cap are not checked. */
+function conditionErrors(c: HaStateTrigger): Errors {
+  const found = haErrors(c);
+  const out: Errors = {};
+  for (const key of ['entity_id', 'match'] as const) {
+    const message = found[`trigger.${key}`];
+    if (message) out[`active_when.${key}`] = message;
+  }
+  return out;
+}
+
+/** Keys are paths relative to the activity, as the server reports them. Empty means valid. */
+export function validateActivity(activity: Activity): FieldErrors {
+  const errors: Errors = {};
+  const name = nameError(activity.name);
+  if (name) errors.name = name;
+  if (!ENTITY_ID.test(activity.entity.trim())) errors.entity = 'Pick a Home Assistant entity.';
+  return { ...errors, ...templateErrors(activity.template), ...(activity.active_when ? conditionErrors(activity.active_when) : {}) };
+}
+
+/** List-level errors, keyed by the server's path: too many, or one id used twice. */
+export function validateActivities(list: readonly Activity[]): FieldErrors {
+  const errors: Errors = {};
+  if (list.length > MAX_ACTIVITIES) errors.activities = `Up to ${MAX_ACTIVITIES} activities.`;
+  const seen = new Set<string>();
+  list.forEach((a, i) => {
+    if (a.id === null) return;
+    if (seen.has(a.id)) errors[`activities.${i}.id`] = 'Each activity needs its own id.';
+    seen.add(a.id);
+  });
+  return errors;
+}
+
+/** Errors for every activity, keyed `activities.<i>.<field>`: what blocks a save. */
+export function validateAll(list: readonly Activity[]): FieldErrors {
+  const each = list.flatMap((a, i) => Object.entries(validateActivity(a)).map(([k, v]) => [`activities.${i}.${k}`, v] as const));
+  return { ...validateActivities(list), ...Object.fromEntries(each) };
+}
+
+export const activityErrorsFromServer = (fields: FieldErrors, index: number): FieldErrors =>
+  scopedErrors(fields, 'activities', index);
+
+const payloadTemplate = (t: ActivityTemplate): ActivityTemplate => {
+  if (t.type === 'text') return { ...t, title: t.title.trim() };
+  if (t.type === 'score') return { ...t, note_attribute: t.note_attribute?.trim() ? t.note_attribute.trim() : null };
+  return t;
+};
+
+/** What is sent: trimmed text, and a condition without hold or cap (the server evaluates only entity and match). */
+export const toActivityPayload = (activity: Activity): Activity => ({
+  ...activity,
+  name: activity.name.trim(),
+  entity: activity.entity.trim(),
+  template: payloadTemplate(activity.template),
+  active_when: activity.active_when === null ? null
+    : { ...activity.active_when, entity_id: activity.active_when.entity_id.trim(), hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+});
+

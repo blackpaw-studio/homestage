@@ -101,7 +101,7 @@ function heldErrors(t: HaStateTrigger | NowPlayingTrigger): Errors {
   return errors;
 }
 
-function haErrors(t: HaStateTrigger): Errors {
+export function haErrors(t: HaStateTrigger): Errors {
   const errors: Errors = {};
   const entity = t.entity_id.trim();
   if (!ENTITY_ID.test(entity) || entity.length > MAX_ENTITY_LENGTH) errors['trigger.entity_id'] = 'Pick a Home Assistant entity.';

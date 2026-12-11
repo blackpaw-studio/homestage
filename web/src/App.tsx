@@ -9,6 +9,7 @@ import { navigationDecision, parseHash, setupRedirect, type AppLocation } from '
 import { AddAppleTv } from './pages/AddAppleTv';
 import { Dashboard } from './pages/Dashboard';
 import { RuleEditor } from './pages/RuleEditor';
+import { ActivitiesPage } from './pages/Activities';
 import { RulesPage } from './pages/RulesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupWizard } from './pages/SetupWizard';
@@ -33,6 +34,8 @@ export function App() {
       // HA media players named by Now Playing sources and rules, so the dashboard and lists show their names.
       ...(store.data?.settings.sources ?? []).flatMap((s) => (s.kind === 'now_playing' && s.now_playing.entity_id !== undefined
         ? [s.now_playing.entity_id] : [])),
+      // The entities activities read and are conditioned on.
+      ...(store.data?.settings.activities ?? []).flatMap((a) => [a.entity, ...(a.active_when ? [a.active_when.entity_id] : [])]),
     ],
     [store.data],
   );
@@ -104,6 +107,7 @@ export function App() {
     switch (loc.page) {
       case 'rules': return <RulesPage {...common} loaded={data} entities={entities} onSaved={store.replace} reload={store.reload} />;
       case 'rule': return <RuleEditor key={loc.id} {...editor} id={loc.id} entities={entities} appleTvs={devices ?? null} />;
+      case 'activities': return <ActivitiesPage {...editor} entities={entities} />;
       case 'sources': return <SourcesPage {...common} loaded={data} onSaved={store.replace} reload={store.reload} go={go} appleTvs={devices ?? []} entities={entities} />;
       case 'source': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={loc.appleTv ?? null} appleTvs={devices ?? null} />;
       case 'source-crop': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={null} appleTvs={devices ?? null} />;

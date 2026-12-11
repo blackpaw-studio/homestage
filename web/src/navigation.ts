@@ -5,7 +5,7 @@ export type SetupMode = 'first' | 'repair' | 'switch';
 export type AppleTvMode = 'add' | 'repair' | 'companion';
 
 export type AppLocation =
-  | { readonly page: 'dashboard' | 'settings' | 'sources' | 'rules' }
+  | { readonly page: 'dashboard' | 'settings' | 'sources' | 'rules' | 'activities' }
   | { readonly page: 'source-crop' | 'rule'; readonly id: string }
   /** `appleTv`: a new Now Playing source for that Apple TV (from Add Apple TV's Done). */
   | { readonly page: 'source'; readonly id: string; readonly appleTv?: string }
@@ -23,6 +23,7 @@ const FIXED: Readonly<Record<string, AppLocation>> = {
   crop: { page: 'sources' }, // the v2 crop page: each source owns its crop now
   sources: { page: 'sources' },
   rules: { page: 'rules' },
+  activities: { page: 'activities' },
   setup: { page: 'setup', mode: 'first' },
 };
 const SETUP_MODES: readonly SetupMode[] = ['first', 'repair', 'switch'];

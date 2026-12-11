@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import type { Activity } from './api';
+import {
+  MAX_ACTIVITIES,
+  activityErrorsFromServer,
+  addActivity,
+  emptyActivity,
+  moveActivity,
+  removeActivity,
+  setTemplateType,
+  toActivityPayload,
+  validateActivities,
+  validateActivity,
+} from './activitiesForm';
+
+const GARAGE: Activity = {
+  id: 'garage', name: 'Garage', enabled: true, entity: 'cover.garage',
+  template: { type: 'text', title: 'Garage door open', subtitle: 'since_change', symbol: 'garage' },
+  active_when: { type: 'ha_state', entity_id: 'cover.garage', match: { equals: 'open' }, hold_after_min: 5, max_min: null },
+};
+const RAIN: Activity = { ...GARAGE, id: 'rain', name: 'Rain', entity: 'sensor.rain', template: { type: 'rain', attribute: 'forecast' }, active_when: null };
+const named = (id: string): Activity => ({ ...GARAGE, id, name: id });
+
+describe('defaults', () => {
+  it('starts a new activity enabled, unsaved, on the text template and its default condition', () => {
+    expect(emptyActivity()).toEqual({
+      id: null, name: '', enabled: true, entity: '',
+      template: { type: 'text', title: '', subtitle: 'state', symbol: 'bell' }, active_when: null,
+    });
+  });
+
+  it('gives each template its own defaults when the type changes, keeping name, entity and enable', () => {
+    const rain = setTemplateType(GARAGE, 'rain');
+    expect(rain.template).toEqual({ type: 'rain', attribute: 'forecast' });
+    expect(rain).toMatchObject({ name: 'Garage', entity: 'cover.garage', enabled: true });
+    expect(setTemplateType(GARAGE, 'score').template).toEqual({ type: 'score', note_attribute: null });
+    expect(setTemplateType(GARAGE, 'text')).toBe(GARAGE);
+  });
+});
+
+describe('order', () => {
+  it('keeps list order as the priority, through add, move and remove', () => {
+    const list = [named('a'), named('b'), named('c')];
+    expect(moveActivity(list, 2, 0).map((a) => a.id)).toEqual(['c', 'a', 'b']);
+    expect(moveActivity(list, 0, 1).map((a) => a.id)).toEqual(['b', 'a', 'c']);
+    expect(removeActivity(list, 1).map((a) => a.id)).toEqual(['a', 'c']);
+    expect(addActivity(list, named('d')).map((a) => a.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(list.map((a) => a.id)).toEqual(['a', 'b', 'c']); // never mutated
+  });
+});
+
+describe('validateActivities', () => {
+  it('rejects a duplicate id at the later entry', () => {
+    expect(validateActivities([named('a'), named('b'), named('a')])).toEqual({ 'activities.2.id': 'Each activity needs its own id.' });
+  });
+
+  it('leaves unsaved entries (no id yet) alone', () => {
+    expect(validateActivities([emptyActivity(), emptyActivity()])).toEqual({});
+  });
+
+  it('caps the list', () => {
+    const many = Array.from({ length: MAX_ACTIVITIES + 1 }, (_, i) => named(`a${i}`));
+    expect(validateActivities(many).activities).toContain(String(MAX_ACTIVITIES));
+  });
+});
+
+describe('validateActivity', () => {
+  it('accepts a complete text activity and a rain one', () => {
+    expect(validateActivity(GARAGE)).toEqual({});
+    expect(validateActivity(RAIN)).toEqual({});
+  });
+
+  it('names what is missing', () => {
+    const bad: Activity = { ...GARAGE, name: ' ', entity: 'nope', template: { type: 'text', title: '', subtitle: 'attribute:Bad Name', symbol: 'bell' } };
+    expect(Object.keys(validateActivity(bad)).sort()).toEqual(['entity', 'name', 'template.subtitle', 'template.title']);
+  });
+
+  it('checks a rain attribute name and a score note attribute', () => {
+    expect(validateActivity({ ...RAIN, template: { type: 'rain', attribute: 'Not valid' } })).toHaveProperty('template.attribute');
+    expect(validateActivity({ ...RAIN, template: { type: 'score', note_attribute: 'power_play' } })).toEqual({});
+    expect(validateActivity({ ...RAIN, template: { type: 'score', note_attribute: 'Power Play' } })).toHaveProperty('template.note_attribute');
+  });
+
+  it('checks a custom condition as a sensor trigger and ignores hold fields', () => {
+    const noEntity = { ...GARAGE, active_when: { ...GARAGE.active_when!, entity_id: '' } };
+    expect(Object.keys(validateActivity(noEntity))).toEqual(['active_when.entity_id']);
+    const nan = { ...GARAGE, active_when: { ...GARAGE.active_when!, match: { above: Number.NaN } } };
+    expect(Object.keys(validateActivity(nan))).toEqual(['active_when.match']);
+  });
+});
+
+describe('payload and server errors', () => {
+  it('trims text, resets hold fields on a condition, and drops a blank score note', () => {
+    const out = toActivityPayload({
+      ...GARAGE, name: ' Garage ', entity: ' cover.garage ',
+      template: { type: 'text', title: ' Door ', subtitle: 'state', symbol: 'bell' },
+      active_when: { ...GARAGE.active_when!, entity_id: ' cover.garage ', hold_after_min: 30, max_min: 9 },
+    });
+    expect(out).toMatchObject({ name: 'Garage', entity: 'cover.garage', template: { title: 'Door' } });
+    expect(out.active_when).toMatchObject({ entity_id: 'cover.garage', hold_after_min: 5, max_min: null });
+    expect(toActivityPayload({ ...RAIN, template: { type: 'score', note_attribute: '  ' } }).template)
+      .toEqual({ type: 'score', note_attribute: null });
+  });
+
+  it('reads server errors under one activity, relative to it', () => {
+    const fields = { 'activities.1.template.title': 'Too long.', 'activities.0.name': 'Nope.', 'activities.1.active_when': 'No hold.' };
+    expect(activityErrorsFromServer(fields, 1)).toEqual({ 'template.title': 'Too long.', active_when: 'No hold.' });
+  });
+});
