@@ -1,0 +1,172 @@
+"""The score template: a mirrored scorebug (crest, score, status, score, crest) with each end washed in its team's
+colour, abbreviations only when the clock is off, and the padding rule at every hour."""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+
+import pytest
+from PIL import Image
+
+from director.activities.model import Activity
+from director.activities.probe import Invalid, Valid, probe
+from director.card.header.paint import paint_header
+from director.card.header.shapes import D, T
+from director.card.header.templates import RENDERERS
+from director.card.header.tokens import FOOTNOTE, FRAME, HERO, ISLAND_H, ISLAND_TOP, RESERVE
+from director.card.layout import GOLD
+from director.ha import EntityData
+from tests.island_padding import insets
+from tests.test_header_island import TIMES, TZ, Ha, header
+
+TEAL, RED = "#1f8a8a", "#c8293c"
+
+
+def score_activity(note: str | None = None) -> Activity:
+    template = {"type": "score", **({"note_attribute": note} if note else {})}
+    return Activity(id="game", name="Game", enabled=True, entity="sensor.game", template=template)
+
+
+def game(state: str = "IN", team_score=3, opponent_score=2, **over) -> EntityData:
+    attrs = {"team_abbr": "HAR", "opponent_abbr": "SUM", "team_score": team_score, "opponent_score": opponent_score,
+             "quarter": "P2", "clock": "12:41", "team_colors": [TEAL, "#ffffff"], "opponent_colors": [RED, "#000000"],
+             "team_logo": "https://a.espncdn.com/i/teamlogos/nhl/500/har.png",
+             "opponent_logo": "https://a.espncdn.com/i/teamlogos/nhl/500/sum.png", **over}
+    return EntityData(state, MappingProxyType(attrs), None)
+
+
+def pose(at: str = "9:14", clock: bool = True, note: str | None = None, **entity):
+    ha = Ha(sensor__game=game(**entity))
+    return header(score_activity(note), ha=ha, clock=clock).pose(TIMES[at], None)
+
+
+def texts(p) -> list[T]:
+    return [x for x in p.island.content.prims if isinstance(x, T)]
+
+
+@pytest.mark.parametrize("note", [None, "last_play"])
+@pytest.mark.parametrize("clock", [True, False])
+@pytest.mark.parametrize("at", TIMES)
+def test_the_scorebug_keeps_the_islands_padding_at_every_hour_with_the_clock_on_and_off(at, clock, note) -> None:
+    got = insets(pose(at, clock, note, last_play="Power play").island)
+    assert got.ok(), got
+
+
+def test_a_score_of_one_and_a_score_of_eight_take_the_same_room() -> None:
+    def digits(a, b) -> list[tuple[float, float]]:
+        return [(t.x, t.base) for t in texts(pose(team_score=a, opponent_score=b)) if t.px == HERO]
+
+    assert digits(1, 1) == digits(8, 8) == digits(1, 8) == digits(8, 1)
+
+
+def test_scores_are_big_bold_and_tabular_so_a_digit_change_moves_nothing_else() -> None:
+    one = pose(team_score=1, opponent_score=1)
+    eight = pose(team_score=8, opponent_score=8)
+    assert [t.weight for t in texts(one) if t.px == HERO] == [700, 700]
+    rest = lambda p: [(t.s, t.x) for t in texts(p) if t.px != HERO]  # noqa: E731
+    assert rest(one) == rest(eight)
+
+
+@pytest.mark.parametrize("at", TIMES)
+def test_abbreviations_appear_only_with_the_clock_off(at) -> None:
+    on = {t.s for t in texts(pose(at, clock=True))}
+    off = {t.s for t in texts(pose(at, clock=False))}
+    assert not {"HAR", "SUM"} & on and {"HAR", "SUM"} <= off
+
+
+COLON_LIFT = 8  # a lifted colon sits this close to its digits' baseline; separate rows are further apart
+
+
+def rows(p, px: int = FOOTNOTE) -> list[tuple[str, str]]:
+    """The island's text at `px`, top row first: (the characters left to right, the first one's colour)."""
+    runs: list[list[T]] = []
+    for t in sorted((t for t in texts(p) if t.px == px), key=lambda t: t.base):
+        if runs and t.base - runs[-1][-1].base < COLON_LIFT:
+            runs[-1].append(t)
+        else:
+            runs.append([t])
+    return [("".join(t.s for t in sorted(r, key=lambda t: t.x)), min(r, key=lambda t: t.x).color) for r in runs]
+
+
+def test_the_status_stacks_the_period_over_the_game_clock_with_the_clock_on_and_sits_on_one_line_with_it_off() -> None:
+    assert [text for text, _ in rows(pose(clock=True))] == ["P2", "12:41"]  # stacked, the period above
+    off = rows(pose(clock=False, note="last_play", last_play="Power play"))
+    assert [text for text, _ in off] == ["P212:41", "HARSUM", "Power play"]  # the status on one line, the abbreviations beside the scores, the note below
+    assert off[-1][1] == GOLD
+
+
+def test_the_note_is_for_the_clock_off_layout_only_and_only_when_the_attribute_has_a_value() -> None:
+    def shown(**kw) -> bool:
+        return any(text == "Power play" for text, _ in rows(pose(**kw)))
+
+    assert shown(clock=False, note="last_play", last_play="Power play")
+    assert not shown(clock=True, note="last_play", last_play="Power play")
+    assert not shown(clock=False, note="last_play")  # the attribute has no value
+    assert not shown(clock=False, last_play="Power play")  # the activity names no note attribute
+
+
+def test_a_live_game_has_the_red_dot_and_nothing_but_in_is_active_by_default() -> None:
+    assert any(isinstance(p, D) and p.color == "#ff4245" for p in pose().island.content.prims)
+    for state in ("PRE", "POST", "unknown"):
+        ha = Ha(sensor__game=game(state))
+        assert header(score_activity(), ha=ha).pose(TIMES["9:14"], None).island is None
+    assert probe(score_activity(), game("POST"), TIMES["9:14"]) == Valid(False)
+    assert probe(score_activity(), game("IN"), TIMES["9:14"]) == Valid(True)
+    assert isinstance(probe(score_activity(), EntityData("IN", MappingProxyType({}), None), TIMES["9:14"]), Invalid)
+
+
+def _tint(p, x_from_end: float, left: bool) -> tuple[int, int, int]:
+    base = Image.new("RGB", (FRAME, FRAME), (0, 0, 0))
+    geo = p.island.geometry
+    out = paint_header(base, p)
+    x = round(geo.x0 + x_from_end) if left else round(geo.x1 - x_from_end)
+    return out.getpixel((x, round(geo.top + 10)))  # above the content, inside the cap
+
+
+def test_each_end_of_the_island_is_washed_in_its_teams_colour_and_the_middle_stays_black() -> None:
+    p = pose(clock=False)
+    left, right = _tint(p, 90, True), _tint(p, 90, False)
+    assert left[1] > left[0] and left[2] > left[0]  # teal: green and blue over red
+    assert right[0] > right[1] and right[0] > right[2]  # red
+    mid = paint_header(Image.new("RGB", (FRAME, FRAME)), p).getpixel((round(p.island.geometry.x0 + p.island.geometry.w / 2),
+                                                                      ISLAND_TOP + 12))
+    assert mid == (0, 0, 0)
+
+
+def test_a_team_without_usable_colours_gets_a_neutral_wash_and_crest_not_a_failure() -> None:
+    p = pose(team_colors=None, opponent_colors=["not a colour"])
+    assert p.island is not None and insets(p.island).ok()
+
+
+@pytest.mark.parametrize("at", TIMES)
+def test_three_digit_scores_do_not_run_into_the_status_block(at) -> None:
+    p = pose(at, clock=True, team_score=112, opponent_score=108)
+    mid = p.island.geometry.x0 + p.island.geometry.w / 2
+    glyph = lambda t: (t.x - t.px * 0.3, t.x + t.px * 0.3)  # noqa: E731  (a digit's ink, generously)
+    scores = [t for t in texts(p) if t.px >= 54 and t.s.isdigit()]
+    status = [t for t in texts(p) if t.px == FOOTNOTE]
+    s_lo, s_hi = min(glyph(t)[0] for t in status), max(glyph(t)[1] for t in status)
+    left = max(glyph(t)[1] for t in scores if t.x < mid)
+    right = min(glyph(t)[0] for t in scores if t.x > mid)
+    assert left < s_lo and s_hi < right, at
+    assert insets(p.island).ok()
+
+
+def test_a_score_that_is_not_a_number_reads_as_a_dash_rather_than_failing_the_draw() -> None:
+    p = pose(team_score="x", opponent_score="n/a")
+    assert p.island is not None and "–" in {t.s for t in texts(p)}
+
+
+def test_the_score_renderer_is_registered() -> None:
+    assert "score" in RENDERERS
+
+
+def test_the_wash_fades_with_its_content_in_a_transition() -> None:
+    from dataclasses import replace
+
+    from director.card.header.paint import HeaderPose
+
+    p = pose(clock=False)
+    half = HeaderPose(p.clock, replace(p.island, alpha=0.5))
+    full, faded = _tint(p, 90, True), _tint(half, 90, True)
+    assert 0 < faded[1] < full[1]

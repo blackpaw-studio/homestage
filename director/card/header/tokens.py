@@ -22,6 +22,7 @@ CLOCK_HALO = (14.0, 0.9)
 SECONDARY = "#8e8e93"  # secondaryLabel (#ebebf5 at 60 %) on the island's black
 ISLAND_FILL = "#000000"
 BLUE = "#0091ff"  # rain, and the raindrops' hue
+RED = "#ff4245"  # a live game
 
 ISLAND_TOP = 26  # the island is centred on the clock's cap (cap centre 100)
 ISLAND_H = 148  # a capsule: radius 74
@@ -33,7 +34,8 @@ SYMBOL = 60  # leading symbol
 SYMBOL_GAP = 22  # symbol → text
 KEYLINE = 2  # px, inside the capsule's edge
 
-# Type scale (px): title and body at 600; line spacing is the gap between their cap blocks.
-TITLE, BODY = 52, 44
+# Type scale (px): title and body at 600; line spacing is the gap between their cap blocks. The score's numerals are
+# the hero at 700; the footnote sets its status block and abbreviations.
+HERO, TITLE, BODY, FOOTNOTE = 76, 52, 44, 40
 LINE_GAP = 16
 DESCENDER = 0.21  # Inter's y/g descender per px

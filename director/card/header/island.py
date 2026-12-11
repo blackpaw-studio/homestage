@@ -38,6 +38,11 @@ class Geometry:
     def cy(self) -> float:
         return self.top + self.h / 2
 
+    @property
+    def beside_clock(self) -> bool:
+        """Whether the clock sits at the margin to the island's left (without one the island starts there)."""
+        return self.x0 > MARGIN
+
     def lines(self) -> tuple[float, float]:
         """Baselines of a title over a body line: the ink block, cap top to the body's descender, centred."""
         block = cap(TITLE) + LINE_GAP + cap(BODY) + DESCENDER * BODY
@@ -46,12 +51,25 @@ class Geometry:
 
 
 @dataclass(frozen=True)
+class Wash:
+    """A wash of `color` at one end of the capsule, `strength` opaque at the end and fading out by `reach` of the
+    capsule's width (a team's colour behind its crest and score)."""
+
+    color: str
+    end: str  # "left" or "right"
+    strength: float = 0.34
+    reach: float = 0.42
+
+
+@dataclass(frozen=True)
 class Content:
-    """What a template draws inside the capsule. `keyline` tints the 2 px line inside its edge."""
+    """What a template draws inside the capsule. `keyline` tints the 2 px line inside its edge; washes go under
+    everything else."""
 
     prims: tuple[Prim, ...]
     keyline: str
     keyline_alpha: float = KEYLINE_ALPHA
+    washes: tuple[Wash, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -110,10 +128,35 @@ def _ink(content: Content, size: tuple[int, int]) -> Image.Image:
     return ink
 
 
-def _through(layer: Layer, capsule: Image.Image, line: Image.Image, k: float) -> Image.Image:
-    """One content layer as the capsule shows it: its key line, and its ink shifted, clipped to the capsule and
-    faded."""
-    out = layer_of(rgb(layer.content.keyline), line, layer.content.keyline_alpha * layer.alpha)
+_WASH_FALLOFF = 1.6  # the ramp's exponent: a wash is densest at the end and thins quickly
+
+
+def _wash(geo: Geometry, wash: Wash, capsule: Image.Image, k: float) -> Image.Image:
+    """One wash as an RGBA layer clipped to the capsule."""
+    x0, x1 = geo.x0 * k, geo.x1 * k
+    reach = (x1 - x0) * wash.reach
+    row = Image.new("L", (capsule.width, 1))
+    row.putdata([round(255 * wash.strength * max(0.0, 1 - max(
+        (x + 0.5 - x0) if wash.end == "left" else (x1 - x - 0.5), 0.0) / reach) ** _WASH_FALLOFF)
+        for x in range(capsule.width)])
+    return layer_of(rgb(wash.color), ImageChops.multiply(row.resize(capsule.size), capsule))
+
+
+def _washes(geo: Geometry, content: Content, capsule: Image.Image, k: float, alpha: float = 1.0) -> Image.Image:
+    out = Image.new("RGBA", capsule.size, (0, 0, 0, 0))
+    for wash in content.washes:
+        layer = _wash(geo, wash, capsule, k)
+        if alpha < 1:
+            layer.putalpha(layer.getchannel("A").point(lambda v: round(v * alpha)))
+        out.alpha_composite(layer)
+    return out
+
+
+def _through(layer: Layer, capsule: Image.Image, line: Image.Image, k: float, geo: Geometry) -> Image.Image:
+    """One content layer as the capsule shows it: its washes, its key line, and its ink shifted, clipped to the
+    capsule and faded."""
+    out = _washes(geo, layer.content, capsule, k, layer.alpha)
+    out.alpha_composite(layer_of(rgb(layer.content.keyline), line, layer.content.keyline_alpha * layer.alpha))
     ink = _ink(layer.content, capsule.size)
     if layer.dx:
         moved = Image.new("RGBA", ink.size, (0, 0, 0, 0))
@@ -136,10 +179,11 @@ def island_layer(pose: IslandPose, size: tuple[int, int]) -> Image.Image:
     layer = Image.new("RGBA", size, (0, 0, 0, 0))
     layer.alpha_composite(layer_of(rgb(ISLAND_FILL), capsule))
     if pose.at_rest:
+        layer.alpha_composite(_washes(geo, content, capsule, k))
         layer.alpha_composite(layer_of(rgb(content.keyline), line, content.keyline_alpha))
         paint(layer, content.prims, k)
         return layer
     for lay in pose.layers:
         if lay.alpha > 0:
-            layer.alpha_composite(_through(lay, capsule, line, k))
+            layer.alpha_composite(_through(lay, capsule, line, k, geo))
     return layer

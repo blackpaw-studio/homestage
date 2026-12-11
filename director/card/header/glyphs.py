@@ -73,6 +73,21 @@ def bell(cx: float, cy: float, s: float, colour: str, z: int = 3) -> list[Prim]:
             D(x, y, 0.17 * s, colour, z=z)]
 
 
+def _shield(at: Callable[[float, float], Pt]) -> tuple[Pt, ...]:
+    top = [at(0.10, 0.10), at(0.5, 0.04), at(0.90, 0.10)]
+    right = _bezier(at(0.90, 0.10), at(0.92, 0.55), at(0.80, 0.80), at(0.5, 0.97))
+    left = _bezier(at(0.5, 0.97), at(0.20, 0.80), at(0.08, 0.55), at(0.10, 0.10))
+    return tuple(top + right[1:] + left[1:])
+
+
+def crest(cx: float, cy: float, s: float, colour: str, ink: str = "#ffffff", z: int = 3) -> list[Prim]:
+    """A team's mark when its logo isn't available: a shield in the team's colour with a white peak. It spans
+    0.08–0.92 of its box wide, so a box `s / 0.84` wide puts its ink exactly `s` wide."""
+    at = _placer(cx, cy, s)
+    peak = P((at(0.18, 0.70), at(0.44, 0.28), at(0.58, 0.48), at(0.66, 0.40), at(0.84, 0.70)), ink, z=z + 1)
+    return [P(_shield(at), colour, z=z), peak]
+
+
 # The text template's symbols by name. `accent` is the activity's colour; the garage's doorway is cut in the island's
 # black, and the rain symbol is palette-rendered (cloud in label, drops in the rain hue).
 def symbol_prims(name: str, cx: float, cy: float, s: float, accent: str, island: str, label: str,
