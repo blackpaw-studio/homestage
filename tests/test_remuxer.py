@@ -502,6 +502,7 @@ def test_a_camera_argv_never_names_home_assistant_or_a_credential(overlay_fd):
 
 # ---- the composite path at runtime: the camera pump and the overlay pipe ------------------------
 
+import gc  # noqa: E402
 import os  # noqa: E402
 import threading  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
@@ -616,6 +617,9 @@ async def test_a_camera_overlay_start_hands_ffmpeg_the_overlay_pipe_by_its_fd(tm
 
 
 def open_fds() -> int:
+    """The process's open descriptors, after collecting garbage: an earlier test's unclosed file would otherwise be
+    freed by a collection that happens to run between two readings, and the count would move on its own."""
+    gc.collect()
     return len(os.listdir("/dev/fd"))
 
 
