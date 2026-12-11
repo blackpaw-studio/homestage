@@ -101,11 +101,15 @@ def _colour_at(f: float) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _area(mm: Sequence[float], x0: float, x1: float, top: float, base: float) -> list[tuple[float, float]]:
+def _area(mm: Sequence[float], known: int, x0: float, x1: float, top: float,
+          base: float) -> list[tuple[float, float]]:
+    """The curve over the first `known` minutes of `mm`; past them the feed says nothing, so nothing is drawn and
+    the area ends square at the last known minute."""
     w, h = x1 - x0, base - top
     n = len(mm)
-    pts = [(x0, base)] + [(x0 + (i + 0.5) / n * w, base - h * band_height(v)) for i, v in enumerate(smooth(mm))]
-    pts.append((x1, base))
+    pts = [(x0, base)] + [(x0 + (i + 0.5) / n * w, base - h * band_height(v)) for i, v in enumerate(smooth(mm[:known]))]
+    if known >= n:
+        pts.append((x1, base))
     return [(x, min(base, max(top, y))) for x, y in _spline(pts)]
 
 
@@ -167,11 +171,13 @@ class Chart:
         return (*self.guides, *self.area, *self.labels)
 
 
-def chart(mm: Sequence[float], x0: float, x1: float, top: float, base: float, label_base: float) -> Chart:
-    """The next hour (`mm`, one value per minute, mm/h) between x0 and x1, the area filling `top`..`base`."""
+def chart(mm: Sequence[float], x0: float, x1: float, top: float, base: float, label_base: float,
+          known: int | None = None) -> Chart:
+    """The next hour (`mm`, one value per minute, mm/h) between x0 and x1, the area filling `top`..`base`. Only
+    the first `known` minutes (default all) are data; the guides and axis still span the hour."""
     labels = axis_labels(x1 - x0)
     anchors = {"ls": x0, "ms": (x0 + x1) / 2, "rs": x1}
     keys = ("ls", "ms", "rs") if len(labels) == 3 else ("ls", "rs")
     text = tuple(T(anchors[k], label_base, CAPTION, SEMIBOLD, SECONDARY, s, k) for s, k in zip(labels, keys))
-    curve = _area([v if v > 0 else 0.0 for v in mm], x0, x1, top, base)
+    curve = _area([v if v > 0 else 0.0 for v in mm], len(mm) if known is None else known, x0, x1, top, base)
     return Chart(tuple(_guides(x0, x1, base, base - top)), tuple(_fill(curve, top, base)), text)

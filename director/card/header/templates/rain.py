@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 
 from director.activities.model import Activity, RainTemplate
-from director.activities.probe import RAIN_THRESHOLD_MM, rain_series, rain_window
+from director.activities.probe import RAIN_MINUTES, RAIN_THRESHOLD_MM, RainWindow, rain_series, rain_window
 from director.card.fonts import SEMIBOLD
 from director.card.format import wall_clock
 from director.card.header.glyphs import cloud_rain
@@ -28,14 +28,15 @@ KEYLINE_ALPHA = 0.45
 CHART_GAP = 32  # headline → chart
 AXIS_LIFT = 12  # the axis labels' cap top → the chart's baseline
 CHART_LONG, CHART_SYMBOL, CHART_MIN = 420, 300, 170  # the chart width each headline tier must leave
-DRY_TITLE = "No rain in the next hour"
+DRY_TITLE = "No rain in the next hour"  # a dry feed that covers the hour; a shorter one says how far it sees
 DRY_BODY = "All clear"
 
 
 @dataclass(frozen=True)
 class RainFacts:
     start: int | None  # minutes until it starts (0: raining now); None: dry all hour
-    stop: int | None  # while raining: minutes until it stops; None: it doesn't within the hour
+    stop: int | None  # while raining: minutes until it stops; None: it doesn't within the known minutes
+    known: int  # minutes of the next hour the feed actually covers
     level: str  # the peak's intensity band
     peak_at: str  # the peak's wall-clock time
 
@@ -47,25 +48,34 @@ class Heads:
     terse: str
 
 
-def rain_facts(window: Sequence[float], now: datetime, tz: tzinfo) -> RainFacts:
-    """What the headline says about `window` (one mm/h value per minute from the minute `now` is in)."""
-    start = next((i for i, v in enumerate(window) if v > RAIN_THRESHOLD_MM), None)
+def rain_facts(window: RainWindow, now: datetime, tz: tzinfo) -> RainFacts:
+    """What the headline says about `window`. Only its known minutes count: a stop or an all-dry hour is claimed
+    only when the feed shows it."""
+    mm, known = window.mm[:window.known], window.known
+    start = next((i for i, v in enumerate(mm) if v > RAIN_THRESHOLD_MM), None)
     if start is None:
-        return RainFacts(None, None, band_name(0), "")
-    stop = next((i for i in range(start, len(window)) if window[i] <= RAIN_THRESHOLD_MM), None)
-    peak = max(range(len(window)), key=lambda i: window[i])
+        return RainFacts(None, None, known, band_name(0), "")
+    stop = next((i for i in range(start, known) if mm[i] <= RAIN_THRESHOLD_MM), None)
+    peak = max(range(known), key=lambda i: mm[i])
     at = wall_clock(now.replace(second=0, microsecond=0) + timedelta(minutes=peak), tz)
-    return RainFacts(start, stop if start == 0 else None, band_name(window[peak]), at)
+    return RainFacts(start, stop if start == 0 else None, known, band_name(mm[peak]), at)
+
+
+def _span(known: int) -> str:
+    return "the next hour" if known >= RAIN_MINUTES else f"the next {known} min"
 
 
 def heads(facts: RainFacts) -> Heads:
     """The long, short and terse titles: rain on the way, rain now and when it stops, or no rain."""
     if facts.start is None:
-        return Heads(*(DRY_TITLE,) * 3)
+        dry = DRY_TITLE if facts.known >= RAIN_MINUTES else f"No rain for {_span(facts.known)}"
+        return Heads(dry, dry, dry)
     if facts.start > 0:
         return Heads(f"Rain starting in {facts.start} min", f"Rain in {facts.start} min", f"In {facts.start} min")
     if facts.stop is None:
-        return Heads("Rain for the next hour", "Rain for the next hour", "Rain all hour")
+        whole = facts.known >= RAIN_MINUTES
+        return Heads(f"Rain for {_span(facts.known)}", f"Rain for {_span(facts.known)}",
+                     "Rain all hour" if whole else f"Rain for {facts.known} min")
     return Heads(f"Rain stopping in {facts.stop} min", f"Rain stopping in {facts.stop} min",
                  f"Stops in {facts.stop} min")
 
@@ -106,7 +116,8 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     template = activity.template
     assert isinstance(template, RainTemplate)
     series = rain_series(entity.attributes, template.attribute) or ()
-    window = tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in rain_window(series, now))
+    raw = rain_window(series, now)
+    window = RainWindow(tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in raw.mm), raw.known)
     facts = rain_facts(window, now, tz)
     lines = body(facts)
     b1, b2 = geo.lines()
@@ -119,6 +130,6 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
         x += measure(text, BODY, SEMIBOLD)
     if layout.chart_x1 - layout.chart_x0 >= MIN_CHART:
         # The area spans the headline's cap-to-cap block; the axis labels sit on the body's baseline.
-        prims += chart(window, layout.chart_x0, layout.chart_x1, b1 - cap(TITLE), b2 - cap(CAPTION) - AXIS_LIFT,
-                       b2).prims
+        prims += chart(window.mm, layout.chart_x0, layout.chart_x1, b1 - cap(TITLE),
+                       b2 - cap(CAPTION) - AXIS_LIFT, b2, window.known).prims
     return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)

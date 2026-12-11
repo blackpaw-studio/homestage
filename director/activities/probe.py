@@ -66,16 +66,25 @@ def rain_series(attributes: Mapping[str, Any], attribute: str) -> tuple[tuple[da
     return tuple(sorted(points))
 
 
-def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> tuple[float, ...]:
-    """mm/h for each of the next RAIN_MINUTES minutes, the first being the minute `now` is in; a minute the series
-    doesn't mention is dry."""
+@dataclass(frozen=True)
+class RainWindow:
+    """The next RAIN_MINUTES minutes of rain, the first being the minute `now` is in. Only the first `known` hold
+    data: a feed that is minutes old, or stops short, says nothing about the rest, which reads 0.0 here."""
+
+    mm: tuple[float, ...]
+    known: int
+
+
+def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> RainWindow:
     first = now.replace(second=0, microsecond=0)
     slots = [0.0] * RAIN_MINUTES
+    last = -1
     for at, mm in series:
         slot = (at - first) // MINUTE
+        last = max(last, slot)
         if 0 <= slot < RAIN_MINUTES:
             slots[slot] = max(slots[slot], mm)
-    return tuple(slots)
+    return RainWindow(tuple(slots), min(max(last + 1, 0), RAIN_MINUTES))
 
 
 def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
@@ -88,7 +97,8 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
         return Invalid(f"rain data stale (more than {int(RAIN_MAX_AGE.total_seconds() // 60)} min old)")
     if series[-1][0] - series[0][0] < (RAIN_MINUTES - 1) * MINUTE:
         return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {template.attribute!r}")
-    return Valid(any(mm > RAIN_THRESHOLD_MM for mm in rain_window(series, now)))
+    window = rain_window(series, now)
+    return Valid(any(mm > RAIN_THRESHOLD_MM for mm in window.mm[:window.known]))
 
 
 def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:

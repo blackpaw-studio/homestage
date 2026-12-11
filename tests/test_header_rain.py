@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from director.activities.model import Activity
-from director.activities.probe import Invalid, Valid, probe, rain_window
+from director.activities.probe import RainWindow, Invalid, Valid, probe, rain_window
 from director.card.fonts import SEMIBOLD
 from director.card.header.island import Geometry
 from director.card.header.shapes import D, L, P, R, T, mask, rgb
@@ -91,12 +91,14 @@ def test_rain_data_covering_less_than_an_hour_is_invalid_and_a_full_hour_is_vali
     assert full == Valid(True)
 
 
-def test_the_window_is_the_next_sixty_minutes_from_the_minute_now_is_in_and_gaps_are_dry() -> None:
+def test_the_window_is_the_next_sixty_minutes_from_the_minute_now_is_in_and_knows_how_much_of_it_is_data() -> None:
     now = datetime(2026, 12, 7, 2, 14, 40, tzinfo=UTC)
-    items = [(now.replace(second=0) + timedelta(minutes=m), 1.5) for m in (0, 5, 59, 60)]
-    window = rain_window(tuple(items), now)
-    assert len(window) == 60
-    assert [i for i, v in enumerate(window) if v] == [0, 5, 59]
+    first = now.replace(second=0)
+    items = tuple((first + timedelta(minutes=m), 1.5) for m in (-14, 0, 30, 46))
+    window = rain_window(items, now)
+    assert len(window.mm) == 60
+    assert window.known == 47  # minutes 0..46 hold data; the rest of the hour is not in the feed
+    assert rain_window(tuple((first + timedelta(minutes=m), 1.5) for m in range(0, 61)), now).known == 60
 
 
 def test_the_header_draws_the_rain_the_probe_found_and_nothing_when_the_forecast_is_dry() -> None:
@@ -136,11 +138,11 @@ def test_while_it_is_raining_the_title_reads_rain_stopping_with_the_minutes_left
     mm = [1.2] * 20 + [0.0] * 40
     pose, _ = scene("9:14", mm, clock=False)
     assert texts(pose)[0].s == "Rain stopping in 20 min"
-    assert rain_template.heads(rain_template.rain_facts(tuple(mm), TIMES["9:14"], TZ)).terse == "Stops in 20 min"
+    assert rain_template.heads(rain_template.rain_facts(RainWindow(tuple(mm), 60), TIMES["9:14"], TZ)).terse == "Stops in 20 min"
 
 
 def test_rain_that_does_not_stop_within_the_hour_says_so() -> None:
-    facts = rain_template.rain_facts((0.5,) * 60, TIMES["9:14"], TZ)
+    facts = rain_template.rain_facts(RainWindow((0.5,) * 60, 60), TIMES["9:14"], TZ)
     assert facts.start == 0 and facts.stop is None
     assert rain_template.heads(facts).long == "Rain for the next hour"
 
@@ -269,3 +271,35 @@ def test_the_drawn_island_carries_the_chart_inside_its_padding_at_every_hour_wit
                 got = insets(pose.island)
                 assert got.ok(), (at, clock, got)
                 assert any(isinstance(p, P) for p in pose.island.content.prims)  # the chart is there
+
+
+# ---- a feed that stops short of the hour ---------------------------------------------------------------
+
+def test_a_stale_feed_that_rains_throughout_never_says_stopping_and_says_how_far_it_sees() -> None:
+    pose, _ = scene("9:14", [2.0] * 61, clock=False, minutes_old=14)
+    title = texts(pose)[0].s
+    assert "stopping" not in title and title == "Rain for the next 47 min"
+
+
+def test_rain_that_holds_to_the_end_of_a_short_feed_has_no_stop_and_a_dry_short_feed_does_not_claim_the_hour() -> None:
+    now = TIMES["9:14"]
+    wet = rain_template.rain_facts(RainWindow((2.0,) * 47 + (0.0,) * 13, 47), now, TZ)
+    assert wet.stop is None
+    assert rain_template.heads(wet).short == "Rain for the next 47 min" and rain_template.heads(wet).terse == "Rain for 47 min"
+    dry = rain_template.rain_facts(RainWindow((0.0,) * 60, 47), now, TZ)
+    assert rain_template.heads(dry).long == "No rain for the next 47 min"
+    assert rain_template.heads(rain_template.rain_facts(RainWindow((0.0,) * 60, 60), now, TZ)).long == rain_template.DRY_TITLE
+
+
+def test_a_stop_inside_the_known_minutes_is_still_reported_and_one_past_them_never_is() -> None:
+    now = TIMES["9:14"]
+    inside = rain_template.rain_facts(RainWindow((2.0,) * 30 + (0.0,) * 30, 47), now, TZ)
+    assert inside.stop == 30
+
+
+def test_the_area_stops_at_the_end_of_the_known_minutes_and_the_rest_of_the_hour_is_left_empty() -> None:
+    x1 = CHART["x1"]
+    edge = x1 * 47 / 60
+    ink = _ink(_chart([2.0] * 60, known=47).area).getbbox()
+    assert ink is not None and ink[2] <= edge + 1
+    assert _chart([2.0] * 60, known=47).guides == _chart([2.0] * 60).guides  # the guides and axis still span the hour
