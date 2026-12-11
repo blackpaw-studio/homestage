@@ -444,8 +444,14 @@ OVERLAY_INPUT = ["-protocol_whitelist", "pipe", "-use_wallclock_as_timestamps", 
                  "-i", "pipe:7"]
 
 
-def frost_graph(crop: str, fps: str) -> str:
-    return (f"[0:v]{crop},scale=1088:1088,fps=fps={fps},split=2[base][src];"
+SQUARE_CROP = "crop=1440:1440:200:0,scale=1088:1088"  # an explicit crop: that square, scaled to the output
+# No crop: the whole picture scaled to fit (even sides), centred on the card background (#0b0b0d).
+FIT = ("scale=1088:1088:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+       "pad=1088:1088:(ow-iw)/2:(oh-ih)/2:color=0x0b0b0d")
+
+
+def frost_graph(fit: str, fps: str) -> str:
+    return (f"[0:v]{fit},fps=fps={fps},split=2[base][src];"
             "[src]crop=1008:354:40:694,gblur=sigma=28[blur];"
             "[1:v]split=2[o][m];[o]crop=1088:1088:0:0[ov];[m]crop=1008:354:0:1088,alphaextract[mask];"
             "[blur][mask]alphamerge[frost];[base][frost]overlay=40:694[b];"
@@ -456,7 +462,7 @@ def test_camera_with_overlay_argv_is_the_locked_b0_command():
     assert CAMERA_FPS == 5
     assert composite_argv(CameraIn(), None, overlay_fd=7, overlay_fps=2, threads=2) == [
         *HEAD, *CAMERA_INPUT, *OVERLAY_INPUT,
-        "-filter_complex", frost_graph("crop='min(iw,ih)':'min(iw,ih)'", "5"), *COMPOSITE_OUT]
+        "-filter_complex", frost_graph(FIT, "5"), *COMPOSITE_OUT]
 
 
 def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate():
@@ -464,7 +470,7 @@ def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate()
     assert composite_argv(UrlIn("rtsp://cam.lan/x"), crop, overlay_fd=7, overlay_fps=2, threads=2) == [
         *HEAD, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rtsp_transport", "tcp", "-threads", "2",
         "-use_wallclock_as_timestamps", "1", "-i", "rtsp://cam.lan/x", *OVERLAY_INPUT,
-        "-filter_complex", frost_graph("crop=1440:1440:200:0", "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
+        "-filter_complex", frost_graph(SQUARE_CROP, "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
 
 
 def test_uncapped_threads_leave_every_thread_option_out():
@@ -809,3 +815,24 @@ async def test_a_hold_start_without_hold_feeds_fails_to_start(tmp_path, clock):
     with pytest.raises(RemuxStartFailed):
         await rmx.start(HoldParams("Harbor camera"))
     assert spawn.processes == []
+
+
+def graph_of(video, crop) -> str:
+    argv = composite_argv(video, crop, overlay_fd=7, overlay_fps=2, threads=None)
+    return argv[argv.index("-filter_complex") + 1]
+
+
+@pytest.mark.parametrize("video", [CameraIn(), UrlIn("rtsp://cam.lan/x")])
+def test_a_source_with_no_crop_is_scaled_to_fit_and_padded_never_cropped(video):
+    video_graph = graph_of(video, None).split(";")[0]
+    assert "force_original_aspect_ratio=decrease" in video_graph and "pad=1088:1088" in video_graph
+    assert "crop" not in video_graph  # nothing of the picture is cut off
+    assert "force_divisible_by=2" in video_graph  # even sides, for yuv420p
+    assert "color=0x0b0b0d" in video_graph  # the card background, not pure black
+
+
+@pytest.mark.parametrize("video", [CameraIn(), UrlIn("rtsp://cam.lan/x")])
+def test_an_explicit_crop_still_fills_the_square_with_no_padding(video):
+    video_graph = graph_of(video, CropConfig(x=200, y=0, w=1440, h=1440)).split(";")[0]
+    assert video_graph.startswith("[0:v]crop=1440:1440:200:0,scale=1088:1088,fps=")
+    assert "pad" not in video_graph and "force_original_aspect_ratio" not in video_graph

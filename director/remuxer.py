@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from director.card import CARD_FPS, CARD_SIZE_DEFAULT
+from director.card.layout import BG
 from director.card.panel_layout import FROST_SIGMA, PH, PW, PX, PY
 from director.card.panel_render import OVERLAY_SIZE
 from director.clock import Clock, SystemClock
@@ -180,10 +181,22 @@ class CameraIn:
     """A camera's MJPEG, piped to ffmpeg's stdin by the director."""
 
 
+def _fill(crop: CropConfig, side: int) -> str:
+    """The crop's square, scaled to the output square."""
+    return f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={side}:{side}"
+
+
+def _fit(side: int) -> str:
+    """No crop: the whole picture scaled to fit the output square with its aspect ratio kept (even sides,
+    for yuv420p) and centred on the card background, so nothing is cut off. The header sits in the bar."""
+    return (f"scale={side}:{side}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=0x{BG[1:]}")
+
+
 def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd: int, overlay_fps: int,
                    threads: int | None = None) -> list[str]:
-    """The composite re-encode: the video's crop (else its centred full-height square) scaled to the
-    output square, under the overlay read from `overlay_fd` (the shared header, and a frosted panel
+    """The composite re-encode: the video's crop scaled to the output square (else the whole picture, fitted
+    with dark bars), under the overlay read from `overlay_fd` (the shared header, and a frosted panel
     when the source has one).
 
     `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
@@ -199,8 +212,7 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     else:
         inputs = [*_PIPE_IN, "-f", "mpjpeg", "-i", "pipe:0"]
         fps = str(CAMERA_FPS)
-    square = "crop='min(iw,ih)':'min(iw,ih)'" if crop is None else f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y}"
-    video_chain = f"[0:v]{square},scale={side}:{side},fps=fps={fps}"
+    video_chain = f"[0:v]{_fit(side) if crop is None else _fill(crop, side)},fps=fps={fps}"
     ow, oh = OVERLAY_SIZE
     inputs += [*_PIPE_IN, "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{ow}x{oh}",
                "-framerate", str(overlay_fps), "-fpsprobesize", "0", "-i", f"pipe:{overlay_fd}"]
