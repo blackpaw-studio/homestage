@@ -45,8 +45,8 @@ class BigInner(FakeRenderer):
 class Counting(HeaderedRenderer):
     """A HeaderedRenderer that counts its header repaints."""
 
-    def __init__(self, inner, source) -> None:
-        super().__init__(inner, source)
+    def __init__(self, inner, source, clock=None) -> None:
+        super().__init__(inner, source, clock)
         self.repaints = 0
 
     def repaint(self, now):
@@ -62,7 +62,7 @@ class Rig:
         self.inner = BigInner()
 
     def renderer(self, inner=None) -> Counting:
-        return Counting(self.inner if inner is None else inner, ActivityHeader(TZ, self.board))
+        return Counting(self.inner if inner is None else inner, ActivityHeader(TZ, self.board), self.clock)
 
     def open_door(self, **attrs) -> None:
         self.ha.change("cover.garage", ent("open", **attrs))

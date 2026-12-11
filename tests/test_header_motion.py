@@ -207,3 +207,48 @@ def test_a_moving_island_paints_no_content_before_the_fade_and_none_outside_its_
     assert early is None  # the capsule is black: nothing is drawn in it until the content fades in
     geo, mid = bright(T0 + 0.8 * DURATION_S)
     assert mid is not None and mid[0] >= geo.x0 and mid[2] <= geo.x1
+
+
+async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall_time():
+    """An NTP step (the `now` a frame is drawn for jumping back an hour) must neither freeze nor skip a motion."""
+    from datetime import timedelta
+
+    from PIL import Image
+
+    from director.card.header.renderer import HeaderedRenderer
+    from director.card.render import RenderResult
+    from tests.fakes import FakeClock
+
+    class Inner:
+        def render(self, *args, **kwargs):
+            return RenderResult(Image.new("RGB", (272, 272)), None, ())
+
+    class Source:
+        target = idle(at(9))
+
+        def pose(self, now, content):
+            return self.target
+
+        def key(self, now):
+            return None
+
+        def shown(self, key):
+            return None
+
+        def add_listener(self, listener):
+            return lambda: None
+
+        def with_clock(self, on):
+            return self
+
+    clock, source = FakeClock(at(9)), Source()
+    renderer = HeaderedRenderer(Inner(), source, clock)
+    renderer.render(clock.now())
+    source.target = island(at(9))
+    renderer.repaint(clock.now())  # the motion starts here
+    await clock.advance(0.2)
+    stepped = clock.now() - timedelta(hours=1)  # the wall clock jumps back
+    renderer.repaint(stepped)
+    assert renderer.header_animating(stepped)
+    await clock.advance(0.3)  # 0.5 s of monotonic time in all
+    assert not renderer.header_animating(clock.now() - timedelta(hours=1))

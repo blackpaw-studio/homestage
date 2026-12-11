@@ -40,11 +40,12 @@ def clocked(renderer: Any, on: bool) -> Any:
     return renderer.with_clock(on) if isinstance(renderer, HeaderedRenderer) else renderer
 
 
-def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None) -> HeaderedRenderer:
+def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,
+                clock: Clock | None = None) -> HeaderedRenderer:
     """`renderer` with the shared header painted over its frames: the clock, and beside it the island of the
     activity `board` selects (none: the clock alone). Every card, Now Playing and stream-overlay renderer goes
-    through this, so no layout draws a clock of its own."""
-    return HeaderedRenderer(renderer, ClockHeader(tz) if board is None else ActivityHeader(tz, board))
+    through this, so no layout draws a clock of its own. `clock` times the header's transitions."""
+    return HeaderedRenderer(renderer, ClockHeader(tz) if board is None else ActivityHeader(tz, board), clock)
 
 
 @dataclass(frozen=True)

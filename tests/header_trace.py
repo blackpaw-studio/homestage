@@ -173,13 +173,13 @@ async def play(scenario: Scenario, feed_kind: str = "card") -> Trace:
         live, inner = FakeLive(), NpInner()
         live.states["den"] = PLAYING
         ha.rig = Rig(inner, live)
-        feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(inner, header), live, clock))
+        feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(inner, header, clock), live, clock))
     elif feed_kind == "overlay":
-        feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header), clock)
+        feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header, clock), clock)
     else:
         inner = BigInner()
         ha.rig = Rig(inner)
-        deps = FeedDeps(renderer=HeaderedRenderer(inner, header), ha=ha, images=None, tiles=None, clock=clock,
+        deps = FeedDeps(renderer=HeaderedRenderer(inner, header, clock), ha=ha, images=None, tiles=None, clock=clock,
                         map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
         feed = CardFeed(SOURCE, deps)
     trace = Trace(moves=scenario.moves)

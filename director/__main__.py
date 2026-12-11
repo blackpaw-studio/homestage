@@ -237,7 +237,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     board = ActivityBoard(lambda: settings.current().activities, ha)  # one for every feed: edits reach them all
 
     def new_renderer() -> Renderer:
-        return with_header(CardRenderer(size, tz), tz, board)
+        return with_header(CardRenderer(size, tz), tz, board, clock)
 
     def plain_renderer() -> Renderer:
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
@@ -251,13 +251,13 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         return None if runtime is None else TestCardInfo(runtime.device.client_name, runtime.bind_ip)
 
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board),
+        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock),
         preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    new_renderer=new_renderer,
-                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board),
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),

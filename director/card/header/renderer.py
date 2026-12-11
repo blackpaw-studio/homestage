@@ -15,6 +15,7 @@ from director.card.header.motion import MotionTracker
 from director.card.header.paint import paint_header
 from director.card.header.source import HeaderSource
 from director.card.render import RenderResult
+from director.clock import Clock
 
 
 class InnerRenderer(Protocol):
@@ -29,9 +30,12 @@ def _now(args: tuple) -> datetime:
 
 
 class HeaderedRenderer:
-    def __init__(self, inner: InnerRenderer, source: HeaderSource) -> None:
+    def __init__(self, inner: InnerRenderer, source: HeaderSource, clock: Clock | None = None) -> None:
+        """`clock` times the header's transitions on its monotonic reading, so a step of the wall clock cannot stall
+        or skip one. Without it (previews and replays, which never animate) the frame's own `now` is used."""
         self._inner = inner
         self._source = source
+        self._clock = clock
         self._last: RenderResult | None = None  # the inner result, its image without the header
         self._tracker = MotionTracker()  # turns the source's header into the one to paint, mid-transition or not
 
@@ -46,7 +50,10 @@ class HeaderedRenderer:
 
     def with_clock(self, on: bool) -> "HeaderedRenderer":
         """A renderer over the same inner one with the clock on or off. It keeps no frame of its own yet."""
-        return HeaderedRenderer(self._inner, self._source.with_clock(on))
+        return HeaderedRenderer(self._inner, self._source.with_clock(on), self._clock)
+
+    def _mono(self, now: datetime) -> float:
+        return now.timestamp() if self._clock is None else self._clock.monotonic()
 
     def header_key(self, now: datetime) -> object:
         """What decides the header's look apart from the time; a change means a repaint is due."""
@@ -58,7 +65,7 @@ class HeaderedRenderer:
 
     def header_animating(self, now: datetime) -> bool:
         """Whether the header is mid-transition at `now`, so it wants repainting at the burst rate."""
-        return self._tracker.animating(now.timestamp())
+        return self._tracker.animating(self._mono(now))
 
     def add_header_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call `listener` when the header's key may have changed; returns the remover."""
@@ -71,5 +78,5 @@ class HeaderedRenderer:
         return self._painted(self._last, now, None)
 
     def _painted(self, inner: RenderResult, now: datetime, header_motion: Any) -> RenderResult:
-        pose = self._tracker.pose(self._source.pose(now, inner.content), now.timestamp())
+        pose = self._tracker.pose(self._source.pose(now, inner.content), self._mono(now))
         return replace(inner, image=paint_header(inner.image, pose), motion=(inner.motion, header_motion))
