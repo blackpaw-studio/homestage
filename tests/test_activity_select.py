@@ -1,0 +1,149 @@
+"""Which activity shows: priority, disabled entries, stale or broken data, default conditions, and the reason log."""
+
+import logging
+from datetime import datetime, timedelta, timezone
+from types import MappingProxyType
+
+from director.activities.model import Activity
+from director.activities.select import Inactive, ReasonLog, Selected, select
+from director.ha import EntityData
+
+NOW = datetime(2026, 12, 10, 21, 0, tzinfo=timezone.utc)
+
+
+def ent(state="on", last_changed=None, **attributes) -> EntityData:
+    return EntityData(state, MappingProxyType(attributes), last_changed)
+
+
+class Ha:
+    def __init__(self, **entities: EntityData) -> None:
+        self.data = {k.replace("__", "."): v for k, v in entities.items()}
+
+    def entity(self, entity_id):
+        return self.data.get(entity_id)
+
+
+def text(id="note", entity="sensor.note", enabled=True, when=None) -> Activity:
+    return Activity(id=id, name=id, enabled=enabled, entity=entity, template={"type": "text", "title": "T"},
+                    active_when=None if when is None else {"type": "ha_state", "entity_id": when[0],
+                                                           "match": {"equals": when[1]}, "hold_after_min": 5,
+                                                           "max_min": None})
+
+
+def rain(id="rain", entity="sensor.rain", attribute="forecast") -> Activity:
+    return Activity(id=id, name=id, enabled=True, entity=entity, template={"type": "rain", "attribute": attribute})
+
+
+def score(id="game", entity="sensor.game") -> Activity:
+    return Activity(id=id, name=id, enabled=True, entity=entity, template={"type": "score"})
+
+
+def forecast(start: datetime, mm: float, minutes: int = 60) -> list[dict]:
+    return [{"datetime": (start + timedelta(minutes=i)).isoformat(), "precipitation": mm} for i in range(minutes)]
+
+
+def test_the_first_active_activity_in_list_order_wins():
+    ha = Ha(sensor__a=ent(), sensor__b=ent())
+    got = select((text("a", "sensor.a"), text("b", "sensor.b")), ha, NOW)
+    assert isinstance(got, Selected) and got.activity.id == "a"
+
+
+def test_a_disabled_activity_is_skipped_without_a_reason():
+    ha = Ha(sensor__a=ent(), sensor__b=ent())
+    got = select((text("a", "sensor.a", enabled=False), text("b", "sensor.b")), ha, NOW)
+    assert got.activity.id == "b" and got.skipped == ()
+
+
+def test_nothing_to_show_is_inactive_with_no_reasons():
+    assert select((), Ha(), NOW) == Inactive(())
+    assert select((text(enabled=False),), Ha(sensor__note=ent()), NOW) == Inactive(())
+
+
+def test_a_condition_that_does_not_hold_means_inactive():
+    ha = Ha(sensor__note=ent(), cover__garage=ent("closed"))
+    a = text(when=("cover.garage", "open"))
+    assert select((a,), ha, NOW) == Inactive(())
+    assert select((a,), Ha(sensor__note=ent(), cover__garage=ent("open")), NOW).activity is a
+
+
+def test_an_unavailable_or_unknown_or_missing_entity_is_inactive_with_a_reason():
+    for state in ("unavailable", "unknown"):
+        got = select((text(),), Ha(sensor__note=ent(state)), NOW)
+        assert isinstance(got, Inactive) and [r.activity_id for r in got.reasons] == ["note"]
+        assert state in got.reasons[0].text
+    assert isinstance(select((text(),), Ha(), NOW), Inactive)
+
+
+def test_an_unavailable_condition_entity_is_inactive_with_a_reason():
+    got = select((text(when=("cover.garage", "open")),), Ha(sensor__note=ent(), cover__garage=ent("unavailable")), NOW)
+    assert isinstance(got, Inactive) and "cover.garage" in got.reasons[0].text
+
+
+def test_a_broken_entry_falls_through_to_the_next_and_keeps_its_reason():
+    ha = Ha(sensor__a=ent("unavailable"), sensor__b=ent())
+    got = select((text("a", "sensor.a"), text("b", "sensor.b")), ha, NOW)
+    assert got.activity.id == "b" and [r.activity_id for r in got.skipped] == ["a"]
+
+
+def test_rain_is_active_when_any_minute_in_the_hour_is_above_the_threshold():
+    wet = ent("ok", forecast=forecast(NOW, 0.0)[:10] + forecast(NOW + timedelta(minutes=10), 0.5, 50))
+    dry = ent("ok", forecast=forecast(NOW, 0.05))
+    assert isinstance(select((rain(),), Ha(sensor__rain=wet), NOW), Selected)
+    assert select((rain(),), Ha(sensor__rain=dry), NOW) == Inactive(())
+
+
+def test_rain_data_over_15_minutes_old_falls_through_to_the_next_activity():
+    stale = ent("ok", forecast=forecast(NOW - timedelta(minutes=16), 2.0))
+    fresh = ent("ok", forecast=forecast(NOW - timedelta(minutes=14), 2.0))
+    ha = Ha(sensor__rain=stale, sensor__note=ent())
+    got = select((rain(), text()), ha, NOW)
+    assert got.activity.id == "note" and "old" in got.skipped[0].text
+    assert select((rain(), text()), Ha(sensor__rain=fresh, sensor__note=ent()), NOW).activity.id == "rain"
+
+
+def test_rain_with_the_forecast_attribute_missing_or_malformed_is_inactive_with_a_reason():
+    for attrs in ({}, {"forecast": "nope"}, {"forecast": [{"datetime": "soon"}]}, {"forecast": []}):
+        got = select((rain(),), Ha(sensor__rain=ent("ok", **attrs)), NOW)
+        assert isinstance(got, Inactive) and got.reasons[0].activity_id == "rain"
+
+
+def test_the_rain_attribute_is_the_one_the_template_names():
+    ha = Ha(sensor__rain=ent("ok", precip=forecast(NOW, 2.0)))
+    assert isinstance(select((rain(attribute="precip"),), ha, NOW), Selected)
+    assert isinstance(select((rain(),), ha, NOW), Inactive)
+
+
+def test_a_score_is_active_only_while_the_game_is_in_progress():
+    attrs = dict(team_abbr="HAR", opponent_abbr="SUM", team_score="3", opponent_score="2")
+    assert isinstance(select((score(),), Ha(sensor__game=ent("IN", **attrs)), NOW), Selected)
+    for state in ("PRE", "POST"):
+        assert select((score(),), Ha(sensor__game=ent(state, **attrs)), NOW) == Inactive(())
+
+
+def test_a_score_missing_a_required_attribute_is_inactive_with_a_reason():
+    got = select((score(),), Ha(sensor__game=ent("IN", team_abbr="HAR")), NOW)
+    assert isinstance(got, Inactive) and "opponent_abbr" in got.reasons[0].text
+
+
+def test_an_explicit_condition_replaces_the_default_one():
+    a = Activity(id="game", name="game", enabled=True, entity="sensor.game", template={"type": "score"},
+                 active_when={"type": "ha_state", "entity_id": "sensor.game", "match": {"equals": "PRE"},
+                              "hold_after_min": 5, "max_min": None})
+    attrs = dict(team_abbr="HAR", opponent_abbr="SUM", team_score="0", opponent_score="0")
+    assert isinstance(select((a,), Ha(sensor__game=ent("PRE", **attrs)), NOW), Selected)
+
+
+def test_the_reason_log_speaks_once_per_change(caplog):
+    log, ha = ReasonLog(), Ha(sensor__note=ent("unavailable"))
+    caplog.set_level(logging.INFO)
+    for _ in range(3):
+        log.observe(select((text(),), ha, NOW))
+    assert len(caplog.records) == 1
+    ha.data["sensor.note"] = ent("unknown")
+    log.observe(select((text(),), ha, NOW))
+    assert len(caplog.records) == 2
+    ha.data["sensor.note"] = ent()
+    log.observe(select((text(),), ha, NOW))
+    ha.data["sensor.note"] = ent("unknown")
+    log.observe(select((text(),), ha, NOW))
+    assert len(caplog.records) == 3  # it recovered in between, so this is a new change

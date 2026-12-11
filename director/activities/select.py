@@ -1,0 +1,94 @@
+"""Picking the one activity the island shows: the first enabled, usable, active entry in list order."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+from director.activities.model import Activity
+from director.activities.probe import Invalid, probe
+from director.ha import EntityData
+
+_LOGGER = logging.getLogger(__name__)
+UNUSABLE_STATES = frozenset({"unavailable", "unknown"})
+
+
+class EntityView(Protocol):
+    def entity(self, entity_id: str) -> EntityData | None: ...
+
+
+@dataclass(frozen=True)
+class Reason:
+    """Why an enabled activity can't show, as something worth logging (an ordinary "not active now" has none)."""
+
+    activity_id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Selected:
+    activity: Activity
+    entity: EntityData
+    skipped: tuple[Reason, ...] = ()  # earlier entries that couldn't show
+
+
+@dataclass(frozen=True)
+class Inactive:
+    reasons: tuple[Reason, ...] = ()
+
+
+def _unusable(entity_id: str, data: EntityData | None) -> str | None:
+    if data is None:
+        return f"{entity_id} is not available"
+    if data.state in UNUSABLE_STATES:
+        return f"{entity_id} is {data.state}"
+    return None
+
+
+def _evaluate(activity: Activity, ha: EntityView, now: datetime) -> EntityData | Reason | None:
+    """The activity's entity when it should show, a Reason when its data is unusable, None when it isn't active."""
+    entity = ha.entity(activity.entity)
+    if (text := _unusable(activity.entity, entity)) is not None:
+        return Reason(activity.id, text)
+    verdict = probe(activity, entity, now)
+    if isinstance(verdict, Invalid):
+        return Reason(activity.id, verdict.reason)
+    condition = activity.active_when
+    if condition is None:
+        return entity if verdict.active else None
+    watched = ha.entity(condition.entity_id)
+    if (text := _unusable(condition.entity_id, watched)) is not None:
+        return Reason(activity.id, text)
+    return entity if condition.match.matches(watched.state) else None
+
+
+def select(activities: Sequence[Activity], ha: EntityView, now: datetime) -> Selected | Inactive:
+    """The first enabled activity that is active and has usable data. A disabled entry is skipped silently; an
+    entry whose data is unusable is skipped with a reason."""
+    skipped: list[Reason] = []
+    for activity in (a for a in activities if a.enabled):
+        found = _evaluate(activity, ha, now)
+        if isinstance(found, Reason):
+            skipped.append(found)
+        elif found is not None:
+            return Selected(activity, found, tuple(skipped))
+    return Inactive(tuple(skipped))
+
+
+class ReasonLog:
+    """Logs why an activity can't show once each time that reason changes, not on every state update."""
+
+    def __init__(self, logger: logging.Logger = _LOGGER) -> None:
+        self._logger = logger
+        self._seen: dict[str, str] = {}
+
+    def observe(self, result: Selected | Inactive) -> None:
+        reasons: Iterable[Reason] = result.skipped if isinstance(result, Selected) else result.reasons
+        current = {r.activity_id: r.text for r in reasons}
+        for activity_id, text in current.items():
+            if self._seen.get(activity_id) != text:
+                self._logger.info("activity %s is not shown: %s", activity_id, text)
+        self._seen = current
