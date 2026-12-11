@@ -15,14 +15,22 @@ class HeaderSource(Protocol):
         """The header for the frame `content` describes (the inner renderer's `RenderResult.content`)."""
         ...
 
+    def with_clock(self, on: bool) -> "HeaderSource":
+        """The same source with the clock switched on or off (a source's own `clock` setting)."""
+        ...
+
 
 class ClockHeader:
-    """The clock alone, centred: there are no activities yet."""
+    """The clock alone, centred: there are no activities yet. `clock=False` leaves the header empty."""
 
-    def __init__(self, tz: tzinfo) -> None:
+    def __init__(self, tz: tzinfo, clock: bool = True) -> None:
         self._tz = tz
+        self._clock = clock
+
+    def with_clock(self, on: bool) -> "ClockHeader":
+        return ClockHeader(self._tz, on)
 
     def pose(self, now: datetime, content: Any) -> HeaderPose:
-        if isinstance(content, NpIdle):
-            return HeaderPose(None)  # the idle face is the clock, at 322 px
+        if not self._clock or isinstance(content, NpIdle):  # the idle face is the clock, at 322 px
+            return HeaderPose(None)
         return HeaderPose(clock_pose(clock_slot(now, self._tz), docked=False))

@@ -41,6 +41,10 @@ class HeaderedRenderer:
         self._last = result
         return self._painted(result, now, None)
 
+    def with_clock(self, on: bool) -> "HeaderedRenderer":
+        """A renderer over the same inner one with the clock on or off. It keeps no frame of its own yet."""
+        return HeaderedRenderer(self._inner, self._source.with_clock(on))
+
     def repaint(self, now: datetime) -> RenderResult | None:
         """The last inner frame with the header repainted for `now`; None before the first render."""
         if self._last is None:

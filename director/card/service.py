@@ -12,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, tzinfo
+from typing import Any
 
 from PIL import Image
 
@@ -29,6 +30,12 @@ from director.settings import EffectiveSettings
 _LOGGER = logging.getLogger(__name__)
 # A preview waits this long for missing tiles and the picture, then renders what it has.
 PREVIEW_FETCH_TIMEOUT_S = 3.0
+
+
+def clocked(renderer: Any, on: bool) -> Any:
+    """`renderer` with its header clock set to a source's `clock` setting. A renderer with no header (a test
+    double) is returned as it is."""
+    return renderer.with_clock(on) if isinstance(renderer, HeaderedRenderer) else renderer
 
 
 def with_header(renderer: InnerRenderer, tz: tzinfo) -> HeaderedRenderer:
@@ -121,9 +128,9 @@ class CardKit:
         playing = self._now_playing(source_id)
         if playing is not None:
             source, np = playing
-            return NowPlayingFeed(source.now_playing.key, NpFeedDeps(np.renderer(), np.live, self.clock))
+            return NowPlayingFeed(source.now_playing.key, NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock))
         source, current = self._card(source_id)
-        return CardFeed(source, replace(self._deps(current), renderer=self._feed_renderer()))
+        return CardFeed(source, replace(self._deps(current), renderer=clocked(self._feed_renderer(), source.clock)))
 
     def overlay_feed(self, source_id: str) -> CardFeed:
         """A fresh feed of a stream's overlay panel, for one activation. Raises LookupError unless the
@@ -137,7 +144,7 @@ class CardKit:
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})
         panel = CardSource(id=source.id, name=source.name, kind="card", card=card)
         renderer = self.panel_renderer if self.new_panel_renderer is None else self.new_panel_renderer()
-        return CardFeed(panel, replace(self._deps(current), renderer=renderer))
+        return CardFeed(panel, replace(self._deps(current), renderer=clocked(renderer, source.clock)))
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
               now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:
@@ -149,7 +156,7 @@ class CardKit:
         deps = self._deps(current)
         template, key, tiles = deps.map_tiles.url_template, deps.api_key, self.tiles
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
-        return self.renderer.render(source.card, self.ha if view is None else view,
+        return clocked(self.renderer, source.clock).render(source.card, self.ha if view is None else view,
                                     self.clock.now() if now is None else now, image=image, tile=lookup,
                                     map_tiles=deps.map_tiles, api_key=key, image_at=image_at)
 
@@ -166,7 +173,7 @@ class CardKit:
             if view is not None or now is not None:
                 raise LookupError("Now Playing has no history to replay")
             source, np = playing
-            deps = NpFeedDeps(np.preview, np.live, self.clock)
+            deps = NpFeedDeps(clocked(np.preview, source.clock), np.live, self.clock)
             return render_now_playing(deps, source.now_playing.key).image
         source, current = self._card(source_id)
         first = self.frame(source_id, picture, view=view, now=now)

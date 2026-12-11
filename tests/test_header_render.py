@@ -154,3 +154,30 @@ def test_the_header_layers_are_built_once_per_pose_and_size(monkeypatch: pytest.
     paint_header(Image.new("RGB", (544, 544), GREY), pose())  # a new size
     assert len(built) == 3
     assert paint_header(base, pose()).tobytes() == first.tobytes()  # and the cached layer paints the same pixels
+
+
+# ---- the per-source clock toggle ----------------------------------------------------------------------
+
+def test_a_header_with_the_clock_off_has_no_clock_to_paint() -> None:
+    assert ClockHeader(TZ, clock=False).pose(NOW, None) == HeaderPose(None)
+    assert ClockHeader(TZ).with_clock(False).pose(NOW, None).clock is None
+    assert ClockHeader(TZ, clock=False).with_clock(True).pose(NOW, None).clock is not None
+
+
+def test_a_renderer_with_the_clock_off_leaves_the_frame_as_the_inner_renderer_drew_it() -> None:
+    inner = SpyInner()
+    off = headered(inner).with_clock(False)
+    result = off.render("card", None, NOW, image=None)
+    assert result.image.tobytes() == Image.new("RGB", (FRAME, FRAME), GREY).tobytes()
+    on = headered(inner).with_clock(True).render("card", None, NOW, image=None)
+    assert on.image.tobytes() != result.image.tobytes()
+
+
+def test_with_clock_makes_an_independent_renderer_over_the_same_inner_one() -> None:
+    inner = SpyInner()
+    original = headered(inner)
+    original.render("card", None, NOW, image=None)
+    other = original.with_clock(False)
+    assert other.repaint(NOW) is None  # no inner frame of its own yet: it never borrows the original's
+    other.render("card", None, NOW, image=None)
+    assert len(inner.calls) == 2
