@@ -9,7 +9,7 @@ from PIL import Image
 
 from director.card.feed import MINUTE_MARGIN_S
 from director.card.header.tokens import RESERVE
-from director.card.header_feed import HeaderFeed, TransparentOverlay
+from director.card.header_feed import RETRY_S, HeaderFeed, TransparentOverlay
 from director.card.panel_render import OVERLAY_SIZE
 from director.card.service import CardKit, with_header
 from director.config import RetryConfig
@@ -65,6 +65,69 @@ async def test_the_clock_moves_on_when_the_minute_turns():
         assert feed.frame_bytes() == before  # same minute: nothing to redraw
         await clock.advance(20 + MINUTE_MARGIN_S + 0.01)
         assert feed.frame_bytes() != before
+    finally:
+        await feed.stop()
+
+
+class FlakyRepaint:
+    """The real header renderer, whose repaint fails with `error` for the first `failures` calls."""
+
+    def __init__(self, failures: int, error: Exception | None = None) -> None:
+        self._inner = renderer()
+        self.failures = failures
+        self.error = error or RuntimeError("repaint broke")
+
+    def render(self, *args, **kwargs):
+        return self._inner.render(*args, **kwargs)
+
+    def repaint(self, now):
+        if self.failures > 0:
+            self.failures -= 1
+            raise self.error
+        return self._inner.repaint(now)
+
+
+async def test_a_repaint_that_fails_once_does_not_freeze_the_clock(caplog):
+    clock = FakeClock(T0)
+    feed = HeaderFeed(FlakyRepaint(failures=1), clock)
+    await feed.start()
+    try:
+        before = feed.frame_bytes()
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)  # the minute turns and the repaint raises
+        assert feed.frame_bytes() == before
+        await clock.advance(RETRY_S + 0.1)  # the retry succeeds
+        assert feed.frame_bytes() != before
+        await clock.advance(60)  # and the loop is still alive for the next minute
+        assert feed.frame_bytes() != Image.new("RGBA", OVERLAY_SIZE).tobytes()
+        assert "repaint broke" in caplog.text
+    finally:
+        await feed.stop()
+
+
+async def test_the_same_failure_is_logged_once_however_often_it_repeats(caplog):
+    clock = FakeClock(T0)
+    feed = HeaderFeed(FlakyRepaint(failures=5), clock)
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)
+        for _ in range(4):
+            await clock.advance(RETRY_S + 0.1)
+        assert len([r for r in caplog.records if "repaint broke" in r.getMessage()]) == 1
+    finally:
+        await feed.stop()
+
+
+async def test_a_different_failure_is_logged_again(caplog):
+    clock = FakeClock(T0)
+    inner = FlakyRepaint(failures=1)
+    feed = HeaderFeed(inner, clock)
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)
+        inner.failures, inner.error = 1, ValueError("other trouble")
+        await clock.advance(RETRY_S + 0.1)
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("repaint broke" in m for m in messages) and any("other trouble" in m for m in messages)
     finally:
         await feed.stop()
 
