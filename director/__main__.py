@@ -17,6 +17,7 @@ import aiohttp
 from aiohttp import web
 
 from director.api import build_api_app
+from director.activities.board import ActivityBoard
 from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
@@ -233,28 +234,33 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     size, tz = card_size(cfg).w, cfg.location.zone
+    board = ActivityBoard(lambda: settings.current().activities, ha)  # one for every feed: edits reach them all
 
     def new_renderer() -> Renderer:
-        return with_header(CardRenderer(size, tz), tz)
+        return with_header(CardRenderer(size, tz), tz, board)
 
     renderer = new_renderer()  # previews and one-off frames; each feed gets its own
+
+    def plain_renderer() -> Renderer:  # the setup test card and the hold card show the clock, never an activity
+        return with_header(CardRenderer(size, tz), tz)
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
         return None if runtime is None else TestCardInfo(runtime.device.client_name, runtime.bind_ip)
 
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz),
-        preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
+        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board),
+        preview=with_header(NowPlayingRenderer(size, tz, icons), tz, board))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
-                   panel_renderer=with_header(PanelCardRenderer(tz), tz),
-                   new_renderer=new_renderer, new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz),
+                   panel_renderer=with_header(PanelCardRenderer(tz), tz, board),
+                   new_renderer=new_renderer,
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
-                   test_card=lambda: test_card_feed(new_renderer(), clock, cfg.location.zone, test_card_info),
-                   hold_card=lambda label: hold_card_feed(new_renderer(), clock, cfg.location.zone, label),
-                   now_playing=np_kit)
+                   test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),
+                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, cfg.location.zone, label),
+                   now_playing=np_kit, board=board)
 
 
 def data_dir(cfg: Config) -> Path:
@@ -373,6 +379,8 @@ def build_services(
     def after_save() -> None:
         icons.settings_saved()
         ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
+        if kit.board is not None:
+            kit.board.edited()  # running feeds look at the activities again
 
     replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,

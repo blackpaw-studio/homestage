@@ -1,0 +1,180 @@
+"""Activities reach the feeds: a header-only repaint at most once a second, nothing for unrelated entities, and
+edits to the list taking effect live."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+from PIL import Image
+
+from director.activities.board import ActivityBoard
+from director.activities.model import Activity
+from director.card.feed import CardFeed, FeedDeps
+from director.card.header.renderer import HeaderedRenderer
+from director.card.header.source import ActivityHeader
+from director.card.header_feed import HeaderFeed, TransparentOverlay
+from director.card.np_feed import NowPlayingFeed, NpFeedDeps
+from director.card.render import RenderResult
+from director.map_tiles import MapTiles
+from tests.fakes import FakeClock, settle
+from tests.test_card_feed import SOURCE, T0, FakeHa, FakeRenderer, ent
+from tests.test_np_feed import PLAYING, FakeLive
+
+TZ = ZoneInfo("America/New_York")
+START = datetime(2026, 12, 7, 2, 14, 5, tzinfo=timezone.utc)
+
+
+def garage(enabled: bool = True) -> Activity:
+    return Activity(id="garage", name="Garage", enabled=enabled, entity="cover.garage",
+                    template={"type": "text", "title": "Garage door open", "subtitle": "state"},
+                    active_when={"type": "ha_state", "entity_id": "cover.garage", "match": {"equals": "open"},
+                                 "hold_after_min": 5, "max_min": None})
+
+
+class BigInner(FakeRenderer):
+    """FakeRenderer, but with a frame big enough to paint a header on."""
+
+    def render(self, *args, **kwargs):
+        return replace(super().render(*args, **kwargs), image=Image.new("RGB", (544, 544), (30, 30, 40)))
+
+
+class Counting(HeaderedRenderer):
+    """A HeaderedRenderer that counts its header repaints."""
+
+    def __init__(self, inner, source) -> None:
+        super().__init__(inner, source)
+        self.repaints = 0
+
+    def repaint(self, now):
+        self.repaints += 1
+        return super().repaint(now)
+
+
+class Rig:
+    def __init__(self, clock: FakeClock, ha: FakeHa, activities: list[Activity]) -> None:
+        self.clock, self.ha, self.activities = clock, ha, activities
+        ha.data = {**ha.data, "cover.garage": ent("closed")}
+        self.board = ActivityBoard(lambda: tuple(self.activities), ha)
+        self.inner = BigInner()
+
+    def renderer(self, inner=None) -> Counting:
+        return Counting(self.inner if inner is None else inner, ActivityHeader(TZ, self.board))
+
+    def open_door(self, **attrs) -> None:
+        self.ha.change("cover.garage", ent("open", **attrs))
+
+
+@pytest.fixture
+async def card():
+    clock, ha = FakeClock(T0), FakeHa()
+    rig = Rig(clock, ha, [garage()])
+    renderer = rig.renderer()
+    deps = FeedDeps(renderer=renderer, ha=ha, images=None, tiles=None, clock=clock,
+                    map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
+    feed = CardFeed(SOURCE, deps)
+    await feed.start()
+    yield rig, feed, renderer
+    await feed.stop()
+
+
+async def test_ten_updates_in_a_second_cost_at_most_two_header_repaints_and_no_full_render(card):
+    rig, _, renderer = card
+    for i in range(10):
+        rig.open_door(n=i)
+        await rig.clock.advance(0.09)
+    await rig.clock.advance(2)
+    assert len(rig.inner.calls) == 1  # the first frame: the inner card never ran again
+    assert 1 <= renderer.repaints <= 2  # one for the burst, then at most one for anything past the first second
+    burst = renderer.repaints
+    await rig.clock.advance(5)
+    assert renderer.repaints == burst  # and it settles
+
+
+async def test_an_entity_no_activity_or_card_reads_produces_no_frame(card):
+    rig, _, renderer = card
+    rig.ha.change("sensor.other", ent("y"))
+    await rig.clock.advance(3)
+    assert len(rig.inner.calls) == 1 and renderer.repaints == 0
+
+
+async def test_a_change_to_the_card_still_renders_the_whole_frame(card):
+    rig, _, renderer = card
+    rig.ha.change("sensor.pin", ent("1234"))
+    await rig.clock.advance(1)
+    assert len(rig.inner.calls) == 2 and renderer.repaints == 0
+
+
+async def test_an_edit_to_the_activities_list_takes_effect_without_a_restart(card):
+    rig, feed, renderer = card
+    rig.open_door()
+    await rig.clock.advance(2)
+    before, repaints = feed.frame_bytes(), renderer.repaints
+    rig.activities = [garage(enabled=False)]  # what a saved edit does to the provider's answer
+    rig.board.edited()
+    await rig.clock.advance(2)
+    assert renderer.repaints == repaints + 1 and len(rig.inner.calls) == 1
+    assert feed.frame_bytes() != before  # the island is gone
+
+
+async def test_a_card_without_a_header_never_asks_for_repaints():
+    clock, ha = FakeClock(T0), FakeHa()
+    plain = FakeRenderer()
+    deps = FeedDeps(renderer=plain, ha=ha, images=None, tiles=None, clock=clock,
+                    map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
+    feed = CardFeed(SOURCE, deps)
+    await feed.start()
+    try:
+        await clock.advance(5)
+        assert len(plain.calls) == 1
+    finally:
+        await feed.stop()
+
+
+async def test_now_playing_repaints_only_the_header_for_an_activity():
+    clock, live, ha = FakeClock(START), FakeLive(), FakeHa()
+    live.states["den"] = PLAYING
+    rig = Rig(clock, ha, [garage()])
+    inner = SpyNp()
+    renderer = rig.renderer(inner)
+    feed = NowPlayingFeed("den", NpFeedDeps(renderer=renderer, live=live, clock=clock))
+    await feed.start()
+    try:
+        rig.open_door()
+        await clock.advance(1.2)
+        assert inner.calls == 1 and renderer.repaints == 1
+        rig.activities = []
+        rig.board.edited()
+        await clock.advance(1.2)
+        assert inner.calls == 1 and renderer.repaints == 2
+    finally:
+        await feed.stop()
+
+
+async def test_a_header_only_stream_repaints_for_an_activity_and_not_for_an_unrelated_entity():
+    clock, ha = FakeClock(START), FakeHa()
+    rig = Rig(clock, ha, [garage()])
+    renderer = rig.renderer(TransparentOverlay())
+    feed = HeaderFeed(renderer, clock)
+    await feed.start()
+    try:
+        before = feed.frame_bytes()
+        ha.change("sensor.other", ent("y"))
+        await clock.advance(2)
+        assert renderer.repaints == 0
+        rig.open_door()
+        await clock.advance(2)
+        assert renderer.repaints == 1 and feed.frame_bytes() != before
+    finally:
+        await feed.stop()
+
+
+class SpyNp:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def render(self, state, now, *, artwork, device):
+        self.calls += 1
+        return RenderResult(Image.new("RGB", (544, 544), (30, 30, 40)), None, ())

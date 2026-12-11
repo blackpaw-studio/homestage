@@ -16,9 +16,10 @@ from typing import Any
 
 from PIL import Image
 
+from director.activities.board import ActivityBoard
 from director.card.header_feed import HeaderFeed
 from director.card.header.renderer import HeaderedRenderer, InnerRenderer
-from director.card.header.source import ClockHeader
+from director.card.header.source import ActivityHeader, ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
 from director.card.render import HaView, RenderResult
@@ -39,10 +40,11 @@ def clocked(renderer: Any, on: bool) -> Any:
     return renderer.with_clock(on) if isinstance(renderer, HeaderedRenderer) else renderer
 
 
-def with_header(renderer: InnerRenderer, tz: tzinfo) -> HeaderedRenderer:
-    """`renderer` with the shared header (the clock) painted over its frames. Every card, Now Playing and
-    stream-overlay renderer goes through this, so no layout draws a clock of its own."""
-    return HeaderedRenderer(renderer, ClockHeader(tz))
+def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None) -> HeaderedRenderer:
+    """`renderer` with the shared header painted over its frames: the clock, and beside it the island of the
+    activity `board` selects (none: the clock alone). Every card, Now Playing and stream-overlay renderer goes
+    through this, so no layout draws a clock of its own."""
+    return HeaderedRenderer(renderer, ClockHeader(tz) if board is None else ActivityHeader(tz, board))
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ class CardKit:
     new_header_renderer: Callable[[], Any] | None = None
     # Seamless switching's hold card (director.card.hold_card), by the label it shows.
     hold_card: Callable[[str], CardFeed] | None = None
+    # What the header's islands read; `edited()` after settings are saved reaches every running feed.
+    board: ActivityBoard | None = None
 
     def hold_feed(self, label: str) -> CardFeed:
         if self.hold_card is None:

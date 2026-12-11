@@ -23,6 +23,7 @@ from PIL import Image
 
 from director.card import CARD_FPS
 from director.card.camera_poll import CAMERA_REFRESH_S, CameraPoll
+from director.card.header.watch import HEADER_INTERVAL_S, HeaderWatch
 from director.card.render import HaView, RenderResult
 from director.clock import Clock
 from director.map_tiles import MapTiles
@@ -95,6 +96,10 @@ class CardFeed:
         self._remove_listener: Callable[[], None] | None = None
         self._rendered_at = 0.0
         self._motion: Any = None  # the last render's, so the next one eases and fades from it
+        self._full = False  # something other than the header changed: the next frame is a full render
+        self._header_dirty = False
+        self._header_at = 0.0  # when the header was last painted (by a render or a repaint)
+        self._header = HeaderWatch(deps.renderer, deps.clock, self._on_header)
 
     # ---- consumer side --------------------------------------------------------------------------
 
@@ -113,11 +118,13 @@ class CardFeed:
         if self._error is not None:
             raise self._error
         self._remove_listener = self._deps.ha.add_listener(self._on_ha)
+        self._header.start()
         self._loop_task = asyncio.create_task(self._loop())
         if self._poll is not None:
             self._spawn(self._poll_camera(self._poll))
 
     async def stop(self) -> None:
+        self._header.stop()
         if self._remove_listener is not None:
             self._remove_listener()
             self._remove_listener = None
@@ -138,17 +145,54 @@ class CardFeed:
         seen = self._snapshot()
         if seen != self._seen:
             self._seen = seen
-            self._dirty.set()
+            self._mark()
+
+    def _mark(self) -> None:
+        """Something other than the header changed: render the whole frame."""
+        self._full = True
+        self._dirty.set()
+
+    def _on_header(self) -> None:
+        """An activity changed (or the list was edited): only the header needs painting."""
+        self._header_dirty = True
+        self._dirty.set()
 
     async def _loop(self) -> None:
         clock = self._deps.clock
         while True:
             await self._wait_dirty(min(REFRESH_S, to_next_minute(clock.now())))
-            wait = self._rendered_at + MIN_RENDER_INTERVAL_S - clock.monotonic()
+            timed = not self._dirty.is_set()  # a timer woke us: the clock or a stale value, so a full render
+            wait = self._wait_s(clock.monotonic())
             if wait > 0:
-                await clock.sleep(wait)  # events in the meantime fold into this one render
+                await clock.sleep(wait)  # events in the meantime fold into this one frame
+            header_only = not timed and self._header_dirty and not self._full
             self._dirty.clear()
+            self._full = self._header_dirty = False
+            if header_only:
+                self._repaint()
+            else:
+                self._render()
+
+    def _wait_s(self, mono: float) -> float:
+        """How long to hold off: a render keeps the frame rate, a header-only repaint keeps its own 1 Hz."""
+        until = self._rendered_at + MIN_RENDER_INTERVAL_S
+        if self._header_dirty and not self._full:
+            until = max(until, self._header_at + HEADER_INTERVAL_S)
+        return until - mono
+
+    def _repaint(self) -> None:
+        deps = self._deps
+        try:
+            result = self._header.repaint()
+        except Exception as exc:  # fall back to a full render, which keeps and reports its own failure
+            _LOGGER.warning("header repaint failed: %s", type(exc).__name__)
+            result = None
+        if result is None:
             self._render()
+            return
+        self._header_at = deps.clock.monotonic()
+        self._frame = result.image.tobytes()
+        self._error = None
 
     async def _wait_dirty(self, timeout: float) -> None:
         await wait_dirty(self._dirty, self._deps.clock, timeout)
@@ -166,14 +210,15 @@ class CardFeed:
         while True:
             started = clock.monotonic()
             if await poll.tick():
-                self._dirty.set()
+                self._mark()
             await clock.sleep(CAMERA_REFRESH_S - (clock.monotonic() - started))
 
     # ---- rendering ------------------------------------------------------------------------------
 
     def _render(self) -> None:
         deps = self._deps
-        self._rendered_at = deps.clock.monotonic()
+        self._rendered_at = self._header_at = deps.clock.monotonic()
+        self._header.sync()
         template = deps.map_tiles.url_template
         tiles = deps.tiles
         key = deps.api_key
@@ -192,7 +237,7 @@ class CardFeed:
         self._error = None
         self._motion = result.motion
         if result.animating:
-            self._dirty.set()  # the next frame moves on its own: render it at the frame rate
+            self._mark()  # the next frame moves on its own: render it at the frame rate
         self._fetch_missing(result.missing_tiles)
         self._fetch_image()
 
@@ -211,7 +256,7 @@ class CardFeed:
         finally:
             self._wanted_tiles.discard(ref)
         if image is not None:
-            self._dirty.set()
+            self._mark()
 
     def _fetch_image(self) -> None:
         images, entity_id = self._deps.images, self._card.image_entity
@@ -237,7 +282,7 @@ class CardFeed:
             self._image_key = None
         if image is not self._image:
             self._image = image
-            self._dirty.set()
+            self._mark()
 
     def _forget_image_key(self, state_key: str) -> None:
         if self._image_key == state_key:

@@ -7,6 +7,7 @@ running the inner renderer again. Callers' `motion` is a pair here: (the inner r
 from __future__ import annotations
 
 from dataclasses import replace
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -44,6 +45,14 @@ class HeaderedRenderer:
     def with_clock(self, on: bool) -> "HeaderedRenderer":
         """A renderer over the same inner one with the clock on or off. It keeps no frame of its own yet."""
         return HeaderedRenderer(self._inner, self._source.with_clock(on))
+
+    def header_key(self, now: datetime) -> object:
+        """What decides the header's look apart from the time; a change means a repaint is due."""
+        return self._source.key(now)
+
+    def add_header_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call `listener` when the header's key may have changed; returns the remover."""
+        return self._source.add_listener(listener)
 
     def repaint(self, now: datetime) -> RenderResult | None:
         """The last inner frame with the header repainted for `now`; None before the first render."""

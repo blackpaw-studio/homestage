@@ -21,6 +21,7 @@ from typing import Protocol
 from PIL import Image
 
 from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S, to_next_minute, wait_dirty
+from director.card.header.watch import HEADER_INTERVAL_S, HeaderWatch
 from director.card.np_layout import APP_FALLBACK
 from director.card.render import RenderResult
 from director.clock import Clock
@@ -80,6 +81,10 @@ class NowPlayingFeed:
         self._rendered_at = 0.0
         self._loop_task: asyncio.Task | None = None
         self._remove_listener: Callable[[], None] | None = None
+        self._full = False  # something other than the header changed: the next frame is a full render
+        self._header_dirty = False
+        self._header_at = 0.0  # when the header was last painted (by a render or a repaint)
+        self._header = HeaderWatch(deps.renderer, deps.clock, self._on_header)
 
     def frame_bytes(self) -> bytes:
         """The latest frame as raw RGB bytes; raises the render error if the last render failed."""
@@ -95,9 +100,11 @@ class NowPlayingFeed:
         if self._error is not None:
             raise self._error
         self._remove_listener = self._deps.live.add_listener(self._on_change)
+        self._header.start()
         self._loop_task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
+        self._header.stop()
         if self._remove_listener is not None:
             self._remove_listener()
             self._remove_listener = None
@@ -108,17 +115,49 @@ class NowPlayingFeed:
 
     def _on_change(self, device_id: str) -> None:
         if device_id == self._device_id:
+            self._full = True
             self._dirty.set()
+
+    def _on_header(self) -> None:
+        """An activity changed (or the list was edited): only the header needs painting."""
+        self._header_dirty = True
+        self._dirty.set()
 
     async def _loop(self) -> None:
         clock = self._deps.clock
         while True:
             await wait_dirty(self._dirty, clock, self._next_tick())
-            wait = self._rendered_at + MIN_RENDER_INTERVAL_S - clock.monotonic()
+            timed = not self._dirty.is_set()  # a timer woke us: the clock or the playing position
+            wait = self._wait_s(clock.monotonic())
             if wait > 0:
-                await clock.sleep(wait)  # changes in the meantime fold into this one render
+                await clock.sleep(wait)  # changes in the meantime fold into this one frame
+            header_only = not timed and self._header_dirty and not self._full
             self._dirty.clear()
+            self._full = self._header_dirty = False
+            if header_only:
+                self._repaint()
+            else:
+                self._render()
+
+    def _wait_s(self, mono: float) -> float:
+        """How long to hold off: a render keeps the frame rate, a header-only repaint keeps its own 1 Hz."""
+        until = self._rendered_at + MIN_RENDER_INTERVAL_S
+        if self._header_dirty and not self._full:
+            until = max(until, self._header_at + HEADER_INTERVAL_S)
+        return until - mono
+
+    def _repaint(self) -> None:
+        try:
+            result = self._header.repaint()
+        except Exception as exc:  # fall back to a full render, which keeps and reports its own failure
+            _LOGGER.warning("now playing header repaint failed: %s", type(exc).__name__)
+            result = None
+        if result is None:
             self._render()
+            return
+        self._header_at = self._deps.clock.monotonic()
+        self._frame = result.image.tobytes()
+        self._error = None
 
     def _next_tick(self) -> float:
         now = self._deps.clock.now()
@@ -129,7 +168,8 @@ class NowPlayingFeed:
         return min(minute, to_next_second(state, now))
 
     def _render(self) -> None:
-        self._rendered_at = self._deps.clock.monotonic()
+        self._rendered_at = self._header_at = self._deps.clock.monotonic()
+        self._header.sync()
         try:
             result = render_now_playing(self._deps, self._device_id)
         except Exception as exc:  # the feeder turns this into the session's failure
