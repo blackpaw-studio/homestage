@@ -847,7 +847,22 @@ async def test_play_now_errors(client, env, error, status, code):
     assert resp.status == status and (await resp.json())["error"] == code
 
 
-@pytest.mark.parametrize("raw", ["{nope", "[]", '{"source_id": 5}', '{"source_id": "x", "extra": 1}'])
+@pytest.mark.parametrize("minutes", [1, 720])
+async def test_play_now_accepts_a_duration_in_range(client, env, minutes):
+    resp = await client.post("/play-now", data=json.dumps({"source_id": "sky", "duration_min": minutes}),
+                             headers={"Content-Type": "application/json"})
+    assert resp.status == 200 and env.control.durations == [minutes]
+
+
+@pytest.mark.parametrize("body", [{"source_id": "sky"}, {"duration_min": None}])
+async def test_play_now_without_a_duration_leaves_the_default(client, env, body):
+    resp = await client.post("/play-now", data=json.dumps(body), headers={"Content-Type": "application/json"})
+    assert resp.status == 200 and env.control.durations == [None]
+
+
+@pytest.mark.parametrize("raw", ["{nope", "[]", '{"source_id": 5}', '{"source_id": "x", "extra": 1}',
+                                 '{"duration_min": 0}', '{"duration_min": 721}', '{"duration_min": 1.5}',
+                                 '{"duration_min": true}', '{"duration_min": "30"}'])
 async def test_play_now_rejects_a_bad_body(client, env, raw):
     resp = await client.post("/play-now", data=raw, headers={"Content-Type": "application/json"})
     assert resp.status == 400 and env.control.calls == []

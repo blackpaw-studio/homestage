@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from director.receiver_runtime import ReceiverNotReady
+from director.rules import MAX_CAP_MIN
 from director.settings import NoSource, UnknownSource
 
 STATUS_FIELDS = (
@@ -26,7 +27,7 @@ STATUS_FIELDS = (
 class DirectorControl(Protocol):
     def status(self) -> Mapping[str, Any]: ...
 
-    async def play_now(self, source_id: str | None = None) -> None: ...
+    async def play_now(self, source_id: str | None = None, duration_min: int | None = None) -> None: ...
 
     async def stop(self) -> None: ...
 
@@ -91,21 +92,27 @@ def _error(status: int, code: str) -> web.Response:
     return web.json_response({"error": code}, status=status)
 
 
-async def _play_now_source(request: web.Request) -> str | None:
-    """The optional JSON body {source_id}; no body (v1 curl) means the default source."""
+async def _play_now_body(request: web.Request) -> tuple[str | None, int | None]:
+    """The optional JSON body {source_id, duration_min}; no body (v1 curl) means the default source and length."""
     if not request.can_read_body:
-        return None
+        return None, None
     if request.content_type != _JSON:
         raise web.HTTPUnsupportedMediaType(text='{"error": "unsupported_media_type"}', content_type=_JSON)
     try:
         payload = await request.json()
     except ValueError:
         raise web.HTTPBadRequest(text='{"error": "bad_json"}', content_type=_JSON) from None
-    source_id = payload.get("source_id") if isinstance(payload, dict) else None
-    if not isinstance(payload, dict) or set(payload) - {"source_id"} or not (
-            source_id is None or isinstance(source_id, str)):
+    if not isinstance(payload, dict) or set(payload) - {"source_id", "duration_min"}:
         raise web.HTTPBadRequest(text='{"error": "bad_body"}', content_type=_JSON)
-    return source_id
+    source_id, duration_min = payload.get("source_id"), payload.get("duration_min")
+    if not (source_id is None or isinstance(source_id, str)) or not (
+            duration_min is None or _is_minutes(duration_min)):
+        raise web.HTTPBadRequest(text='{"error": "bad_body"}', content_type=_JSON)
+    return source_id, duration_min
+
+
+def _is_minutes(value: Any) -> bool:
+    return type(value) is int and 1 <= value <= MAX_CAP_MIN
 
 
 def build_api_app(control: DirectorControl, allowed_hosts: Iterable[str] | None = None) -> web.Application:
@@ -120,9 +127,9 @@ def build_api_app(control: DirectorControl, allowed_hosts: Iterable[str] | None 
         return handler
 
     async def play_now(request: web.Request) -> web.Response:
-        source_id = await _play_now_source(request)
+        source_id, duration_min = await _play_now_body(request)
         try:
-            await control.play_now(source_id)
+            await control.play_now(source_id, duration_min)
         except UnknownSource:
             return _error(404, "unknown_source")
         except NoSource:

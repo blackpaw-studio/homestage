@@ -146,6 +146,7 @@ class _Queued:
 @dataclass(frozen=True)
 class _PlayNow:
     source_id: str
+    duration: timedelta = PLAY_NOW_DURATION
 
 
 @dataclass(frozen=True)
@@ -324,9 +325,10 @@ class Runner:
             return settings.sources[0].id
         raise NoSource("no source to play")
 
-    async def play_now(self, source_id: str | None = None) -> None:
-        """Play a source for an hour above every rule. Raises UnknownSource or NoSource."""
-        await self._command(_PlayNow(self._resolve_source(source_id)))
+    async def play_now(self, source_id: str | None = None, duration_min: int | None = None) -> None:
+        """Play a source for duration_min (default an hour) above every rule. Raises UnknownSource or NoSource."""
+        duration = PLAY_NOW_DURATION if duration_min is None else timedelta(minutes=duration_min)
+        await self._command(_PlayNow(self._resolve_source(source_id), duration))
 
     async def stop(self) -> None:
         await self._command(m.Stop())
@@ -476,7 +478,7 @@ class Runner:
             if isinstance(item.event, m.ResumeReceiver) and item.event.reconfigured:
                 self._error = self._error_at = None
             if isinstance(item.event, _PlayNow):
-                self._set_manual(item.event.source_id)
+                self._set_manual(item.event.source_id, item.event.duration)
             elif isinstance(item.event, _Resume):
                 self._clear_pauses()
             else:
@@ -497,14 +499,14 @@ class Runner:
         self._persisted = replace(p, suppressions=(), skip_until=None)
         self._dirty = True
 
-    def _set_manual(self, source_id: str) -> None:
+    def _set_manual(self, source_id: str, duration: timedelta) -> None:
         """A new Play now, or a longer one when the same source is already starting or playing."""
         now = self._clock.now()
-        until = now + PLAY_NOW_DURATION
+        until = now + duration
         playing = self._playing()
         same = (self._manual is not None and self._manual.source_id == source_id and playing is not None
                 and playing.rule_id == MANUAL and isinstance(self._state, (m.Starting, m.Playing)))
-        self._manual = replace(self._manual, until=until) if same else Manual(source_id, now, until)
+        self._manual = replace(self._manual, until=max(self._manual.until, until)) if same else Manual(source_id, now, until)
         if not isinstance(self._state, m.Halted):
             self._error = self._error_at = None
 

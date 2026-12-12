@@ -114,8 +114,8 @@ class Harness:
         await self.runner.shutdown()
         await asyncio.wait_for(self.task, 1)
 
-    async def play_now(self, source_id=None) -> None:
-        await self.runner.play_now(source_id)
+    async def play_now(self, source_id=None, duration_min=None) -> None:
+        await self.runner.play_now(source_id, duration_min)
         await settle()  # let the start task reach SessionStarted
 
     async def stop(self) -> None:
@@ -354,6 +354,40 @@ async def test_play_now_again_on_the_same_source_extends_without_a_restart(tmp_p
         await h.play_now("sky")
         assert len(h.factory.instances) == 1
         assert h.status()["current"]["until"] == at(FRI, 13, 30)
+
+
+async def test_play_now_with_a_duration_ends_then_rules_resume(tmp_path):
+    async with Harness(tmp_path) as h:
+        await h.play_now("sky", 5)
+        assert h.status()["current"]["until"] == at(FRI, 12, 5)
+        await h.clock.advance(5 * 60)
+        assert h.state == "idle"
+        h.assert_no_resources()
+
+
+async def test_a_shorter_push_on_the_same_source_never_shortens_it(tmp_path):
+    async with Harness(tmp_path) as h:
+        await h.play_now("sky", 120)
+        await h.clock.advance(60)
+        await h.play_now("sky", 5)
+        assert len(h.factory.instances) == 1
+        assert h.status()["current"]["until"] == at(FRI, 14, 0)
+
+
+async def test_a_longer_push_on_the_same_source_extends_it(tmp_path):
+    async with Harness(tmp_path) as h:
+        await h.play_now("sky", 5)
+        await h.clock.advance(60)
+        await h.play_now("sky", 30)
+        assert h.status()["current"]["until"] == at(FRI, 12, 31)
+
+
+async def test_a_push_on_a_different_source_replaces_the_current_one(tmp_path):
+    async with Harness(tmp_path) as h:
+        await h.play_now("sky", 120)
+        await h.play_now("camera", 5)
+        assert h.playing == ("manual", "camera")
+        assert h.status()["current"]["until"] == at(FRI, 12, 5)
 
 
 async def test_play_now_without_a_source_uses_the_first_enabled_rules_source(tmp_path):

@@ -324,7 +324,7 @@ class FakeControl:
     def status(self) -> dict[str, Any]:
         return self._runner.status()
 
-    async def play_now(self, source_id: str | None = None) -> None:
+    async def play_now(self, source_id: str | None = None, duration_min: int | None = None) -> None:
         self.calls.append("play_now")
 
     async def stop(self) -> None:

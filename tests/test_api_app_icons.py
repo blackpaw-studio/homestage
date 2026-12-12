@@ -25,7 +25,7 @@ class _Control:
     def status(self):
         return {}
 
-    async def play_now(self, source_id=None):
+    async def play_now(self, source_id=None, duration_min=None):
         pass
 
     async def stop(self):
