@@ -1,6 +1,6 @@
 # Play now for a set duration
 
-Status: draft, awaiting approval
+Status: approved 2026-12-11
 
 ## Goal
 
