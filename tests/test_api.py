@@ -13,6 +13,7 @@ class FakeControl:
     def __init__(self, state: str = "playing") -> None:
         self.calls: list[str] = []
         self.sources: list[str | None] = []
+        self.durations: list[int | None] = []
         self.state = state
         self.play_error: str | None = None
 
@@ -29,7 +30,7 @@ class FakeControl:
             "internal_debug": {"x": 1},
         }
 
-    async def play_now(self, source_id: str | None = None) -> None:
+    async def play_now(self, source_id: str | None = None, duration_min: int | None = None) -> None:
         from director.settings import NoSource, UnknownSource
 
         if self.play_error == "unknown":
@@ -38,6 +39,7 @@ class FakeControl:
             raise NoSource("no source")
         self.calls.append("play_now")
         self.sources.append(source_id)
+        self.durations.append(duration_min)
 
     async def stop(self) -> None:
         self.calls.append("stop")
