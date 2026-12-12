@@ -298,6 +298,39 @@ Store the printed credentials as a secret, and expose them as `HOMEVIEW_CREDS_FI
 mDNS, so in that case set `device.airplay_service`; see
 [`docs/homeview-airplay-service.yaml`](docs/homeview-airplay-service.yaml) for the shape.
 
+### Play now from Home Assistant
+
+`POST /play-now` puts a source on the TV for a set time, above every rule. `duration_min` is a whole
+number of minutes from 1 to 720 and defaults to 60. When it ends, the rules take over again. A push
+for the source that is already playing only ever extends it, so a motion sensor that fires repeatedly
+keeps it on screen. A push for another source replaces the current one.
+
+```yaml
+# configuration.yaml
+rest_command:
+  homestage_play_now:
+    url: http://192.168.1.10:8780/play-now
+    method: post
+    content_type: application/json
+    payload: '{"source_id": "{{ source_id }}", "duration_min": {{ duration_min }}}'
+```
+
+```yaml
+# automation
+- alias: Doorbell on the TV
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.doorbell
+      to: "on"
+  actions:
+    - action: rest_command.homestage_play_now
+      data:
+        source_id: camera
+        duration_min: 2
+```
+
+The host in the URL must be `api.bind_ip` or appear in `allowed_hosts`, or the request is refused.
+
 ## How it works
 
 ```mermaid
