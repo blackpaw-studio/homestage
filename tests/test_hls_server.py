@@ -75,3 +75,60 @@ async def test_a_hostile_user_agent_cannot_forge_log_lines(client, caplog):
     await client.get("/index.m3u8", headers={"User-Agent": "x\u2028forged line" + "y" * 500})
     (line,) = [r.getMessage() for r in caplog.records if r.name == "director.hls_server"]
     assert "\u2028" not in line and len(line) < 400
+
+
+SESSION = "0123456789abcdef0123456789abcdef"
+OTHER = "fedcba9876543210fedcba9876543210"
+
+
+@pytest.fixture
+async def sessions(aiohttp_client, tmp_path):
+    """A flat root file, one live session dir, and a secret one level above the root."""
+    root = tmp_path / "hls"
+    (root / SESSION).mkdir(parents=True)
+    (root / "index.m3u8").write_text("#EXTM3U\nroot\n")
+    (root / SESSION / "index.m3u8").write_text("#EXTM3U\nsession\n")
+    (root / SESSION / "s0-init.mp4").write_bytes(b"init")
+    (root / SESSION / "s0-index0.m4s").write_bytes(b"seg")
+    (root / SESSION / "src-0").mkdir()
+    (root / SESSION / "src-0" / "index.m3u8").write_text("#EXTM3U\nsource\n")
+    (tmp_path / "secret.txt").write_text("nope")
+    (root / "link").symlink_to(tmp_path, target_is_directory=True)
+    return await aiohttp_client(build_hls_app(str(root)))
+
+
+async def test_a_session_path_serves_that_sessions_files(sessions):
+    resp = await sessions.get(f"/{SESSION}/index.m3u8")
+    assert resp.status == 200 and await resp.text() == "#EXTM3U\nsession\n"
+    assert (await sessions.get(f"/{SESSION}/s0-index0.m4s")).status == 200
+
+
+@pytest.mark.parametrize("path", [f"/{SESSION}/index.m3u8", f"/{SESSION}/s0-init.mp4", f"/{SESSION}/s0-index0.m4s",
+                                  "/index.m3u8"])
+async def test_every_served_file_is_marked_no_cache(sessions, path):
+    assert (await sessions.get(path)).headers["Cache-Control"] == "no-cache"
+
+
+async def test_an_unknown_or_stale_session_is_404_and_never_the_current_files(sessions):
+    assert (await sessions.get(f"/{OTHER}/index.m3u8")).status == 404
+    assert (await sessions.get(f"/{OTHER}/s0-index0.m4s")).status == 404
+
+
+@pytest.mark.parametrize("session", ["src-0", "link", "0123", SESSION.upper(), SESSION + "0"])
+async def test_only_a_server_made_session_id_names_a_session(sessions, session):
+    resp = await sessions.get(f"/{session}/index.m3u8")
+    assert resp.status == 404
+    assert "source" not in await resp.text()
+
+
+@pytest.mark.parametrize("tail", ["../secret.txt", "%2e%2e/secret.txt", "..%2fsecret.txt", "src-0/index.m3u8"])
+async def test_a_session_path_cannot_reach_outside_the_session_dir(sessions, tail):
+    resp = await sessions.get(f"/{SESSION}/{tail}")
+    assert resp.status in (403, 404)
+    assert "nope" not in await resp.text() and "source" not in await resp.text()
+
+
+async def test_a_session_dir_that_is_a_symlink_is_not_served(sessions, tmp_path):
+    (tmp_path / "hls" / OTHER).symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "notes.m3u8").write_text("outside")
+    assert (await sessions.get(f"/{OTHER}/notes.m3u8")).status == 404

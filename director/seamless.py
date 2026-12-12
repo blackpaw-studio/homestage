@@ -134,8 +134,9 @@ class SeamlessDriver:
         self._splicer.open()
         pipe = self._live = self._new_pipe()
         try:
-            url = await pipe.remuxer.start(params)
+            await pipe.remuxer.start(params)
             self._splicer.cut_to(pipe.src_id, pipe.src_dir)
+            url = self._splicer.url()  # the session's own URL, never one the receiver has seen before
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a failed first source is a retryable start failure
@@ -143,7 +144,6 @@ class SeamlessDriver:
             self._enqueue(m.StartFailed(m.StartFailure.REMUX), gen, None)  # its StopSession cleans up
             return
         try:
-            # Every source remuxer answers the served root's URL, which the splicer owns.
             session = await self._sender.play(url)
         except asyncio.CancelledError:
             raise

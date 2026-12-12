@@ -525,11 +525,16 @@ async def test_the_runner_gets_a_splicer_and_per_source_remuxers_and_the_wizard_
     cfg = _cfg(tmp_path)
     services = _build(cfg)
     driver = services.runner._driver
-    assert isinstance(driver._splicer, Splicer) and driver._splicer.source_dir(3) == Path(cfg.hls.out_dir) / "src-3"
-    rmx = driver._source_remuxers(Path(cfg.hls.out_dir) / "src-3")
-    assert isinstance(rmx, Remuxer) and rmx._out_dir == Path(cfg.hls.out_dir) / "src-3"
+    assert isinstance(driver._splicer, Splicer)
+    driver._splicer.open()
+    session_dir = driver._splicer.session_dir
+    assert session_dir.parent == Path(cfg.hls.out_dir) and driver._splicer.source_dir(3) == session_dir / "src-3"
+    assert driver._splicer._base_url == services.slot.base_url  # its URLs follow the receiver slot too
+    rmx = driver._source_remuxers(session_dir / "src-3")
+    assert isinstance(rmx, Remuxer) and rmx._out_dir == session_dir / "src-3"
     assert rmx._card_feeds == services.card_kit.feed and rmx._hold_feeds == services.card_kit.hold_feed
     wizard = services.setup._remuxer
     assert isinstance(wizard, Remuxer) and wizard._out_dir == Path(cfg.hls.out_dir)
     assert rmx._base_url == wizard._base_url  # both follow the receiver slot
+    await driver._splicer.close()
     await services.close()

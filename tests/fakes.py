@@ -682,12 +682,17 @@ class FakeSplicer:
         self.events: list[tuple] = []
         self.fail_cuts = 0
         self.is_open = False
+        self.sessions = 0
 
     def source_dir(self, src_id: int) -> Path:
         return self.root / f"src-{src_id}"
 
+    def url(self) -> str:
+        return f"http://192.0.2.10:8765/session-{self.sessions}/index.m3u8"
+
     def open(self) -> None:
         self.is_open = True
+        self.sessions += 1
         self.events.append(("open",))
 
     def cut_to(self, src_id: int, src_dir: Path) -> None:

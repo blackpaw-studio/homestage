@@ -361,7 +361,7 @@ def build_services(
         tz=cfg.location.zone,
         sender=SlotSender(slot),
         source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
-        splicer=Splicer(Path(cfg.hls.out_dir), clock),
+        splicer=Splicer(Path(cfg.hls.out_dir), clock, base_url=slot.base_url),
         store=StateStore(cfg.state_path),
         clock=clock,
         settings=settings.current,

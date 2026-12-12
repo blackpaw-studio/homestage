@@ -292,3 +292,14 @@ async def test_a_session_start_logs_how_long_ago_the_previous_session_ended(tmp_
         await h.clock.advance(27)
         await h.play_now()
     assert session_start_lines(caplog)[-1] == "session start: source=composite/h264 previous_end=27s"
+
+
+async def test_each_session_is_played_from_its_own_url_and_a_switch_keeps_it(tmp_path):
+    async with SeamlessHarness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
+        first = h.sender.sessions[0].url
+        assert first == h.splicer.url()
+        await h.clock.advance(SLOT)  # a seamless switch inside the session
+        assert h.splicer.url() == first and h.sender.calls == 1
+        await h.stop()
+        await h.play_now()
+        assert h.sender.sessions[-1].url == h.splicer.url() != first
