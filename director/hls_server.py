@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from aiohttp import web
-from aiohttp.typedefs import Handler
 
 CONTENT_TYPES = {
     ".m3u8": "application/vnd.apple.mpegurl",
@@ -30,20 +29,11 @@ def _loggable(value: str | None) -> str:
     return text[:_LOG_FIELD_MAX]
 
 
-@web.middleware
-async def _log_requests(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """One INFO line per request: who asked for what and what they got, to see what the receiver fetches."""
-    status = 500
-    try:
-        response = await handler(request)
-        status = response.status
-        return response
-    except web.HTTPException as exc:
-        status = exc.status
-        raise
-    finally:
-        _LOGGER.info("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), status,
-                     request.remote or "-", _loggable(request.headers.get("User-Agent")))
+async def _log_response(request: web.Request, response: web.StreamResponse) -> None:
+    """One INFO line per request, as the response is prepared: FileResponse settles its real status
+    (304, 206, 416, 404) only then, so a handler or middleware would log a provisional 200."""
+    _LOGGER.info("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), response.status,
+                 request.remote or "-", _loggable(request.headers.get("User-Agent")))
 
 
 def build_hls_app(out_dir: str) -> web.Application:
@@ -74,7 +64,8 @@ def build_hls_app(out_dir: str) -> web.Application:
             raise web.HTTPNotFound()
         return respond(locate(root / session, request.match_info["name"]))
 
-    app = web.Application(middlewares=[_log_requests])
+    app = web.Application()
+    app.on_response_prepare.append(_log_response)
     app.router.add_get("/{name}", serve)  # add_get also answers HEAD
     app.router.add_get("/{session}/{name}", serve_session)
     return app
