@@ -357,12 +357,13 @@ async def test_play_now_again_on_the_same_source_extends_without_a_restart(tmp_p
 
 
 async def test_play_now_with_a_duration_ends_then_rules_resume(tmp_path):
-    async with Harness(tmp_path) as h:
+    lunch = rule("lunch", {"type": "schedule", "days": ["fri"], "start": "12:03", "end": "13:00"})
+    async with Harness(tmp_path, value=settings(lunch)) as h:
         await h.play_now("sky", 5)
+        assert h.playing == ("manual", "sky")
         assert h.status()["current"]["until"] == at(FRI, 12, 5)
         await h.clock.advance(5 * 60)
-        assert h.state == "idle"
-        h.assert_no_resources()
+        assert h.playing == ("lunch", "camera")
 
 
 async def test_a_shorter_push_on_the_same_source_never_shortens_it(tmp_path):

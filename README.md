@@ -312,7 +312,7 @@ rest_command:
     url: http://192.168.1.10:8780/play-now
     method: post
     content_type: application/json
-    payload: '{"source_id": "{{ source_id }}", "duration_min": {{ duration_min }}}'
+    payload: '{"source_id": "{{ source_id }}", "duration_min": {{ duration_min | int(60) }}}'
 ```
 
 ```yaml
@@ -329,7 +329,8 @@ rest_command:
         duration_min: 2
 ```
 
-The host in the URL must be `api.bind_ip` or appear in `allowed_hosts`, or the request is refused.
+The URL's `host:port` must be in `allowed_hosts`, or the request is refused. By default that list already
+includes `api.bind_ip:port`, plus `localhost` and `127.0.0.1` on the same port.
 
 ## How it works
 
