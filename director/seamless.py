@@ -25,7 +25,8 @@ from typing import TYPE_CHECKING, Any
 from director import machine as m
 from director.end_reason import EndReason
 from director.redact import redact_urls
-from director.remuxer import HoldParams, RemuxParams
+from director.clock import Clock
+from director.remuxer import HoldParams, RemuxParams, describe_params
 from director.rules import Source
 from director.settings import EffectiveSettings
 
@@ -51,7 +52,10 @@ class _Pipe:
 class SeamlessDriver:
     def __init__(self, sender: SenderLike, splicer: SplicerLike, source_remuxers: Callable[[Path], RemuxerLike],
                  settings: Callable[[], EffectiveSettings], enqueue: Enqueue,
-                 params_for: Callable[[Source], RemuxParams], start_failure_event: Callable[[Exception], Any]) -> None:
+                 params_for: Callable[[Source], RemuxParams], start_failure_event: Callable[[Exception], Any],
+                 clock: Clock) -> None:
+        self._clock = clock
+        self._closed_at: float | None = None  # when the last session that got as far as a start was closed
         self._sender = sender
         self._splicer = splicer
         self._source_remuxers = source_remuxers
@@ -93,6 +97,8 @@ class SeamlessDriver:
         self._source_gen += 1
         self._live_failed = False
         start_task, self._start_task = self._start_task, None
+        if start_task is not None or self._session is not None:
+            self._closed_at = self._clock.monotonic()
         await _cancel(start_task)
         await self._cancel_pending()
         session, self._session = self._session, None
@@ -123,11 +129,14 @@ class SeamlessDriver:
         if source is None:  # deleted between evaluation and start
             self._enqueue(m.StartFailed(m.StartFailure.ERROR), gen, None)
             return
+        params = self._params_for(source)
+        _LOGGER.info("session start: source=%s previous_end=%s", describe_params(params), self._previous_end_age())
         self._splicer.open()
         pipe = self._live = self._new_pipe()
         try:
-            url = await pipe.remuxer.start(self._params_for(source))
+            await pipe.remuxer.start(params)
             self._splicer.cut_to(pipe.src_id, pipe.src_dir)
+            url = self._splicer.url()  # the session's own URL, never one the receiver has seen before
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a failed first source is a retryable start failure
@@ -135,7 +144,6 @@ class SeamlessDriver:
             self._enqueue(m.StartFailed(m.StartFailure.REMUX), gen, None)  # its StopSession cleans up
             return
         try:
-            # Every source remuxer answers the served root's URL, which the splicer owns.
             session = await self._sender.play(url)
         except asyncio.CancelledError:
             raise
@@ -147,6 +155,11 @@ class SeamlessDriver:
         self._watch(pipe, gen, src_gen)
         _LOGGER.info("session started")
         self._enqueue(m.SessionStarted(), gen, None)
+
+    def _previous_end_age(self) -> str:
+        if self._closed_at is None:
+            return "none"
+        return f"{round(self._clock.monotonic() - self._closed_at)}s"
 
     def _on_ended(self, fut: asyncio.Future, gen: int) -> None:
         """A receiver-side end. While our live source is dead the receiver starves and closes on its

@@ -11,6 +11,7 @@ from director.remuxer import (
     CameraIn,
     CardParams,
     CompositeParams,
+    HoldParams,
     UrlIn,
     composite_argv,
     Remuxer,
@@ -18,6 +19,7 @@ from director.remuxer import (
     StreamParams,
     card_argv,
     ffmpeg_argv,
+    describe_params,
     ffmpeg_input_args,
 )
 from tests.fakes import FakeClock, FakeSpawn, FakeStdin, settle
@@ -950,3 +952,12 @@ async def test_a_stall_longer_than_the_cap_is_not_made_up_with_a_burst_of_frames
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert len(stdin.writes) <= 5.5 * 10 - 40  # about a second's worth was owed back, not all five
+
+
+def test_describe_params_names_the_kind_and_codec_the_receiver_is_sent():
+    assert describe_params(CompositeParams("s", "http://x/", None, None, False)) == "composite/h264"
+    assert describe_params(CardParams("c")) == "card/h264"
+    assert describe_params(HoldParams("h")) == "hold/h264"
+    assert describe_params(StreamParams("http://x/", None)) == "copy/hvc1"
+    crop = CropConfig(x=0, y=0, w=10, h=10)
+    assert describe_params(StreamParams("http://x/", crop)) == "reencode/h264"

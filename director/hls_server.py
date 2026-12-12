@@ -1,7 +1,8 @@
-"""Static HTTP server for the remux output dir: flat HLS files only."""
+"""Static HTTP server for the remux output dir: flat HLS files, flat per-session dirs under it."""
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -14,28 +15,59 @@ CONTENT_TYPES = {
     ".mp4": "video/mp4",
     ".m4s": "video/mp4",
 }
+_LOGGER = logging.getLogger(__name__)
+_LOG_FIELD_MAX = 120  # a logged request path or user agent is cut here
+# The splicer names a session dir with uuid4().hex; only that shape is a session in a URL.
+_SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
 # One path segment, no dot-leading names: rules out traversal and dotfiles.
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+
+
+def _loggable(value: str | None) -> str:
+    """A request-supplied string made safe for one log line: control characters out, length capped."""
+    text = "-" if not value else "".join(c if c.isprintable() else "?" for c in value)
+    return text[:_LOG_FIELD_MAX]
+
+
+async def _log_response(request: web.Request, response: web.StreamResponse) -> None:
+    """One INFO line per request, as the response is prepared: FileResponse settles its real status
+    (304, 206, 416, 404) only then, so a handler or middleware would log a provisional 200."""
+    _LOGGER.info("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), response.status,
+                 request.remote or "-", _loggable(request.headers.get("User-Agent")))
 
 
 def build_hls_app(out_dir: str) -> web.Application:
     root = Path(out_dir).resolve()
 
-    async def serve(request: web.Request) -> web.StreamResponse:
-        name = request.match_info["name"]
+    def locate(directory: Path, name: str) -> Path:
         suffix = Path(name).suffix
         if not _SAFE_NAME.match(name) or suffix not in CONTENT_TYPES:
             raise web.HTTPNotFound()
-        path = (root / name).resolve()
-        if path.parent != root or not path.is_file():
+        # `directory` is built from the resolved root, so it differs from its own resolution when it is a symlink.
+        path = (directory / name).resolve()
+        if directory.resolve() != directory or path.parent != directory or not path.is_file():
             raise web.HTTPNotFound()
-        headers = {"Content-Type": CONTENT_TYPES[suffix]}
-        if suffix == ".m3u8":
-            headers["Cache-Control"] = "no-cache"
+        return path
+
+    def respond(path: Path) -> web.StreamResponse:
+        # Everything is revalidated: a path can be reused (the setup preview's, and a receiver may keep
+        # state per URL), and a validator-carrying 304 on the LAN costs nothing.
+        headers = {"Content-Type": CONTENT_TYPES[path.suffix], "Cache-Control": "no-cache"}
         return web.FileResponse(path, headers=headers)
 
+    async def serve(request: web.Request) -> web.StreamResponse:
+        return respond(locate(root, request.match_info["name"]))
+
+    async def serve_session(request: web.Request) -> web.StreamResponse:
+        session = request.match_info["session"]
+        if not _SESSION_ID.match(session):
+            raise web.HTTPNotFound()
+        return respond(locate(root / session, request.match_info["name"]))
+
     app = web.Application()
+    app.on_response_prepare.append(_log_response)
     app.router.add_get("/{name}", serve)  # add_get also answers HEAD
+    app.router.add_get("/{session}/{name}", serve_session)
     return app
 
 

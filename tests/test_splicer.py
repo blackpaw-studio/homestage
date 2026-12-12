@@ -1,6 +1,7 @@
 """The splicer shell: real files on tmp_path, hand-written source playlists, a fake clock. No ffmpeg."""
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,11 +41,12 @@ async def opened(tmp_path: Path, clock: FakeClock) -> Splicer:
     return splicer
 
 
-async def test_open_empties_the_root(tmp_path, clock):
+async def test_open_leaves_only_an_empty_session_dir_in_the_root(tmp_path, clock):
     (tmp_path / "stale.m4s").write_bytes(b"x")
     (tmp_path / "src-9").mkdir()
     splicer = await opened(tmp_path, clock)
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.iterdir()) == [splicer.session_dir]
+    assert list(splicer.session_dir.iterdir()) == []
     await splicer.close()
 
 
@@ -53,11 +55,11 @@ async def test_the_root_playlist_advances_on_each_poll(tmp_path, clock):
     src = splicer.source_dir(0)
     write_source(src, 0, 2)
     splicer.cut_to(0, src)
-    assert listed(tmp_path) == ["s0-index0.m4s", "s0-index1.m4s"]
+    assert listed(splicer.session_dir) == ["s0-index0.m4s", "s0-index1.m4s"]
     write_source(src, 0, 3)
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index2.m4s"
-    assert (tmp_path / "s0-index2.m4s").read_bytes() == b"src-0-2"
+    assert listed(splicer.session_dir)[-1] == "s0-index2.m4s"
+    assert (splicer.session_dir / "s0-index2.m4s").read_bytes() == b"src-0-2"
     await splicer.close()
 
 
@@ -68,11 +70,11 @@ async def test_a_cut_adds_a_discontinuity_the_new_map_and_links_the_files(tmp_pa
     splicer.cut_to(0, a)
     write_source(b, 0, 2)
     splicer.cut_to(1, b)
-    text = (tmp_path / "index.m3u8").read_text()
+    text = (splicer.session_dir / "index.m3u8").read_text()
     assert '#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="s1-init.mp4"' in text
-    assert (tmp_path / "s1-init.mp4").read_bytes() == b"init-src-1"
-    assert all((tmp_path / name).is_file() for name in listed(tmp_path))
-    assert not any("/" in name for name in listed(tmp_path))
+    assert (splicer.session_dir / "s1-init.mp4").read_bytes() == b"init-src-1"
+    assert all((splicer.session_dir / name).is_file() for name in listed(splicer.session_dir))
+    assert not any("/" in name for name in listed(splicer.session_dir))
     await splicer.close()
 
 
@@ -86,8 +88,8 @@ async def test_evicted_files_disappear_after_the_lag_and_a_spent_source_dir_goes
     for n in range(3, 20):
         write_source(b, max(0, n - 6), min(n, 6))
         await clock.advance(POLL_S)
-    assert not (tmp_path / "s0-index0.m4s").exists()
-    assert not (tmp_path / "s0-init.mp4").exists()
+    assert not (splicer.session_dir / "s0-index0.m4s").exists()
+    assert not (splicer.session_dir / "s0-init.mp4").exists()
     assert not a.exists()  # nothing source 0 published is kept: its pipeline dir is removed
     assert b.exists()
     await splicer.close()
@@ -98,11 +100,12 @@ async def test_close_empties_the_root_and_stops_polling(tmp_path, clock):
     src = splicer.source_dir(0)
     write_source(src, 0, 2)
     splicer.cut_to(0, src)
+    session = splicer.session_dir
     await splicer.close()
     assert list(tmp_path.iterdir()) == []
     write_source(src, 0, 3)
     await clock.advance(POLL_S * 4)
-    assert not (tmp_path / "index.m3u8").exists()
+    assert not (session / "index.m3u8").exists()
 
 
 async def test_a_missing_or_partial_source_playlist_does_not_stop_the_loop(tmp_path, clock):
@@ -116,7 +119,7 @@ async def test_a_missing_or_partial_source_playlist_does_not_stop_the_loop(tmp_p
     await clock.advance(POLL_S)
     write_source(src, 0, 3)
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index2.m4s"
+    assert listed(splicer.session_dir)[-1] == "s0-index2.m4s"
     await splicer.close()
 
 
@@ -140,9 +143,9 @@ async def test_a_file_error_on_one_tick_is_retried_on_the_next(tmp_path, clock):
     write_source(src, 0, 3)
     splicer.fs.failures = 1
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index1.m4s"
+    assert listed(splicer.session_dir)[-1] == "s0-index1.m4s"
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index2.m4s"
+    assert listed(splicer.session_dir)[-1] == "s0-index2.m4s"
     await splicer.close()
 
 
@@ -153,10 +156,43 @@ async def test_cutting_to_a_source_without_a_playlist_raises(tmp_path, clock):
     await splicer.close()
 
 
-async def test_the_url_is_the_root_playlist(tmp_path, clock):
-    splicer = Splicer(tmp_path, clock)
-    assert splicer.url("http://192.0.2.10:8765") == "http://192.0.2.10:8765/index.m3u8"
-    await asyncio.sleep(0)
+async def test_each_session_is_served_from_its_own_dir_under_an_unguessable_id(tmp_path, clock):
+    splicer = await opened(tmp_path, clock)
+    first = splicer.session_dir
+    assert first.parent == tmp_path and re.fullmatch(r"[0-9a-f]{32}", first.name)
+    assert splicer.source_dir(0) == first / "src-0"
+    splicer.open()
+    assert splicer.session_dir != first
+    await splicer.close()
+
+
+async def test_the_url_is_the_sessions_playlist_and_changes_with_each_session(tmp_path, clock):
+    splicer = Splicer(tmp_path, clock, base_url=lambda: "http://192.0.2.10:8765/")
+    splicer.open()
+    first = splicer.url()
+    assert first == f"http://192.0.2.10:8765/{splicer.session_dir.name}/index.m3u8"
+    splicer.open()
+    assert splicer.url() != first
+    await splicer.close()
+
+
+async def test_opening_the_next_session_removes_the_previous_sessions_dir(tmp_path, clock):
+    splicer = await opened(tmp_path, clock)
+    old = splicer.session_dir
+    src = splicer.source_dir(0)
+    write_source(src, 0, 2)
+    splicer.cut_to(0, src)
+    splicer.open()
+    assert not old.exists()
+    assert [p.name for p in tmp_path.iterdir()] == [splicer.session_dir.name]
+    await splicer.close()
+
+
+async def test_a_closed_splicer_has_no_session_dir_to_serve(tmp_path, clock):
+    splicer = await opened(tmp_path, clock)
+    await splicer.close()
+    with pytest.raises(RuntimeError):
+        splicer.session_dir
 
 
 async def test_a_segment_over_the_fixed_target_raises_it_with_a_warning(tmp_path, clock, caplog):
@@ -168,7 +204,7 @@ async def test_a_segment_over_the_fixed_target_raises_it_with_a_warning(tmp_path
     (b / "index.m3u8").write_text((b / "index.m3u8").read_text().replace("#EXTINF:2.000000,", "#EXTINF:7.400000,"))
     with caplog.at_level("WARNING", logger="director.splicer"):
         splicer.cut_to(1, b)
-    assert "#EXT-X-TARGETDURATION:7" in (tmp_path / "index.m3u8").read_text()
+    assert "#EXT-X-TARGETDURATION:7" in (splicer.session_dir / "index.m3u8").read_text()
     assert any("TARGETDURATION" in r.message for r in caplog.records)
     await splicer.close()
 
@@ -191,7 +227,7 @@ async def test_an_unexpected_error_on_one_tick_does_not_stop_the_loop(tmp_path, 
     write_source(src, 0, 3)
     splicer.fs.garbled = 1
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index1.m4s"
+    assert listed(splicer.session_dir)[-1] == "s0-index1.m4s"
     await clock.advance(POLL_S)
-    assert listed(tmp_path)[-1] == "s0-index2.m4s"
+    assert listed(splicer.session_dir)[-1] == "s0-index2.m4s"
     await splicer.close()

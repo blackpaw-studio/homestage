@@ -1,6 +1,8 @@
 """The runner's seamless switching: one AirPlay session across source changes, holds and
 retries inside it, and everything closed when nothing is desired. Fake clock, no sleeps."""
 
+import logging
+
 import pytest
 
 from director.end_reason import EndReason
@@ -270,3 +272,34 @@ async def test_once_a_new_source_is_cut_in_a_receiver_stop_dismisses_again(tmp_p
         h.sender.sessions[0].end(EndReason.RECEIVER_STOPPED)
         await h.clock.advance(1)
         assert h.suppressed() == {"a", "b"} and h.state == "idle"
+
+
+def session_start_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("session start:")]
+
+
+async def test_a_session_start_logs_the_source_kind_and_no_previous_session(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="director.seamless")
+    async with SeamlessHarness(tmp_path, plain("a", "sky")):
+        pass
+    assert session_start_lines(caplog) == ["session start: source=composite/h264 previous_end=none"]
+
+
+async def test_a_session_start_logs_how_long_ago_the_previous_session_ended(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="director.seamless")
+    async with SeamlessHarness(tmp_path, plain("a", "sky")) as h:
+        await h.stop()
+        await h.clock.advance(27)
+        await h.play_now()
+    assert session_start_lines(caplog)[-1] == "session start: source=composite/h264 previous_end=27s"
+
+
+async def test_each_session_is_played_from_its_own_url_and_a_switch_keeps_it(tmp_path):
+    async with SeamlessHarness(tmp_path, rot("a", "camera"), rot("b", "sky")) as h:
+        first = h.sender.sessions[0].url
+        assert first == h.splicer.url()
+        await h.clock.advance(SLOT)  # a seamless switch inside the session
+        assert h.splicer.url() == first and h.sender.calls == 1
+        await h.stop()
+        await h.play_now()
+        assert h.sender.sessions[-1].url == h.splicer.url() != first
