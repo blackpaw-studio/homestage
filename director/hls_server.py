@@ -2,20 +2,46 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from aiohttp import web
+from aiohttp.typedefs import Handler
 
 CONTENT_TYPES = {
     ".m3u8": "application/vnd.apple.mpegurl",
     ".mp4": "video/mp4",
     ".m4s": "video/mp4",
 }
+_LOGGER = logging.getLogger(__name__)
+_LOG_FIELD_MAX = 120  # a logged request path or user agent is cut here
 # One path segment, no dot-leading names: rules out traversal and dotfiles.
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+
+
+def _loggable(value: str | None) -> str:
+    """A request-supplied string made safe for one log line: control characters out, length capped."""
+    text = "-" if not value else "".join(c if c.isprintable() else "?" for c in value)
+    return text[:_LOG_FIELD_MAX]
+
+
+@web.middleware
+async def _log_requests(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """One INFO line per request: who asked for what and what they got, to see what the receiver fetches."""
+    status = 500
+    try:
+        response = await handler(request)
+        status = response.status
+        return response
+    except web.HTTPException as exc:
+        status = exc.status
+        raise
+    finally:
+        _LOGGER.info("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), status,
+                     request.remote or "-", _loggable(request.headers.get("User-Agent")))
 
 
 def build_hls_app(out_dir: str) -> web.Application:
@@ -34,7 +60,7 @@ def build_hls_app(out_dir: str) -> web.Application:
             headers["Cache-Control"] = "no-cache"
         return web.FileResponse(path, headers=headers)
 
-    app = web.Application()
+    app = web.Application(middlewares=[_log_requests])
     app.router.add_get("/{name}", serve)  # add_get also answers HEAD
     return app
 

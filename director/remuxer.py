@@ -95,6 +95,21 @@ class HoldParams:
 RemuxParams = StreamParams | CardParams | CompositeParams | HoldParams
 
 
+def describe_params(params: RemuxParams) -> str:
+    """The kind of source and the codec the receiver gets, for the session-start log line."""
+    match params:
+        case CompositeParams():
+            return "composite/h264"
+        case CardParams():
+            return "card/h264"
+        case HoldParams():
+            return "hold/h264"
+        case StreamParams(crop=None):
+            return "copy/hvc1"
+        case StreamParams():
+            return "reencode/h264"
+
+
 class CardFeedLike(Protocol):
     async def start(self) -> None: ...
 

@@ -1,5 +1,7 @@
 """Static HLS server for the remux output dir."""
 
+import logging
+
 import pytest
 
 from director.hls_server import build_hls_app
@@ -55,3 +57,21 @@ async def test_missing_file_and_unknown_type_are_404(client, tmp_path):
 async def test_only_get_and_head(client):
     assert (await client.head("/index.m3u8")).status == 200
     assert (await client.post("/index.m3u8")).status == 405
+
+
+async def test_each_request_is_logged_as_one_line_with_path_status_and_agent(client, caplog):
+    caplog.set_level(logging.INFO, logger="director.hls_server")
+    await client.get("/index.m3u8", headers={"User-Agent": "AppleCoreMedia/1.0"})
+    await client.get("/index9.m4s")
+    lines = [r.getMessage() for r in caplog.records if r.name == "director.hls_server"]
+    assert len(lines) == 2
+    assert all("\n" not in line for line in lines)
+    assert "/index.m3u8" in lines[0] and "200" in lines[0] and "AppleCoreMedia/1.0" in lines[0]
+    assert "/index9.m4s" in lines[1] and "404" in lines[1]
+
+
+async def test_a_hostile_user_agent_cannot_forge_log_lines(client, caplog):
+    caplog.set_level(logging.INFO, logger="director.hls_server")
+    await client.get("/index.m3u8", headers={"User-Agent": "x\u2028forged line" + "y" * 500})
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "director.hls_server"]
+    assert "\u2028" not in line and len(line) < 400

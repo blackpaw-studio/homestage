@@ -176,7 +176,7 @@ class Runner:
     ) -> None:
         # The driver owns the one AirPlay session and the per-source pipelines behind it.
         self._driver = SeamlessDriver(sender, splicer, source_remuxers, settings, self._enqueue,
-                                      remux_params, self._start_failure_event)
+                                      remux_params, self._start_failure_event, clock)
         self._tz = tz
         self._settings = settings
         self._sun = sun
