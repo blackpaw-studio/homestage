@@ -1174,3 +1174,31 @@ async def test_a_camera_streams_snapshot_is_the_cameras_still(client, env):
     assert env.grabber.calls == [] and env.pictures.requests[-1] == "camera.printer"
     env.pictures.picture = None
     assert (await client.get("/api/snapshot?source_id=printer")).status == 502
+
+
+# ---- weather -----------------------------------------------------------------------
+
+WEATHER_KEY = "SENTINEL-weather-key-1234"
+
+
+async def weather_after(client, version, weather) -> dict:
+    resp = await put(client, body(version, weather=weather))
+    assert resp.status == 200, await resp.text()
+    return (await resp.json())["settings"]["weather"]
+
+
+async def test_the_pirate_weather_key_is_write_only_over_the_api(client, env):
+    saved = await weather_after(client, 0, {"provider": "auto", "pirate_weather_key": WEATHER_KEY})
+    assert saved == {"provider": "auto", "key_set": True, "key_hint": WEATHER_KEY[-4:]}
+    got = await (await client.get("/api/settings")).text()
+    assert WEATHER_KEY not in got and json.loads(got)["settings"]["weather"]["key_set"] is True
+    kept = await weather_after(client, 1, {"provider": "open-meteo"})
+    assert kept["key_set"] is True and env.store.current().weather.pirate_weather_key == WEATHER_KEY
+    cleared = await weather_after(client, 2, {"provider": "open-meteo", "pirate_weather_key": ""})
+    assert cleared["key_set"] is False and env.store.current().weather.pirate_weather_key is None
+
+
+async def test_a_malformed_weather_key_is_422_without_echoing_it(client, env):
+    resp = await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": "bad key " + WEATHER_KEY}))
+    text = await resp.text()
+    assert resp.status == 422 and "weather.pirate_weather_key" in text and WEATHER_KEY not in text

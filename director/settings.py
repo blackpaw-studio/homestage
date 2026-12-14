@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError, field_validator
 
 from director.activities.model import TEMPLATE_TYPES, Activity, ActivityPatch, activity_to_dict, is_virtual
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
+from director.weather.config import Provider, WeatherSettings
+from director.weather.config import check_key as check_weather_key
 from director.rules import (
     MAX_OFFSET_MIN,
     MAX_URL_LENGTH,
@@ -92,6 +94,7 @@ class EffectiveSettings:
     weather_alerts_seeded: bool = False  # the default "Weather alerts" activity has been offered once (or not covered)
     compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
     location: LocationConfig | None = None  # the web override of the YAML location; None while unset
+    weather: WeatherSettings = WeatherSettings()  # the rain provider and the Pirate Weather key
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -189,6 +192,25 @@ class LocationPatch(_Model):
     tz: StrictStr
 
 
+class WeatherPatch(_Model):
+    """`pirate_weather_key` is write-only: absent or null keeps the stored key, "" removes it. `key_set` and
+    `key_hint` are what GET returns in its place; they are accepted so a GET body can be sent straight back, and
+    ignored. Absent `provider` keeps the current one."""
+
+    provider: Provider | None = None
+    pirate_weather_key: StrictStr | None = Field(default=None, repr=False)
+    key_set: StrictBool | None = None
+    key_hint: StrictStr | None = None
+
+    @field_validator("pirate_weather_key")
+    @classmethod
+    def _key_shape(cls, value: str | None) -> str | None:
+        message = None if not value else check_weather_key(value)
+        if message:
+            raise ValueError(message)  # never the value: pydantic echoes only this text into the field error
+        return value
+
+
 class SettingsPatch(_Model):
     enabled: StrictBool
     retry_count: StrictInt
@@ -209,6 +231,8 @@ class SettingsPatch(_Model):
     compact_rotate_s: StrictInt | None = None
     # Absent keeps the current override; null clears it back to the YAML location.
     location: LocationPatch | None = None
+    # Absent or null keeps the current weather settings.
+    weather: WeatherPatch | None = None
 
 
 class _WindowV1(_Model):
@@ -277,6 +301,10 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "compact_rotate_s": settings.compact_rotate_s}
     loc = settings.location
     location = {} if loc is None else {"location": {"lat": loc.lat, "lon": loc.lon, "tz": loc.tz}}
+    weather = settings.weather
+    weather_block = {} if weather.is_default else {"weather": {
+        "provider": weather.provider, "key_set": weather.pirate_weather_key is not None,
+        "key_hint": weather.key_hint}}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -290,6 +318,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **seeded,  # and while false
         **compact,  # and at its default
         **location,  # and while unset
+        **weather_block,  # and at its default
     }
 
 
@@ -299,6 +328,9 @@ def to_file_dict(settings: EffectiveSettings) -> dict:
     tiles = settings.map_tiles
     data["map_tiles"] = {"url_template": tiles.url_template, "attribution": tiles.attribution,
                          "api_key": tiles.api_key}
+    weather = settings.weather
+    if not weather.is_default:
+        data["weather"] = {"provider": weather.provider, "pirate_weather_key": weather.pirate_weather_key}
     return data
 
 
@@ -526,6 +558,15 @@ def _check_location(patch: SettingsPatch, current: EffectiveSettings | None,
         return kept
 
 
+def _check_weather(patch: SettingsPatch, current: EffectiveSettings | None) -> WeatherSettings:
+    kept = current.weather if current is not None else WeatherSettings()
+    weather = patch.weather
+    if weather is None:
+        return kept
+    key = kept.pirate_weather_key if weather.pirate_weather_key is None else (weather.pirate_weather_key or None)
+    return WeatherSettings(provider=weather.provider or kept.provider, pirate_weather_key=key)
+
+
 def _check_storefront(patch: SettingsPatch, current: EffectiveSettings | None, errors: dict[str, str]) -> str:
     kept = current.icon_storefront if current is not None else DEFAULT_STOREFRONT
     if patch.icon_storefront is None:
@@ -629,6 +670,7 @@ def validate(
     activities = _check_activities(patch, current, errors)
     compact_rotate_s = _check_compact_rotate(patch, current, errors)
     location = _check_location(patch, current, errors)
+    weather = _check_weather(patch, current)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -646,6 +688,7 @@ def validate(
         weather_alerts_seeded=seeded,
         compact_rotate_s=compact_rotate_s,
         location=location,
+        weather=weather,
     )
 
 
