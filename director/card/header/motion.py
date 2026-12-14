@@ -171,4 +171,8 @@ class MotionTracker:
         return target if motion is None else pose_at(motion, now)
 
     def animating(self, now: float) -> bool:
-        return self._motion is not None and not settled(self._motion, now)
+        """Whether a motion is still owed a paint at rest. `now` is deliberately not consulted: a paint takes
+        time, so the clock is later than the one the last frame was sampled at, and a motion that looks settled
+        here may have been painted mid-way. `pose` drops the motion on the call that finds it settled, so the
+        rest pose is always painted once before this goes false."""
+        return self._motion is not None
