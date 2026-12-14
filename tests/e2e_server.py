@@ -335,7 +335,7 @@ class FakeControl:
         self.calls.append("skip_today")
         now = self._clock.now()
         self._runner._persisted = replace(
-            self._runner._persisted, skip_until=next_local_midnight(now, self._runner._tz))
+            self._runner._persisted, skip_until=next_local_midnight(now, self._runner._tz()))
 
     async def resume(self) -> None:
         self.calls.append("resume")
@@ -385,9 +385,9 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     ha_now_playing = HaNowPlaying(ha, FakeMediaArt(), clock, lambda: None, lambda: store.current().ha_players())
     hub = NowPlayingHub(now_playing, ha_now_playing)
     runner = Runner(
-        tz=cfg.location.zone, sender=Unused(), source_remuxers=Unused(), splicer=Unused(),  # type: ignore[arg-type]
+        tz=lambda: cfg.location.zone, sender=Unused(), source_remuxers=Unused(), splicer=Unused(),  # type: ignore[arg-type]
         store=StateStore(cfg.state_path), clock=clock, settings=store.current,
-        sun=AstralSun(cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=hub,
+        sun=AstralSun(lambda: cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=hub,
     )
     control = FakeControl(runner, clock)
     snapshots = SnapshotCache(FakeGrabber(jpeg), clock)
@@ -432,7 +432,7 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
         ha_now_playing.reconcile()
     install_v2(app, control, ApiV2(cfg, store, snapshots, web_root, "e2e", ha, card_kit=kit,
                                    card_snapshots=CardSnapshots(kit, clock),
-                                   card_replay=CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone),
+                                   card_replay=CardReplay(kit, HistoryCache(ha, clock), clock, lambda: cfg.location.zone),
                                    receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                    after_save=after_save))
     install_app_icons(app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))

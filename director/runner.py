@@ -164,7 +164,7 @@ def _window_dict(start: datetime | None, end: datetime | None) -> dict | None:
 class Runner:
     def __init__(
         self,
-        tz: tzinfo,
+        tz: Callable[[], tzinfo],
         sender: SenderLike,
         source_remuxers: Callable[[Path], RemuxerLike],
         splicer: SplicerLike,
@@ -217,7 +217,7 @@ class Runner:
 
     def _inputs(self) -> Inputs:
         p = self._persisted
-        return Inputs(self._settings(), self._sun, self._tz, self._ha_history, p.suppressions, p.skip_until,
+        return Inputs(self._settings(), self._sun, self._tz(), self._ha_history, p.suppressions, p.skip_until,
                       self._manual, self._rotation)
 
     def _playing(self) -> Desired | None:
@@ -270,7 +270,7 @@ class Runner:
         skip = inputs.skip_until if inputs.skip_until is not None and inputs.skip_until > now else None
         skipped = isinstance(state, m.Idle) and skip is not None
         upcoming = next_fire(now, inputs, playing.rule_id if playing else None)
-        today = now.astimezone(self._tz).date()
+        today = now.astimezone(self._tz()).date()
         show = self._persisted.last_show
         return {
             "state": "backoff_today" if skipped else _STATE_NAMES[type(state)],
@@ -562,7 +562,7 @@ class Runner:
             case m.ClearManual():
                 self._manual = None
             case m.SetSkip():
-                self._persisted = replace(self._persisted, skip_until=next_local_midnight(now, self._tz))
+                self._persisted = replace(self._persisted, skip_until=next_local_midnight(now, self._tz()))
                 self._dirty = True
             case m.ReportError(message=message):
                 self._error = redact_urls(message)

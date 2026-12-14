@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from zoneinfo import ZoneInfo
 from PIL import Image
 
 from director.card.history import HistoryCache
@@ -97,7 +98,8 @@ class Ha(FakeHaView):
 
 
 class Env:
-    def __init__(self, ha=None, records=None, rules=(RULE,), card=CARD, renderer=None) -> None:
+    def __init__(self, ha=None, records=None, rules=(RULE,), card=CARD, renderer=None, zone=TZ) -> None:
+        self.zone = zone  # tests reassign it to move the home
         self.clock = FakeClock(NOW)
         self.history = FakeHistory(records)
         self.tiles, self.images = Tiles(), Images()
@@ -109,7 +111,7 @@ class Env:
                                      map_tiles=TILES)
         kit = CardKit(renderer=self.renderer, ha=self.ha, images=self.images, tiles=self.tiles, clock=self.clock,
                       settings=lambda: settings, key_env=None, environ={})
-        self.replay = CardReplay(kit, HistoryCache(self.history, self.clock), self.clock, TZ)
+        self.replay = CardReplay(kit, HistoryCache(self.history, self.clock), self.clock, lambda: self.zone)
 
     @property
     def content(self):
@@ -179,6 +181,16 @@ def test_validate_range_rejects_unparseable_ends():
 def test_the_replay_tag_reads_the_weekday_and_clock_time_in_the_directors_zone():
     from director.card.replay_paint import replay_label
     assert replay_label(datetime(2026, 12, 5, 23, 52, tzinfo=timezone.utc), TZ) == "Replay · Sat 6:52 PM"
+
+
+async def test_the_replay_tag_follows_a_zone_change():
+    env = Env()
+    before = await env.replay.frame("delivery", T)
+    env.zone = ZoneInfo("America/Denver")
+    after = await env.replay.frame("delivery", T)
+    reference = await Env(zone=ZoneInfo("America/Denver")).replay.frame("delivery", T)
+    assert after.tobytes() != before.tobytes()
+    assert after.tobytes() == reference.tobytes()
 
 
 def test_the_replay_tag_paints_a_copy_and_leaves_the_frame_alone():

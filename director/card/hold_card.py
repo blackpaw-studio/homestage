@@ -42,7 +42,7 @@ class _View:
         return lambda: None
 
 
-def hold_card_feed(renderer: Renderer, clock: Clock, tz: tzinfo, label: str) -> CardFeed:
+def hold_card_feed(renderer: Renderer, clock: Clock, tz: Callable[[], tzinfo], label: str) -> CardFeed:
     """A feed of the hold card for the source named `label`. `tz` is accepted for symmetry with
     the test card; the card shows no time."""
     source = CardSource(id="hold-card", name="Hold card", kind="card", card=_card(label))

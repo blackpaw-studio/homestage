@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
 
@@ -151,6 +152,9 @@ class HaStates(Protocol):
     @property
     def home(self) -> Home | None: ...
 
+    @property
+    def home_time_zone(self) -> str | None: ...
+
     def add_listener(self, listener: Listener) -> Callable[[], None]: ...
 
     def set_entities(self, entity_ids: Iterable[str]) -> None: ...
@@ -177,6 +181,7 @@ class NullHa:
     connected = False
     status = UNCONFIGURED
     home = None
+    home_time_zone = None
 
     def states(self) -> Mapping[str, str]:
         return {}
@@ -229,6 +234,18 @@ def _home(raw: object) -> Home | None:
     return float(lat), float(lon)
 
 
+def _home_zone(raw: object) -> str | None:
+    """HA's `time_zone` from a get_config result, if it is an IANA zone this machine knows."""
+    zone = raw.get("time_zone") if isinstance(raw, dict) else None
+    if not isinstance(zone, str) or not zone:
+        return None
+    try:
+        ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    return zone
+
+
 class HaClient:
     def __init__(
         self,
@@ -248,6 +265,7 @@ class HaClient:
         self._entities: frozenset[str] = frozenset()
         self._data: dict[str, EntityData] = {}
         self._home: Home | None = None
+        self._home_zone: str | None = None
         self._listeners: dict[int, Listener] = {}
         self._listener_ids = 0
         self._catalog: tuple[Entity, ...] | None = None
@@ -287,6 +305,11 @@ class HaClient:
     def home(self) -> Home | None:
         """HA's configured home location from get_config, or None."""
         return self._home
+
+    @property
+    def home_time_zone(self) -> str | None:
+        """HA's configured time zone from get_config, or None when it has none we can use."""
+        return self._home_zone
 
     def add_listener(self, listener: Listener) -> Callable[[], None]:
         """Call `listener` on connect, disconnect and any tracked state or attribute change.
@@ -423,9 +446,10 @@ class HaClient:
         except _Refused:
             pass  # the picker stays on its old list; rules still get states from the subscription
         try:
-            self._home = _home(await self._call({"type": "get_config"}))
+            config = await self._call({"type": "get_config"})
+            self._home, self._home_zone = _home(config), _home_zone(config)
         except _Refused:
-            self._home = None
+            self._home, self._home_zone = None, None
         self._data = self._seed(raw_states)
         await self._resubscribe()
         self._connected = True

@@ -107,9 +107,9 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
     from unittest.mock import MagicMock
 
     from director.__main__ import build_card_kit
-    from director.card.header.renderer import HeaderedRenderer
+    from director.card.header.renderer import HeaderedRenderer, LiveRenderer
 
-    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ, tz=TZ.key), output_size=None, state_path=str(tmp_path / "state.json"),
                           map_tiles=None,
                           logo_hosts=("a.espncdn.com",))
     kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",
@@ -118,7 +118,7 @@ def test_the_production_card_kit_puts_the_header_on_every_renderer(tmp_path) -> 
     assert kit.new_renderer is not None and kit.new_panel_renderer is not None
     for renderer in (kit.renderer, kit.panel_renderer, kit.now_playing.renderer(), kit.now_playing.preview,
                      kit.new_renderer(), kit.new_panel_renderer()):
-        assert isinstance(renderer, HeaderedRenderer)
+        assert isinstance(renderer, (HeaderedRenderer, LiveRenderer))  # the previews are live: they follow the zone
     assert kit.new_renderer() is not kit.new_renderer()  # one per feed
 
 
@@ -129,7 +129,7 @@ def test_previews_and_replays_draw_no_island_but_feeds_do(tmp_path) -> None:
 
     from director.__main__ import build_card_kit
 
-    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ), output_size=None, state_path=str(tmp_path / "state.json"),
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ, tz=TZ.key), output_size=None, state_path=str(tmp_path / "state.json"),
                           map_tiles=None,
                           logo_hosts=("a.espncdn.com",))
     kit = build_card_kit(cfg, MagicMock(), FakeClock(START), MagicMock(), {}, MagicMock(), "test",

@@ -32,7 +32,7 @@ def test_the_reserved_id_can_never_be_a_saved_source():
 async def test_the_card_names_the_pairing_the_address_and_the_time_without_seconds():
     renderer = Recording(272)
     clock = FakeClock(T0)
-    feed = test_card_feed(renderer, clock, NY, lambda: TestCardInfo("HomeStage (test)", "192.0.2.15"))
+    feed = test_card_feed(renderer, clock, lambda: NY, lambda: TestCardInfo("HomeStage (test)", "192.0.2.15"))
     await feed.start()
     try:
         assert len(feed.frame_bytes()) == 272 * 272 * 3
@@ -59,8 +59,23 @@ async def test_cardkit_routes_the_reserved_id_to_the_test_card():
                                  map_tiles=MapTiles("https://t.example/{z}/{x}/{y}.png", "© T"))
     kit = CardKit(renderer=renderer, ha=None, images=None, tiles=None, clock=clock, settings=lambda: settings,
                   key_env=None, environ={},
-                  test_card=lambda: test_card_feed(renderer, clock, NY, lambda: TestCardInfo("Stage", "192.0.2.15")))
+                  test_card=lambda: test_card_feed(renderer, clock, lambda: NY, lambda: TestCardInfo("Stage", "192.0.2.15")))
     feed = kit.feed(TEST_CARD_ID)
     await feed.start()
     await feed.stop()
     assert renderer.contents[-1].fields[0].value == "Stage"
+
+
+async def test_the_time_follows_a_zone_change_while_the_feed_runs():
+    zone = {"now": NY}
+    renderer = Recording(272)
+    clock = FakeClock(T0)
+    feed = test_card_feed(renderer, clock, lambda: zone["now"], lambda: TestCardInfo("Stage", "192.0.2.15"))
+    await feed.start()
+    try:
+        assert renderer.contents[-1].fields[2].value == "8:21 PM"
+        zone["now"] = ZoneInfo("America/Denver")
+        await clock.advance(60)
+        assert renderer.contents[-1].fields[2].value == "6:22 PM"
+    finally:
+        await feed.stop()

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from director.nws.fetch import NwsFetchFailed, NwsReply
+from director.config import LocationConfig
+from director.nws.fetch import NwsFetchFailed, NwsReply, alerts_url
 from director.nws.poller import POLL_S, STALE_S, NwsAlerts
 from tests.fakes import FakeClock, settle
 
@@ -15,7 +16,9 @@ START = datetime(2026, 12, 14, 18, 0, tzinfo=timezone.utc)
 FIXTURES = Path(__file__).parent / "fixtures" / "nws"
 MIXED = (FIXTURES / "alerts_mixed.json").read_bytes()
 NONE = (FIXTURES / "alerts_none.json").read_bytes()
-URL = "https://example.test/alerts/active?point=41,-122.4"
+HOME = LocationConfig(lat=41.0, lon=-122.4, tz="America/Los_Angeles")
+MOVED = LocationConfig(lat=41.2, lon=-122.6, tz="America/Denver")
+URL = alerts_url(HOME.lat, HOME.lon)
 
 
 class Script:
@@ -37,7 +40,8 @@ class Rig:
     def __init__(self, fetch, wanted=True) -> None:
         self.clock = FakeClock(START)
         self.wanted = wanted
-        self.alerts = NwsAlerts(fetch, self.clock, URL, lambda: self.wanted)
+        self.location = HOME
+        self.alerts = NwsAlerts(fetch, self.clock, lambda: self.location, lambda: self.wanted)
         self.heard = 0
         self.alerts.add_listener(self._hear)
         self.task: asyncio.Task | None = None
@@ -148,3 +152,55 @@ async def test_a_failure_streak_is_logged_once(rig_for, caplog):
     await rig.clock.advance(POLL_S * 4)
     failures = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(failures) == 1
+
+
+async def test_a_location_change_drops_the_old_alerts_at_once_and_the_next_poll_uses_the_new_point(rig_for):
+    fetch = Script(ok(), ok(NONE))
+    rig = await rig_for(fetch)
+    assert rig.alerts.entity("nws.alerts").state == "5" and rig.heard == 1
+    rig.location = MOVED
+    rig.alerts.location_changed()
+    assert rig.alerts.entity("nws.alerts") is None
+    await settle()
+    assert fetch.calls == [URL, alerts_url(MOVED.lat, MOVED.lon)]
+    assert rig.alerts.entity("nws.alerts").state == "0"
+
+
+async def test_listeners_hear_unavailable_when_the_location_changes_while_nothing_is_wanted(rig_for):
+    rig = await rig_for(Script(ok()))
+    rig.wanted = False
+    rig.location = MOVED
+    rig.alerts.location_changed()
+    await settle()
+    assert rig.alerts.entity("nws.alerts") is None
+    assert rig.heard == 2  # alerts, then unavailable
+
+
+class Gate:
+    """A fetch that holds each reply until released, so a poll can be in flight across a change."""
+
+    def __init__(self, *replies) -> None:
+        self.replies = list(replies)
+        self.calls: list[str] = []
+        self.release = [asyncio.Event() for _ in replies]
+
+    async def __call__(self, url: str) -> NwsReply:
+        index = len(self.calls)
+        self.calls.append(url)
+        await self.release[index].wait()
+        return self.replies[index]
+
+
+async def test_a_poll_that_started_at_the_old_point_is_thrown_away_when_it_finishes_after_a_change(rig_for):
+    fetch = Gate(ok(MIXED), ok(NONE))
+    rig = await rig_for(fetch)
+    assert fetch.calls == [URL]  # in flight at the old point
+    rig.location = MOVED
+    rig.alerts.location_changed()
+    fetch.release[0].set()
+    await settle()
+    assert rig.alerts.entity("nws.alerts") is None  # the old place's alerts never landed
+    assert fetch.calls == [URL, alerts_url(MOVED.lat, MOVED.lon)]
+    fetch.release[1].set()
+    await settle()
+    assert rig.alerts.entity("nws.alerts").state == "0"

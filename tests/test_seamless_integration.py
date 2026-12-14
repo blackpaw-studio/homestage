@@ -73,7 +73,7 @@ class Rig(Harness):
         self.out = tmp_path / "hls"
         self.pipes: list[WritingRemuxer] = []
         self.splicer = CountingSplicer(self.out, self.clock, poll_s=SEGMENT_S / 2, base_url=lambda: "http://192.0.2.10:8765")
-        self.runner = Runner(NY, self.sender, self._pipe, self.splicer, self.store, self.clock, self.settings,
+        self.runner = Runner(lambda: NY, self.sender, self._pipe, self.splicer, self.store, self.clock, self.settings,
                              FakeSun(NY), self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, now_playing=self.now_playing)
         self.ha.on_change = self.runner.ha_changed
         self.seqs: list[int] = []

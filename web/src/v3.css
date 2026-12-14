@@ -195,6 +195,7 @@ li.is-drag-origin { background: rgb(0 0 0 / 0.25); }
 .select:hover { background-color: var(--fill-2); }
 .list input[type="time"] { width: 128px; padding: 0 10px; text-align: right; }
 .list input.text { width: 240px; padding: 0 12px; text-align: right; }
+.list .select.loc-field { width: 240px; } /* Settings › Location: the zone select matches the coordinate inputs */
 .select:focus, .list input[type="time"]:focus, .list input.text:focus { outline: none; background-color: var(--fill-2); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.5); }
 .list input.text[aria-invalid="true"], .select[aria-invalid="true"] { background-color: var(--red-soft); box-shadow: 0 0 0 1.5px var(--red); }
 .list input::placeholder { color: rgb(235 235 245 / 0.62); } /* ≥4.5:1 on an input fill */

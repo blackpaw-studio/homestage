@@ -165,7 +165,7 @@ class Env:
                       now_playing=NowPlayingKit(live=FakeLive(), renderer=lambda: NowPlayingRenderer(1088, tz),
                                                 preview=NowPlayingRenderer(1088, tz)))
         self.card_snapshots = CardSnapshots(kit, clock)
-        self.card_replay = CardReplay(kit, HistoryCache(self.ha, clock), clock, self.cfg.location.zone)
+        self.card_replay = CardReplay(kit, HistoryCache(self.ha, clock), clock, lambda: self.cfg.location.zone)
         app = build_api_app(self.control)
         install_v2(app, self.control, ApiV2(self.cfg, self.store, self.cache, self.web_root, "1.2.3", self.ha,
                                             card_kit=kit, card_snapshots=self.card_snapshots,
@@ -225,6 +225,8 @@ async def test_get_settings_has_the_contract_shape(client):
         "device_name": "HomeView", "device_ip": "192.168.1.50",
         "output_size": {"w": 1088, "h": 1088},
         "location": {"lat": 41.004081, "lon": -122.4014, "tz": "America/Los_Angeles"},
+        "location_source": "config",
+        "location_default": {"lat": 41.004081, "lon": -122.4014, "tz": "America/Los_Angeles"},
         "frame_sizes": {"camera": None},
         "ha": "connected",
         "ha_host": None,
@@ -232,6 +234,18 @@ async def test_get_settings_has_the_contract_shape(client):
         "map_key_from_env": False,
         "rotate_interval_effective_s": 300,
     }
+
+
+async def test_info_reports_a_saved_location_as_effective_and_keeps_the_config_default(client):
+    moved = {"lat": 41.2, "lon": -122.6, "tz": "America/Denver"}
+    assert (await put(client, body(0, location=moved))).status == 200
+    data = await (await client.get("/api/settings")).json()
+    assert data["settings"]["location"] == moved
+    assert data["info"]["location"] == moved and data["info"]["location_source"] == "settings"
+    assert data["info"]["location_default"]["tz"] == "America/Los_Angeles"
+    assert (await put(client, body(1, location=None))).status == 200
+    info = (await (await client.get("/api/settings")).json())["info"]
+    assert info["location_source"] == "config" and info["location"] == info["location_default"]
 
 
 async def test_info_reports_the_stored_interval_as_the_effective_one(client):

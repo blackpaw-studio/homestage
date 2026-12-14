@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
@@ -23,6 +24,7 @@ from director.activities.router import EntityRouter
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
+from director.api_location import install_location
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
 from director.app_icons.lookup import ItunesLookup
@@ -35,6 +37,7 @@ from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
+from director.card.header.renderer import LiveRenderer
 from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit, with_header
@@ -60,7 +63,9 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
-from director.nws.fetch import NwsFetch, alerts_url, points_url
+from director.geocode import GeocodeFetch, http_geocode_fetch
+from director.location import LiveLocation, LocationSource
+from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
@@ -240,11 +245,16 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    environ: Mapping[str, str], http: LazyHttp, version: str,
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
                    icons: IconSource | None = None, images: HaImages | None = None,
-                   camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None) -> CardKit:
+                   camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None,
+                   location: LocationSource | None = None) -> CardKit:
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures. `virtual` maps a
-    reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only."""
+    reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only. `location`
+    is the home as it is now (default: the config's): every renderer, feed and preview takes its zone from it when
+    it is built, and the shared previews rebuild when it moves."""
+    where = location or (lambda: cfg.location)
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
-    size, tz = card_size(cfg).w, cfg.location.zone
+    size = card_size(cfg).w
+    zone = lambda: where().zone  # noqa: E731
     # One board for every feed: edits reach them all.
     board = ActivityBoard(lambda: settings.current().activities, EntityRouter(ha, virtual or {}))
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
@@ -252,14 +262,18 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
     def new_renderer() -> Renderer:
+        tz = zone()
         return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation)
+
+    def plain_for(tz: ZoneInfo) -> Renderer:
+        return with_header(CardRenderer(size, tz), tz)
 
     def plain_renderer() -> Renderer:
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
         or a replay is not "now", so it must not show the live activity or touch the board's reason log."""
-        return with_header(CardRenderer(size, tz), tz)
+        return plain_for(zone())
 
-    renderer = plain_renderer()  # previews and one-off frames; each feed gets its own
+    renderer = LiveRenderer(plain_for, where)  # previews and one-off frames; each feed gets its own
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
@@ -267,17 +281,18 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
-        renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock, logos, rotation),
-        preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
+        renderer=lambda: with_header(NowPlayingRenderer(size, zone(), icons), zone(), board, clock, logos, rotation),
+        preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz, icons), tz), where))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
-                   panel_renderer=with_header(PanelCardRenderer(tz), tz),
+                   panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
-                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock, logos, rotation),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock, logos, rotation),
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,
+                                                          rotation),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
-                   test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),
-                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, cfg.location.zone, label),
+                   test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info),
+                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, zone, label),
                    now_playing=np_kit, board=board)
 
 
@@ -338,6 +353,7 @@ def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
+    geocode_fetch: GeocodeFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -345,6 +361,7 @@ def build_services(
     makes the boot receiver playable (serve does this before the runner starts)."""
     check_environment()  # fail fast, even before a receiver is set up
     settings = SettingsStore(cfg.resolved_settings_path, cfg)
+    location = LiveLocation(cfg.location, settings.current)  # the home now: the web override over the config
     runner: Runner | None = None
     env = os.environ if environ is None else environ
     ha, connector = build_ha(cfg, clock, lambda: runner and runner.ha_changed(), env)
@@ -365,24 +382,24 @@ def build_services(
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
     weather = nws_fetch or http_nws_fetch(http, version)
-    alerts = NwsAlerts(weather, clock, alerts_url(cfg.location.lat, cfg.location.lon),
+    alerts = NwsAlerts(weather, clock, location,
                        lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts})
+                         pictures.camera, virtual={"nws": alerts}, location=location)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
     # The shared remuxer serves the setup wizard; shows run on per-source remuxers behind the splicer.
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, **remux_kwargs)
     runner = Runner(
-        tz=cfg.location.zone,
+        tz=lambda: location().zone,
         sender=SlotSender(slot),
         source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
         splicer=Splicer(Path(cfg.hls.out_dir), clock, base_url=slot.base_url),
         store=StateStore(cfg.state_path),
         clock=clock,
         settings=settings.current,
-        sun=AstralSun(cfg.location),
+        sun=AstralSun(location),
         ha=ha,
         configured=boot.runtime is not None,
         now_playing=hub,
@@ -396,20 +413,24 @@ def build_services(
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
     install_ha_players(api_app, ha_now_playing)
+    install_location(api_app, ha, geocode_fetch or http_geocode_fetch(http, version))
+
+    location.add_listener(alerts.location_changed)
 
     def after_save() -> None:
+        location.refresh()  # first: the alerts and the zone are already the new place's when the rest looks
         icons.settings_saved()
         ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
         alerts.wake()  # an activity may now want the alerts, or no longer
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
-    replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
-    install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
+    replay = CardReplay(kit, HistoryCache(ha, clock), clock, lambda: location().zone)
+    install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit, location=location,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                       after_save=after_save))
-    seed = lambda: seed_weather_alerts(settings, weather, points_url(cfg.location.lat, cfg.location.lon),  # noqa: E731
+    seed = lambda: seed_weather_alerts(settings, weather, points_url(location().lat, location().lon),  # noqa: E731
                                        after_save)
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
                     gate, icons, icon_tasks, ha_now_playing, alerts, seed)
