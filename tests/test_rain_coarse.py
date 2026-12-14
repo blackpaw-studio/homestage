@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from director.activities.model import Activity
-from director.activities.probe import RAIN_WET_COARSE, Invalid, Valid, probe, rain_window, resolution
+from director.activities.probe import RAIN_WET_COARSE, Invalid, Valid, probe, rain_window, resolution, wet_flags
 from director.card.header.shapes import T
 from director.card.header.templates import rain as rain_template
 from director.card.header.templates import rain_chart
@@ -243,3 +243,31 @@ def test_the_coarse_pair_paints_the_pinned_frame() -> None:
     from tests.header_pin import COARSE_PAIR_KEY, coarse_pair_digest, load
 
     assert coarse_pair_digest() == load()["static"][COARSE_PAIR_KEY]
+
+
+def minutely(mm: list[float], first: datetime = FIRST) -> EntityData:
+    return feed(mm + [0.0] * (60 - len(mm)), resolution_min=None, first=first, step=1)
+
+
+def test_wet_flags_use_the_minutely_threshold_for_a_minutely_feed():
+    flags = wet_flags(minutely([0.1, 0.11, 0.0]).attributes, FIRST)
+    assert flags is not None and len(flags) == 60 and flags[:3] == (False, True, False)
+
+
+def test_wet_flags_use_the_coarse_threshold_for_a_coarse_feed_and_hold_a_bucket_for_fifteen_minutes():
+    flags = wet_flags(feed([0.39, RAIN_WET_COARSE, 0.0, 0.0]).attributes, FIRST)
+    assert flags is not None
+    assert not any(flags[:15]) and all(flags[15:30]) and not any(flags[30:])
+
+
+def test_wet_flags_are_none_for_unusable_data_and_cover_only_what_is_known():
+    assert wet_flags(minutely([1.0]).attributes, FIRST + timedelta(minutes=16)) is None  # stale
+    assert wet_flags(feed([0.0] * 3).attributes, FIRST) is None  # short
+    assert wet_flags({}, FIRST) is None
+
+
+def test_wet_flags_stop_at_the_known_minutes():
+    # A gap longer than the hold ends what is known where it starts: the wet minutes after it are not read.
+    points = [0.0] * 30 + [None] * 15 + [1.0] * 15
+    flags = wet_flags(feed(points, resolution_min=None, step=1).attributes, FIRST)
+    assert flags == (False,) * 30

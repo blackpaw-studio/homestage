@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from director.activities.alerts import instant, alert_list, qualifying
+from director.activities.alerts import has_qualifying, instant
 from director.activities.model import (
     DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, RainTemplate, ScoreTemplate, TextTemplate,
 )
@@ -118,10 +118,19 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
 def rain_usable(attributes: Mapping[str, Any], now: datetime, attribute: str = DEFAULT_RAIN_ATTRIBUTE) -> bool:
     """Whether a rain activity would accept these attributes at `now`: what a data source checks before it serves
     them, so it goes away exactly when the activity would stop drawing."""
-    return isinstance(_rain_verdict(attributes, attribute, now), Valid)
+    return not isinstance(_wet_minutes(attributes, attribute, now), Invalid)
 
 
-def _rain_verdict(attributes: Mapping[str, Any], attribute: str, now: datetime) -> Verdict:
+def wet_flags(attributes: Mapping[str, Any], now: datetime,
+              attribute: str = DEFAULT_RAIN_ATTRIBUTE) -> tuple[bool, ...] | None:
+    """Whether each known minute from `now` is wet (index 0 is the minute `now` is in), by the threshold of the
+    feed's resolution; None when the data is not usable. What a weather rule reads, so a rule and the rain
+    activity never disagree."""
+    flags = _wet_minutes(attributes, attribute, now)
+    return None if isinstance(flags, Invalid) else flags
+
+
+def _wet_minutes(attributes: Mapping[str, Any], attribute: str, now: datetime) -> tuple[bool, ...] | Invalid:
     series = rain_series(attributes, attribute)
     if series is None:
         return Invalid(f"rain data missing: no usable {attribute!r} attribute")
@@ -137,7 +146,12 @@ def _rain_verdict(attributes: Mapping[str, Any], attribute: str, now: datetime) 
     window = rain_window(series, now, step)
     if window.known == 0:
         return Invalid(f"rain data has a gap at the current minute in {attribute!r}")
-    return Valid(any(is_wet(mm, step) for mm in window.mm[:window.known]))
+    return tuple(is_wet(mm, step) for mm in window.mm[:window.known])
+
+
+def _rain_verdict(attributes: Mapping[str, Any], attribute: str, now: datetime) -> Verdict:
+    flags = _wet_minutes(attributes, attribute, now)
+    return flags if isinstance(flags, Invalid) else Valid(any(flags))
 
 
 def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:
@@ -150,10 +164,9 @@ def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:
 def _alert(template: AlertTemplate, entity: EntityData, now: datetime) -> Verdict:
     if "alerts" not in entity.attributes:
         return Invalid("alert data missing: no 'alerts' attribute")
-    alerts = alert_list(entity.attributes)
-    if alerts is None:
+    shown = has_qualifying(entity.attributes, template.min_severity, now)
+    if shown is None:
         return Invalid("alert data malformed: the 'alerts' attribute is not a list of alerts")
-    shown = bool(qualifying(alerts, template.min_severity, now))
     return Valid(shown, drawable=shown)
 
 
