@@ -63,7 +63,7 @@ class Rig:
         self.previous = previous
         self.data_dir = tmp_path / "data"
         self.pyatv = FakePyatv([LIVING], credentials=credentials)
-        self.runner = Runner(NY, SlotSender(self.slot), FakeRemuxerFactory(), FakeSplicer(), StateStore(tmp_path / "state.json"),
+        self.runner = Runner(lambda: NY, SlotSender(self.slot), FakeRemuxerFactory(), FakeSplicer(), StateStore(tmp_path / "state.json"),
                              self.clock, FakeSettings(settings(GOLDEN)), FakeSun(NY), FakeHaStates(),
                              max_sleep_s=3 * 24 * 3600, configured=previous is not None)
         self.setup = ReceiverSetup(

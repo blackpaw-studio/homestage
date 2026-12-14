@@ -18,6 +18,7 @@ from director.state_store import Persisted, StateStore
 from tests.fakes import FakeClock, FakeRemuxerFactory, FakeSender, FakeSettings, FakeSplicer, FakeSun, settle
 
 NY = ZoneInfo("America/New_York")
+DEN = ZoneInfo("America/Denver")
 FRI = date(2026, 12, 4)
 SAT = FRI + timedelta(days=1)
 NOISE = "binary_sensor.noise"
@@ -98,8 +99,10 @@ class Harness:
         self.settings = FakeSettings(value or settings())
         self.ha = FakeHaStates()
         self.now_playing = FakeNowPlaying()
-        self.runner = Runner(NY, self.sender, self.factory, self.splicer, self.store, self.clock, self.settings,
-                             FakeSun(NY), self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
+        self.zone = NY  # tests reassign it (and sun.tz) to move the home
+        self.sun = FakeSun(NY)
+        self.runner = Runner(lambda: self.zone, self.sender, self.factory, self.splicer, self.store, self.clock,
+                             self.settings, self.sun, self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
                              now_playing=self.now_playing)
         self.ha.on_change = self.runner.ha_changed
         self.now_playing.on_change = self.runner.now_playing_changed
@@ -824,3 +827,25 @@ def test_a_url_stream_with_an_overlay_is_composited():
 def test_a_camera_stream_is_composited_with_or_without_its_overlay(overlay):
     src = StreamSource(id="printer", name="Printer", camera_entity="camera.printer", overlay=overlay)
     assert remux_params(src) == CompositeParams("printer", None, "camera.printer", None, panel=overlay is not None)
+
+
+async def test_status_sun_times_follow_a_zone_change_on_the_next_call(tmp_path):
+    async with Harness(tmp_path) as h:
+        assert h.status()["sun"]["today"]["sunset"].utcoffset() == at(FRI, 19).utcoffset()
+        h.zone = h.sun.tz = DEN
+        sunset = h.status()["sun"]["today"]["sunset"]
+        assert sunset.tzinfo is DEN and (sunset.hour, sunset.minute) == (19, 0)
+
+
+async def test_a_skip_saved_before_a_zone_change_keeps_its_instant_and_a_new_skip_uses_the_new_zone(tmp_path):
+    async with Harness(tmp_path, value=settings(GOLDEN)) as h:
+        await h.clock.advance_to(at(FRI, 18, 20))
+        await h.runner.skip_today()
+        saved = h.status()["skip_until"]
+        assert saved == at(SAT, 0)
+        h.zone = h.sun.tz = DEN
+        assert h.status()["skip_until"] == saved  # the same UTC instant, not midnight in Denver
+        await h.runner.resume()
+        await h.runner.skip_today()
+        assert h.status()["skip_until"] == datetime.combine(SAT, time(0), tzinfo=DEN)
+

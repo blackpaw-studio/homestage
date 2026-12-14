@@ -385,9 +385,9 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     ha_now_playing = HaNowPlaying(ha, FakeMediaArt(), clock, lambda: None, lambda: store.current().ha_players())
     hub = NowPlayingHub(now_playing, ha_now_playing)
     runner = Runner(
-        tz=cfg.location.zone, sender=Unused(), source_remuxers=Unused(), splicer=Unused(),  # type: ignore[arg-type]
+        tz=lambda: cfg.location.zone, sender=Unused(), source_remuxers=Unused(), splicer=Unused(),  # type: ignore[arg-type]
         store=StateStore(cfg.state_path), clock=clock, settings=store.current,
-        sun=AstralSun(cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=hub,
+        sun=AstralSun(lambda: cfg.location), ha=ha, configured=boot.runtime is not None, now_playing=hub,
     )
     control = FakeControl(runner, clock)
     snapshots = SnapshotCache(FakeGrabber(jpeg), clock)
