@@ -34,7 +34,7 @@ from director.card.panel_layout import FROST_SIGMA, PH, PW, PX, PY
 from director.card.panel_render import OVERLAY_SIZE
 from director.clock import Clock, SystemClock
 from director.config import CropConfig, SizeConfig
-from director.ffmpeg_args import ffmpeg_input_args
+from director.ffmpeg_args import ffmpeg_input_args, is_rtsp
 from director.ha_camera import CameraStreamFailed
 from director.mjpeg import MjpegParts
 from director.redact import redact_urls
@@ -222,6 +222,13 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
     `-filter_complex_threads` caps the graph (`-filter_threads` only covers simple filtergraphs).
 
+    Timestamps: the pipes carry none, so they are stamped on arrival (`-use_wallclock_as_timestamps`). An RTSP
+    camera keeps its own: its RTP arrives in clumps over TCP, and arrival stamps gave a clump's frames one
+    instant, so `fps` kept one and repeated it until the next clump (a 3-5 fps judder). ffmpeg starts each input's
+    timeline at its own first packet either way (no -copyts), so wall stamps never shared a clock with the
+    overlay; with the camera's, the overlay lands within the RTSP probe of its video instead of seconds off
+    (tests/test_remuxer_rtsp.py). Other URLs (HLS) are still stamped on arrival.
+
     The frost (split, crop, blur and mask the panel's box of every frame) is built only with a `panel`: a
     header-only overlay's mask strip is transparent, so it would cost a third more CPU to blur nothing.
     """
@@ -229,7 +236,8 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     cap = [] if threads is None else ["-filter_complex_threads", str(threads)]
     if isinstance(video, UrlIn):
         in_threads = [] if threads is None else ["-threads", str(threads)]
-        inputs = [*ffmpeg_input_args(video.url), *in_threads, "-use_wallclock_as_timestamps", "1", "-i", video.url]
+        stamps = [] if is_rtsp(video.url) else ["-use_wallclock_as_timestamps", "1"]
+        inputs = [*ffmpeg_input_args(video.url), *in_threads, *stamps, "-i", video.url]
         fps = URL_FPS
     else:
         inputs = [*_PIPE_IN, "-f", "mpjpeg", "-i", "pipe:0"]

@@ -12,13 +12,13 @@ PROTOCOL_WHITELIST = "http,https,tcp,tls,crypto"
 _RTSP_SCHEMES = frozenset({"rtsp", "rtsps"})
 
 
+def is_rtsp(url: str) -> bool:
+    try:
+        return urlsplit(url).scheme.lower() in _RTSP_SCHEMES
+    except ValueError:
+        return False
+
+
 def ffmpeg_input_args(url: str) -> list[str]:
     """Options that go before `-i url`, chosen by the URL's scheme."""
-    args = ["-protocol_whitelist", PROTOCOL_WHITELIST]
-    try:
-        scheme = urlsplit(url).scheme.lower()
-    except ValueError:
-        scheme = ""
-    if scheme in _RTSP_SCHEMES:
-        args += ["-rtsp_transport", "tcp"]
-    return args
+    return ["-protocol_whitelist", PROTOCOL_WHITELIST, *(["-rtsp_transport", "tcp"] if is_rtsp(url) else [])]
