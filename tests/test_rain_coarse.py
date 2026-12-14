@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from director.activities.model import Activity
 from director.activities.probe import RAIN_WET_COARSE, Invalid, Valid, probe, rain_window, resolution
+from director.card.header.shapes import T
+from director.card.header.templates import rain as rain_template
+from director.card.header.templates import rain_chart
 from director.ha import EntityData
+from tests.test_header_island import TIMES, Ha, header
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 14, 18, 7, tzinfo=UTC)
@@ -93,3 +99,125 @@ def test_minutely_data_still_needs_fifty_nine_minutes_and_ignores_the_coarse_thr
 def test_the_age_rule_is_unchanged_for_coarse_data() -> None:
     stale = probe(activity(), feed([0.0] * 6, first=FIRST - timedelta(minutes=16)), NOW + timedelta(minutes=9))
     assert isinstance(stale, Invalid) and "stale" in stale.reason
+
+
+# ---- the template: headline, compact tiers, stepped chart --------------------------------------------------
+
+HERE = ZoneInfo("America/New_York")
+
+
+def series_of(mm: list[float | None], first: datetime = FIRST) -> tuple[tuple[datetime, float], ...]:
+    return tuple((first + timedelta(minutes=15 * i), v) for i, v in enumerate(mm) if v is not None)
+
+
+def facts_for(mm: list[float | None], now: datetime = NOW, first: datetime = FIRST):
+    return rain_template.coarse_facts(series_of(mm, first), now, HERE)
+
+
+def scene(mm: list[float], at: str = "9:14", clock: bool = False):
+    now = TIMES[at]
+    ha = Ha(weather__rain=coarse_entity(now, mm))
+    return header(activity(), ha=ha, clock=clock).pose(now, None), now
+
+
+def island_texts(pose) -> list[str]:
+    return [p.s for p in pose.island.content.prims if isinstance(p, T)]
+
+
+def coarse_entity(now: datetime, mm: list[float]) -> EntityData:
+    """A built-in feed at `now`: its first bucket is the quarter hour `now` is in."""
+    return feed(mm, first=now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0))
+
+
+def test_before_the_rain_the_headline_names_the_first_wet_bucket_on_the_grid_and_never_counts_down() -> None:
+    facts = facts_for([0.0, 0.0, 1.2, 0.5])  # NOW 18:07 UTC = 1:07 PM New York; the wet bucket starts 18:30
+    heads = rain_template.coarse_heads(facts)
+    assert heads.long == "Rain around 1:30" and heads.short == "Rain around 1:30" and heads.terse == "Around 1:30"
+
+
+def test_while_it_rains_the_headline_says_now_and_until_when_the_first_dry_bucket_starts() -> None:
+    facts = facts_for([1.2, 1.2, 0.0, 0.0])
+    heads = rain_template.coarse_heads(facts)
+    assert (heads.long, heads.short, heads.terse) == ("Raining now, til 1:30", "Raining til 1:30", "Til 1:30")
+
+
+def test_rain_with_no_dry_bucket_in_the_feed_has_no_stop_time() -> None:
+    heads = rain_template.coarse_heads(facts_for([1.2, 1.2, 1.2, 1.2]))
+    assert (heads.long, heads.short, heads.terse) == ("Raining now", "Raining now", "Raining")
+
+
+def test_a_dry_hour_says_so_and_a_feed_that_sees_less_says_how_far() -> None:
+    assert rain_template.coarse_heads(facts_for([0.0] * 4, now=FIRST)).long == "Dry for the next hour"
+    assert rain_template.coarse_heads(facts_for([0.0] * 3, now=FIRST)).long == "Dry for the next 45 min"
+
+
+def test_a_bucket_just_under_point_four_is_dry_and_point_four_is_wet_in_the_headline() -> None:
+    assert facts_for([0.0, RAIN_WET_COARSE - 0.01, 0.0, 0.0]).start is None
+    assert rain_template.coarse_heads(facts_for([0.0, RAIN_WET_COARSE, 0.0, 0.0])).long == "Rain around 1:15"
+
+
+def test_the_body_line_is_the_peak_band_by_its_bucket_start_or_now_when_it_does_not_get_stronger() -> None:
+    soon = facts_for([0.0, 0.5, 2.0, 0.5])
+    assert (soon.level, soon.peak_at) == ("Moderate", "1:30")
+    now = facts_for([2.0, 1.5, 0.0, 0.0])
+    assert (now.level, now.peak_at) == ("Moderate", None)
+
+
+def test_the_wet_start_is_a_wall_clock_across_a_dst_change() -> None:
+    now = datetime(2026, 3, 8, 6, 50, tzinfo=UTC)  # 1:50 AM EST; the clocks jump to 3:00 at 07:00 UTC
+    first = datetime(2026, 3, 8, 6, 45, tzinfo=UTC)
+    facts = rain_template.coarse_facts(series_of([0.0, 0.0, 1.0, 1.0], first), now, HERE)
+    assert facts.start_at == "3:15"  # 07:15 UTC is 3:15 AM EDT, not 2:15
+
+
+def test_the_compact_values_follow_the_same_tiers_without_a_countdown() -> None:
+    values = rain_template.coarse_compact_values
+    assert values(facts_for([0.0, 0.0, 1.2, 0.5])) == ("1:30",)
+    assert values(facts_for([1.2, 1.2, 0.0, 0.0])) == ("til 1:30", "1:30")
+    assert values(facts_for([1.2, 1.2, 1.2, 1.2])) == ("Moderate",)
+    assert values(facts_for([0.0] * 4)) == ()
+
+
+def test_no_coarse_string_counts_down_in_minutes() -> None:
+    cases = ([0.0, 0.0, 1.2, 0.5], [1.2, 1.2, 0.0, 0.0], [1.2] * 4, [0.0] * 4)
+    strings = []
+    for mm in cases:
+        facts = facts_for(mm, now=FIRST)
+        heads = rain_template.coarse_heads(facts)
+        strings += [heads.long, heads.short, heads.terse, *rain_template.coarse_compact_values(facts),
+                    *(text for text, _ in rain_template.body(facts))]
+    assert strings and not any("min" in s or re.search(r"\d+m\b", s) for s in strings)
+
+
+def test_the_island_shows_the_coarse_headline_for_a_built_in_feed_and_the_chart_is_stepped() -> None:
+    pose, _ = scene([0.0, 0.0, 1.2, 0.5, 0.0, 0.0])
+    title = island_texts(pose)[0]
+    assert title in {"Rain around 9:30", "Around 9:30"}
+    assert not any(re.search(r"in \d+ min", t) for t in island_texts(pose))
+
+
+def test_a_dry_coarse_feed_draws_no_island() -> None:
+    pose, _ = scene([0.0] * 6)
+    assert pose.island is None
+
+
+def test_the_stepped_outline_has_one_flat_run_per_bucket_with_vertical_edges() -> None:
+    mm = [1.0] * 8 + [3.0] * 15 + [0.0] * 15 + [2.0] * 15 + [5.0] * 7  # the current bucket's remainder, three, the tail
+    curve = rain_chart.step_curve(mm, 60, 0.0, 600.0, 0.0, 300.0)
+    flat = [(a, b) for a, b in zip(curve[::2], curve[1::2])]
+    assert len(flat) == 5 and all(a[1] == b[1] and a[0] < b[0] for a, b in flat)
+    assert all(a[0] == b[0] for a, b in zip(curve[1::2], curve[2::2]))  # the edge between steps is vertical
+    assert curve[0][0] == 0.0 and curve[-1][0] == 600.0
+
+
+def test_a_stepped_chart_differs_from_the_smoothed_one_and_still_draws() -> None:
+    mm = [0.0] * 15 + [2.0] * 15 + [0.5] * 15 + [0.0] * 15
+    smooth = rain_chart.chart(mm, 0, 400, 0, 100, 120)
+    stepped = rain_chart.chart(mm, 0, 400, 0, 100, 120, stepped=True)
+    assert stepped.area and stepped.area != smooth.area and stepped.labels == smooth.labels
+
+
+def test_the_coarse_pair_paints_the_pinned_frame() -> None:
+    from tests.header_pin import COARSE_PAIR_KEY, coarse_pair_digest, load
+
+    assert coarse_pair_digest() == load()["static"][COARSE_PAIR_KEY]
