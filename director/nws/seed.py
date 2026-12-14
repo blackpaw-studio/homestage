@@ -15,7 +15,7 @@ from director.activities.model import NWS_ALERTS, Activity
 from director.nws.fetch import NwsFetch, NwsFetchFailed
 from director.rules import slugify
 from director.settings import MAX_ACTIVITIES
-from director.settings_store import SettingsStore, StaleVersion
+from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +34,9 @@ async def seed_weather_alerts(store: SettingsStore, fetch: NwsFetch, points_url:
     """Ask the NWS whether it covers the home point and record the answer. Any other failure changes nothing, so
     the next start asks again. `saved` runs after a save, as after an API save."""
     if store.current().weather_alerts_seeded:
+        return
+    if store.read_only:
+        _LOGGER.info("not seeding the Weather alerts activity: the settings file couldn't be loaded, saves are blocked")
         return
     try:
         reply = await fetch(points_url)
@@ -54,7 +57,7 @@ async def seed_weather_alerts(store: SettingsStore, fetch: NwsFetch, points_url:
         activities = (_new_activity(frozenset(a.id for a in activities)), *activities)
     try:
         store.save(version, replace(current, activities=activities, weather_alerts_seeded=True))
-    except (OSError, StaleVersion) as exc:
+    except (OSError, StaleVersion, SettingsReadOnly) as exc:
         _LOGGER.warning("could not save the Weather alerts seed, will retry at the next start: %s", exc)
         return
     saved()

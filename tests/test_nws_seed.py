@@ -120,3 +120,13 @@ async def test_a_save_that_lands_during_the_fetch_is_not_overwritten(tmp_path):
 
     await seed_weather_alerts(rig.store, fetch, URL, rig._saved)
     assert [a.id for a in rig.store.current().activities] == ["weather-alerts", "note"]
+
+
+async def test_a_read_only_store_is_never_written_and_the_seed_skips_with_one_info_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="director.nws.seed")
+    content = "{not json"
+    (tmp_path / "settings.json").write_text(content)
+    rig = Rig(tmp_path, covered())
+    await rig.seed()
+    assert (tmp_path / "settings.json").read_text() == content and rig.saved == 0 and rig.fetch.calls == []
+    assert len([r for r in caplog.records if r.name == "director.nws.seed"]) == 1

@@ -585,7 +585,8 @@ const errorOf = async (res: Response): Promise<ApiError> => {
   try {
     const body: unknown = await res.json();
     if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
-      return new ApiError(res.status, ERROR_TEXT[body.error] ?? body.error, body.error);
+      const message = 'message' in body && typeof body.message === 'string' && body.message ? body.message : null;
+      return new ApiError(res.status, message ?? ERROR_TEXT[body.error] ?? body.error, body.error);
     }
   } catch {
     // non-JSON body: fall through

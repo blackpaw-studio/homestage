@@ -32,6 +32,15 @@ class StaleVersion(Exception):
         self.current_version = current_version
 
 
+class SettingsReadOnly(Exception):
+    """The settings file exists but could not be loaded; saving would overwrite what the user has in it."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"The settings file {path} couldn't be loaded, so saves are blocked to protect it. "
+                         "Fix or restore the file, then restart the director.")
+        self.path = path
+
+
 def _to_json(version: int, settings: EffectiveSettings) -> str:
     return json.dumps({"version": version, "schema": SCHEMA, "settings": to_file_dict(settings)})
 
@@ -44,18 +53,37 @@ class SettingsStore:
         self._cfg = cfg
         self._writer = writer
         self._defaults = from_config(cfg)
+        self._read_only = False
+        self._refusal_logged = False
         self._version, self._settings = self._load()
 
     @property
     def version(self) -> int:
         return self._version
 
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def read_only(self) -> bool:
+        """True when the settings file exists but couldn't be loaded: the store runs on the config defaults and
+        refuses every save, so the unreadable file is never overwritten."""
+        return self._read_only
+
     def current(self) -> EffectiveSettings:
         """The settings provider handed to the Runner and Remuxer."""
         return self._settings
 
     def save(self, expected_version: int, settings: EffectiveSettings) -> int:
-        """Persist already-validated settings; raise StaleVersion if based on an old version."""
+        """Persist already-validated settings; raise StaleVersion if based on an old version, SettingsReadOnly
+        if the settings file couldn't be loaded."""
+        if self._read_only:
+            refusal = SettingsReadOnly(self._path)
+            if not self._refusal_logged:
+                self._refusal_logged = True
+                _LOGGER.error("%s", refusal)
+            raise refusal
         if expected_version != self._version:
             raise StaleVersion(self._version)
         version = self._version + 1
@@ -89,5 +117,7 @@ class SettingsStore:
         return validate(parse_patch(raw.get("settings")), self._cfg, {}, None)
 
     def _fallback(self, why: str) -> tuple[int, EffectiveSettings]:
-        _LOGGER.warning("ignoring settings file %s (%s); using the config file's values", self._path, why)
+        _LOGGER.warning("ignoring settings file %s (%s); using the config file's values, saves are blocked",
+                        self._path, why)
+        self._read_only = True
         return 0, self._defaults
