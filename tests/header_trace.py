@@ -7,8 +7,9 @@ Assistant is a fake whose entities the script changes. A sampler does what the r
 a new one.
 
 The invariants are the plan's (docs/plans/2026-12-10-live-activities.md, 4.3), and they hold for every scenario:
-the clock's and the island's x move at most one eased step between frames, the island never blinks out and back,
-and every transition shows at least MIN_FRAMES distinct frames.
+the clock's and each island's x move at most one eased step between frames, neither island blinks out and back,
+every transition shows at least MIN_FRAMES distinct frames, an island appears only as a faded circle and leaves only
+faded, and a move between two pairs keeps the islands exactly PAIR_GAP apart on every frame.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from PIL import Image
 
 from director.activities.board import ActivityBoard
 from director.activities.model import Activity
+from director.activities.rotation import CompactRotation
 from director.card import ENCODE_FPS
 from director.card.feed import CardFeed, FeedDeps
 from director.card.header_feed import HeaderFeed, TransparentOverlay
@@ -36,6 +38,7 @@ from director.card.header import renderer as header_renderer
 from director.card.header.motion import DURATION_S, MotionTracker, clock_left, ease_out
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.source import ActivityHeader
+from director.card.header.tokens import ISLAND_H, PAIR_GAP
 from director.ha import EntityData
 from director.map_tiles import MapTiles
 from tests.fakes import FakeClock
@@ -47,6 +50,7 @@ from tests.test_np_feed import PLAYING, FakeLive
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
 FRAME_INTERVAL_S = 1.0 / ENCODE_FPS
+ROTATE_S = 10  # the compact's rotation, the setting's default
 MIN_FRAMES = 4  # distinct frames in one transition (the plan's rule)
 EASED_STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
 SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
@@ -95,6 +99,7 @@ def text_activity(id: str, entity: str, title: str) -> Activity:
 
 GARAGE = text_activity("garage", "cover.garage", "Garage door open")
 DOOR = text_activity("door", "binary_sensor.door", "Front door open")
+SHED = text_activity("shed", "binary_sensor.shed", "Shed open")
 
 
 @dataclass(frozen=True)
@@ -106,7 +111,12 @@ class Tick:
     x1: float | None
     alpha: float | None  # the island's content alpha
     visible: bool  # an island is painted
-    at_rest: bool = True  # the island (if any) is fully in: opaque, unshifted, nothing fading out beneath it
+    at_rest: bool = True  # the islands (if any) are fully in: opaque, unshifted, nothing fading out beneath them
+    cx0: float | None = None  # the compact's edges
+    cx1: float | None = None
+    calpha: float | None = None
+    cvisible: bool = False  # a compact is painted
+    paired: bool = False  # painted on the way from one pair to another, when the gap between them must hold
 
 
 @dataclass
@@ -115,6 +125,7 @@ class Spy:
 
     pose: object = None
     target: object = None  # the rest pose the tracker was last asked to move to
+    paired: bool = False  # the tracker's current move goes from a pair at rest to another pair
 
 
 @dataclass
@@ -164,14 +175,23 @@ def close(entity: str) -> Callable[[FakeHa], None]:
     return lambda ha: ha.change(entity, ent("closed"))
 
 
-def _tick(t: float, frame: bytes, pose, target=None) -> Tick:
+def _tick(t: float, frame: bytes, pose, target=None, paired: bool = False) -> Tick:
     """`target` is the rest pose the painter was heading for; with it, `at_rest` means the pose IS that target,
     geometry and clock position included, not merely an opaque island."""
-    island = pose.island
+    island, compact = pose.island, pose.compact
+    resting = all(i is None or i.at_rest for i in (island, compact))
     return Tick(t, zlib.crc32(frame), None if pose.clock is None else clock_left(pose.clock),
                 None if island is None else island.geometry.x0, None if island is None else island.geometry.x1,
                 None if island is None else island.alpha, island is not None,
-                (island is None or island.at_rest) if target is None else pose is target or pose == target)
+                resting if target is None else pose is target or pose == target,
+                None if compact is None else compact.geometry.x0, None if compact is None else compact.geometry.x1,
+                None if compact is None else compact.alpha, compact is not None, paired)
+
+
+def _gapped(pose) -> bool:
+    """A pair whose islands are PAIR_GAP apart: one at rest, or caught between two such."""
+    return (pose.island is not None and pose.compact is not None
+            and abs(pose.compact.geometry.x0 - pose.island.geometry.x1 - PAIR_GAP) <= SPAN_TOLERANCE_PX)
 
 
 async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[float, ...] = ()) -> Trace:
@@ -181,10 +201,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
     the loop's time, so the clock the feed reads after it is later than the one it painted with."""
     clock, ha, spy = FakeClock(scenario.start), FakeHa(), Spy()
     ha.data = {**ha.data, "cover.garage": ent("closed"), "binary_sensor.door": ent("closed"),
-               **{entity: make(scenario.start) for entity, make in scenario.data}}
+               "binary_sensor.shed": ent("closed"), **{entity: make(scenario.start) for entity, make in scenario.data}}
     ha.order = list(scenario.activities)  # what a script reorders
     board = ha.board = ActivityBoard(lambda: tuple(ha.order), ha)
-    header = ActivityHeader(TZ, board)
+    header = ActivityHeader(TZ, board, rotation=CompactRotation(clock.monotonic, lambda: ROTATE_S))
     real_paint, real_pose = header_renderer.paint_header, MotionTracker.pose
     trace = Trace(moves=scenario.moves, paint_cost_s=max(paint_cost, default=0.0))
     costs = itertools.cycle(paint_cost or (0.0,))
@@ -193,7 +213,7 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
         spy.pose = pose
         at = clock.monotonic()
         painted = real_paint(base, pose)
-        trace.painted.append(_tick(at, painted.tobytes(), pose, spy.target))
+        trace.painted.append(_tick(at, painted.tobytes(), pose, spy.target, spy.paired))
         clock._mono += next(costs)  # the paint takes time: whoever looks at the clock next sees it
         return painted
 
@@ -218,7 +238,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
 
     def tracking(tracker, target, now):
         spy.target = target
-        return real_pose(tracker, target, now)
+        pose = real_pose(tracker, target, now)
+        motion = tracker._motion
+        spy.paired = _gapped(target) and (motion is None or _gapped(motion.start))
+        return pose
 
     with patch.object(header_renderer, "paint_header", spying), patch.object(MotionTracker, "pose", tracking):
         await feed.start()
@@ -255,8 +278,12 @@ def _in(spans: list[tuple[float, float]], t: float) -> bool:
     return any(lo <= t <= hi for lo, hi in spans)
 
 
+QUANTITIES = ("clock_x", "island_x0", "island_x1", "compact_x0", "compact_x1")
+
+
 def _quantities(tick: Tick) -> dict[str, float | None]:
-    return {"clock_x": tick.clock_x, "island_x0": tick.x0, "island_x1": tick.x1}
+    return {"clock_x": tick.clock_x, "island_x0": tick.x0, "island_x1": tick.x1, "compact_x0": tick.cx0,
+            "compact_x1": tick.cx1}
 
 
 def eased_step(paint_cost_s: float = 0.0) -> float:
@@ -293,7 +320,7 @@ def jumps(trace: Trace) -> list[str]:
         # travel and make the first, legitimate eased step look like a jump.
         painted = [tk for tk in trace.painted if lo - FRAME_INTERVAL_S <= tk.t <= hi]
         retargeted = sum(lo <= m <= hi for m in trace.moves) > 1
-        for name in ("clock_x", "island_x0", "island_x1"):
+        for name in QUANTITIES:
             travel = _commanded_travel(painted, name, lo) if retargeted else _travel(painted, name)
             for a, b in zip(window, window[1:]):
                 va, vb = _quantities(a)[name], _quantities(b)[name]
@@ -302,7 +329,7 @@ def jumps(trace: Trace) -> list[str]:
     for a, b in zip(trace.ticks, trace.ticks[1:]):
         if _in(spans, a.t) or _in(spans, b.t):
             continue
-        for name in ("clock_x", "island_x0", "island_x1"):
+        for name in QUANTITIES:
             va, vb = _quantities(a)[name], _quantities(b)[name]
             if va is not None and vb is not None and abs(vb - va) > SPAN_TOLERANCE_PX:
                 found.append(f"{name} moved {abs(vb - va):.1f} px at rest, t={b.t:.2f}")
@@ -310,16 +337,52 @@ def jumps(trace: Trace) -> list[str]:
 
 
 def blinks(trace: Trace) -> list[str]:
-    """An island that was painted, went, and came back within BLINK_S."""
-    found, gone_at, seen = [], None, False
-    for tk in trace.ticks:
-        if tk.visible and gone_at is not None and tk.t - gone_at < BLINK_S:
-            found.append(f"the island blinked out at t={gone_at:.2f} and back at t={tk.t:.2f}")
-        if tk.visible:
-            seen, gone_at = True, None
-        elif seen and gone_at is None:
-            gone_at = tk.t
+    """An island (the primary or the compact, each on its own) that was painted, went, and came back within
+    BLINK_S."""
+    found = []
+    for name, visible in (("island", lambda tk: tk.visible), ("compact", lambda tk: tk.cvisible)):
+        gone_at, seen = None, False
+        for tk in trace.ticks:
+            if visible(tk) and gone_at is not None and tk.t - gone_at < BLINK_S:
+                found.append(f"the {name} blinked out at t={gone_at:.2f} and back at t={tk.t:.2f}")
+            if visible(tk):
+                seen, gone_at = True, None
+            elif seen and gone_at is None:
+                gone_at = tk.t
     return found
+
+
+def pops(trace: Trace) -> list[str]:
+    """An island (either one) that appears at more than a circle's width or with its content showing, a compact that
+    appears anywhere but tucked under the primary's right end cap, or an island that goes while its content still
+    shows or while it is wider than one eased step from its circle (its black capsule paints at full opacity, so a
+    wide vanish is seen whatever the content's alpha). The first frame is where the scenario starts, not an
+    appearance."""
+    found = []
+    step = eased_step(trace.paint_cost_s)
+    slots = (("island", lambda tk: (tk.visible, tk.x0, tk.x1, tk.alpha)),
+             ("compact", lambda tk: (tk.cvisible, tk.cx0, tk.cx1, tk.calpha)))
+    for name, of in slots:
+        for i, (a, b) in enumerate(zip(trace.painted, trace.painted[1:])):
+            (was, ax0, ax1, before), (now, x0, x1, alpha) = of(a), of(b)
+            if now and not was and (x1 - x0 > ISLAND_H + SPAN_TOLERANCE_PX or alpha > 0):
+                found.append(f"the {name} appeared {x1 - x0:.0f} px wide at alpha {alpha:.2f}, t={b.t:.3f}")
+            if now and not was and name == "compact" and (b.x1 is None or abs(x1 - b.x1) > SPAN_TOLERANCE_PX):
+                found.append(f"the compact appeared ending at {x1:.0f}, not tucked under the primary's end "
+                             f"({b.x1}), t={b.t:.3f}")
+            if was and not now:
+                widest = max(w for tk in trace.painted[:i + 1] if tk.t >= a.t - DURATION_S - FRAME_INTERVAL_S
+                             for v, w0, w1, _ in (of(tk),) if v for w in (w1 - w0,))
+                if before > 0 or ax1 - ax0 > ISLAND_H + (widest - ISLAND_H) * step + SPAN_TOLERANCE_PX:
+                    found.append(f"the {name} left {ax1 - ax0:.0f} px wide at alpha {before:.2f}, t={b.t:.3f}")
+    return found
+
+
+def gaps(trace: Trace) -> list[str]:
+    """Frames of a move from one pair to another (a rotation, a primary change with three active, a reorder) in
+    which the islands are not exactly PAIR_GAP apart."""
+    return [f"the islands are {tk.cx0 - tk.x1:.1f} px apart at t={tk.t:.3f}" for tk in trace.painted
+            if tk.paired and tk.visible and tk.cvisible and abs(tk.cx0 - tk.x1 - PAIR_GAP) > SPAN_TOLERANCE_PX]
 
 
 def thin_transitions(trace: Trace) -> list[str]:
@@ -347,7 +410,8 @@ def settles(trace: Trace) -> list[str]:
             found.append(f"nothing was painted after the move at t={lo:.2f}")
         elif not last.at_rest:
             found.append(f"the last paint after the move at t={lo:.2f} (t={last.t:.3f}) is not the target pose "
-                         f"(island {last.x0}..{last.x1}, alpha {last.alpha}, clock {last.clock_x})")
+                         f"(island {last.x0}..{last.x1}, alpha {last.alpha}, compact {last.cx0}..{last.cx1}, "
+                         f"alpha {last.calpha}, clock {last.clock_x})")
     if trace.painted and trace.final_frame != trace.painted[-1].digest:
         found.append("the frame served at the end is not the last one painted")
     return found
@@ -361,7 +425,7 @@ def idle(trace: Trace) -> list[str]:
 def problems(trace: Trace) -> dict[str, list[str]]:
     """Every invariant at once; all empty lists is a pass."""
     return {"jumps": jumps(trace), "blinks": blinks(trace), "thin": thin_transitions(trace),
-            "settles": settles(trace), "idle": idle(trace)}
+            "settles": settles(trace), "idle": idle(trace), "gaps": gaps(trace), "pops": pops(trace)}
 
 
 # ---- the scripted cases ------------------------------------------------------------------------------------------
@@ -428,4 +492,51 @@ def reorder() -> Scenario:
                     end=8.0, moves=(2.0,), data=(("sensor.rain", _rain), ("nws.alerts", _alert)))
 
 
+def _open(now: datetime) -> EntityData:
+    return ent("open")
+
+
+def one_to_two() -> Scenario:
+    """The garage is on show; the door opens too: the island narrows and the compact grows in beside it."""
+    return Scenario("one→two", EVENING, (GARAGE, DOOR), ((2.0, open_("binary_sensor.door")),), end=6.0,
+                    moves=(2.0,), data=(("cover.garage", _open),))
+
+
+def two_to_one() -> Scenario:
+    """Both are on show; the door closes: the compact shrinks into the primary and the island widens."""
+    return Scenario("two→one", EVENING, (GARAGE, DOOR), ((2.0, close("binary_sensor.door")),), end=6.0,
+                    moves=(2.0,), data=(("cover.garage", _open), ("binary_sensor.door", _open)))
+
+
+def primary_change() -> Scenario:
+    """Three are active; the primary closes: the compact's activity becomes the primary and the third moves into
+    the compact. Neither slot ever empties."""
+    return Scenario("primary change with three active", EVENING, (GARAGE, DOOR, SHED),
+                    ((2.0, close("cover.garage")),), end=6.0, moves=(2.0,),
+                    data=(("cover.garage", _open), ("binary_sensor.door", _open), ("binary_sensor.shed", _open)))
+
+
+def pair_reorder() -> Scenario:
+    """Two text activities in a pair; the list is reordered, so they trade slots."""
+
+    def swap_order(ha: FakeHa) -> None:
+        ha.order.reverse()
+        ha.board.edited()
+
+    return Scenario("pair reorder", EVENING, (GARAGE, DOOR), ((2.0, swap_order),), end=6.0, moves=(2.0,),
+                    data=(("cover.garage", _open), ("binary_sensor.door", _open)))
+
+
+def rotation3() -> Scenario:
+    """Three open at once: a pair appears, and with nothing else happening the compact rotates every 10 s."""
+
+    def open_all(ha: FakeHa) -> None:
+        for entity in ("cover.garage", "binary_sensor.door", "binary_sensor.shed"):
+            ha.change(entity, ent("open"))
+
+    return Scenario("rotation across three", EVENING, (GARAGE, DOOR, SHED), ((1.0, open_all),), end=24.0,
+                    moves=(1.0, 1.0 + ROTATE_S, 1.0 + 2 * ROTATE_S))
+
+
 SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change)
+PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder, rotation3)

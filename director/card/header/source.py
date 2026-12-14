@@ -11,12 +11,15 @@ from typing import Any, Protocol
 from director.activities.board import ActivityBoard
 from director.activities.logos import NO_LOGOS, Logos
 from director.activities.model import ScoreTemplate
+from director.activities.rotation import CompactRotation
 from director.activities.select import Inactive, Selected
 from director.card.header.clock import Slot, clock_pose, clock_slot
 from director.card.header.island import Geometry, IslandPose
+from director.card.header.pair import pick_tier, primary_geometry
 from director.card.header.paint import HeaderPose
-from director.card.header.templates import RENDERERS
-from director.card.header.tokens import ISLAND_GAP, MARGIN
+from director.card.header.templates import RENDERERS, TEMPLATES
+from director.card.header.tokens import FRAME, ISLAND_GAP, MARGIN
+from director.settings import DEFAULT_COMPACT_ROTATE_S
 from director.card.np_layout import NpIdle
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +48,11 @@ class HeaderSource(Protocol):
         """Call `listener` when the key may have changed (HA state or an edit to the activities)."""
         ...
 
+    def next_change(self, now: datetime) -> float | None:
+        """Seconds until the key changes with nothing else happening (the compact's next rotation); None for
+        never."""
+        ...
+
 
 class ClockHeader:
     """The clock alone, centred: there are no activities yet. `clock=False` leaves the header empty."""
@@ -65,6 +73,9 @@ class ClockHeader:
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return lambda: None
 
+    def next_change(self, now: datetime) -> float | None:
+        return None
+
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         if not self._clock or isinstance(content, NpIdle):  # the idle face is the clock, at 322 px
             return HeaderPose(None)
@@ -73,53 +84,115 @@ class ClockHeader:
 
 @dataclass(frozen=True)
 class HeaderKey:
-    """What decides the island's look: the selection, and for a score the logos that have arrived (a logo showing
-    up redraws the same selection)."""
+    """What decides the islands' look: the selection (without its later entries), the compact beside it if any,
+    and when either is a score the logos that have arrived (a logo showing up redraws the same selection)."""
 
     chosen: Selected | Inactive
     logos: int = 0
+    compact: Selected | None = None
+
+
+def _scored(chosen: Selected | None) -> bool:
+    return chosen is not None and isinstance(chosen.activity.template, ScoreTemplate)
 
 
 class ActivityHeader:
     """The clock, and beside it the selected activity's island. With an island the clock docks at the margin and
-    the island fills the rest of the row; without a clock the island spans margin to margin."""
+    the island fills the rest of the row; without a clock the island spans margin to margin. With two or more
+    active, the first is the primary island and a compact pill beside it shows one of the others, which the
+    shared `rotation` picks."""
 
-    def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True, logos: Logos = NO_LOGOS) -> None:
+    def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True, logos: Logos = NO_LOGOS,
+                 rotation: CompactRotation | None = None) -> None:
         self._tz = tz
         self._board = board
         self._clock = clock
         self._logos = logos
+        self._rotation = rotation or CompactRotation(None, lambda: DEFAULT_COMPACT_ROTATE_S)
 
     def with_clock(self, on: bool) -> "ActivityHeader":
-        return ActivityHeader(self._tz, self._board, on, self._logos)
+        return ActivityHeader(self._tz, self._board, on, self._logos, self._rotation)
 
     def key(self, now: datetime) -> HeaderKey:
-        chosen = self._board.select(now, RENDERERS.keys())
-        scored = isinstance(chosen, Selected) and isinstance(chosen.activity.template, ScoreTemplate)
-        return HeaderKey(chosen, self._logos.version if scored else 0)
+        chosen = self._board.select(now, TEMPLATES.keys())
+        if not isinstance(chosen, Selected):
+            return HeaderKey(chosen)
+        picked = self._rotation.pick(tuple(e.activity.id for e in chosen.rest), self._board.order(), now)
+        entry = next((e for e in chosen.rest if e.activity.id == picked), None)
+        compact = None if entry is None else Selected(entry.activity, entry.entity)
+        primary = Selected(chosen.activity, chosen.entity, chosen.skipped)
+        scored = _scored(primary) or _scored(compact)
+        return HeaderKey(primary, self._logos.version if scored else 0, compact)
 
     def shown(self, key: object) -> object:
-        return key.chosen.activity.id if isinstance(key, HeaderKey) and isinstance(key.chosen, Selected) else None
+        if not isinstance(key, HeaderKey) or not isinstance(key.chosen, Selected):
+            return None
+        primary = key.chosen.activity.id
+        return primary if key.compact is None else (primary, key.compact.activity.id)
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return self._board.add_listener(listener)
 
+    def next_change(self, now: datetime) -> float | None:
+        chosen = self._board.select(now, TEMPLATES.keys())
+        if not isinstance(chosen, Selected):
+            return None
+        candidates = tuple(e.activity.id for e in chosen.rest)
+        self._rotation.pick(candidates, self._board.order(), now)
+        return self._rotation.due(candidates, now)
+
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         shown = self._clock and not isinstance(content, NpIdle)  # the idle face is the clock, at 322 px
         slot = clock_slot(now, self._tz)
-        island = self._island(now, slot, shown)
+        island, compact = self._islands(now, slot, shown)
         clock = clock_pose(slot, docked=island is not None) if shown else None
-        return HeaderPose(clock, island)
+        return HeaderPose(clock, island, compact)
 
-    def _island(self, now: datetime, slot: Slot, clock_shown: bool) -> IslandPose | None:
-        chosen = self.key(now).chosen
-        if not isinstance(chosen, Selected):
-            return None
-        geo = Geometry(MARGIN + slot.width + ISLAND_GAP if clock_shown else MARGIN)
+    def _islands(self, now: datetime, slot: Slot, clock_shown: bool) -> tuple[IslandPose | None, IslandPose | None]:
+        key = self.key(now)
+        if not isinstance(key.chosen, Selected):
+            return None, None
+        x0 = MARGIN + slot.width + ISLAND_GAP if clock_shown else MARGIN
+        if key.compact is None:
+            return self._lone(key.chosen, x0, now), None
+        return self._pair(key.chosen, key.compact, x0, now, capped=not clock_shown)
+
+    def _lone(self, chosen: Selected, x0: float, now: datetime) -> IslandPose | None:
+        geo = Geometry(x0)
         try:
             drawn = RENDERERS[chosen.activity.template.type](chosen.activity, chosen.entity, geo, now, self._tz,
                                                                   self._logos)
         except Exception as exc:  # a bad value in one entity must not take the card down with it
-            _LOGGER.warning("activity %s could not be drawn: %s", chosen.activity.id, type(exc).__name__)
+            _failed(chosen, exc)
             return None
         return IslandPose(geo, drawn, key=chosen.activity.id)
+
+    def _pair(self, primary: Selected, compact: Selected, x0: float, now: datetime,
+              capped: bool) -> tuple[IslandPose | None, IslandPose | None]:
+        """The primary's pair form beside the compact's richest tier that fits. A compact that cannot be drawn
+        leaves the primary alone, as a lone island; a primary that cannot be drawn leaves no island at all."""
+        args = (now, self._tz, self._logos)
+        try:
+            form = TEMPLATES[primary.activity.template.type].pair(primary.activity, primary.entity, *args)
+        except Exception as exc:
+            _failed(primary, exc)
+            return None, None
+        x1 = FRAME - MARGIN
+        try:
+            tiers = TEMPLATES[compact.activity.template.type].compact(compact.activity, compact.entity, *args)
+            tier = pick_tier(x1 - x0, form, tiers)
+            cgeo = Geometry(x1 - tier.w, x1)
+            drawn = IslandPose(cgeo, tier.draw(cgeo), key=compact.activity.id)
+        except Exception as exc:
+            _failed(compact, exc)
+            return self._lone(primary, x0, now), None
+        pgeo = primary_geometry(x0, cgeo.x0, form, capped)
+        try:
+            return IslandPose(pgeo, form.draw(pgeo), key=primary.activity.id), drawn
+        except Exception as exc:
+            _failed(primary, exc)
+            return None, None
+
+
+def _failed(chosen: Selected, exc: Exception) -> None:
+    _LOGGER.warning("activity %s could not be drawn: %s", chosen.activity.id, type(exc).__name__)

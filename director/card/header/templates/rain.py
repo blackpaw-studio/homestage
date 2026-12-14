@@ -18,9 +18,13 @@ from director.card.fonts import SEMIBOLD
 from director.card.format import wall_clock
 from director.card.header.glyphs import cloud_rain
 from director.card.header.island import Content, Geometry
+from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import T
+from director.card.header.templates.forms import COMPACT_KEYLINE_ALPHA, glyph_tiers
 from director.card.header.templates.rain_chart import BAND_HUES, CAPTION, MIN_CHART, band_name, chart
-from director.card.header.tokens import BLUE, BODY, EDGE, LABEL, SECONDARY, SYMBOL, SYMBOL_GAP, TITLE
+from director.card.header.tokens import (
+    BLUE, BODY, EDGE, LABEL, P_BODY, P_EDGE, P_TITLE, SECONDARY, SYMBOL, SYMBOL_GAP, TITLE,
+)
 from director.card.header.type import cap, measure
 from director.ha import EntityData
 
@@ -117,12 +121,17 @@ def plan(titles: Heads, lines: Sequence[tuple[str, str]], geo: Geometry) -> Plan
     return Plan(head, symbol, tx, chart_x0, chart_x1)
 
 
-def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
+def _window(activity: Activity, entity: EntityData, now: datetime) -> RainWindow:
+    """The next hour from the entity's forecast, minutes at or under the threshold counted dry."""
     template = activity.template
     assert isinstance(template, RainTemplate)
     series = rain_series(entity.attributes, template.attribute) or ()
     raw = rain_window(series, now)
-    window = RainWindow(tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in raw.mm), raw.known)
+    return RainWindow(tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in raw.mm), raw.known)
+
+
+def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
+    window = _window(activity, entity, now)
     facts = rain_facts(window, now, tz)
     lines = body(facts)
     b1, b2 = geo.lines()
@@ -138,3 +147,52 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
         prims += chart(window.mm, layout.chart_x0, layout.chart_x1, b1 - cap(TITLE),
                        b2 - cap(CAPTION) - AXIS_LIFT, b2, window.known).prims
     return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)
+
+
+# ---- two at once -------------------------------------------------------------------------------------------------
+
+PAIR_CHART_GAP = 24  # the pair's text → chart
+
+
+def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
+    """The terse headline over the band word in its colour; the chart from what the row has to spare (at least
+    MIN_CHART). The essentials are the two lines; the chart's natural width is CHART_LONG."""
+    window = _window(activity, entity, now)
+    facts = rain_facts(window, now, tz)
+    head = heads(facts).terse
+    line, colour = body(facts)[0]
+    text_w = max(measure(head, P_TITLE, SEMIBOLD), measure(line, P_BODY, SEMIBOLD))
+    need = 2 * P_EDGE + text_w
+
+    def draw(geo: Geometry) -> Content:
+        b1, b2 = geo.lines(P_TITLE, P_BODY)
+        x = geo.x0 + P_EDGE
+        prims = [T(x, b1, P_TITLE, SEMIBOLD, LABEL, head), T(x, b2, P_BODY, SEMIBOLD, colour, line)]
+        x0, x1 = x + text_w + PAIR_CHART_GAP, geo.x1 - P_EDGE
+        if x1 - x0 >= MIN_CHART:
+            prims += chart(window.mm, x0, x1, b1 - cap(P_TITLE), b2 - cap(CAPTION) - AXIS_LIFT, b2,
+                           window.known).prims
+        return Content(tuple(prims), ACCENT, COMPACT_KEYLINE_ALPHA)
+
+    charted = need + PAIR_CHART_GAP
+    return PairPrimary(need, need, draw, ((charted + MIN_CHART, charted + CHART_LONG),))
+
+
+def compact_values(facts: RainFacts, now: datetime, tz: tzinfo) -> tuple[str, ...]:
+    """The compact's values, richest first: "12 min" → "12m" before the rain; "til 9:45" → "9:45" while it rains
+    and stops within what the feed knows; the band word while it rains all hour; nothing when it is dry."""
+    if facts.start is None:
+        return ()
+    if facts.start > 0:
+        return f"{facts.start} min", f"{facts.start}m"
+    if facts.stop is None:
+        return (facts.level,)
+    stops = wall_clock(now.replace(second=0, microsecond=0) + timedelta(minutes=facts.stop), tz)
+    return f"til {stops}", stops
+
+
+def compact(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo,
+            _logos: Logos) -> tuple[CompactTier, ...]:
+    """The cloud and when the rain comes or goes, then the cloud alone."""
+    facts = rain_facts(_window(activity, entity, now), now, tz)
+    return glyph_tiers("cloud_rain", ACCENT, compact_values(facts, now, tz))

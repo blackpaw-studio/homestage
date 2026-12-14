@@ -434,3 +434,54 @@ def test_a_long_gap_that_ends_before_the_current_minute_is_history_and_does_not_
     items = tuple((now + timedelta(minutes=m), 2.0) for m in (-14, -3, 0, 5))  # 11 minutes between -14 and -3
     window = rain_window(items, now)
     assert window.known == 6 and window.mm[:6] == (2.0,) * 6
+
+
+# ---- two at once ------------------------------------------------------------------------------------------------
+
+from director.card.header.templates import TEMPLATES  # noqa: E402
+from director.card.header.tokens import ISLAND_H, P_BODY, P_EDGE, P_TITLE  # noqa: E402
+
+
+def compact_values(mm: list[float], at: str = "9:14") -> list[str]:
+    now = TIMES[at]
+    tiers = TEMPLATES["rain"].compact(rain_activity(), entity(now, mm), now, TZ, NO_LOGOS)
+    assert not tiers[-1].has_value and tiers[-1].w == ISLAND_H
+    return [next((p.s for p in t.draw(Geometry(600.0, 600.0 + t.w)).prims if isinstance(p, T)), "")
+            for t in tiers]
+
+
+def test_a_rain_compact_counts_down_to_the_rain_in_minutes_then_shorter_then_the_cloud() -> None:
+    assert compact_values(storm(12)) == ["12 min", "12m", ""]
+
+
+def test_a_rain_compact_while_raining_says_when_it_stops_then_the_time_then_the_cloud() -> None:
+    assert compact_values([1.2] * 20 + [0.0] * 40) == ["til 9:34", "9:34", ""]
+
+
+def test_a_rain_compact_raining_all_hour_shows_the_band_then_the_cloud() -> None:
+    assert compact_values([5.0] * 60) == ["Heavy", ""]
+
+
+def _pair(mm: list[float]):
+    now = TIMES["9:14"]
+    return TEMPLATES["rain"].pair(rain_activity(), entity(now, mm), now, TZ, NO_LOGOS)
+
+
+def test_a_rain_primary_shows_the_terse_head_over_the_band_word_in_its_colour() -> None:
+    form = _pair(storm(12))
+    assert form.floor == form.need == 2 * P_EDGE + max(measure("In 12 min", P_TITLE, SEMIBOLD),
+                                                        measure("Heavy", P_BODY, SEMIBOLD))
+    words = [p for p in form.draw(Geometry(300.0, 300.0 + form.need)).prims if isinstance(p, T)]
+    assert [(t.s, t.px, t.color) for t in words] == [("In 12 min", P_TITLE, "#f3f3f3"),
+                                                     ("Heavy", P_BODY, rain_chart.BAND_HUES["Heavy"])]
+
+
+def test_a_rain_primary_draws_its_chart_only_with_80_px_to_spare() -> None:
+    form = _pair(storm(12))
+    gap = 24  # text → chart
+
+    def has_chart(w: float) -> bool:
+        return any(isinstance(p, P) for p in form.draw(Geometry(300.0, 300.0 + w)).prims)
+
+    assert has_chart(form.need + gap + rain_chart.MIN_CHART)
+    assert not has_chart(form.need + gap + rain_chart.MIN_CHART - 1)

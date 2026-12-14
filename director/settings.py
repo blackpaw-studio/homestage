@@ -69,6 +69,10 @@ MIN_ROTATE_S = 15
 MAX_ROTATE_S = 3600
 MAX_ROTATE_MIN = MAX_ROTATE_S // 60  # the legacy minutes key's ceiling
 
+DEFAULT_COMPACT_ROTATE_S = 10  # how long each later activity sits in the compact beside the island
+MIN_COMPACT_ROTATE_S = 5
+MAX_COMPACT_ROTATE_S = 60
+
 
 class FrameSize(NamedTuple):
     w: int
@@ -86,6 +90,7 @@ class EffectiveSettings:
     rotate_interval_s: int = DEFAULT_ROTATE_S  # one slot of a rotation, in seconds (the stored value)
     activities: tuple[Activity, ...] = ()  # live activities, in priority order
     weather_alerts_seeded: bool = False  # the default "Weather alerts" activity has been offered once (or not covered)
+    compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -188,6 +193,8 @@ class SettingsPatch(_Model):
     activities: tuple[ActivityPatch, ...] | None = None
     # Absent or null keeps the current flag, so a web save never clears it.
     weather_alerts_seeded: StrictBool | None = None
+    # Absent or null keeps the current compact rotation.
+    compact_rotate_s: StrictInt | None = None
 
 
 class _WindowV1(_Model):
@@ -252,6 +259,8 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "rotate_interval_s": settings.rotate_interval_s}
     activities = {"activities": [activity_to_dict(a) for a in settings.activities]} if settings.activities else {}
     seeded = {"weather_alerts_seeded": True} if settings.weather_alerts_seeded else {}
+    compact = {} if settings.compact_rotate_s == DEFAULT_COMPACT_ROTATE_S else {
+        "compact_rotate_s": settings.compact_rotate_s}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -263,6 +272,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **rotation,  # left out at its default, so settings saved before rotation keep their shape
         **activities,  # likewise left out while empty
         **seeded,  # and while false
+        **compact,  # and at its default
     }
 
 
@@ -512,6 +522,17 @@ def _check_rotate_interval(patch: SettingsPatch, current: EffectiveSettings | No
     return seconds
 
 
+def _check_compact_rotate(patch: SettingsPatch, current: EffectiveSettings | None,
+                           errors: dict[str, str]) -> int:
+    kept = current.compact_rotate_s if current is not None else DEFAULT_COMPACT_ROTATE_S
+    seconds = patch.compact_rotate_s
+    if seconds is None:
+        return kept
+    if not MIN_COMPACT_ROTATE_S <= seconds <= MAX_COMPACT_ROTATE_S:
+        errors["compact_rotate_s"] = f"must be between {MIN_COMPACT_ROTATE_S} and {MAX_COMPACT_ROTATE_S}"
+    return seconds
+
+
 def _check_rules(patch: SettingsPatch, source_ids: frozenset[str], current: EffectiveSettings | None,
                  errors: dict[str, str], apple_tv_ids: frozenset[str] | None = None) -> list[Rule]:
     known = None if current is None else frozenset(r.id for r in current.rules)
@@ -575,6 +596,7 @@ def validate(
     storefront = _check_storefront(patch, current, errors)
     rotate_interval_s = _check_rotate_interval(patch, current, errors)
     activities = _check_activities(patch, current, errors)
+    compact_rotate_s = _check_compact_rotate(patch, current, errors)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -590,6 +612,7 @@ def validate(
         rotate_interval_s=rotate_interval_s,
         activities=activities,
         weather_alerts_seeded=seeded,
+        compact_rotate_s=compact_rotate_s,
     )
 
 

@@ -1,9 +1,10 @@
-// Live activities in priority order: the first active one shows as an island beside the header clock.
+// Live activities in priority order: the first active one shows as an island beside the header clock, the next as a
+// compact pill beside it (rotating through the rest).
 // One form with a save bar: reorder, enable, entity, template options and an optional condition.
 import { useEffect, useState } from 'preact/hooks';
 import type { Activity, ActivityTemplateType, HaEntity } from '../api';
 import {
-  MAX_ACTIVITIES, TEMPLATE_LABELS, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
+  MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
   rowsOf, setTemplateType, toActivityPayload, validateAll,
 } from '../activitiesForm';
 import { countChanges } from '../changes';
@@ -31,13 +32,16 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
   const [tried, setTried] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const save = useEditorSave(api, loaded, onSaved);
-  const changes = countChanges(original, draft);
+  const [savedRotate, setSavedRotate] = useState(() => compactRotateOf(loaded.settings));
+  const [rotate, setRotate] = useState(savedRotate);
+  const changes = countChanges(original, draft) + (rotate === savedRotate ? 0 : 1);
   const known = (id: string): HaEntity | null => picked[id] ?? entities[id] ?? null;
 
   useEffect(() => onDirtyChange(changes > 0), [changes, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
-  const clientErrors = tried ? validateAll(draft) : {};
+  const rotateError = validateCompactRotate(rotate);
+  const clientErrors = tried ? { ...validateAll(draft), ...(rotateError ? { compact_rotate_s: rotateError } : {}) } : {};
   const errors = { ...clientErrors, ...save.fields };
   const errorCount = Object.keys(errors).length;
   const replace = (i: number, next: Activity) => setRows(rows.map((r, j) => (j === i ? { ...r, activity: next } : r)));
@@ -45,11 +49,13 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTried(true);
-    if (Object.keys(validateAll(draft)).length) return;
-    const res = await save.save((base) => ({ ...base, activities: draft.map(toActivityPayload) }));
+    if (Object.keys(validateAll(draft)).length || rotateError) return;
+    const res = await save.save((base) => ({ ...base, activities: draft.map(toActivityPayload), compact_rotate_s: rotate }));
     if (!res) return;
     setOriginal(pick(res));
     setDraft(pick(res));
+    setSavedRotate(compactRotateOf(res.settings));
+    setRotate(compactRotateOf(res.settings));
     setTried(false);
     setSavedAt(fmtTime(new Date().toISOString(), loaded.info.location.tz));
   };
@@ -57,6 +63,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
     if (save.conflict) {
       setOriginal(pick(save.conflict));
       setDraft(pick(save.conflict));
+      setSavedRotate(compactRotateOf(save.conflict.settings));
+      setRotate(compactRotateOf(save.conflict.settings));
     }
     save.dismiss();
   };
@@ -69,7 +77,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
 
   return (
     <>
-      <ListHead title="Activities" sub="A live activity shows beside the clock while it’s active. The top one that’s active shows; the rest wait." action={add} />
+      <ListHead title="Activities" sub="A live activity shows beside the clock while it’s active. The top one that’s active shows as the island, and the next one beside it; the rest take turns." action={add} />
       <form class="settings__form" novalidate onSubmit={submit}>
         {save.conflict ? <ConflictNotice busy={save.saving} onKeepMine={() => void submit()} onDiscardMine={discardMine} /> : null}
         {save.problem ? <div class="notice notice--error" role="alert"><div><strong>That didn’t work</strong>{save.problem}</div></div> : null}
@@ -147,10 +155,31 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
             </section>
           );
         })}
+        <section class="group" aria-labelledby="g-compact">
+          <h2 class="group__label" id="g-compact">Two at once</h2>
+          <ul class="list surface">
+            <li>
+              <label class="k" for="compact-rotate">Rotate the second every</label>
+              <span>
+                <input id="compact-rotate" type="number" inputMode="numeric" min={MIN_COMPACT_ROTATE_S} max={MAX_COMPACT_ROTATE_S}
+                  aria-describedby="compact-rotate-msg" value={Number.isFinite(rotate) ? rotate : ''}
+                  aria-invalid={errors.compact_rotate_s ? 'true' : undefined}
+                  onInput={(e) => {
+                    const raw = e.currentTarget.value;
+                    setRotate(raw.trim() === '' ? Number.NaN : Number(raw));
+                  }} /> s
+              </span>
+            </li>
+          </ul>
+          <GroupFoot id="compact-rotate-msg" error={errors.compact_rotate_s ?? null}>
+            With two or more active, the next one shows as a small pill beside the island. With three or more it takes turns. {MIN_COMPACT_ROTATE_S} to {MAX_COMPACT_ROTATE_S} seconds.
+          </GroupFoot>
+        </section>
         <p class="group__foot">{draft.length} of {MAX_ACTIVITIES} activities. Changes apply to the display as soon as they’re saved.</p>
         <SaveBar changes={changes} saving={save.saving} label="Save changes" savedAt={savedAt}
           onDiscard={() => {
             setDraft(original);
+            setRotate(savedRotate);
             setTried(false);
             save.dismiss();
           }} />

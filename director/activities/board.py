@@ -37,6 +37,10 @@ class ActivityBoard:
         self._reasons.observe(result)
         return result
 
+    def order(self) -> tuple[str, ...]:
+        """Every activity's id, in list order (what decides the compact's next candidate)."""
+        return tuple(a.id for a in self._activities())
+
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         """Call `listener` whenever HA's state changes or the activities list is edited."""
         self._listeners.append(listener)

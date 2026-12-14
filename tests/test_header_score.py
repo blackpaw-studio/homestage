@@ -245,3 +245,45 @@ def test_a_team_whose_colours_are_all_too_dark_for_the_black_island_gets_the_neu
     assert team_colour(["#000000", "#050505"]) == NEUTRAL
     assert team_colour(["#000000", TEAL]) == TEAL  # a usable one still wins
     assert team_colour(["#000000", "#ffffff"]) == "#ffffff"
+
+
+# ---- two at once ------------------------------------------------------------------------------------------------
+
+from datetime import datetime, timezone  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from director.activities.logos import NO_LOGOS  # noqa: E402
+from director.card.fonts import BOLD, SEMIBOLD  # noqa: E402
+from director.card.header.island import Geometry  # noqa: E402
+from director.card.header.templates import TEMPLATES  # noqa: E402
+from director.card.header.templates.score import LIVE_DOT, SCORE_CLEAR  # noqa: E402
+from director.card.header.tokens import C_GAP, C_LEAD, C_SCORE_PX, C_SYMBOL, P_EDGE  # noqa: E402
+from director.card.header.type import measure, numeric_w  # noqa: E402
+
+AT = datetime(2026, 12, 7, 2, 14, tzinfo=timezone.utc)
+NY = ZoneInfo("America/New_York")
+
+
+def test_a_score_compact_is_crest_score_crest_then_the_score_alone_and_never_a_glyph() -> None:
+    tiers = TEMPLATES["score"].compact(score_activity(), game(), AT, NY, NO_LOGOS)
+    numerals = numeric_w("3", C_SCORE_PX, BOLD) + measure(" – ", C_SCORE_PX, BOLD) + numeric_w("2", C_SCORE_PX, BOLD)
+    assert [t.has_value for t in tiers] == [True, True]
+    assert tiers[1].w == 2 * C_LEAD + numerals
+    assert tiers[0].w == 2 * (C_LEAD + 0.84 * C_SYMBOL + C_GAP) + numerals
+    rich, lean = (t.draw(Geometry(700.0, 700.0 + t.w)) for t in tiers)
+    assert any(isinstance(p, P) for p in rich.prims) and not any(isinstance(p, P) for p in lean.prims)
+    assert [w.color for w in lean.washes] == [TEAL, RED] and [w.end for w in lean.washes] == ["left", "right"]
+    assert [p.s for p in lean.prims if isinstance(p, T)] == ["3", " – ", "2"]
+
+
+def test_a_score_primary_needs_its_crests_scores_and_live_dot_and_shows_the_period_only_with_room() -> None:
+    form = TEMPLATES["score"].pair(score_activity(), game(), AT, NY, NO_LOGOS)
+    side = CREST_W + 16 + numeric_w("3", 54, BOLD)
+    assert form.floor == form.need == 2 * (P_EDGE + side + SCORE_CLEAR) + LIVE_DOT
+
+    def strings(w: float) -> list[str]:
+        return [p.s for p in form.draw(Geometry(300.0, 300.0 + w)).prims if isinstance(p, T)]
+
+    period = 10 + measure("P2", FOOTNOTE, SEMIBOLD)  # the dot's gap and the period beside it
+    assert "P2" not in strings(form.need) and "P2" in strings(form.need + period)
+    assert "12:41" not in strings(form.need + 400)  # the game clock never shows in a pair

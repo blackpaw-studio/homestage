@@ -242,6 +242,8 @@ export interface RulesSettings {
   readonly rotate_interval_s?: number;
   /** Live activities in priority order. The server omits the list while it is empty. */
   readonly activities?: readonly Activity[];
+  /** Seconds each later active activity holds the compact beside the island, 5 to 60. The server omits the default (10). */
+  readonly compact_rotate_s?: number;
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */

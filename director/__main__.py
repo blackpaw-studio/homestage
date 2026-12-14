@@ -20,6 +20,7 @@ from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
 from director.activities.model import NWS_ALERTS
 from director.activities.router import EntityRouter
+from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import CappedFetch
@@ -247,9 +248,11 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     # One board for every feed: edits reach them all.
     board = ActivityBoard(lambda: settings.current().activities, EntityRouter(ha, virtual or {}))
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
+    # One compact rotation per board, so every feed shows the same activity beside the island.
+    rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
     def new_renderer() -> Renderer:
-        return with_header(CardRenderer(size, tz), tz, board, clock, logos)
+        return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation)
 
     def plain_renderer() -> Renderer:
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
@@ -263,13 +266,14 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         return None if runtime is None else TestCardInfo(runtime.device.client_name, runtime.bind_ip)
 
     np_kit = None if now_playing is None else NowPlayingKit(
-        live=now_playing, renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock, logos),
+        live=now_playing,
+        renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock, logos, rotation),
         preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=with_header(PanelCardRenderer(tz), tz),
                    new_renderer=new_renderer,
-                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock, logos),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock, logos),
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock, logos, rotation),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock, logos, rotation),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),

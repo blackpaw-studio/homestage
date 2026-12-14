@@ -1,5 +1,5 @@
-"""Render the card baseline frames: info and delivery (tests/card_scenes.py, tests/test_card_render.py)
-and Now Playing (tests/np_scenes.py, tests/test_np_render.py).
+"""Render the card baseline frames: info and delivery (tests/card_scenes.py, tests/test_card_render.py),
+the header with two activities at once (header-pair-*), and Now Playing (tests/np_scenes.py, tests/test_np_render.py).
 
 Baselines are pinned: regenerating them changes what "correct" means, so it needs the
 orchestrator's sign-off and a look at every frame first.
@@ -21,7 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tests.card_scenes import PANEL_SCENES, SCENES, baseline_path, render_panel_scene, render_scene  # noqa: E402
+from tests.card_scenes import (  # noqa: E402
+    HEADER_PAIR_SCENES, PANEL_SCENES, SCENES, baseline_path, render_header_pair_scene, render_panel_scene, render_scene,
+)
 from tests.np_scenes import NP_SCENES, render_np_scene  # noqa: E402
 
 
@@ -34,7 +36,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     renders = {**{name: (render_scene, scene) for name, scene in SCENES.items()},
                **{name: (render_panel_scene, scene) for name, scene in PANEL_SCENES.items()},
-               **{name: (render_np_scene, scene) for name, scene in NP_SCENES.items()}}
+               **{name: (render_np_scene, scene) for name, scene in NP_SCENES.items()},
+               **{name: (render_header_pair_scene, scene) for name, scene in HEADER_PAIR_SCENES.items()}}
     for name, (render, scene) in sorted(renders.items()):
         if not name.startswith(tuple(args.only.split(","))):
             continue

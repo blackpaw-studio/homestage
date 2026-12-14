@@ -1,4 +1,5 @@
-"""Picking the one activity the island shows: the first enabled, usable, active entry in list order."""
+"""Picking what the header shows: the enabled, usable, active entries in list order. The first is the island;
+the rest are candidates for the compact beside it."""
 
 from __future__ import annotations
 
@@ -29,10 +30,19 @@ class Reason:
 
 
 @dataclass(frozen=True)
+class Entry:
+    """An active activity and the entity it shows."""
+
+    activity: Activity
+    entity: EntityData
+
+
+@dataclass(frozen=True)
 class Selected:
     activity: Activity
     entity: EntityData
-    skipped: tuple[Reason, ...] = ()  # earlier entries that couldn't show
+    skipped: tuple[Reason, ...] = ()  # entries anywhere in the list that couldn't show
+    rest: tuple[Entry, ...] = ()  # the later active entries, in list order
 
 
 @dataclass(frozen=True)
@@ -68,16 +78,14 @@ def _evaluate(activity: Activity, ha: EntityView, now: datetime) -> EntityData |
 
 
 def select(activities: Sequence[Activity], ha: EntityView, now: datetime) -> Selected | Inactive:
-    """The first enabled activity that is active and has usable data. A disabled entry is skipped silently; an
-    entry whose data is unusable is skipped with a reason."""
-    skipped: list[Reason] = []
-    for activity in (a for a in activities if a.enabled):
-        found = _evaluate(activity, ha, now)
-        if isinstance(found, Reason):
-            skipped.append(found)
-        elif found is not None:
-            return Selected(activity, found, tuple(skipped))
-    return Inactive(tuple(skipped))
+    """Every enabled activity that is active and has usable data, the first as the selection and the others as its
+    `rest`. A disabled entry is skipped silently; an entry whose data is unusable is skipped with a reason."""
+    found = [(a, _evaluate(a, ha, now)) for a in activities if a.enabled]
+    skipped = tuple(f for _, f in found if isinstance(f, Reason))
+    active = [Entry(a, f) for a, f in found if isinstance(f, EntityData)]
+    if not active:
+        return Inactive(skipped)
+    return Selected(active[0].activity, active[0].entity, skipped, tuple(active[1:]))
 
 
 class ReasonLog:

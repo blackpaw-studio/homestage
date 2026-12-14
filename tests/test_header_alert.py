@@ -135,3 +135,56 @@ def test_an_alert_activity_reaches_the_island_through_the_router() -> None:
     router = EntityRouter(Ha(), {"nws": nws})
     got = ActivityHeader(TZ, ActivityBoard(lambda: (activity("Minor"),), router)).pose(NOW, None)
     assert strings(got)[0] == "Dense Fog Advisory"
+
+
+# ---- two at once ------------------------------------------------------------------------------------------------
+
+from director.activities.logos import NO_LOGOS  # noqa: E402
+from director.card.header.island import Geometry  # noqa: E402
+from director.card.header.templates import TEMPLATES  # noqa: E402
+from director.card.header.templates.alert import short_hazard  # noqa: E402
+from director.card.header.tokens import ISLAND_H, LABEL, P_SYMBOL  # noqa: E402
+
+
+@pytest.mark.parametrize("event,short", [
+    ("Winter Storm Warning", "Storm"), ("Wind Advisory", "Wind"), ("High Wind Warning", "Wind"),
+    ("Flash Flood Watch", "Flood"), ("Coastal Flood Statement", "Flood"), ("Excessive Heat Warning", "Heat"),
+    ("Dense Fog Advisory", "Fog"), ("Wind Chill Advisory", "Cold"), ("Extreme Cold Warning", "Cold"),
+    ("Red Flag Warning", "Fire"), ("Severe Thunderstorm Warning", "T-storm"), ("Lake Effect Snow Warning", "Snow"),
+    ("Special Weather Statement", "Weather"), ("Tornado Warning", "Tornado"), ("Hurricane Warning", "Hurricane"),
+    ("Tsunami Warning", "Tsunami"), ("Civil Danger Emergency", "Danger"), ("Air Quality Alert", "Air"),
+    ("Rip Current Statement", "Rip"), ("Small Craft Advisory", "Marine"), ("Fire Weather Watch", "Fire"),
+    ("Cold Weather Advisory", "Cold"), ("Severe Weather Statement", "Severe"), ("Hurricane Local Statement", "Hurricane"),
+    ("Hydrologic Outlook", "Flood"),
+])
+def test_the_short_hazard_drops_the_significance_then_maps_or_keeps_the_last_word(event, short) -> None:
+    assert short_hazard(event) == short
+
+
+def _entity(*alerts: dict):
+    return EntityData(str(len(alerts)), MappingProxyType({"alerts": list(alerts)}))
+
+
+def test_an_alert_compact_is_the_triangle_in_the_severity_colour_and_the_short_hazard_then_the_triangle() -> None:
+    tiers = TEMPLATES["alert"].compact(activity(), _entity(wire("Winter Storm Warning", "Severe")), NOW, TZ, NO_LOGOS)
+    assert [t.has_value for t in tiers] == [True, False] and tiers[1].w == ISLAND_H
+    drawn = tiers[0].draw(Geometry(700.0, 700.0 + tiers[0].w))
+    words = [p for p in drawn.prims if isinstance(p, T)]
+    assert [(t.s, t.color) for t in words] == [("Storm", LABEL)]
+    assert drawn.keyline == RED and any(isinstance(p, P) and p.color == RED for p in drawn.prims)
+
+
+def test_an_alert_primary_keeps_its_triangle_and_its_whole_title_with_the_count() -> None:
+    form = TEMPLATES["alert"].pair(activity(), _entity(wire(), wire("Flood Watch", id="b")), NOW, TZ, NO_LOGOS)
+    assert form.floor == form.need
+    drawn = form.draw(Geometry(300.0, 300.0 + form.need))
+    assert [p.s for p in drawn.prims if isinstance(p, T)] == ["Wind Advisory +1", "until Tue 4 AM"]
+    tri = [p for p in drawn.prims if isinstance(p, P) and p.color == ORANGE]
+    assert tri and min(x for p in tri for x, _ in p.pts) >= 300.0 + 48 - 0.5
+    assert max(x for p in tri for x, _ in p.pts) <= 300.0 + 48 + P_SYMBOL + 0.5
+
+
+def test_an_alert_primary_squeezed_past_its_floor_keeps_the_count() -> None:
+    form = TEMPLATES["alert"].pair(activity(), _entity(wire(), wire("Flood Watch", id="b")), NOW, TZ, NO_LOGOS)
+    title = [p.s for p in form.draw(Geometry(300.0, 300.0 + form.need - 80)).prims if isinstance(p, T)][0]
+    assert title.endswith("… +1")

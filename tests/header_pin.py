@@ -1,0 +1,77 @@
+"""The one-activity header, pinned: every frame a single island paints, as crc32 digests.
+
+Two kinds of pin, both computed here and compared with `tests/fixtures/header/single-pin.json`:
+
+* the sequence of frames painted through the scripted trace scenarios that only ever show one island (card feed,
+  with instant and costly paint);
+* `paint_header` over a fixed backdrop for each template, at 9:14 and 10:30, with the clock on and off.
+
+The digests depend on the bundled fonts and the Pillow pinned in uv.lock, like the card baselines.
+Regenerate (only with sign-off): `uv run --frozen python scripts/header-pin.py --write`.
+"""
+
+from __future__ import annotations
+
+import json
+import zlib
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import MappingProxyType
+
+from PIL import Image
+
+from director.card.header.paint import paint_header
+from director.card.header.tokens import FRAME, RESERVE
+from director.ha import EntityData
+from tests.header_trace import animating_card, off_on_off, play, retarget, rollover, width_change
+from tests.test_header_alert import activity as alert_activity
+from tests.test_header_alert import wire
+from tests.test_header_island import TIMES, Ha, cover, garage, header
+from tests.test_header_rain import entity as rain_entity
+from tests.test_header_rain import rain_activity, storm
+from tests.test_header_score import game, score_activity
+
+PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "single-pin.json"
+TRACE_SCENARIOS = (off_on_off, rollover, retarget, animating_card, width_change)
+PAINT_COSTS = {"instant": (), "costly": (0.04,)}
+STATIC_TIMES = ("9:14", "10:30")
+BACKDROP = (52, 58, 70)
+
+
+def _alert_ha(now: datetime) -> Ha:
+    alert = wire(onset=now - timedelta(hours=1), ends=now + timedelta(hours=7))
+    return Ha(nws__alerts=EntityData("1", MappingProxyType({"alerts": [alert]})))
+
+
+TEMPLATES = {
+    "text": lambda now: (garage(), Ha(cover__garage=cover())),
+    "alert": lambda now: (alert_activity(), _alert_ha(now)),
+    "rain": lambda now: (rain_activity(), Ha(sensor__rain=rain_entity(now, storm()))),
+    "score": lambda now: (score_activity(), Ha(sensor__game=game())),
+}
+
+
+def static_digest(template: str, at: str, clock: bool) -> int:
+    now = TIMES[at]
+    activity, ha = TEMPLATES[template](now)
+    pose = header(activity, ha=ha, clock=clock).pose(now, None)
+    assert pose.island is not None, f"{template} drew no island"
+    return zlib.crc32(paint_header(Image.new("RGB", (FRAME, RESERVE), BACKDROP), pose).tobytes())
+
+
+def static_pins() -> dict[str, int]:
+    return {f"{t}-{at}-{'clock' if clock else 'noclock'}": static_digest(t, at, clock)
+            for t in TEMPLATES for at in STATIC_TIMES for clock in (True, False)}
+
+
+async def trace_pin(scenario, cost: str) -> list[int]:
+    trace = await play(scenario(), "card", PAINT_COSTS[cost])
+    return [tk.digest for tk in trace.painted]
+
+
+async def trace_pins() -> dict[str, list[int]]:
+    return {f"{s.__name__}-{cost}": await trace_pin(s, cost) for s in TRACE_SCENARIOS for cost in PAINT_COSTS}
+
+
+def load() -> dict:
+    return json.loads(PIN_PATH.read_text())

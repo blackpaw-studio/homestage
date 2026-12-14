@@ -256,3 +256,121 @@ async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall
     assert renderer.header_animating(clock.now() - timedelta(hours=1))  # the rest pose is still owed
     renderer.repaint(clock.now() - timedelta(hours=1))
     assert not renderer.header_animating(clock.now() - timedelta(hours=1))
+
+
+# ---- two at once ------------------------------------------------------------------------------------------------
+
+from director.card.header.tokens import PAIR_GAP  # noqa: E402
+
+X1 = FRAME - MARGIN
+OPEN = Content(prims=(), keyline="#ffd60a")
+WIND = Content(prims=(), keyline="#ff8a1f")
+
+
+def pair(now: datetime, cw: float = 250.0, primary=(RAIN, "rain"), compact=(OPEN, "door")) -> HeaderPose:
+    slot = clock_slot(now, TZ)
+    cgeo = Geometry(X1 - cw, X1)
+    pgeo = Geometry(MARGIN + slot.width + ISLAND_GAP, cgeo.x0 - PAIR_GAP)
+    return HeaderPose(clock_pose(slot, docked=True), IslandPose(pgeo, replace(primary[0], keyline="#000001"), primary[1]),
+                      IslandPose(cgeo, compact[0], compact[1]))
+
+
+def seen(slot: IslandPose | None):
+    """What a slot shows: where it is and the layers that are visible in it."""
+    if slot is None:
+        return None
+    return slot.geometry, tuple((lay.content, lay.alpha, lay.dx) for lay in slot.layers if lay.alpha > 0)
+
+
+def one_to_two() -> HeaderMotion:
+    return HeaderMotion(island(at(9)), pair(at(9)), T0)
+
+
+def two_to_one() -> HeaderMotion:
+    return HeaderMotion(pair(at(9)), island(at(9)), T0)
+
+
+def test_the_compact_starts_as_a_circle_hidden_under_the_primarys_right_end() -> None:
+    pose = pose_at(one_to_two(), T0)
+    assert pose.compact.geometry == Geometry(X1 - ISLAND_H, X1) and pose.compact.alpha == 0.0
+    assert seen(pose.compact)[1] == ()
+    assert seen(pose.island) == seen(island(at(9)).island)  # the primary is still the lone island
+
+
+def test_one_to_two_ends_exactly_on_the_pair_and_grows_the_compact_leftwards() -> None:
+    m = one_to_two()
+    assert pose_at(m, T0 + DURATION_S) == m.target
+    x0s = [pose_at(m, t).compact.geometry.x0 for t in progress()[:-1]]
+    assert x0s == sorted(x0s, reverse=True) and {pose_at(m, t).compact.geometry.x1 for t in progress()} == {X1}
+
+
+def test_the_primary_narrows_as_the_compact_grows() -> None:
+    m = one_to_two()
+    x1s = [pose_at(m, t).island.geometry.x1 for t in progress()]
+    assert x1s[0] == X1 and x1s[-1] == m.target.island.geometry.x1 and x1s == sorted(x1s, reverse=True)
+
+
+def numbers(pose: HeaderPose) -> list:
+    """Every slot's geometry, layer alphas and shifts, and the clock's x: what a frame is drawn from."""
+    out = [clock_left(pose.clock)]
+    for slot in (pose.island, pose.compact):
+        g = slot.geometry
+        out += [g.x0, g.x1, g.top, g.h, *(v for lay in slot.layers for v in (lay.alpha, lay.dx))]
+    return out
+
+
+def test_two_to_one_is_one_to_two_played_backwards() -> None:
+    for f in (0.0, 0.1, 0.3, 0.5, 0.75, 0.99):
+        back, ahead = pose_at(two_to_one(), T0 + f * DURATION_S), pose_at(one_to_two(), T0 + (1 - f) * DURATION_S)
+        assert numbers(back) == pytest.approx(numbers(ahead), abs=1e-9)
+        assert [lay.content for lay in back.island.layers] == [lay.content for lay in ahead.island.layers]
+    assert pose_at(two_to_one(), T0 + DURATION_S) == island(at(9))
+
+
+def test_a_rotation_keeps_the_compacts_right_end_and_the_gap_on_every_frame() -> None:
+    start, target = pair(at(9), 250.0), pair(at(9), 310.0, compact=(WIND, "alert"))
+    m = HeaderMotion(start, target, T0)
+    assert seen(pose_at(m, T0).compact) == seen(start.compact) and seen(pose_at(m, T0).island) == seen(start.island)
+    for t in progress():
+        pose = pose_at(m, t)
+        assert pose.compact.geometry.x1 == X1
+        assert pose.compact.geometry.x0 - pose.island.geometry.x1 == pytest.approx(PAIR_GAP, abs=1e-9)
+    assert pose_at(m, T0 + DURATION_S) == target
+
+
+def test_a_rotation_cross_fades_the_compact_with_its_old_content_following_the_left_edge() -> None:
+    start, target = pair(at(9), 250.0), pair(at(9), 310.0, compact=(WIND, "alert"))
+    pose = pose_at(HeaderMotion(start, target, T0), T0 + DURATION_S / 2)
+    (old,) = pose.compact.below
+    assert old.content == OPEN and 0 < old.alpha < 1 and pose.compact.alpha == pytest.approx(0.5)
+    assert old.dx == pytest.approx(pose.compact.geometry.x0 - start.compact.geometry.x0)
+
+
+def test_a_primary_change_with_three_active_never_empties_a_slot() -> None:
+    start = pair(at(9), 250.0, primary=(RAIN, "rain"), compact=(OPEN, "door"))
+    target = pair(at(9), 310.0, primary=(OPEN, "door"), compact=(WIND, "alert"))
+    m = HeaderMotion(start, target, T0)
+    for t in progress():
+        pose = pose_at(m, t)
+        for slot in (pose.island, pose.compact):
+            assert sum(lay.alpha for lay in slot.layers) == pytest.approx(1.0)
+
+
+def test_a_retarget_mid_flight_starts_both_islands_from_where_they_are() -> None:
+    tracker = MotionTracker()
+    tracker.pose(island(at(9)), T0)
+    tracker.pose(pair(at(9)), T0 + 1)
+    here = pose_at(HeaderMotion(island(at(9)), pair(at(9)), T0 + 1), T0 + 1.15)
+    rotated = pair(at(9), 310.0, compact=(WIND, "alert"))
+    now = tracker.pose(rotated, T0 + 1.15)
+    assert (seen(now.island), seen(now.compact)) == (seen(here.island), seen(here.compact))
+    assert tracker.pose(rotated, T0 + 1.15 + DURATION_S) == rotated
+
+
+def test_a_rotation_is_a_motion_and_a_new_look_of_the_same_pair_is_not() -> None:
+    tracker = MotionTracker()
+    tracker.pose(pair(at(9)), T0)
+    tracker.pose(pair(at(9), compact=(replace(OPEN, keyline="#ffffff"), "door")), T0 + 1)
+    assert not tracker.animating(T0 + 1)
+    tracker.pose(pair(at(9), compact=(WIND, "alert")), T0 + 2)
+    assert tracker.animating(T0 + 2)

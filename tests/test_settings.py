@@ -764,6 +764,47 @@ def test_a_legacy_minutes_value_out_of_range_is_a_field_error(minutes):
 def test_sending_both_interval_keys_is_a_field_error():
     assert "rotate_interval_s" in errors(raw(rotate_interval_s=30, rotate_interval_min=2))
 
+
+# ---- compact rotation ------------------------------------------------------------------------
+
+
+def test_the_compact_rotation_defaults_to_10_seconds_and_is_left_out_of_the_dicts():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    assert s.compact_rotate_s == 10
+    for data in (to_dict(s), to_file_dict(s)):
+        assert "compact_rotate_s" not in data
+
+
+def test_a_custom_compact_rotation_is_saved_and_survives_the_file_round_trip():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(raw(compact_rotate_s=25))
+    assert s.compact_rotate_s == 25 and to_dict(s)["compact_rotate_s"] == 25
+    assert check(to_file_dict(s), current=None).compact_rotate_s == 25
+
+
+def test_a_save_without_the_compact_rotation_keeps_the_current_one():
+    cur = check(raw(compact_rotate_s=25))
+    assert check(raw(), current=cur).compact_rotate_s == 25
+    assert check(raw(), current=None).compact_rotate_s == 10
+
+
+@pytest.mark.parametrize("seconds", [5, 60])
+def test_the_compact_rotation_bounds_are_accepted(seconds):
+    assert check(raw(compact_rotate_s=seconds)).compact_rotate_s == seconds
+
+
+@pytest.mark.parametrize("seconds", [0, 4, 61, -1])
+def test_a_compact_rotation_out_of_range_is_a_field_error(seconds):
+    assert errors(raw(compact_rotate_s=seconds))["compact_rotate_s"] == "must be between 5 and 60"
+
+
+@pytest.mark.parametrize("seconds", ["10", 7.5, True])
+def test_a_compact_rotation_that_is_not_an_integer_is_a_field_error(seconds):
+    assert "compact_rotate_s" in errors(raw(compact_rotate_s=seconds))
+
 def test_a_settings_file_without_rotation_reserializes_byte_identically():
     import json
 

@@ -15,6 +15,7 @@ from director.card.render import HOME_INNER, MAP_PAD, CardRenderer, measure
 from director.map_tiles import MapTiles
 from tests.card_scenes import (
     COURIER,
+    HEADER_PAIR_SCENES,
     HOME,
     NOW,
     PANEL_SCENES,
@@ -25,6 +26,7 @@ from tests.card_scenes import (
     baseline_path,
     fake_tile,
     photo,
+    render_header_pair_scene,
     render_panel_scene,
     render_scene,
 )
@@ -42,6 +44,15 @@ def test_frames_match_their_pinned_baselines(name):
     frame = render(name)
     expected = Image.open(baseline_path(name)).convert("RGB")
     assert frame.size == (SIZE, SIZE) and frame.mode == "RGB"
+    diff = ImageChops.difference(frame, expected).getbbox()
+    assert diff is None, f"{name} differs from its baseline in {diff}"
+
+
+@pytest.mark.parametrize("name", sorted(HEADER_PAIR_SCENES))
+def test_header_pairs_match_their_pinned_baselines(name):
+    frame = render_header_pair_scene(HEADER_PAIR_SCENES[name]).image
+    expected = Image.open(baseline_path(name)).convert("RGB")
+    assert frame.size == expected.size and frame.mode == "RGB"
     diff = ImageChops.difference(frame, expected).getbbox()
     assert diff is None, f"{name} differs from its baseline in {diff}"
 

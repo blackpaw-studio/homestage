@@ -14,7 +14,9 @@ from director.card.fonts import SEMIBOLD
 from director.card.format import field_value, humanize_code, span
 from director.card.header.glyphs import symbol_prims
 from director.card.header.island import Content, Geometry
+from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import T
+from director.card.header.templates.forms import glyph_tiers, two_lines
 from director.card.header.tokens import BLUE, BODY, EDGE, ISLAND_FILL, LABEL, SECONDARY, SYMBOL, SYMBOL_GAP, TITLE
 from director.card.header.type import ellipsize
 from director.card.layout import GOLD
@@ -57,3 +59,18 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     if detail:
         texts.append(T(tx, b2, BODY, SEMIBOLD, SECONDARY, detail))
     return Content((*symbol, *texts), ACCENT, KEYLINE_ALPHA)
+
+
+def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
+    """Title over subtitle at the pair's type, with no symbol."""
+    template = activity.template
+    assert isinstance(template, TextTemplate)
+    return two_lines(template.title, subtitle(template, entity, now, tz), ACCENT, KEYLINE_ALPHA)
+
+
+def compact(activity: Activity, entity: EntityData, _now: datetime, _tz: tzinfo,
+            _logos: Logos) -> tuple[CompactTier, ...]:
+    """The symbol and the state ("Open"), then the symbol alone."""
+    template = activity.template
+    assert isinstance(template, TextTemplate)
+    return glyph_tiers(template.symbol, ACCENT, (_sentence(humanize_code(entity.state)),))
