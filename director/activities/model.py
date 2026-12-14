@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal, Union
 
-from pydantic import Field, StrictBool, StrictStr, StringConstraints, field_validator
+from pydantic import Field, StrictBool, StrictStr, StringConstraints, field_validator, model_validator
 
 from director.rules import (
     DEFAULT_HOLD_MIN,
@@ -30,6 +30,11 @@ TextSymbol = Literal["bell", "garage", "cloud_rain"]
 # The text template's second line: the entity's state, the time since it last changed, or one of its attributes.
 Subtitle = Annotated[StrictStr, StringConstraints(pattern=r"^(?:state|since_change|attribute:[a-z0-9_]{1,64})$")]
 ATTRIBUTE_PREFIX = "attribute:"
+# NWS alerts: the virtual entity the poller serves. Its domain is reserved; Home Assistant is never asked for it.
+NWS_ALERTS = "nws.alerts"
+VIRTUAL_DOMAINS = frozenset({"nws"})
+Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
+SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
 _HOLD_ERROR = "an activity is active while the condition holds: hold_after_min and max_min are not supported"
 
 
@@ -56,8 +61,15 @@ class ScoreTemplate(_Model):
     note_attribute: AttributeName | None = None
 
 
-Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate], Field(discriminator="type")]
-TEMPLATE_TYPES = ("rain", "text", "score")
+class AlertTemplate(_Model):
+    """National Weather Service alerts; shows the top alert at or above `min_severity`."""
+
+    type: Literal["alert"]
+    min_severity: Severity = "Moderate"
+
+
+Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate, AlertTemplate], Field(discriminator="type")]
+TEMPLATE_TYPES = ("rain", "text", "score", "alert")
 
 
 class _ActivityFields(_Model):
@@ -73,6 +85,12 @@ class _ActivityFields(_Model):
         if value is not None and (value.hold_after_min != DEFAULT_HOLD_MIN or value.max_min is not None):
             raise ValueError(_HOLD_ERROR)
         return value
+
+    @model_validator(mode="after")
+    def _alert_reads_nws(self) -> "_ActivityFields":
+        if self.template.type == "alert" and self.entity != NWS_ALERTS:
+            raise ValueError(f"an alert activity reads {NWS_ALERTS}")
+        return self
 
 
 class ActivityPatch(_ActivityFields):

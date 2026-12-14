@@ -30,14 +30,15 @@ def http_fetch(session: aiohttp.ClientSession, version: str, timeout_s: float = 
                     raise FetchFailed(f"HTTP {resp.status}")
                 if resp.content_length is not None and resp.content_length > limit:
                     raise FetchFailed("too large")
-                return await _read_capped(resp.content, limit)
+                return await read_capped(resp.content, limit)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise FetchFailed(type(exc).__name__) from None
 
     return fetch
 
 
-async def _read_capped(content: aiohttp.StreamReader, limit: int) -> bytes:
+async def read_capped(content: aiohttp.StreamReader, limit: int) -> bytes:
+    """The body, or FetchFailed once it passes `limit` bytes."""
     chunks, total = [], 0
     async for chunk in content.iter_chunked(64 * 1024):
         total += len(chunk)

@@ -9,10 +9,11 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from director.activities.model import Activity, RainTemplate, ScoreTemplate, TextTemplate
+from director.activities.alerts import instant, alert_list, qualifying
+from director.activities.model import Activity, AlertTemplate, RainTemplate, ScoreTemplate, TextTemplate
 from director.ha import EntityData
 
 RAIN_THRESHOLD_MM = 0.1  # a minute above this counts as rain
@@ -26,9 +27,11 @@ SCORE_LIVE_STATE = "IN"
 
 @dataclass(frozen=True)
 class Valid:
-    """The data is usable; `active` is the template's default condition."""
+    """The data is usable; `active` is the template's default condition. `drawable` is false when there is nothing
+    to draw at all, whatever `active_when` says (an alert activity with no alert at its floor)."""
 
     active: bool
+    drawable: bool = True
 
 
 @dataclass(frozen=True)
@@ -37,16 +40,6 @@ class Invalid:
 
 
 Verdict = Valid | Invalid
-
-
-def _instant(raw: object) -> datetime | None:
-    if not isinstance(raw, str):
-        return None
-    try:
-        moment = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
 def _number(raw: object) -> float | None:
@@ -60,7 +53,7 @@ def rain_series(attributes: Mapping[str, Any], attribute: str) -> tuple[tuple[da
         return None
     points = []
     for item in raw:
-        at = _instant(item.get("datetime")) if isinstance(item, Mapping) else None
+        at = instant(item.get("datetime")) if isinstance(item, Mapping) else None
         mm = _number(item.get("precipitation")) if isinstance(item, Mapping) else None
         if at is None or mm is None:
             return None
@@ -122,12 +115,22 @@ def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:
     return Valid(entity.state == SCORE_LIVE_STATE)
 
 
+def _alert(template: AlertTemplate, entity: EntityData, now: datetime) -> Verdict:
+    if "alerts" not in entity.attributes:
+        return Invalid("alert data missing: no 'alerts' attribute")
+    alerts = alert_list(entity.attributes)
+    if alerts is None:
+        return Invalid("alert data malformed: the 'alerts' attribute is not a list of alerts")
+    shown = bool(qualifying(alerts, template.min_severity, now))
+    return Valid(shown, drawable=shown)
+
+
 def _text(template: TextTemplate, entity: EntityData, now: datetime) -> Verdict:
     return Valid(True)
 
 
 _PROBES: dict[str, Callable[[Any, EntityData, datetime], Verdict]] = {
-    "rain": _rain, "score": _score, "text": _text,
+    "rain": _rain, "score": _score, "text": _text, "alert": _alert,
 }
 
 

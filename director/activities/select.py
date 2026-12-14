@@ -56,6 +56,8 @@ def _evaluate(activity: Activity, ha: EntityView, now: datetime) -> EntityData |
     verdict = probe(activity, entity, now)
     if isinstance(verdict, Invalid):
         return Reason(activity.id, verdict.reason)
+    if not verdict.drawable:
+        return None  # nothing to draw: a custom condition holding doesn't change that
     condition = activity.active_when
     if condition is None:
         return entity if verdict.active else None

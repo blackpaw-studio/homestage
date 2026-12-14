@@ -92,3 +92,36 @@ def test_there_is_a_ceiling_on_the_number_of_activities():
 
     many = [{**RAIN, "name": f"Rain {i}"} for i in range(MAX_ACTIVITIES + 1)]
     assert "activities" in errors(raw(activities=many))
+
+
+ALERT = {"id": None, "name": "Weather alerts", "enabled": True, "entity": "nws.alerts",
+         "template": {"type": "alert"}, "active_when": None}
+
+
+def test_an_alert_template_defaults_to_a_moderate_floor_and_round_trips():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(with_activities(ALERT))
+    assert s.activities[0].template.min_severity == "Moderate"
+    assert to_dict(s)["activities"][0]["template"] == {"type": "alert", "min_severity": "Moderate"}
+    assert check(to_file_dict(s), current=None).activities == s.activities
+
+
+def test_an_alert_floor_must_be_a_known_severity():
+    bad = {**ALERT, "template": {"type": "alert", "min_severity": "Catastrophic"}}
+    assert errors(raw(activities=[bad]))
+    ok = {**ALERT, "template": {"type": "alert", "min_severity": "Severe"}}
+    assert check(raw(activities=[ok])).activities[0].template.min_severity == "Severe"
+
+
+def test_an_alert_activity_must_read_the_nws_entity():
+    bad = {**ALERT, "entity": "sensor.x"}
+    assert errors(raw(activities=[bad]))
+    # Other templates may still read it.
+    assert check(raw(activities=[{**GARAGE, "entity": "nws.alerts"}])).activities[0].entity == "nws.alerts"
+
+
+def test_the_virtual_nws_entity_is_never_subscribed_from_home_assistant():
+    s = check(with_activities(ALERT, RAIN))
+    assert "nws.alerts" not in s.ha_entities()
+    assert "sensor.rain_next_hour" in s.ha_entities()

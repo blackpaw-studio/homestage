@@ -538,3 +538,83 @@ async def test_the_runner_gets_a_splicer_and_per_source_remuxers_and_the_wizard_
     assert rmx._base_url == wizard._base_url  # both follow the receiver slot
     await driver._splicer.close()
     await services.close()
+
+
+# ---- NWS weather alerts wiring ----------------------------------------------------------
+
+ALERT_ACTIVITY = {"id": None, "name": "Weather alerts", "enabled": True, "entity": "nws.alerts",
+                  "template": {"type": "alert", "min_severity": "Moderate"}, "active_when": None}
+
+
+class _NwsScript:
+    """A fake NwsFetch: every URL asked for is recorded; the reply is the same each time."""
+
+    def __init__(self, status: int = 200, body: bytes | None = None) -> None:
+        from pathlib import Path
+
+        self.reply = (status, body if body is not None else (Path(__file__).parent / "fixtures" / "nws"
+                                                             / "alerts_mixed.json").read_bytes())
+        self.calls: list[str] = []
+
+    async def __call__(self, url: str):
+        from director.nws.fetch import NwsReply
+
+        self.calls.append(url)
+        return NwsReply(*self.reply)
+
+
+def _build_nws(cfg, fetch):
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+
+    return build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ={}, nws_fetch=fetch)
+
+
+async def _put_activities(client, *activities):
+    import json
+
+    current = await (await client.get("/api/settings")).json()
+    body = {"settings_version": current["settings_version"], "settings": {**current["settings"],
+                                                                         "activities": list(activities)}}
+    return await client.put("/api/settings", data=json.dumps(body), headers={"Content-Type": "application/json"})
+
+
+async def test_saving_an_alert_activity_wakes_the_poller_and_the_board_then_shows_the_alert(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from director.activities.select import Selected
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    fetch = _NwsScript()
+    services = _build_nws(_cfg(tmp_path), fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.alerts.run())
+    await settle()
+    assert fetch.calls == []  # no activity reads the alerts yet
+    assert (await _put_activities(client, ALERT_ACTIVITY)).status == 200
+    await settle()
+    assert len(fetch.calls) == 1 and "/alerts/active?point=41.0041,-122.4014" in fetch.calls[0]
+    shown = services.card_kit.board.select(datetime(2026, 12, 14, 18, 0, tzinfo=timezone.utc), {"alert"})
+    assert isinstance(shown, Selected) and shown.activity.entity == "nws.alerts"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
+async def test_seeding_adds_the_weather_alerts_activity_once_and_not_again(aiohttp_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    fetch = _NwsScript(200, b"{}")
+    services = _build_nws(_cfg(tmp_path), fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    await services.seed()
+    saved = (await (await client.get("/api/settings")).json())["settings"]
+    assert [a["entity"] for a in saved["activities"]] == ["nws.alerts"] and saved["weather_alerts_seeded"] is True
+    assert fetch.calls == ["https://api.weather.gov/points/41.0041,-122.4014"]
+    await _put_activities(client)  # the user deletes it
+    await services.seed()
+    assert (await (await client.get("/api/settings")).json())["settings"].get("activities") is None
+    assert len(fetch.calls) == 1
+    await services.close()

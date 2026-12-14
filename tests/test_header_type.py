@@ -56,3 +56,14 @@ def test_ellipsize_leaves_short_text_and_fits_long_text() -> None:
     assert ellipsize("Open", 44, SEMIBOLD, 400) == "Open"
     long = ellipsize("A very long garage door title", 44, SEMIBOLD, 200)
     assert long.endswith("…") and measure(long, 44, SEMIBOLD) <= 200
+
+
+def test_ellipsize_measures_a_logarithmic_number_of_times_however_long_the_text(monkeypatch):
+    from director.card.header import type as header_type
+
+    calls = []
+    real = header_type.measure
+    monkeypatch.setattr(header_type, "measure", lambda s, px, weight: calls.append(len(s)) or real(s, px, weight))
+    out = header_type.ellipsize("W" * 20000, 52, 600, 400)
+    assert out.endswith("…")
+    assert len(calls) < 40  # the old trim-one-character loop measured once per character

@@ -73,6 +73,22 @@ def bell(cx: float, cy: float, s: float, colour: str, z: int = 3) -> list[Prim]:
             D(x, y, 0.17 * s, colour, z=z)]
 
 
+def warning_triangle(cx: float, cy: float, s: float, colour: str, cut: str, z: int = 3) -> list[Prim]:
+    """exclamationmark.triangle.fill-like: a rounded filled triangle with the exclamation cut through in `cut`."""
+    at = _placer(cx, cy, s)
+    r = 0.05  # corner rounding, as a round-joined stroke round the shrunk outline
+    apex, left, right = (0.5, 0.08), (0.04, 0.90), (0.96, 0.90)
+    centre = ((apex[0] + left[0] + right[0]) / 3, (apex[1] + left[1] + right[1]) / 3)
+    inradius = 0.2694  # of this triangle: edges move in by `r` when its corners shrink by 1 - r / inradius
+    k = 1 - r / inradius
+    outline = tuple(at(centre[0] + (u - centre[0]) * k, centre[1] + (v - centre[1]) * k)
+                    for u, v in (apex, right, left))
+    bar = (at(0.5, 0.38), at(0.5, 0.62))
+    x, y = at(0.5, 0.775)
+    return [P(outline, colour, z=z), L((*outline, outline[0]), 2 * r * s, colour, z=z),
+            L(bar, 0.09 * s, cut, z=z + 1), D(x, y, 0.105 * s, cut, z=z + 1)]
+
+
 def _shield(at: Callable[[float, float], Pt]) -> tuple[Pt, ...]:
     top = [at(0.10, 0.10), at(0.5, 0.04), at(0.90, 0.10)]
     right = _bezier(at(0.90, 0.10), at(0.92, 0.55), at(0.80, 0.80), at(0.5, 0.97))
@@ -88,7 +104,7 @@ def crest(cx: float, cy: float, s: float, colour: str, ink: str = "#ffffff", z: 
     return [P(_shield(at), colour, z=z), peak]
 
 
-# The text template's symbols by name. `accent` is the activity's colour; the garage's doorway is cut in the island's
+# The text template's symbols by name (and the alert template's warning). `accent` is the activity's colour; the garage's doorway is cut in the island's
 # black, and the rain symbol is palette-rendered (cloud in label, drops in the rain hue).
 def symbol_prims(name: str, cx: float, cy: float, s: float, accent: str, island: str, label: str,
                  rain_hue: str) -> list[Prim]:
@@ -96,4 +112,6 @@ def symbol_prims(name: str, cx: float, cy: float, s: float, accent: str, island:
         return garage(cx, cy, s, accent, island)
     if name == "cloud_rain":
         return cloud_rain(cx, cy, s, label, rain_hue)
+    if name == "warning":
+        return warning_triangle(cx, cy, s, accent, island)
     return bell(cx, cy, s, accent)

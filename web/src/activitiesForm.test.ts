@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Activity } from './api';
 import {
   MAX_ACTIVITIES,
+  NWS_ALERTS,
+  TEMPLATE_LABELS,
   activityErrorsFromServer,
   addActivity,
   newRow,
@@ -121,5 +123,35 @@ describe('rows: a stable client key per entry', () => {
     const [x, y] = [newRow({ ...emptyActivity(), name: 'x' }), newRow({ ...emptyActivity(), name: 'y' })];
     const moved = moveActivity([x, y], 0, 1);
     expect(moved.map((r) => [r.key, r.activity.name])).toEqual([[y.key, 'y'], [x.key, 'x']]);
+  });
+});
+
+describe('weather alerts', () => {
+  const alert: Activity = { ...RAIN, id: null, name: 'Weather alerts', entity: NWS_ALERTS, template: { type: 'alert', min_severity: 'Moderate' } };
+
+  it('reads the fixed NWS entity with a Moderate floor when the type becomes alert', () => {
+    const got = setTemplateType(GARAGE, 'alert');
+    expect(got.template).toEqual({ type: 'alert', min_severity: 'Moderate' });
+    expect(got.entity).toBe('nws.alerts');
+    expect(got).toMatchObject({ name: 'Garage', enabled: true });
+  });
+
+  it('clears the fixed entity when the type changes away, so no stale nws.alerts is kept', () => {
+    expect(setTemplateType(alert, 'text').entity).toBe('');
+    expect(setTemplateType(alert, 'alert')).toBe(alert);
+  });
+
+  it('is valid without picking an entity, and a wrong entity is reported', () => {
+    expect(validateActivity(alert)).toEqual({});
+    expect(validateActivity({ ...alert, entity: 'sensor.x' })).toHaveProperty('entity');
+  });
+
+  it('keeps the minimum severity in the payload and sends the fixed entity', () => {
+    const out = toActivityPayload({ ...alert, template: { type: 'alert', min_severity: 'Severe' } });
+    expect(out).toMatchObject({ entity: 'nws.alerts', template: { type: 'alert', min_severity: 'Severe' } });
+  });
+
+  it('is listed as "Weather alerts"', () => {
+    expect(TEMPLATE_LABELS.alert).toBe('Weather alerts');
   });
 });

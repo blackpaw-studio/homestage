@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr, ValidationError
 
-from director.activities.model import TEMPLATE_TYPES, Activity, ActivityPatch, activity_to_dict
+from director.activities.model import TEMPLATE_TYPES, VIRTUAL_DOMAINS, Activity, ActivityPatch, activity_to_dict
 from director.config import Config, CropConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.rules import (
@@ -85,6 +85,7 @@ class EffectiveSettings:
     icon_storefront: str = DEFAULT_STOREFRONT  # the App Store country app icons are looked up in
     rotate_interval_s: int = DEFAULT_ROTATE_S  # one slot of a rotation, in seconds (the stored value)
     activities: tuple[Activity, ...] = ()  # live activities, in priority order
+    weather_alerts_seeded: bool = False  # the default "Weather alerts" activity has been offered once (or not covered)
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -96,13 +97,15 @@ class EffectiveSettings:
         """Entity ids the rules and cards reference (what the HA client subscribes to).
 
         Cards count whether or not they are playing, so the editor's preview has live data.
+        Virtual domains (nws) are served in-process, so HA is never asked for them.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
         activities = (e for a in self.activities for e in a.entities)
-        return frozenset((*rules, *cards, *overlays, *activities, *self.ha_players()))
+        everything = (*rules, *cards, *overlays, *activities, *self.ha_players())
+        return frozenset(e for e in everything if e.partition(".")[0] not in VIRTUAL_DOMAINS)
 
     def ha_players(self) -> frozenset[str]:
         """The HA media players any Now Playing source or rule names."""
@@ -183,6 +186,8 @@ class SettingsPatch(_Model):
     rotate_interval_min: StrictInt | None = None
     # Absent or null keeps the current list; an empty list clears it.
     activities: tuple[ActivityPatch, ...] | None = None
+    # Absent or null keeps the current flag, so a web save never clears it.
+    weather_alerts_seeded: StrictBool | None = None
 
 
 class _WindowV1(_Model):
@@ -246,6 +251,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
     rotation = {} if settings.rotate_interval_s == DEFAULT_ROTATE_S else {
         "rotate_interval_s": settings.rotate_interval_s}
     activities = {"activities": [activity_to_dict(a) for a in settings.activities]} if settings.activities else {}
+    seeded = {"weather_alerts_seeded": True} if settings.weather_alerts_seeded else {}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -256,6 +262,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "icon_storefront": settings.icon_storefront,
         **rotation,  # left out at its default, so settings saved before rotation keep their shape
         **activities,  # likewise left out while empty
+        **seeded,  # and while false
     }
 
 
@@ -568,6 +575,9 @@ def validate(
     storefront = _check_storefront(patch, current, errors)
     rotate_interval_s = _check_rotate_interval(patch, current, errors)
     activities = _check_activities(patch, current, errors)
+    seeded = current.weather_alerts_seeded if current is not None else False
+    if patch.weather_alerts_seeded is not None:
+        seeded = patch.weather_alerts_seeded
     if errors:
         raise SettingsInvalid(errors)
     return EffectiveSettings(
@@ -579,6 +589,7 @@ def validate(
         icon_storefront=storefront,
         rotate_interval_s=rotate_interval_s,
         activities=activities,
+        weather_alerts_seeded=seeded,
     )
 
 

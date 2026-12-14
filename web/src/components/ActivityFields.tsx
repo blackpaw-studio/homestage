@@ -1,12 +1,15 @@
 // One activity's template options and its "Active when" condition, as rows of a settings list.
 // Each part takes its slice of the draft and reports a new one; errors are activity-relative paths ("template.title").
-import type { Activity, ActivitySymbol, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
-import { TEXT_SYMBOLS, emptyCondition, subtitleAttribute } from '../activitiesForm';
+import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
+import { ALERT_SEVERITIES, TEXT_SYMBOLS, emptyCondition, subtitleAttribute } from '../activitiesForm';
 import type { FieldErrors } from '../formRules';
 import { SensorFields } from '../pages/ruleFields';
 import { unitOf } from '../ruleFoot';
 
 const SYMBOL_LABELS: Readonly<Record<ActivitySymbol, string>> = { bell: 'Bell', garage: 'Garage', cloud_rain: 'Rain cloud' };
+const SEVERITY_LABELS: Readonly<Record<AlertSeverity, string>> = {
+  Extreme: 'Extreme only', Severe: 'Severe and above', Moderate: 'Moderate and above', Minor: 'Minor and above', Unknown: 'Every alert',
+};
 const has = (errors: FieldErrors, key: string) => (key in errors ? 'true' : undefined);
 
 type SubtitleKind = 'state' | 'since_change' | 'attribute';
@@ -31,6 +34,19 @@ export function TemplateFields({ id, template, errors, onChange }: TemplateField
   );
   if (template.type === 'rain') {
     return field('attribute', 'Forecast attribute', template.attribute, (attribute) => onChange({ ...template, attribute }));
+  }
+  if (template.type === 'alert') {
+    return (
+      <li>
+        <label class="k" for={`${id}-min_severity`}>Show from</label>
+        <span>
+          <select class="select" id={`${id}-min_severity`} value={template.min_severity}
+            onChange={(e) => onChange({ ...template, min_severity: e.currentTarget.value as AlertSeverity })}>
+            {ALERT_SEVERITIES.map((s) => <option key={s} value={s}>{SEVERITY_LABELS[s]}</option>)}
+          </select>
+        </span>
+      </li>
+    );
   }
   if (template.type === 'score') {
     return field('note_attribute', 'Note attribute', template.note_attribute ?? '', (v) => onChange({ ...template, note_attribute: v }), 'optional, e.g. power_play');
@@ -83,6 +99,7 @@ const DEFAULTS: Readonly<Record<Activity['template']['type'], string>> = {
   rain: 'Active while rain is forecast in the next hour.',
   text: 'Active whenever the entity has a value.',
   score: 'Active while the game is in progress.',
+  alert: 'Active while an alert at or above the minimum is in effect.',
 };
 
 /** The default condition, or a custom one on any entity (matched by state only: no hold, no time limit). */

@@ -22,7 +22,8 @@ CLOCK_HALO = (14.0, 0.9)
 SECONDARY = "#8e8e93"  # secondaryLabel (#ebebf5 at 60 %) on the island's black
 ISLAND_FILL = "#000000"
 BLUE = "#0091ff"  # rain, and the raindrops' hue
-RED = "#ff4245"  # a live game
+RED = "#ff4245"  # a live game, a severe weather alert
+ORANGE = "#ff8a1f"  # a moderate weather alert (apart from the card's gold, which is for the minor ones)
 
 ISLAND_TOP = 26  # the island is centred on the clock's cap (cap centre 100)
 ISLAND_H = 148  # a capsule: radius 74
