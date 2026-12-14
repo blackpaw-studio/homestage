@@ -7,7 +7,10 @@ import pytest
 
 from director.ha import EntityData
 from director.rules import WeatherTrigger
-from director.weather_rules import NO_WEATHER, WeatherReaders, weather_matches, weather_status
+from director.activities.model import NWS_ALERTS, WEATHER_RAIN, Activity
+from director.rules import Rule
+from director.settings import EffectiveSettings
+from director.weather_rules import NO_WEATHER, WeatherReaders, wants, weather_matches, weather_status
 
 NOW = datetime(2026, 12, 14, 18, 7, tzinfo=timezone.utc)
 FIRST = NOW.replace(minute=0)  # the coarse feed's first bucket
@@ -157,3 +160,44 @@ def test_status_says_whether_each_built_in_source_has_data_or_is_out_of_coverage
     assert weather_status(readers(alerts(), None, False), NOW)["alerts"] == "not_covered"  # coverage wins
     stale = minutely(first=THIS_MINUTE - timedelta(minutes=30))
     assert weather_status(readers(None, stale), NOW)["rain"] == "waiting"
+
+
+# ---- polling demand ------------------------------------------------------------------------------------
+
+
+def rule(condition, enabled=True) -> Rule:
+    return Rule.model_validate({"id": "r", "name": "R", "enabled": enabled, "source_id": "camera",
+                                "trigger": {"type": "weather", "condition": condition}})
+
+
+def activity(entity, enabled=True) -> Activity:
+    template = {"type": "alert"} if entity == NWS_ALERTS else {"type": "rain"}
+    return Activity(id="a", name="A", enabled=enabled, entity=entity, template=template)
+
+
+def settings_with(rules=(), activities=()) -> EffectiveSettings:
+    return EffectiveSettings(enabled=True, retry=None, sources=(), rules=tuple(rules), activities=tuple(activities))
+
+
+def test_an_activity_alone_wants_its_source():
+    s = settings_with(activities=[activity(NWS_ALERTS)])
+    assert (wants(s, NWS_ALERTS), wants(s, WEATHER_RAIN)) == (True, False)
+
+
+@pytest.mark.parametrize(("condition", "alerts", "rain"), [
+    ("alert", True, False), ("raining", False, True), ("rain_within", False, True),
+])
+def test_an_enabled_weather_rule_alone_wants_the_source_its_condition_reads(condition, alerts, rain):
+    s = settings_with(rules=[rule(condition)])
+    assert (wants(s, NWS_ALERTS), wants(s, WEATHER_RAIN)) == (alerts, rain)
+
+
+def test_a_disabled_weather_rule_and_no_rules_or_activities_want_nothing():
+    off = settings_with(rules=[rule("alert", enabled=False), rule("raining", enabled=False)])
+    assert (wants(off, NWS_ALERTS), wants(off, WEATHER_RAIN)) == (False, False)
+    assert wants(settings_with(), NWS_ALERTS) is False
+
+
+def test_a_disabled_activity_does_not_want_its_source_even_beside_other_demand():
+    s = settings_with(rules=[rule("raining")], activities=[activity(NWS_ALERTS, enabled=False)])
+    assert (wants(s, NWS_ALERTS), wants(s, WEATHER_RAIN)) == (False, True)

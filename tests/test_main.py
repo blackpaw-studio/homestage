@@ -556,6 +556,10 @@ class _NwsScript:
                                                              / "alerts_mixed.json").read_bytes())
         self.calls: list[str] = []
 
+    @property
+    def alert_calls(self) -> list[str]:
+        return [url for url in self.calls if "/alerts/active" in url]
+
     async def __call__(self, url: str):
         from director.nws.fetch import NwsReply
 
@@ -596,7 +600,7 @@ async def test_saving_an_alert_activity_wakes_the_poller_and_the_board_then_show
     assert fetch.calls == []  # no activity reads the alerts yet
     assert (await _put_activities(client, ALERT_ACTIVITY)).status == 200
     await settle()
-    assert len(fetch.calls) == 1 and "/alerts/active?point=41.0041,-122.4014" in fetch.calls[0]
+    assert len(fetch.alert_calls) == 1 and "/alerts/active?point=41.0041,-122.4014" in fetch.alert_calls[0]
     shown = services.card_kit.board.select(datetime(2026, 12, 14, 18, 0, tzinfo=timezone.utc), {"alert"})
     assert isinstance(shown, Selected) and shown.activity.entity == "nws.alerts"
     poller.cancel()
@@ -744,6 +748,88 @@ async def test_saving_a_rain_activity_wakes_the_poller_and_the_board_then_shows_
     assert len(rain.calls) == 1 and rain.calls[0] == pytest.approx((41.0041, -122.4014), abs=1e-4)
     shown = services.card_kit.board.select(datetime.now(timezone.utc), {"rain"})
     assert isinstance(shown, Selected) and shown.activity.entity == "weather.rain"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
+# ---- weather rules wiring ---------------------------------------------------------------------------------
+
+def _storm_rule(condition="alert", **trigger):
+    return {"id": None, "name": "Storm", "enabled": True, "source_id": "camera",
+            "trigger": {"type": "weather", "condition": condition, **trigger}, "active_hours": None}
+
+
+async def _put_rules(client, *rules):
+    import json
+
+    current = await (await client.get("/api/settings")).json()
+    body = {"settings_version": current["settings_version"], "settings": {**current["settings"],
+                                                                         "rules": list(rules)}}
+    return await client.put("/api/settings", data=json.dumps(body), headers={"Content-Type": "application/json"})
+
+
+async def test_saving_a_weather_rule_makes_its_source_wanted_and_the_runner_hears_the_poller(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    fetch = _NwsScript()
+    services = _build_nws(_cfg(tmp_path), fetch)
+    heard = []
+    services.runner.weather_changed = lambda: heard.append(1)  # the wiring looks the method up when it fires
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.alerts.run())
+    await settle()
+    assert fetch.calls == [] and services.runner.status()["weather"]["alerts"] == "waiting"
+    assert (await _put_rules(client, _storm_rule("raining"))).status == 200
+    await settle()
+    assert fetch.calls == []  # a rain rule does not want the NWS
+    assert (await _put_rules(client, _storm_rule("alert"))).status == 200
+    await settle()
+    assert len(fetch.alert_calls) == 1 and heard  # the poller's announce woke the runner
+    assert services.runner.status()["weather"]["alerts"] == "ok"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
+async def test_a_weather_rule_in_a_place_the_nws_does_not_cover_reports_it(aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    fetch = _NwsScript(404, b"{}")
+    services = _build_nws(_cfg(tmp_path), fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.alerts.run())
+    await settle()
+    assert (await _put_rules(client, _storm_rule("alert"))).status == 200
+    await settle()
+    assert fetch.alert_calls == [] and services.runner.status()["weather"]["alerts"] == "not_covered"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
+async def test_a_weather_rule_reads_the_rain_the_poller_serves(aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    rain = _RainScript()
+    services = _build_rain(_cfg(tmp_path), rain)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.rain.run())
+    await settle()
+    assert services.runner.status()["weather"]["rain"] == "waiting"
+    assert (await _put_rules(client, _storm_rule("raining"))).status == 200
+    await settle()
+    assert len(rain.calls) == 1 and services.runner.status()["weather"]["rain"] == "ok"
     poller.cancel()
     await asyncio.gather(poller, return_exceptions=True)
     await services.close()

@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from director.activities.alerts import alert_list, has_qualifying
-from director.activities.model import SEVERITY_ORDER
+from director.activities.model import NWS_ALERTS, SEVERITY_ORDER, WEATHER_RAIN
 from director.activities.probe import wet_flags
 from director.ha import EntityData
 from director.rules import DEFAULT_WEATHER_SEVERITY, DEFAULT_WITHIN_MIN, WeatherTrigger
+from director.settings import EffectiveSettings
 
 Reader = Callable[[], EntityData | None]
 
@@ -61,3 +62,15 @@ def weather_status(readers: WeatherReaders, now: datetime) -> dict[str, str]:
         alert_status = "ok" if alerts is not None and alert_list(alerts.attributes) is not None else "waiting"
     rain_status = "ok" if rain is not None and wet_flags(rain.attributes, now) is not None else "waiting"
     return {"alerts": alert_status, "rain": rain_status}
+
+
+_SOURCE_OF = {"alert": NWS_ALERTS, "raining": WEATHER_RAIN, "rain_within": WEATHER_RAIN}
+
+
+def wants(settings: EffectiveSettings, entity_id: str) -> bool:
+    """Whether anything reads the built-in source `entity_id`: an enabled activity on it, or an enabled weather rule
+    whose condition reads it. A source nothing wants is not polled."""
+    activities = any(a.enabled and entity_id in a.entities for a in settings.activities)
+    rules = any(r.enabled and isinstance(r.trigger, WeatherTrigger) and _SOURCE_OF[r.trigger.condition] == entity_id
+                for r in settings.rules)
+    return activities or rules

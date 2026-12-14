@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from director.config import LocationConfig
-from director.nws.fetch import NwsFetchFailed, NwsReply, alerts_url
+from director.nws.fetch import NwsFetchFailed, NwsReply, alerts_url, points_url
 from director.nws.poller import POLL_S, STALE_S, NwsAlerts
 from tests.fakes import FakeClock, settle
 
@@ -21,14 +21,26 @@ MOVED = LocationConfig(lat=41.2, lon=-122.6, tz="America/Denver")
 URL = alerts_url(HOME.lat, HOME.lon)
 
 
-class Script:
-    """A fake NwsFetch: replies in order (a reply, or an exception to raise); the last one repeats."""
+POINTS = points_url(HOME.lat, HOME.lon)
 
-    def __init__(self, *replies) -> None:
+
+class Script:
+    """A fake NwsFetch: replies in order (a reply, or an exception to raise); the last one repeats. The coverage
+    check (the points URL) is answered from `points` (covered by default) and kept out of `calls`."""
+
+    def __init__(self, *replies, points=NwsReply(200, b"{}")) -> None:
         self.replies = list(replies)
+        self.points = [points] if not isinstance(points, list) else points
         self.calls: list[str] = []
+        self.point_calls: list[str] = []
 
     async def __call__(self, url: str) -> NwsReply:
+        if "/points/" in url:
+            self.point_calls.append(url)
+            reply = self.points[min(len(self.point_calls), len(self.points)) - 1]
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
         self.calls.append(url)
         reply = self.replies[min(len(self.calls), len(self.replies)) - 1]
         if isinstance(reply, Exception):
@@ -185,6 +197,8 @@ class Gate:
         self.release = [asyncio.Event() for _ in replies]
 
     async def __call__(self, url: str) -> NwsReply:
+        if "/points/" in url:
+            return NwsReply(200, b"{}")  # covered, at once
         index = len(self.calls)
         self.calls.append(url)
         await self.release[index].wait()
@@ -204,3 +218,46 @@ async def test_a_poll_that_started_at_the_old_point_is_thrown_away_when_it_finis
     fetch.release[1].set()
     await settle()
     assert rig.alerts.entity("nws.alerts").state == "0"
+
+
+# ---- coverage ----------------------------------------------------------------------------------------------
+
+
+async def test_a_point_the_nws_does_not_cover_is_never_asked_for_alerts(rig_for):
+    fetch = Script(ok(), points=NwsReply(404, b"{}"))
+    rig = await rig_for(fetch)
+    assert rig.alerts.covered is False and fetch.calls == [] and rig.alerts.entity("nws.alerts") is None
+    await rig.clock.advance(POLL_S * 3)
+    assert fetch.calls == [] and len(fetch.point_calls) == 1  # asked once for the location, not every poll
+
+
+async def test_a_covered_point_is_polled_and_asked_about_once(rig_for):
+    fetch = Script(ok())
+    rig = await rig_for(fetch)
+    await rig.clock.advance(POLL_S * 2)
+    assert rig.alerts.covered is True and len(fetch.calls) == 3
+    assert fetch.point_calls == [POINTS]
+
+
+async def test_coverage_is_unknown_until_asked_and_a_failed_check_is_retried_without_blocking_the_alerts(rig_for):
+    idle = await rig_for(Script(ok()), wanted=False)
+    assert idle.alerts.covered is None
+    fetch = Script(ok(), points=[NwsFetchFailed("timeout"), NwsReply(503, b""), NwsReply(200, b"{}")])
+    rig = await rig_for(fetch)
+    assert rig.alerts.covered is None and len(fetch.calls) == 1  # the alerts still came
+    await rig.clock.advance(POLL_S)
+    assert rig.alerts.covered is None
+    await rig.clock.advance(POLL_S)
+    assert rig.alerts.covered is True and len(fetch.point_calls) == 3
+
+
+async def test_a_location_change_forgets_the_coverage_and_asks_about_the_new_point(rig_for):
+    fetch = Script(ok(), points=[NwsReply(404, b"{}"), NwsReply(200, b"{}")])
+    rig = await rig_for(fetch)
+    assert rig.alerts.covered is False
+    rig.location = MOVED
+    rig.alerts.location_changed()
+    assert rig.alerts.covered is None
+    await settle()
+    assert rig.alerts.covered is True and fetch.point_calls == [POINTS, points_url(MOVED.lat, MOVED.lon)]
+    assert fetch.calls == [alerts_url(MOVED.lat, MOVED.lon)]
