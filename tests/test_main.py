@@ -689,3 +689,61 @@ async def test_geocode_search_is_served_through_the_injected_fetch(aiohttp_clien
     assert resp.status == 200 and (await resp.json())["results"][0]["tz"] == "America/Los_Angeles"
     assert (await client.get("/api/ha-home")).status == 404  # no HA in the test config
     await services.close()
+
+
+# ---- the built-in rain wiring -----------------------------------------------------------
+
+class _RainScript:
+    """A fake Open-Meteo fetch: a wet hour at the real clock's now, every call recorded."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[float, float]] = []
+
+    async def __call__(self, lat: float, lon: float):
+        import json
+        from datetime import datetime, timedelta, timezone
+
+        from director.weather.fetch import WeatherReply
+
+        self.calls.append((lat, lon))
+        step = timedelta(minutes=15)
+        now = datetime.now(timezone.utc)
+        first = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0) - step
+        labels = [int((first + step * (i + 1)).timestamp()) for i in range(9)]
+        return WeatherReply(200, json.dumps({"minutely_15": {"time": labels, "precipitation": [1.0] * 9}}).encode())
+
+
+RAIN_ACTIVITY = {"id": None, "name": "Rain", "enabled": True, "entity": "weather.rain",
+                 "template": {"type": "rain", "attribute": "forecast"}, "active_when": None}
+
+
+def _build_rain(cfg, rain):
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+
+    return build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ={}, rain_fetch=rain)
+
+
+async def test_saving_a_rain_activity_wakes_the_poller_and_the_board_then_shows_the_built_in_rain(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from director.activities.select import Selected
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    rain = _RainScript()
+    services = _build_rain(_cfg(tmp_path), rain)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.rain.run())
+    await settle()
+    assert rain.calls == []  # no activity reads weather.rain yet
+    assert (await _put_activities(client, RAIN_ACTIVITY)).status == 200
+    await settle()
+    assert len(rain.calls) == 1 and rain.calls[0] == pytest.approx((41.0041, -122.4014), abs=1e-4)
+    shown = services.card_kit.board.select(datetime.now(timezone.utc), {"rain"})
+    assert isinstance(shown, Selected) and shown.activity.entity == "weather.rain"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()

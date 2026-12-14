@@ -19,7 +19,7 @@ from aiohttp import web
 
 from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
-from director.activities.model import NWS_ALERTS
+from director.activities.model import NWS_ALERTS, WEATHER_RAIN
 from director.activities.router import EntityRouter
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
@@ -69,6 +69,9 @@ from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
+from director.weather.check import pirate_key_checker
+from director.weather.fetch import OpenMeteoFetch, open_meteo_fetch, pirate_fetch, weather_get
+from director.weather.poller import RainNowcast
 from director.weather.seed import seed_rain
 from director.pairing_gate import PairingGate
 from director.receiver_pyatv import PyatvReceivers
@@ -181,6 +184,7 @@ class Services:
     icon_tasks: TaskSpawner | None = None
     ha_now_playing: HaNowPlaying | None = None
     alerts: NwsAlerts | None = None
+    rain: RainNowcast | None = None
     seed: Callable[[], Awaitable[None]] | None = None  # offers the default Weather alerts activity, once
 
     async def close(self) -> None:
@@ -354,7 +358,7 @@ def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
-    geocode_fetch: GeocodeFetch | None = None,
+    geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -385,8 +389,13 @@ def build_services(
     weather = nws_fetch or http_nws_fetch(http, version)
     alerts = NwsAlerts(weather, clock, location,
                        lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
+    weather_http = weather_get(http, version)
+    pirate = pirate_fetch(weather_http)
+    rain = RainNowcast(rain_fetch or open_meteo_fetch(weather_http), pirate, clock, location,
+                       lambda: settings.current().weather,
+                       lambda: any(a.enabled and WEATHER_RAIN in a.entities for a in settings.current().activities))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts}, location=location)
+                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain}, location=location)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
@@ -417,12 +426,14 @@ def build_services(
     install_location(api_app, ha, geocode_fetch or http_geocode_fetch(http, version))
 
     location.add_listener(alerts.location_changed)
+    location.add_listener(rain.location_changed)
 
     def after_save() -> None:
         location.refresh()  # first: the alerts and the zone are already the new place's when the rest looks
         icons.settings_saved()
         ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
         alerts.wake()  # an activity may now want the alerts, or no longer
+        rain.settings_changed()  # likewise the rain, whose provider or key may have changed too
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
@@ -430,13 +441,13 @@ def build_services(
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit, location=location,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
-                                      after_save=after_save))
+                                      after_save=after_save, weather_check=pirate_key_checker(pirate)))
     async def seed() -> None:
         await seed_weather_alerts(settings, weather, points_url(location().lat, location().lon), after_save)
         seed_rain(settings, after_save)  # after the alerts: a Weather alerts activity added later still goes first
 
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks, ha_now_playing, alerts, seed)
+                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, seed)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -455,12 +466,13 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
     np_task = asyncio.create_task(services.now_playing.run())
     ha_np_task = asyncio.create_task(services.ha_now_playing.run())
     alerts_task = asyncio.create_task(services.alerts.run())
+    rain_task = asyncio.create_task(services.rain.run())
     seed_task = asyncio.create_task(services.seed())  # once: the default Weather alerts activity
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
-        tasks = (ha_task, np_task, ha_np_task, alerts_task, seed_task)
+        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, seed_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
