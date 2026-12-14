@@ -50,7 +50,8 @@ async def seed_weather_alerts(store: SettingsStore, fetch: NwsFetch, points_url:
     if reply.status == COVERED and len(activities) >= MAX_ACTIVITIES:
         _LOGGER.warning("not adding the Weather alerts activity: the activities list is full")
     elif reply.status == COVERED:
-        activities = (*activities, _new_activity(frozenset(a.id for a in activities)))
+        # First, because selection shows the first active activity: an appended one would sit behind the others.
+        activities = (_new_activity(frozenset(a.id for a in activities)), *activities)
     try:
         store.save(version, replace(current, activities=activities, weather_alerts_seeded=True))
     except (OSError, StaleVersion) as exc:
