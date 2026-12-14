@@ -159,6 +159,59 @@ outline. The rule is top/bottom ≥ 24 and left/right ≥ 62.
 
 All 13 pass. The minimums are 26 top, 26 bottom, 62 sides and 25 to the curve. On `a140541` they were 19 / 11 / 37 / 11.
 
+## Two at once: the primary island and a compact pill
+
+With two or more activities active, the first in list order is the **primary** island, drawn in a shortened form,
+and a **compact** pill to its right shows one of the others. With three or more, the compact rotates through the
+rest (`compact_rotate_s`, 5–60 s, default 10; set on the Activities page). With one active, the header is exactly
+the lone island above.
+
+### Tokens (frame px)
+
+| | |
+|---|---|
+| Row | The pair shares the lone island's row: clock slot end + 32 (or the margin) to 1024. The compact ends at 1024 and hugs its content; the primary ends `PAIR_GAP` 24 before it. Both are 148 tall, on the island's line |
+| Primary | Title 44 over subtitle 40 (`P_TITLE` / `P_BODY`), `P_EDGE` 48 end padding. No leading symbol, except an alert's triangle: 52 px (`P_SYMBOL`) in the severity colour, 18 to the text |
+| Compact | Glyph 52 (`C_SYMBOL`), its ink 38 from the left end (`C_LEAD`); 12 to the value (`C_GAP`); value 44 semibold (`C_VALUE`), its ink 42 from the right end (`C_TRAIL`). Glyph-only: a 148 circle with the 60 px symbol. Score: 48 bold numerals (`C_SCORE_PX`), crests 52, crest or numeral ink 38 from both ends |
+| Key lines | The compact's in its accent at 40 %; a score compact's in red, its team washes reaching 55 % in |
+
+### Width, in this order
+
+1. Reserve the primary's essentials at pair type, unellipsized: title and subtitle, an alert's triangle, a score's
+   crests, scores and live dot.
+2. The compact takes its richest tier that fits the rest of the row.
+3. If only the glyph-only tier fits, the primary's title may be cut to its floor (80 % of its width, never less than
+   its first word and "…") to keep the compact's leanest value tier. An alert's title is never cut: the compact
+   goes glyph-only instead.
+4. Otherwise the leanest tier. If even that does not fit, the primary is squeezed: the second activity never drops
+   silently.
+5. The primary fills what is left. Its extras use the surplus: the rain chart (at least 80 px, 24 after the text),
+   then the score's period (`● P2`). The game clock never shows in a pair.
+
+### Compact tiers, richest first
+
+| template | tiers |
+|---|---|
+| rain | cloud + `12 min` → `12m` → cloud. Raining with a known stop: `til 9:45` → `9:45` → cloud. Raining all hour: the band word → cloud |
+| alert | triangle (severity colour) + short hazard → triangle. Short hazard: drop a trailing Warning, Watch, Advisory, Statement, Emergency or Alert, map a few hazards (Winter Storm → Storm, Flash Flood → Flood, Severe Thunderstorm → T-storm, …), else the last word |
+| text | the activity's symbol + its state (`Open`) → symbol |
+| score | crest `3 – 2` crest → `3 – 2` with team washes (no glyph-only tier) |
+
+Rain as primary shows its terse head over the band word (`In 12 min` / `Heavy`).
+
+### Motion
+
+Each island is a slot that moves by the lone island's rules over the same 400 ms ease-out. The compact is painted
+under the primary, and comes and goes as a 148 circle tucked under the primary's right end cap:
+
+- **One to two:** the primary narrows while the compact grows out from under it (its right end stays at 1024) and
+  its content fades in. **Two to one** is that played backwards.
+- **Rotation, reorder, or a change of primary with three active:** both slots cross-fade to their new content and
+  place with the same ease, so the gap stays exactly 24 on every frame. A change of primary with two active
+  cross-fades the primary while the compact shrinks back under it.
+- The rotation is timed on the director's steady clock; every feed shares one rotation, so they all show the same
+  compact.
+
 ## What `ios` implies for the spec
 
 1. **Header height**: the reserve is **190** (B+ was ~188), with the island at 26–174 (H 148).

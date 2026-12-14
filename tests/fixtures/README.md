@@ -9,6 +9,8 @@
   no real art or brand icon; `art-still.png` and `icon-example.png` come from
   `docs/design/np-v3/mock.py`).
 - `cards/`: pinned render baselines (regenerate with `scripts/card-baselines.py`).
+- `header/single-pin.json`: crc32 digests of every frame a lone island paints (regenerate with
+  `scripts/header-pin.py`, only with sign-off): the header with one activity must never change.
   Their map tiles are drawn procedurally by `tests/card_scenes.py`; no provider imagery.
 - `chamber-{normal,dark,bright}.png`: a drawn 3D-printer chamber, the stand-in camera frame for the
   snapshot-card baselines (`progress-image`, `progress-camera`). Regenerate with
