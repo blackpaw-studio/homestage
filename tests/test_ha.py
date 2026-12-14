@@ -360,6 +360,20 @@ async def test_home_comes_from_get_config(env):
     assert env.client.home == (41.004081, -122.4014)
 
 
+async def test_home_time_zone_comes_from_get_config(env):
+    env.start()
+    await env.connected()
+    assert env.client.home_time_zone == "America/Los_Angeles"
+
+
+@pytest.mark.parametrize("zone", [None, "", "Mars/Base", 5, "../etc/passwd"])
+async def test_home_time_zone_is_none_when_missing_or_unknown(env, zone):
+    env.fake.config = {"latitude": 41.0, "longitude": -122.4, **({} if zone is None else {"time_zone": zone})}
+    env.start()
+    await env.connected()
+    assert env.client.home == (41.0, -122.4) and env.client.home_time_zone is None
+
+
 async def test_home_is_none_when_get_config_is_refused(env):
     env.fake.config = None
     env.start()
@@ -405,5 +419,5 @@ async def test_null_ha_has_no_entities_home_or_events():
     from director.ha import NullHa
 
     null = NullHa()
-    assert null.entity(COURIER) is None and null.home is None
+    assert null.entity(COURIER) is None and null.home is None and null.home_time_zone is None
     null.add_listener(lambda: None)()

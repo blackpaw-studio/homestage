@@ -24,6 +24,7 @@ from director.activities.router import EntityRouter
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
+from director.api_location import install_location
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
 from director.app_icons.lookup import ItunesLookup
@@ -410,6 +411,7 @@ def build_services(
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
     install_ha_players(api_app, ha_now_playing)
+    install_location(api_app, ha)
 
     location.add_listener(alerts.location_changed)
 
