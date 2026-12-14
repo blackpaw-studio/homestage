@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
@@ -35,6 +36,7 @@ from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
+from director.card.header.renderer import LiveRenderer
 from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit, with_header
@@ -60,6 +62,7 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
+from director.location import LocationSource
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -240,11 +243,16 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    environ: Mapping[str, str], http: LazyHttp, version: str,
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
                    icons: IconSource | None = None, images: HaImages | None = None,
-                   camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None) -> CardKit:
+                   camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None,
+                   location: LocationSource | None = None) -> CardKit:
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures. `virtual` maps a
-    reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only."""
+    reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only. `location`
+    is the home as it is now (default: the config's): every renderer, feed and preview takes its zone from it when
+    it is built, and the shared previews rebuild when it moves."""
+    where = location or (lambda: cfg.location)
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
-    size, tz = card_size(cfg).w, cfg.location.zone
+    size = card_size(cfg).w
+    zone = lambda: where().zone  # noqa: E731
     # One board for every feed: edits reach them all.
     board = ActivityBoard(lambda: settings.current().activities, EntityRouter(ha, virtual or {}))
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
@@ -252,14 +260,18 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
     def new_renderer() -> Renderer:
+        tz = zone()
         return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation)
+
+    def plain_for(tz: ZoneInfo) -> Renderer:
+        return with_header(CardRenderer(size, tz), tz)
 
     def plain_renderer() -> Renderer:
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
         or a replay is not "now", so it must not show the live activity or touch the board's reason log."""
-        return with_header(CardRenderer(size, tz), tz)
+        return plain_for(zone())
 
-    renderer = plain_renderer()  # previews and one-off frames; each feed gets its own
+    renderer = LiveRenderer(plain_for, where)  # previews and one-off frames; each feed gets its own
 
     def test_card_info() -> TestCardInfo | None:
         runtime = None if slot is None else slot.current
@@ -267,17 +279,18 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
-        renderer=lambda: with_header(NowPlayingRenderer(size, tz, icons), tz, board, clock, logos, rotation),
-        preview=with_header(NowPlayingRenderer(size, tz, icons), tz))
+        renderer=lambda: with_header(NowPlayingRenderer(size, zone(), icons), zone(), board, clock, logos, rotation),
+        preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz, icons), tz), where))
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
-                   panel_renderer=with_header(PanelCardRenderer(tz), tz),
+                   panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
-                   new_panel_renderer=lambda: with_header(PanelCardRenderer(tz), tz, board, clock, logos, rotation),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), tz, board, clock, logos, rotation),
+                   new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,
+                                                          rotation),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
-                   test_card=lambda: test_card_feed(plain_renderer(), clock, cfg.location.zone, test_card_info),
-                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, cfg.location.zone, label),
+                   test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info),
+                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, zone, label),
                    now_playing=np_kit, board=board)
 
 
@@ -404,7 +417,7 @@ def build_services(
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
-    replay = CardReplay(kit, HistoryCache(ha, clock), clock, cfg.location.zone)
+    replay = CardReplay(kit, HistoryCache(ha, clock), clock, lambda: cfg.location.zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,

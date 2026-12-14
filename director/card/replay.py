@@ -114,7 +114,7 @@ def referenced_entities(card: Card) -> tuple[str, ...]:
 
 
 class CardReplay:
-    def __init__(self, kit: CardKit, cache: HistoryCache, clock: Clock, tz: tzinfo) -> None:
+    def __init__(self, kit: CardKit, cache: HistoryCache, clock: Clock, tz: Callable[[], tzinfo]) -> None:
         self.kit, self.cache, self.clock, self.tz = kit, cache, clock, tz
 
     def validate_at(self, raw: str) -> datetime:
@@ -144,7 +144,7 @@ class CardReplay:
         start = now - MAX_AGE
         ids = sorted({r.trigger.entity_id for r in rules})
         records = await self.cache.trigger_states(ids, start, now)
-        found = card_moments(rules, source_id, records, now, self.tz)
+        found = card_moments(rules, source_id, records, now, self.tz())
         firsts = [series[0].at for series in records.values() if series]
         return Moments(found, max(min(firsts), start) if firsts else None)
 
@@ -161,4 +161,4 @@ class CardReplay:
         view = HistoryHaView(records, at, self.kit.ha.home)
         picture = photo_placeholder(PLACEHOLDER_PX) if source.card.image_entity is not None else None
         image = await self.kit.preview(source_id, view=view, now=at, picture=picture, skip_picture_fetch=True)
-        return replay_tag(image, at, self.tz)
+        return replay_tag(image, at, self.tz())

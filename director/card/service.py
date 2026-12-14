@@ -20,7 +20,7 @@ from director.activities.board import ActivityBoard
 from director.activities.rotation import CompactRotation
 from director.activities.logos import NO_LOGOS, Logos
 from director.card.header_feed import HeaderFeed
-from director.card.header.renderer import HeaderedRenderer, InnerRenderer
+from director.card.header.renderer import HeaderedRenderer, InnerRenderer, LiveRenderer
 from director.card.header.source import ActivityHeader, ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
@@ -39,7 +39,7 @@ PREVIEW_FETCH_TIMEOUT_S = 3.0
 def clocked(renderer: Any, on: bool) -> Any:
     """`renderer` with its header clock set to a source's `clock` setting. A renderer with no header (a test
     double) is returned as it is."""
-    return renderer.with_clock(on) if isinstance(renderer, HeaderedRenderer) else renderer
+    return renderer.with_clock(on) if isinstance(renderer, (HeaderedRenderer, LiveRenderer)) else renderer
 
 
 def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,

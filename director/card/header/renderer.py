@@ -10,12 +10,14 @@ from dataclasses import replace
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from director.card.header.motion import MotionTracker
 from director.card.header.paint import paint_header
 from director.card.header.source import HeaderSource
 from director.card.render import RenderResult
 from director.clock import Clock
+from director.location import LocationSource
 
 
 class InnerRenderer(Protocol):
@@ -84,3 +86,47 @@ class HeaderedRenderer:
     def _painted(self, inner: RenderResult, now: datetime, header_motion: Any) -> RenderResult:
         pose = self._tracker.pose(self._source.pose(now, inner.content), self._mono(now))
         return replace(inner, image=paint_header(inner.image, pose), motion=(inner.motion, header_motion))
+
+
+class LiveRenderer:
+    """A renderer for the home's zone as it is now: built by `factory`, and rebuilt when the zone changes.
+
+    It stands in for a `HeaderedRenderer` that is made once and shared (the preview renderers), so it offers the same
+    surface and hands each call to the current one. A rebuilt renderer has drawn nothing yet, so `repaint` answers
+    None until the next render. Renderers made per feed do not need it: their factory reads the zone each time.
+    """
+
+    def __init__(self, factory: Callable[[ZoneInfo], Any], location: LocationSource) -> None:
+        self._factory = factory
+        self._location = location
+        self._built: tuple[str, Any] | None = None
+
+    def _current(self) -> Any:
+        tz = self._location().tz
+        if self._built is None or self._built[0] != tz:
+            self._built = (tz, self._factory(ZoneInfo(tz)))
+        return self._built[1]
+
+    def render(self, *args: Any, **kwargs: Any) -> RenderResult:
+        return self._current().render(*args, **kwargs)
+
+    def with_clock(self, on: bool) -> Any:
+        return self._current().with_clock(on)
+
+    def header_key(self, now: datetime) -> object:
+        return self._current().header_key(now)
+
+    def header_shown(self, key: object) -> object:
+        return self._current().header_shown(key)
+
+    def header_animating(self, now: datetime) -> bool:
+        return self._current().header_animating(now)
+
+    def header_next_change(self, now: datetime) -> float | None:
+        return self._current().header_next_change(now)
+
+    def add_header_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        return self._current().add_header_listener(listener)
+
+    def repaint(self, now: datetime) -> RenderResult | None:
+        return self._current().repaint(now)

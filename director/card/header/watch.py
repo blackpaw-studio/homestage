@@ -16,7 +16,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from director.card.header.renderer import HeaderedRenderer
+from director.card.header.renderer import HeaderedRenderer, LiveRenderer
 from director.card.render import RenderResult
 from director.clock import Clock
 
@@ -31,7 +31,7 @@ WAKE_SLACK_S = 0.001  # a wake lands just past its deadline, so the change it is
 
 class HeaderWatch:
     def __init__(self, renderer: Any, clock: Clock, on_change: Callable[[bool], None]) -> None:
-        self._renderer = renderer if isinstance(renderer, HeaderedRenderer) else None
+        self._renderer = renderer if isinstance(renderer, (HeaderedRenderer, LiveRenderer)) else None
         self._clock = clock
         self._on_change = on_change
         self._seen: object = None

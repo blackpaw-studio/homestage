@@ -25,7 +25,7 @@ class Recording(CardRenderer):
 
 
 async def frame(label: str, renderer=None) -> bytes:
-    feed = hold_card_feed(renderer or CardRenderer(SIZE, NY), FakeClock(T0), NY, label)
+    feed = hold_card_feed(renderer or CardRenderer(SIZE, NY), FakeClock(T0), lambda: NY, label)
     await feed.start()
     try:
         return feed.frame_bytes()

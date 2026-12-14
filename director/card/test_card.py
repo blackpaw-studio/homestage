@@ -68,7 +68,7 @@ class _View:
     connected = True
     home = None
 
-    def __init__(self, clock: Clock, tz: tzinfo, info: Callable[[], TestCardInfo | None]) -> None:
+    def __init__(self, clock: Clock, tz: Callable[[], tzinfo], info: Callable[[], TestCardInfo | None]) -> None:
         self._clock, self._tz, self._info = clock, tz, info
 
     def entity(self, entity_id: str) -> EntityData | None:
@@ -76,7 +76,7 @@ class _View:
         values = {
             _PAIRED_AS: None if info is None else info.client_name,
             _STREAMING_FROM: None if info is None else info.bind_ip,
-            _SENT_AT: self._clock.now().astimezone(self._tz).strftime("%-I:%M %p"),
+            _SENT_AT: self._clock.now().astimezone(self._tz()).strftime("%-I:%M %p"),
             _BADGE_ENTITY: "badge",
         }
         value = values.get(entity_id)
@@ -91,7 +91,7 @@ class _BadgeImages:
         return badge() if entity_id == _BADGE_ENTITY else None
 
 
-def test_card_feed(renderer: Renderer, clock: Clock, tz: tzinfo,
+def test_card_feed(renderer: Renderer, clock: Clock, tz: Callable[[], tzinfo],
                    info: Callable[[], TestCardInfo | None]) -> CardFeed:
     """A feed of the test card; `info` is read at every render (the receiver under test)."""
     deps = FeedDeps(renderer=renderer, ha=_View(clock, tz, info), images=_BadgeImages(), tiles=None, clock=clock,

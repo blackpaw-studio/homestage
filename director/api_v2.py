@@ -19,8 +19,9 @@ from director.card.history import HistoryBusy
 from director.card.replay import CardReplay, NotACard, ReplayBoundsError, ceil_ms, validate_range
 from director.card.service import CardKit
 from director.card.snapshots import CardSnapshots, encode_jpeg
-from director.config import Config
+from director.config import Config, LocationConfig
 from director.ha import HaStates, HaUnavailable, NullHa
+from director.location import LocationSource, effective_location
 from director.settings import (
     EffectiveSettings,
     default_map_tiles,
@@ -80,6 +81,12 @@ class ApiV2:
     apple_tvs: Callable[[], frozenset[str]] | None = None
     # Called after each successful settings save (the icon resolver checks the storefront).
     after_save: Callable[[], None] | None = None
+    # The home as it is now; None = the settings' override over the config's location.
+    location: LocationSource | None = None
+
+
+def _location_json(location: LocationConfig) -> dict[str, Any]:
+    return {"lat": location.lat, "lon": location.lon, "tz": location.tz}
 
 
 def _frame_json(size) -> dict | None:
@@ -90,6 +97,7 @@ def settings_response(deps: ApiV2) -> dict[str, Any]:
     """The GET /api/settings shape. Nothing here comes from credentials or bind addresses."""
     cfg, settings = deps.cfg, deps.store.current()
     device_name, device_ip = _device_info(deps)
+    where = deps.location() if deps.location is not None else effective_location(cfg, settings)
     return {
         "settings_version": deps.store.version,
         "settings": to_dict(settings),
@@ -97,7 +105,9 @@ def settings_response(deps: ApiV2) -> dict[str, Any]:
             "device_name": device_name,
             "device_ip": device_ip,
             "output_size": None if cfg.output_size is None else {"w": cfg.output_size.w, "h": cfg.output_size.h},
-            "location": {"lat": cfg.location.lat, "lon": cfg.location.lon, "tz": cfg.location.tz},
+            "location": _location_json(where),
+            "location_source": "config" if settings.location is None else "settings",
+            "location_default": _location_json(cfg.location),
             "frame_sizes": {s.id: _frame_json(deps.snapshots.known_frame_size(s.url))
                             if isinstance(s, StreamSource) and s.url is not None else None
                             for s in settings.sources},
