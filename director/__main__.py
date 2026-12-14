@@ -69,6 +69,7 @@ from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
+from director.weather.seed import seed_rain
 from director.pairing_gate import PairingGate
 from director.receiver_pyatv import PyatvReceivers
 from director.receiver_runtime import ReceiverBoot, ReceiverRuntime, ReceiverSlot, SlotSender, resolve_receiver
@@ -430,8 +431,10 @@ def build_services(
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                       after_save=after_save))
-    seed = lambda: seed_weather_alerts(settings, weather, points_url(location().lat, location().lon),  # noqa: E731
-                                       after_save)
+    async def seed() -> None:
+        await seed_weather_alerts(settings, weather, points_url(location().lat, location().lon), after_save)
+        seed_rain(settings, after_save)  # after the alerts: a Weather alerts activity added later still goes first
+
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
                     gate, icons, icon_tasks, ha_now_playing, alerts, seed)
 

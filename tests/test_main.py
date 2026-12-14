@@ -604,14 +604,15 @@ async def test_saving_an_alert_activity_wakes_the_poller_and_the_board_then_show
     await services.close()
 
 
-async def test_seeding_adds_the_weather_alerts_activity_once_and_not_again(aiohttp_client, tmp_path, monkeypatch):
+async def test_seeding_adds_the_weather_alerts_and_rain_activities_once_and_not_again(aiohttp_client, tmp_path, monkeypatch):
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     fetch = _NwsScript(200, b"{}")
     services = _build_nws(_cfg(tmp_path), fetch)
     client = await aiohttp_client(services.api_app, headers=OWN_HOST)
     await services.seed()
     saved = (await (await client.get("/api/settings")).json())["settings"]
-    assert [a["entity"] for a in saved["activities"]] == ["nws.alerts"] and saved["weather_alerts_seeded"] is True
+    assert [a["entity"] for a in saved["activities"]] == ["nws.alerts", "weather.rain"]
+    assert saved["weather_alerts_seeded"] is True and saved["rain_seeded"] is True
     assert fetch.calls == ["https://api.weather.gov/points/41.0041,-122.4014"]
     await _put_activities(client)  # the user deletes it
     await services.seed()

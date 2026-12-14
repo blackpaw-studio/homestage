@@ -92,6 +92,7 @@ class EffectiveSettings:
     rotate_interval_s: int = DEFAULT_ROTATE_S  # one slot of a rotation, in seconds (the stored value)
     activities: tuple[Activity, ...] = ()  # live activities, in priority order
     weather_alerts_seeded: bool = False  # the default "Weather alerts" activity has been offered once (or not covered)
+    rain_seeded: bool = False  # the default built-in "Rain" activity has been offered once (or not needed)
     compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
     location: LocationConfig | None = None  # the web override of the YAML location; None while unset
     weather: WeatherSettings = WeatherSettings()  # the rain provider and the Pirate Weather key
@@ -227,6 +228,7 @@ class SettingsPatch(_Model):
     activities: tuple[ActivityPatch, ...] | None = None
     # Absent or null keeps the current flag, so a web save never clears it.
     weather_alerts_seeded: StrictBool | None = None
+    rain_seeded: StrictBool | None = None
     # Absent or null keeps the current compact rotation.
     compact_rotate_s: StrictInt | None = None
     # Absent keeps the current override; null clears it back to the YAML location.
@@ -297,6 +299,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "rotate_interval_s": settings.rotate_interval_s}
     activities = {"activities": [activity_to_dict(a) for a in settings.activities]} if settings.activities else {}
     seeded = {"weather_alerts_seeded": True} if settings.weather_alerts_seeded else {}
+    seeded |= {"rain_seeded": True} if settings.rain_seeded else {}
     compact = {} if settings.compact_rotate_s == DEFAULT_COMPACT_ROTATE_S else {
         "compact_rotate_s": settings.compact_rotate_s}
     loc = settings.location
@@ -674,6 +677,9 @@ def validate(
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
+    rain_seeded = current.rain_seeded if current is not None else False
+    if patch.rain_seeded is not None:
+        rain_seeded = patch.rain_seeded
     if errors:
         raise SettingsInvalid(errors)
     return EffectiveSettings(
@@ -686,6 +692,7 @@ def validate(
         rotate_interval_s=rotate_interval_s,
         activities=activities,
         weather_alerts_seeded=seeded,
+        rain_seeded=rain_seeded,
         compact_rotate_s=compact_rotate_s,
         location=location,
         weather=weather,
