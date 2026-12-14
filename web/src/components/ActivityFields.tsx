@@ -1,7 +1,7 @@
 // One activity's template options and its "Active when" condition, as rows of a settings list.
 // Each part takes its slice of the draft and reports a new one; errors are activity-relative paths ("template.title").
 import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
-import { ALERT_SEVERITIES, TEXT_SYMBOLS, emptyCondition, subtitleAttribute } from '../activitiesForm';
+import { ALERT_SEVERITIES, TEXT_SYMBOLS, emptyCondition, isBuiltInRain, setRainSource, subtitleAttribute } from '../activitiesForm';
 import type { FieldErrors } from '../formRules';
 import { SensorFields } from '../pages/ruleFields';
 import { unitOf } from '../ruleFoot';
@@ -15,14 +15,38 @@ const has = (errors: FieldErrors, key: string) => (key in errors ? 'true' : unde
 type SubtitleKind = 'state' | 'since_change' | 'attribute';
 const subtitleKind = (subtitle: string): SubtitleKind => (subtitleAttribute(subtitle) !== null ? 'attribute' : subtitle === 'since_change' ? 'since_change' : 'state');
 
+export interface RainSourceProps {
+  readonly id: string;
+  readonly activity: Activity;
+  readonly onChange: (activity: Activity) => void;
+}
+
+/** Where a rain activity gets its forecast: the built-in weather source, or a Home Assistant entity. */
+export function RainSource({ id, activity, onChange }: RainSourceProps) {
+  return (
+    <li>
+      <label class="k" for={`${id}-rain-source`}>Rain data from</label>
+      <span>
+        <select class="select" id={`${id}-rain-source`} value={isBuiltInRain(activity) ? 'builtin' : 'ha'}
+          onChange={(e) => onChange(setRainSource(activity, e.currentTarget.value as 'builtin' | 'ha'))}>
+          <option value="builtin">Built-in weather</option>
+          <option value="ha">A Home Assistant entity</option>
+        </select>
+      </span>
+    </li>
+  );
+}
+
 export interface TemplateFieldsProps {
   readonly id: string;
   readonly template: ActivityTemplate;
+  /** Built-in rain always reads the `forecast` attribute, so it has nothing to name. */
+  readonly builtIn?: boolean;
   readonly errors: FieldErrors;
   readonly onChange: (t: ActivityTemplate) => void;
 }
 
-export function TemplateFields({ id, template, errors, onChange }: TemplateFieldsProps) {
+export function TemplateFields({ id, template, builtIn = false, errors, onChange }: TemplateFieldsProps) {
   const field = (key: string, label: string, value: string, set: (v: string) => void, hint?: string) => (
     <li>
       <label class="k" for={`${id}-${key}`}>{label}</label>
@@ -33,6 +57,7 @@ export function TemplateFields({ id, template, errors, onChange }: TemplateField
     </li>
   );
   if (template.type === 'rain') {
+    if (builtIn) return null;
     return field('attribute', 'Forecast attribute', template.attribute, (attribute) => onChange({ ...template, attribute }));
   }
   if (template.type === 'alert') {
