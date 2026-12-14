@@ -153,6 +153,9 @@ from director.card.header.tokens import ISLAND_H, LABEL, P_SYMBOL  # noqa: E402
     ("Red Flag Warning", "Fire"), ("Severe Thunderstorm Warning", "T-storm"), ("Lake Effect Snow Warning", "Snow"),
     ("Special Weather Statement", "Weather"), ("Tornado Warning", "Tornado"), ("Hurricane Warning", "Hurricane"),
     ("Tsunami Warning", "Tsunami"), ("Civil Danger Emergency", "Danger"), ("Air Quality Alert", "Air"),
+    ("Rip Current Statement", "Rip"), ("Small Craft Advisory", "Marine"), ("Fire Weather Watch", "Fire"),
+    ("Cold Weather Advisory", "Cold"), ("Severe Weather Statement", "Severe"), ("Hurricane Local Statement", "Hurricane"),
+    ("Hydrologic Outlook", "Flood"),
 ])
 def test_the_short_hazard_drops_the_significance_then_maps_or_keeps_the_last_word(event, short) -> None:
     assert short_hazard(event) == short

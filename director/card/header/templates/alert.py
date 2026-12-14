@@ -72,12 +72,13 @@ def content(activity: Activity, entity, geo: Geometry, now: datetime, tz: tzinfo
 
 # ---- two at once -------------------------------------------------------------------------------------------------
 
-SIGNIFICANCE = ("Warning", "Watch", "Advisory", "Statement", "Emergency", "Alert")  # the triangle's colour carries it
+SIGNIFICANCE = ("Warning", "Watch", "Advisory", "Statement", "Emergency", "Alert", "Outlook")  # the triangle's colour carries it
 SHORT = {"Winter Storm": "Storm", "Winter Weather": "Winter", "High Wind": "Wind", "Flash Flood": "Flood",
          "Coastal Flood": "Flood", "Excessive Heat": "Heat", "Dense Fog": "Fog", "Ice Storm": "Ice",
          "Lake Effect Snow": "Snow", "Wind Chill": "Cold", "Extreme Cold": "Cold", "Red Flag": "Fire",
          "Severe Thunderstorm": "T-storm", "Tropical Storm": "Tropical", "Air Quality": "Air",
-         "Special Weather": "Weather"}
+         "Special Weather": "Weather", "Rip Current": "Rip", "Small Craft": "Marine", "Fire Weather": "Fire",
+         "Cold Weather": "Cold", "Severe Weather": "Severe", "Hurricane Local": "Hurricane", "Hydrologic": "Flood"}
 
 
 def short_hazard(event: str) -> str:
