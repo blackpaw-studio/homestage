@@ -104,6 +104,14 @@ def clock_time(moment: datetime, tz: tzinfo) -> str:
     return f"{hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
 
 
+def short_time(moment: datetime, tz: tzinfo) -> str:
+    """"6 PM", or "6:30 PM" when the minutes aren't zero."""
+    local = moment.astimezone(tz)
+    hour = local.hour % 12 or 12
+    suffix = "AM" if local.hour < 12 else "PM"
+    return f"{hour} {suffix}" if local.minute == 0 else f"{hour}:{local.minute:02d} {suffix}"
+
+
 def wall_clock(moment: datetime, tz: tzinfo) -> str:
     """The card's clock: "7:46", h:mm on a 12-hour dial, no AM/PM."""
     local = moment.astimezone(tz)
