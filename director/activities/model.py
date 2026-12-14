@@ -33,6 +33,9 @@ ATTRIBUTE_PREFIX = "attribute:"
 # NWS alerts: the virtual entity the poller serves. Its domain is reserved; Home Assistant is never asked for it.
 NWS_ALERTS = "nws.alerts"
 VIRTUAL_DOMAINS = frozenset({"nws"})
+# The built-in rain nowcast. Home Assistant has real `weather.*` entities, so it is reserved by exact id, not domain.
+WEATHER_RAIN = "weather.rain"
+VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})
 Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
 SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
 _HOLD_ERROR = "an activity is active while the condition holds: hold_after_min and max_min are not supported"
@@ -105,6 +108,11 @@ class Activity(_ActivityFields):
         """Every entity this activity reads: its own, and its condition's."""
         condition = () if self.active_when is None else (self.active_when.entity_id,)
         return (self.entity, *condition)
+
+
+def is_virtual(entity_id: str) -> bool:
+    """True when the director serves this entity itself and Home Assistant is never asked for it."""
+    return entity_id.partition(".")[0] in VIRTUAL_DOMAINS or entity_id in VIRTUAL_ENTITIES
 
 
 def subtitle_attribute(subtitle: str) -> str | None:

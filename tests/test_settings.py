@@ -985,3 +985,12 @@ def test_a_save_without_location_keeps_it_and_null_clears_it():
     cur = check(raw(location=LOC))
     assert check(raw(), current=cur).location == cur.location
     assert check(raw(location=None), current=cur).location is None
+
+
+def test_ha_entities_leave_out_the_built_in_rain_entity_but_keep_other_weather_entities():
+    rain = {"id": None, "name": "Rain", "enabled": True, "entity": "weather.rain", "template": {"type": "rain"},
+            "active_when": None}
+    other = {**rain, "name": "Home", "entity": "weather.home"}
+    s = check(raw(sources=[source("camera", crop=dict(CROP))], activities=[rain, other]))
+    assert "weather.rain" not in s.ha_entities()
+    assert "weather.home" in s.ha_entities()

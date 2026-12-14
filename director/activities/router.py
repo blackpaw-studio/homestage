@@ -1,5 +1,6 @@
-"""Which source answers for an entity id: a virtual domain (`nws`) goes to its own source, everything else to Home
-Assistant. A virtual domain is reserved, so an unknown id in it is unavailable and never asked of HA."""
+"""Which source answers for an entity id: an exact virtual id (`weather.rain`) or a virtual domain (`nws`) goes to its
+own source, everything else to Home Assistant. A virtual domain is reserved, so an unknown id in it is unavailable and
+never asked of HA. A virtual source is keyed by an entity id or by a domain; the exact id wins."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ class EntityRouter:
         self._virtual = dict(virtual)
 
     def entity(self, entity_id: str) -> EntityData | None:
-        source = self._virtual.get(entity_id.partition(".")[0], self._ha)
+        source = self._virtual.get(entity_id) or self._virtual.get(entity_id.partition(".")[0], self._ha)
         return source.entity(entity_id)
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
