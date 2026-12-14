@@ -166,8 +166,10 @@ class TestTracker:
         tracker.pose(idle(at(9)), T0)
         first = tracker.pose(island(at(9)), T0 + 1)
         assert first.island.alpha == 0.0 and tracker.animating(T0 + 1)
-        assert tracker.animating(T0 + 1 + DURATION_S / 2) and not tracker.animating(T0 + 1 + DURATION_S)
+        assert tracker.animating(T0 + 1 + DURATION_S / 2)
+        assert tracker.animating(T0 + 1 + DURATION_S)  # until the rest pose has been painted, whatever the clock says
         assert tracker.pose(island(at(9)), T0 + 1 + DURATION_S) == island(at(9))
+        assert not tracker.animating(T0 + 1 + DURATION_S)
 
     def test_a_clock_tick_alone_is_no_motion(self):
         tracker = MotionTracker()
@@ -251,4 +253,6 @@ async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall
     renderer.repaint(stepped)
     assert renderer.header_animating(stepped)
     await clock.advance(0.3)  # 0.5 s of monotonic time in all
+    assert renderer.header_animating(clock.now() - timedelta(hours=1))  # the rest pose is still owed
+    renderer.repaint(clock.now() - timedelta(hours=1))
     assert not renderer.header_animating(clock.now() - timedelta(hours=1))
