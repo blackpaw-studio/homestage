@@ -947,3 +947,41 @@ def test_a_save_without_the_flag_keeps_it_so_a_web_save_never_clears_it():
 @pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
 def test_a_non_boolean_weather_alerts_flag_is_rejected(value):
     assert "weather_alerts_seeded" in errors(raw(weather_alerts_seeded=value))
+
+
+# ---- location override ----------------------------------------------------------------------
+
+LOC = {"lat": 41.2, "lon": -122.6, "tz": "America/Denver"}
+
+
+def test_a_location_override_round_trips_through_the_wire_and_the_file():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(raw(location=LOC))
+    assert (s.location.lat, s.location.lon, s.location.tz) == (41.2, -122.6, "America/Denver")
+    assert to_dict(s)["location"] == LOC
+    assert check(to_file_dict(s), current=None).location == s.location
+
+
+def test_location_is_left_out_of_the_wire_and_the_file_while_unset():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    assert s.location is None
+    assert "location" not in to_dict(s) and "location" not in to_file_dict(s)
+
+
+@pytest.mark.parametrize(
+    "loc, path",
+    [({**LOC, "lat": 91}, "location.lat"), ({**LOC, "lon": -181}, "location.lon"),
+     ({**LOC, "tz": "Mars/Base"}, "location.tz"), ({**LOC, "lat": True}, "location.lat"),
+     ({**LOC, "lon": float("nan")}, "location.lon")],
+)
+def test_an_invalid_location_is_a_field_error(loc, path):
+    assert path in errors(raw(location=loc))
+
+
+def test_a_save_without_location_keeps_it_and_null_clears_it():
+    cur = check(raw(location=LOC))
+    assert check(raw(), current=cur).location == cur.location
+    assert check(raw(location=None), current=cur).location is None

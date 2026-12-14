@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from director.activities.model import TEMPLATE_TYPES, VIRTUAL_DOMAINS, Activity, ActivityPatch, activity_to_dict
-from director.config import Config, CropConfig, RetryConfig
+from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.rules import (
     MAX_OFFSET_MIN,
@@ -91,6 +91,7 @@ class EffectiveSettings:
     activities: tuple[Activity, ...] = ()  # live activities, in priority order
     weather_alerts_seeded: bool = False  # the default "Weather alerts" activity has been offered once (or not covered)
     compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
+    location: LocationConfig | None = None  # the web override of the YAML location; None while unset
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -177,6 +178,17 @@ class MapTilesPatch(_Model):
     api_key_set: StrictBool | None = None
 
 
+_Coord = StrictFloat | StrictInt
+
+
+class LocationPatch(_Model):
+    """A location override; bounds are checked here, the timezone by `_check_location`."""
+
+    lat: _Coord = Field(ge=-90, le=90, allow_inf_nan=False)
+    lon: _Coord = Field(ge=-180, le=180, allow_inf_nan=False)
+    tz: StrictStr
+
+
 class SettingsPatch(_Model):
     enabled: StrictBool
     retry_count: StrictInt
@@ -195,6 +207,8 @@ class SettingsPatch(_Model):
     weather_alerts_seeded: StrictBool | None = None
     # Absent or null keeps the current compact rotation.
     compact_rotate_s: StrictInt | None = None
+    # Absent keeps the current override; null clears it back to the YAML location.
+    location: LocationPatch | None = None
 
 
 class _WindowV1(_Model):
@@ -261,6 +275,8 @@ def to_dict(settings: EffectiveSettings) -> dict:
     seeded = {"weather_alerts_seeded": True} if settings.weather_alerts_seeded else {}
     compact = {} if settings.compact_rotate_s == DEFAULT_COMPACT_ROTATE_S else {
         "compact_rotate_s": settings.compact_rotate_s}
+    loc = settings.location
+    location = {} if loc is None else {"location": {"lat": loc.lat, "lon": loc.lon, "tz": loc.tz}}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -273,6 +289,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **activities,  # likewise left out while empty
         **seeded,  # and while false
         **compact,  # and at its default
+        **location,  # and while unset
     }
 
 
@@ -495,6 +512,20 @@ def _check_map_tiles(patch: SettingsPatch, cfg: Config, current: EffectiveSettin
     return MapTiles(url_template=tiles.url_template, attribution=tiles.attribution.strip(), api_key=key)
 
 
+def _check_location(patch: SettingsPatch, current: EffectiveSettings | None,
+                    errors: dict[str, str]) -> LocationConfig | None:
+    kept = current.location if current is not None else None
+    if "location" not in patch.model_fields_set:
+        return kept
+    if patch.location is None:
+        return None
+    try:
+        return LocationConfig(lat=patch.location.lat, lon=patch.location.lon, tz=patch.location.tz)
+    except ValidationError as exc:
+        errors.update({f"location.{name}": msg for name, msg in _fields(exc).items()})
+        return kept
+
+
 def _check_storefront(patch: SettingsPatch, current: EffectiveSettings | None, errors: dict[str, str]) -> str:
     kept = current.icon_storefront if current is not None else DEFAULT_STOREFRONT
     if patch.icon_storefront is None:
@@ -597,6 +628,7 @@ def validate(
     rotate_interval_s = _check_rotate_interval(patch, current, errors)
     activities = _check_activities(patch, current, errors)
     compact_rotate_s = _check_compact_rotate(patch, current, errors)
+    location = _check_location(patch, current, errors)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -613,6 +645,7 @@ def validate(
         activities=activities,
         weather_alerts_seeded=seeded,
         compact_rotate_s=compact_rotate_s,
+        location=location,
     )
 
 

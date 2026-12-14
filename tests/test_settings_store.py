@@ -191,3 +191,22 @@ def test_a_missing_file_is_not_read_only_and_the_first_save_creates_it(tmp_path)
     assert not store.read_only
     assert store.save(0, edited(enabled=False)) == 1
     assert store_at(tmp_path).current().enabled is False
+
+
+def test_a_save_of_another_section_keeps_the_location_override(tmp_path):
+    from director.config import LocationConfig
+
+    loc = LocationConfig(lat=41.2, lon=-122.6, tz="America/Denver")
+    store = store_at(tmp_path)
+    store.save(0, edited(location=loc))
+    assert store_at(tmp_path).current().location == loc
+    assert "location" in json.loads((tmp_path / "settings.json").read_text())["settings"]
+
+
+def test_the_read_only_store_refuses_a_location_save(tmp_path):
+    from director.config import LocationConfig
+
+    (tmp_path / "settings.json").write_text("not json")
+    store = store_at(tmp_path)
+    with pytest.raises(SettingsReadOnly):
+        store.save(0, edited(location=LocationConfig(lat=41.2, lon=-122.6, tz="America/Denver")))
