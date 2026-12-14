@@ -33,7 +33,7 @@ from director.card.header_feed import HeaderFeed, TransparentOverlay
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
 from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
-from director.card.header.motion import DURATION_S, clock_left, ease_out
+from director.card.header.motion import DURATION_S, MotionTracker, clock_left, ease_out
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.source import ActivityHeader
 from director.ha import EntityData
@@ -114,6 +114,7 @@ class Spy:
     """Remembers the pose the painter was last given."""
 
     pose: object = None
+    target: object = None  # the rest pose the tracker was last asked to move to
 
 
 @dataclass
@@ -163,12 +164,14 @@ def close(entity: str) -> Callable[[FakeHa], None]:
     return lambda ha: ha.change(entity, ent("closed"))
 
 
-def _tick(t: float, frame: bytes, pose) -> Tick:
+def _tick(t: float, frame: bytes, pose, target=None) -> Tick:
+    """`target` is the rest pose the painter was heading for; with it, `at_rest` means the pose IS that target,
+    geometry and clock position included, not merely an opaque island."""
     island = pose.island
     return Tick(t, zlib.crc32(frame), None if pose.clock is None else clock_left(pose.clock),
                 None if island is None else island.geometry.x0, None if island is None else island.geometry.x1,
                 None if island is None else island.alpha, island is not None,
-                island is None or island.at_rest)
+                (island is None or island.at_rest) if target is None else pose is target or pose == target)
 
 
 async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[float, ...] = ()) -> Trace:
@@ -182,7 +185,7 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
     ha.order = list(scenario.activities)  # what a script reorders
     board = ha.board = ActivityBoard(lambda: tuple(ha.order), ha)
     header = ActivityHeader(TZ, board)
-    real_paint = header_renderer.paint_header
+    real_paint, real_pose = header_renderer.paint_header, MotionTracker.pose
     trace = Trace(moves=scenario.moves, paint_cost_s=max(paint_cost, default=0.0))
     costs = itertools.cycle(paint_cost or (0.0,))
 
@@ -190,7 +193,7 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
         spy.pose = pose
         at = clock.monotonic()
         painted = real_paint(base, pose)
-        trace.painted.append(replace(_tick(at, painted.tobytes(), pose), t=at))
+        trace.painted.append(_tick(at, painted.tobytes(), pose, spy.target))
         clock._mono += next(costs)  # the paint takes time: whoever looks at the clock next sees it
         return painted
 
@@ -213,7 +216,11 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
             trace.ticks.append(_tick(clock.monotonic(), feed.frame_bytes(), spy.pose))
             await clock.sleep(FRAME_INTERVAL_S)
 
-    with patch.object(header_renderer, "paint_header", spying):
+    def tracking(tracker, target, now):
+        spy.target = target
+        return real_pose(tracker, target, now)
+
+    with patch.object(header_renderer, "paint_header", spying), patch.object(MotionTracker, "pose", tracking):
         await feed.start()
         sampler = asyncio.create_task(sample())
         try:
@@ -327,8 +334,8 @@ def thin_transitions(trace: Trace) -> list[str]:
 
 
 def settles(trace: Trace) -> list[str]:
-    """After every transition the last painted pose is at rest, nothing fading out beneath the island, and the
-    frame the feed is serving is that paint: a transition that stops mid-way leaves its ghost on screen until the
+    """After every transition the last painted pose is the target pose itself (island geometry, alpha, layers
+    beneath, clock position), and the frame the feed is serving is that paint: a transition that stops mid-way leaves its ghost on screen until the
     next repaint, which can be a minute away."""
     found, spans = [], _spans(trace.moves)
     for i, (lo, _) in enumerate(spans):
@@ -339,8 +346,8 @@ def settles(trace: Trace) -> list[str]:
         if last is None:
             found.append(f"nothing was painted after the move at t={lo:.2f}")
         elif not last.at_rest:
-            found.append(f"the last paint after the move at t={lo:.2f} (t={last.t:.3f}) was still mid-transition "
-                         f"(alpha {last.alpha})")
+            found.append(f"the last paint after the move at t={lo:.2f} (t={last.t:.3f}) is not the target pose "
+                         f"(island {last.x0}..{last.x1}, alpha {last.alpha}, clock {last.clock_x})")
     if trace.painted and trace.final_frame != trace.painted[-1].digest:
         found.append("the frame served at the end is not the last one painted")
     return found
@@ -392,6 +399,12 @@ def animating_card() -> Scenario:
                     ((2.0, busy_open("cover.garage")), (5.0, close("cover.garage"))), end=8.0, moves=(2.0, 5.0))
 
 
+def width_change() -> Scenario:
+    """The island is already up when the clock gets wider (9:59→10:00): same activity, new geometry, no fade."""
+    return Scenario("island resizes at 10:00", BEFORE_TEN, (GARAGE,), (), end=12.0, moves=(8.05,),
+                    data=(("cover.garage", lambda now: ent("open")),))
+
+
 def _rain(now: datetime) -> EntityData:
     start = now.replace(second=0, microsecond=0)
     return EntityData("ok", MappingProxyType({"forecast": series(start, [0.2] * 60)}), None)
@@ -415,4 +428,4 @@ def reorder() -> Scenario:
                     end=8.0, moves=(2.0,), data=(("sensor.rain", _rain), ("nws.alerts", _alert)))
 
 
-SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder)
+SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change)
