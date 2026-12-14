@@ -20,6 +20,8 @@ RAIN_THRESHOLD_MM = 0.1  # a minute above this counts as rain
 RAIN_MAX_HOLD_MIN = 10  # a value holds across a gap this long (a 5-minute provider step, with slack), no longer
 RAIN_MINUTES = 60  # the forecast must hold this many minutes, and the header shows this many
 RAIN_MAX_AGE = timedelta(minutes=15)  # the first forecast minute may be this far behind now
+RAIN_WET_COARSE = 0.4  # a 15-minute bucket is wet from here, mm/h: 0.1 mm a bucket, so drizzle noise stays dry
+COARSE_STEP_MIN = 15  # the step of a feed that says `resolution_min: 15`
 MINUTE = timedelta(minutes=1)
 SCORE_REQUIRED = ("team_abbr", "opponent_abbr", "team_score", "opponent_score")
 SCORE_LIVE_STATE = "IN"
@@ -46,6 +48,13 @@ def _number(raw: object) -> float | None:
     return float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else None
 
 
+def resolution(attributes: Mapping[str, Any]) -> int:
+    """The feed's step in minutes: 15 only when the entity says `resolution_min: 15` (a strict integer), else 1.
+    Only the built-in rain source sets it, so a Home Assistant feed is always minutely."""
+    marker = attributes.get("resolution_min")
+    return COARSE_STEP_MIN if type(marker) is int and marker == COARSE_STEP_MIN else 1
+
+
 def rain_series(attributes: Mapping[str, Any], attribute: str) -> tuple[tuple[datetime, float], ...] | None:
     """The per-minute `(time, mm/h)` list in `attribute`, in time order; None when it is missing or malformed."""
     raw = attributes.get(attribute)
@@ -70,11 +79,13 @@ class RainWindow:
     known: int
 
 
-def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> RainWindow:
-    """A point's value holds until the next one (a provider reporting every 5 minutes, or a feed that dropped an
-    item, is not dry in between), across a gap of at most RAIN_MAX_HOLD_MIN minutes. A longer gap ends what is
-    known where it starts, like the end of the feed: later points say nothing about the minutes before them.
-    Several points in one minute keep the largest."""
+def rain_window(series: Sequence[tuple[datetime, float]], now: datetime, step: int = 1) -> RainWindow:
+    """A point covers `step` minutes from its time (one for a minutely feed, 15 for a coarse one) and its value holds
+    until the next point, across a gap of at most max(RAIN_MAX_HOLD_MIN, step) minutes (a provider reporting every
+    5 minutes, or a feed that dropped an item, is not dry in between). A longer gap ends what is known where it
+    starts, like the end of the feed: later points say nothing about the minutes before them. Several points in one
+    minute keep the largest."""
+    hold = max(RAIN_MAX_HOLD_MIN, step)
     first = now.replace(second=0, microsecond=0)
     by_slot: dict[int, float] = {}
     for at, mm in series:
@@ -83,13 +94,19 @@ def rain_window(series: Sequence[tuple[datetime, float]], now: datetime) -> Rain
     if not by_slot:
         return RainWindow((0.0,) * RAIN_MINUTES, 0)
     slots = sorted(by_slot)
-    cut = next((i for i, (a, b) in enumerate(zip(slots, slots[1:])) if b - a > RAIN_MAX_HOLD_MIN and b > 0),
+    cut = next((i for i, (a, b) in enumerate(zip(slots, slots[1:])) if b - a > hold and b > 0),
                len(slots) - 1)  # a gap that closed before this minute is history
     slots = slots[:cut + 1]
     last = slots[-1]
     # The latest point at or before each minute; a minute before the first point takes the first value.
-    mm = tuple(by_slot[slots[max(bisect_right(slots, i) - 1, 0)]] if i <= last else 0.0 for i in range(RAIN_MINUTES))
-    return RainWindow(mm, min(max(last + 1, 0), RAIN_MINUTES))
+    end = last + step  # the last point's own step is covered too
+    mm = tuple(by_slot[slots[max(bisect_right(slots, i) - 1, 0)]] if i < end else 0.0 for i in range(RAIN_MINUTES))
+    return RainWindow(mm, min(max(end, 0), RAIN_MINUTES))
+
+
+def is_wet(mm: float, step: int) -> bool:
+    """Whether a minute (or, for a coarse feed, a bucket) of `mm` mm/h counts as rain."""
+    return mm >= RAIN_WET_COARSE if step > 1 else mm > RAIN_THRESHOLD_MM
 
 
 def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
@@ -100,12 +117,15 @@ def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
     if age > RAIN_MAX_AGE:
         # No age in the text: it would change every minute and the reason log would repeat it each time.
         return Invalid(f"rain data stale (more than {int(RAIN_MAX_AGE.total_seconds() // 60)} min old)")
-    if series[-1][0] - series[0][0] < (RAIN_MINUTES - 1) * MINUTE:
+    step = resolution(entity.attributes)
+    # The feed must reach RAIN_MINUTES from its first point: a minutely feed's last point is 59 minutes out, a coarse
+    # feed's last bucket ends 15 minutes after its start.
+    if series[-1][0] - series[0][0] + step * MINUTE < RAIN_MINUTES * MINUTE:
         return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {template.attribute!r}")
-    window = rain_window(series, now)
+    window = rain_window(series, now, step)
     if window.known == 0:
         return Invalid(f"rain data has a gap at the current minute in {template.attribute!r}")
-    return Valid(any(mm > RAIN_THRESHOLD_MM for mm in window.mm[:window.known]))
+    return Valid(any(is_wet(mm, step) for mm in window.mm[:window.known]))
 
 
 def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:
