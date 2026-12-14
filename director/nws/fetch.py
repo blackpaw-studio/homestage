@@ -10,11 +10,23 @@ from dataclasses import dataclass
 import aiohttp
 
 from director.app_icons.fetch import FetchFailed, read_capped
+from director.nws.parse import point
 
 USER_AGENT = "HomeStage/{version} (+https://github.com/blackpaw-studio/homestage)"
 ACCEPT = "application/geo+json"
+API = "https://api.weather.gov"
 FETCH_TIMEOUT_S = 10.0
 MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def alerts_url(lat: float, lon: float) -> str:
+    """Active alerts for a point."""
+    return f"{API}/alerts/active?point={point(lat, lon)}"
+
+
+def points_url(lat: float, lon: float) -> str:
+    """The point's forecast metadata: 200 inside the NWS's coverage, 404 outside it."""
+    return f"{API}/points/{point(lat, lon)}"
 
 
 @dataclass(frozen=True)

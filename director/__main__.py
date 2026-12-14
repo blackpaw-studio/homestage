@@ -8,7 +8,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -17,7 +17,9 @@ import aiohttp
 from aiohttp import web
 
 from director.api import build_api_app
-from director.activities.board import ActivityBoard
+from director.activities.board import ActivityBoard, ListenableHa
+from director.activities.model import NWS_ALERTS
+from director.activities.router import EntityRouter
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
 from director.app_icons.fetch import CappedFetch
@@ -57,6 +59,10 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
+from director.nws.fetch import NwsFetch, alerts_url, points_url
+from director.nws.fetch import nws_fetch as http_nws_fetch
+from director.nws.poller import NwsAlerts
+from director.nws.seed import seed_weather_alerts
 from director.pairing_gate import PairingGate
 from director.receiver_pyatv import PyatvReceivers
 from director.receiver_runtime import ReceiverBoot, ReceiverRuntime, ReceiverSlot, SlotSender, resolve_receiver
@@ -167,6 +173,8 @@ class Services:
     icons: IconResolver | None = None
     icon_tasks: TaskSpawner | None = None
     ha_now_playing: HaNowPlaying | None = None
+    alerts: NwsAlerts | None = None
+    seed: Callable[[], Awaitable[None]] | None = None  # offers the default Weather alerts activity, once
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -231,11 +239,13 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    environ: Mapping[str, str], http: LazyHttp, version: str,
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
                    icons: IconSource | None = None, images: HaImages | None = None,
-                   camera: HaCamera | None = None) -> CardKit:
-    """The card renderer and its sources; `images` and `camera` come from build_ha_pictures."""
+                   camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None) -> CardKit:
+    """The card renderer and its sources; `images` and `camera` come from build_ha_pictures. `virtual` maps a
+    reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only."""
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     size, tz = card_size(cfg).w, cfg.location.zone
-    board = ActivityBoard(lambda: settings.current().activities, ha)  # one for every feed: edits reach them all
+    # One board for every feed: edits reach them all.
+    board = ActivityBoard(lambda: settings.current().activities, EntityRouter(ha, virtual or {}))
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
 
     def new_renderer() -> Renderer:
@@ -323,7 +333,7 @@ def build_ha(cfg: Config, clock: Clock, on_change, environ: Mapping[str, str]) -
 def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
-    icon_fetch: CappedFetch | None = None,
+    icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -350,8 +360,11 @@ def build_services(
                                   lambda: settings.current().ha_players(),
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
+    weather = nws_fetch or http_nws_fetch(http, version)
+    alerts = NwsAlerts(weather, clock, alerts_url(cfg.location.lat, cfg.location.lon),
+                       lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera)
+                         pictures.camera, virtual={"nws": alerts})
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
@@ -383,6 +396,7 @@ def build_services(
     def after_save() -> None:
         icons.settings_saved()
         ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
+        alerts.wake()  # an activity may now want the alerts, or no longer
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
@@ -391,8 +405,10 @@ def build_services(
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                       after_save=after_save))
+    seed = lambda: seed_weather_alerts(settings, weather, points_url(cfg.location.lat, cfg.location.lon),  # noqa: E731
+                                       after_save)
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks, ha_now_playing)
+                    gate, icons, icon_tasks, ha_now_playing, alerts, seed)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -410,14 +426,16 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
     ha_task = asyncio.create_task(services.ha.run())
     np_task = asyncio.create_task(services.now_playing.run())
     ha_np_task = asyncio.create_task(services.ha_now_playing.run())
+    alerts_task = asyncio.create_task(services.alerts.run())
+    seed_task = asyncio.create_task(services.seed())  # once: the default Weather alerts activity
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
-        ha_task.cancel()
-        np_task.cancel()
-        ha_np_task.cancel()
-        await asyncio.gather(ha_task, np_task, ha_np_task, return_exceptions=True)
+        tasks = (ha_task, np_task, ha_np_task, alerts_task, seed_task)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await services.close()
         await api_site.cleanup()
     _LOGGER.info("stopped")
