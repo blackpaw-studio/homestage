@@ -30,6 +30,8 @@ from tests.test_header_island import TIMES, Ha, cover, garage, header
 from tests.test_header_rain import entity as rain_entity
 from tests.test_header_rain import rain_activity, storm
 from tests.test_header_score import game, score_activity
+from tests.test_rain_coarse import activity as coarse_activity
+from tests.test_rain_coarse import coarse_entity
 
 PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "single-pin.json"
 TRACE_SCENARIOS = (off_on_off, rollover, retarget, animating_card, width_change)
@@ -48,7 +50,12 @@ TEMPLATES = {
     "alert": lambda now: (alert_activity(), _alert_ha(now)),
     "rain": lambda now: (rain_activity(), Ha(sensor__rain=rain_entity(now, storm()))),
     "score": lambda now: (score_activity(), Ha(sensor__game=game())),
+    # The built-in 15-minute feed: rain on the way, raining with a stop, raining all hour.
+    "rain-coarse-soon": lambda now: (coarse_activity(), Ha(weather__rain=coarse_entity(now, [0, 0, 1.2, 0.5, 0, 0]))),
+    "rain-coarse-now": lambda now: (coarse_activity(), Ha(weather__rain=coarse_entity(now, [1.2, 2.5, 0, 0, 0, 0]))),
+    "rain-coarse-all": lambda now: (coarse_activity(), Ha(weather__rain=coarse_entity(now, [0.8] * 6))),
 }
+COARSE_PAIR_KEY = "rain-coarse-pair-9:14-noclock"
 
 
 def static_digest(template: str, at: str, clock: bool) -> int:
@@ -59,9 +66,19 @@ def static_digest(template: str, at: str, clock: bool) -> int:
     return zlib.crc32(paint_header(Image.new("RGB", (FRAME, RESERVE), BACKDROP), pose).tobytes())
 
 
+def coarse_pair_digest() -> int:
+    """The coarse rain as the primary island with a compact beside it."""
+    now = TIMES["9:14"]
+    ha = Ha(weather__rain=coarse_entity(now, [0, 0, 1.2, 0.5, 0, 0]), cover__garage=cover())
+    pose = header(coarse_activity(), garage(), ha=ha, clock=False).pose(now, None)
+    assert pose.island is not None, "the coarse pair drew no island"
+    return zlib.crc32(paint_header(Image.new("RGB", (FRAME, RESERVE), BACKDROP), pose).tobytes())
+
+
 def static_pins() -> dict[str, int]:
-    return {f"{t}-{at}-{'clock' if clock else 'noclock'}": static_digest(t, at, clock)
+    pins = {f"{t}-{at}-{'clock' if clock else 'noclock'}": static_digest(t, at, clock)
             for t in TEMPLATES for at in STATIC_TIMES for clock in (True, False)}
+    return {**pins, COARSE_PAIR_KEY: coarse_pair_digest()}
 
 
 async def trace_pin(scenario, cost: str) -> list[int]:

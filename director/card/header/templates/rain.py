@@ -13,7 +13,9 @@ from datetime import datetime, timedelta, tzinfo
 
 from director.activities.logos import Logos
 from director.activities.model import Activity, RainTemplate
-from director.activities.probe import RAIN_MINUTES, RAIN_THRESHOLD_MM, RainWindow, rain_series, rain_window
+from director.activities.probe import (
+    COARSE_STEP_MIN, RAIN_MINUTES, RAIN_THRESHOLD_MM, RainWindow, is_wet, rain_series, rain_window, resolution,
+)
 from director.card.fonts import SEMIBOLD
 from director.card.format import wall_clock
 from director.card.header.glyphs import cloud_rain
@@ -44,6 +46,9 @@ class RainFacts:
     known: int  # minutes of the next hour the feed actually covers
     level: str  # the intensity band the line names: the peak's, or while raining the current one
     peak_at: str | None  # when the peak comes; None: the line says "now" (it is raining and no heavier band follows)
+    start_at: str | None = None  # coarse feeds: the wall clock of the first wet bucket (None while raining or dry)
+    stop_at: str | None = None  # coarse feeds: the wall clock of the first dry bucket after the rain now
+    all_hour: bool = False  # coarse feeds: it rains through the whole hour the feed covers
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,38 @@ def rain_facts(window: RainWindow, now: datetime, tz: tzinfo) -> RainFacts:
     return RainFacts(start, stop if start == 0 else None, known, level, at)
 
 
+def coarse_facts(series: Sequence[tuple[datetime, float]], now: datetime, tz: tzinfo) -> RainFacts:
+    """What the headline says about a 15-minute feed: buckets, not minutes. Times are bucket starts on the feed's own
+    grid, so "around 2:45" never claims more precision than the data has. Only buckets inside what the feed
+    covers count."""
+    step = timedelta(minutes=COARSE_STEP_MIN)
+    window = rain_window(series, now, COARSE_STEP_MIN)
+    first = now.replace(second=0, microsecond=0)
+    known_end = first + timedelta(minutes=window.known)
+    buckets = [(at, mm) for at, mm in series if at + step > now and at < known_end]
+    if not buckets:
+        return RainFacts(None, None, window.known, band_name(0), None)
+    wet = [i for i, (_, mm) in enumerate(buckets) if is_wet(mm, COARSE_STEP_MIN)]
+    if not wet:
+        return RainFacts(None, None, window.known, band_name(0), None)
+    raining = wet[0] == 0 and buckets[0][0] <= now
+    stop = next((i for i in range(wet[0], len(buckets)) if not is_wet(buckets[i][1], COARSE_STEP_MIN)), None)
+
+    def minutes_until(i: int) -> int:
+        return max(0, int((buckets[i][0] - first).total_seconds() // 60))
+
+    peak = max(range(len(buckets)), key=lambda i: buckets[i][1])
+    level = band_name(buckets[peak][1])
+    # The peak is only worth a time when it is later than where the rain starts (or, while raining, than the band now).
+    first_band = band_name(buckets[0][1]) if raining else None
+    peak_at = None if peak == wet[0] or level == first_band else wall_clock(buckets[peak][0], tz)
+    if raining:
+        stop_at = None if stop is None else wall_clock(buckets[stop][0], tz)
+        return RainFacts(0, None if stop is None else minutes_until(stop), window.known, level, peak_at,
+                         None, stop_at, stop is None and window.known >= RAIN_MINUTES)
+    return RainFacts(minutes_until(wet[0]), None, window.known, level, peak_at, wall_clock(buckets[wet[0]][0], tz))
+
+
 def _span(known: int) -> str:
     return "the next hour" if known >= RAIN_MINUTES else f"the next {known} min"
 
@@ -88,12 +125,33 @@ def heads(facts: RainFacts) -> Heads:
                  f"Stops in {facts.stop} min")
 
 
+def coarse_heads(facts: RainFacts) -> Heads:
+    """The titles for a 15-minute feed: a time on the grid, never a countdown."""
+    if facts.start is None:
+        dry = f"Dry for {_span(facts.known)}"
+        return Heads(dry, dry, dry)
+    if facts.start > 0:
+        return Heads(f"Rain around {facts.start_at}", f"Rain around {facts.start_at}", f"Around {facts.start_at}")
+    if facts.stop_at is None:
+        return Heads("Raining now", "Raining now", "Raining")
+    return Heads(f"Raining now, til {facts.stop_at}", f"Raining til {facts.stop_at}", f"Til {facts.stop_at}")
+
+
 def body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
     """The intensity line as (text, colour) runs: the band word in its colour, then "now" or "by 9:45"."""
     if facts.start is None:
         return ((DRY_BODY, SECONDARY),)
     when = " now" if facts.peak_at is None else f" by {facts.peak_at}"
     return ((facts.level, BAND_HUES[facts.level]), (when, SECONDARY))
+
+
+def coarse_body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
+    """The intensity line for a 15-minute feed: the band alone, "by 9:45" when a later bucket peaks, or "all hour"
+    when it rains through everything the feed covers."""
+    if facts.start is None:
+        return ((DRY_BODY, SECONDARY),)
+    when = f" by {facts.peak_at}" if facts.peak_at is not None else " all hour" if facts.all_hour else ""
+    return ((facts.level, BAND_HUES[facts.level]), *(((when, SECONDARY),) if when else ()))
 
 
 @dataclass(frozen=True)
@@ -121,21 +179,46 @@ def plan(titles: Heads, lines: Sequence[tuple[str, str]], geo: Geometry) -> Plan
     return Plan(head, symbol, tx, chart_x0, chart_x1)
 
 
-def _window(activity: Activity, entity: EntityData, now: datetime) -> RainWindow:
-    """The next hour from the entity's forecast, minutes at or under the threshold counted dry."""
+@dataclass(frozen=True)
+class Reading:
+    """What the entity says, read once: the minutes to chart, what the headline says, and the feed's step."""
+
+    window: RainWindow
+    facts: RainFacts
+    step: int
+
+    @property
+    def titles(self) -> Heads:
+        return coarse_heads(self.facts) if self.step > 1 else heads(self.facts)
+
+    @property
+    def lines(self) -> tuple[tuple[str, str], ...]:
+        return coarse_body(self.facts) if self.step > 1 else body(self.facts)
+
+    @property
+    def stepped(self) -> bool:
+        return self.step > 1
+
+
+def _read(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo) -> Reading:
+    """The next hour from the entity's forecast, minutes (or, for a coarse feed, buckets) below the wet threshold
+    counted dry."""
     template = activity.template
     assert isinstance(template, RainTemplate)
     series = rain_series(entity.attributes, template.attribute) or ()
-    raw = rain_window(series, now)
-    return RainWindow(tuple(v if v > RAIN_THRESHOLD_MM else 0.0 for v in raw.mm), raw.known)
+    step = resolution(entity.attributes)
+    raw = rain_window(series, now, step)
+    window = RainWindow(tuple(v if is_wet(v, step) else 0.0 for v in raw.mm), raw.known)
+    facts = coarse_facts(series, now, tz) if step > 1 else rain_facts(window, now, tz)
+    return Reading(window, facts, step)
 
 
 def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
-    window = _window(activity, entity, now)
-    facts = rain_facts(window, now, tz)
-    lines = body(facts)
+    reading = _read(activity, entity, now, tz)
+    window = reading.window
+    lines = reading.lines
     b1, b2 = geo.lines()
-    layout = plan(heads(facts), lines, geo)
+    layout = plan(reading.titles, lines, geo)
     prims = list(cloud_rain(geo.x0 + EDGE + SYMBOL / 2, geo.cy, SYMBOL, LABEL, BLUE)) if layout.symbol else []
     prims.append(T(layout.tx, b1, TITLE, SEMIBOLD, LABEL, layout.head))
     x = layout.tx
@@ -145,7 +228,7 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     if layout.chart_x1 - layout.chart_x0 >= MIN_CHART:
         # The area spans the headline's cap-to-cap block; the axis labels sit on the body's baseline.
         prims += chart(window.mm, layout.chart_x0, layout.chart_x1, b1 - cap(TITLE),
-                       b2 - cap(CAPTION) - AXIS_LIFT, b2, window.known).prims
+                       b2 - cap(CAPTION) - AXIS_LIFT, b2, window.known, reading.stepped).prims
     return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)
 
 
@@ -157,10 +240,10 @@ PAIR_CHART_GAP = 24  # the pair's text → chart
 def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
     """The terse headline over the band word in its colour; the chart from what the row has to spare (at least
     MIN_CHART). The essentials are the two lines; the chart's natural width is CHART_LONG."""
-    window = _window(activity, entity, now)
-    facts = rain_facts(window, now, tz)
-    head = heads(facts).terse
-    line, colour = body(facts)[0]
+    reading = _read(activity, entity, now, tz)
+    window = reading.window
+    head = reading.titles.terse
+    line, colour = reading.lines[0]
     text_w = max(measure(head, P_TITLE, SEMIBOLD), measure(line, P_BODY, SEMIBOLD))
     need = 2 * P_EDGE + text_w
 
@@ -171,11 +254,23 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _log
         x0, x1 = x + text_w + PAIR_CHART_GAP, geo.x1 - P_EDGE
         if x1 - x0 >= MIN_CHART:
             prims += chart(window.mm, x0, x1, b1 - cap(P_TITLE), b2 - cap(CAPTION) - AXIS_LIFT, b2,
-                           window.known).prims
+                           window.known, reading.stepped).prims
         return Content(tuple(prims), ACCENT, COMPACT_KEYLINE_ALPHA)
 
     charted = need + PAIR_CHART_GAP
     return PairPrimary(need, need, draw, ((charted + MIN_CHART, charted + CHART_LONG),))
+
+
+def coarse_compact_values(facts: RainFacts) -> tuple[str, ...]:
+    """The compact's values for a 15-minute feed: "2:45" before the rain; "til 3:30" → "3:30" while it rains and
+    stops within what the feed knows; the band word while it rains all hour; nothing when it is dry."""
+    if facts.start is None:
+        return ()
+    if facts.start > 0:
+        return (facts.start_at,)
+    if facts.stop_at is None:
+        return (facts.level,)
+    return f"til {facts.stop_at}", facts.stop_at
 
 
 def compact_values(facts: RainFacts, now: datetime, tz: tzinfo) -> tuple[str, ...]:
@@ -194,5 +289,6 @@ def compact_values(facts: RainFacts, now: datetime, tz: tzinfo) -> tuple[str, ..
 def compact(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo,
             _logos: Logos) -> tuple[CompactTier, ...]:
     """The cloud and when the rain comes or goes, then the cloud alone."""
-    facts = rain_facts(_window(activity, entity, now), now, tz)
-    return glyph_tiers("cloud_rain", ACCENT, compact_values(facts, now, tz))
+    reading = _read(activity, entity, now, tz)
+    values = coarse_compact_values(reading.facts) if reading.stepped else compact_values(reading.facts, now, tz)
+    return glyph_tiers("cloud_rain", ACCENT, values)

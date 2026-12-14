@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -170,7 +171,8 @@ class Env:
         install_v2(app, self.control, ApiV2(self.cfg, self.store, self.cache, self.web_root, "1.2.3", self.ha,
                                             card_kit=kit, card_snapshots=self.card_snapshots,
                                             card_replay=self.card_replay, apple_tvs=lambda: self.apple_tv_ids,
-                                            after_save=self._saved))
+                                            after_save=self._saved,
+                                            weather_check=getattr(self, "weather_check", None)))
         return app
 
 
@@ -1174,3 +1176,88 @@ async def test_a_camera_streams_snapshot_is_the_cameras_still(client, env):
     assert env.grabber.calls == [] and env.pictures.requests[-1] == "camera.printer"
     env.pictures.picture = None
     assert (await client.get("/api/snapshot?source_id=printer")).status == 502
+
+
+# ---- weather -----------------------------------------------------------------------
+
+WEATHER_KEY = "SENTINEL-weather-key-1234"
+
+
+async def weather_after(client, version, weather) -> dict:
+    resp = await put(client, body(version, weather=weather))
+    assert resp.status == 200, await resp.text()
+    return (await resp.json())["settings"]["weather"]
+
+
+async def test_the_pirate_weather_key_is_write_only_over_the_api(client, env):
+    saved = await weather_after(client, 0, {"provider": "auto", "pirate_weather_key": WEATHER_KEY})
+    assert saved == {"provider": "auto", "key_set": True, "key_hint": WEATHER_KEY[-4:]}
+    got = await (await client.get("/api/settings")).text()
+    assert WEATHER_KEY not in got and json.loads(got)["settings"]["weather"]["key_set"] is True
+    kept = await weather_after(client, 1, {"provider": "open-meteo"})
+    assert kept["key_set"] is True and env.store.current().weather.pirate_weather_key == WEATHER_KEY
+    cleared = await weather_after(client, 2, {"provider": "open-meteo", "pirate_weather_key": ""})
+    assert cleared["key_set"] is False and env.store.current().weather.pirate_weather_key is None
+
+
+async def test_a_malformed_weather_key_is_422_without_echoing_it(client, env):
+    resp = await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": "bad key " + WEATHER_KEY}))
+    text = await resp.text()
+    assert resp.status == 422 and "weather.pirate_weather_key" in text and WEATHER_KEY not in text
+
+
+class KeyCheck:
+    """A fake `ApiV2.weather_check`: answers `outcome` and records what it was asked."""
+
+    def __init__(self, outcome="ok") -> None:
+        self.outcome, self.calls = outcome, []
+
+    async def __call__(self, key, lat, lon):
+        self.calls.append((key, lat, lon))
+        return self.outcome
+
+
+@pytest.fixture
+def key_check(env):
+    env.weather_check = KeyCheck()
+    return env.weather_check
+
+
+async def test_a_new_pirate_key_is_checked_once_against_the_homes_point_and_reported(key_check, client, env):
+    resp = await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
+    data = await resp.json()
+    assert resp.status == 200 and data["weather_key_check"] == "ok"
+    assert key_check.calls == [(WEATHER_KEY, CFG.location.lat, CFG.location.lon)]
+    assert "weather_key_check" not in await (await client.get("/api/settings")).json()
+
+
+async def test_a_rejected_key_is_422_naming_the_field_and_nothing_is_saved_or_leaked(key_check, client, env, caplog):
+    key_check.outcome = "rejected"
+    with caplog.at_level(logging.DEBUG):
+        resp = await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
+    text = await resp.text()
+    assert resp.status == 422 and (await resp.json())["fields"] == {
+        "weather.pirate_weather_key": "Pirate Weather rejected this key"}
+    assert WEATHER_KEY not in text and WEATHER_KEY not in caplog.text
+    assert env.store.version == 0 and env.store.current().weather.pirate_weather_key is None
+
+
+async def test_an_unreachable_service_saves_the_key_unverified(key_check, client, env):
+    key_check.outcome = "unreachable"
+    resp = await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
+    assert resp.status == 200 and (await resp.json())["weather_key_check"] == "unverified"
+    assert env.store.current().weather.pirate_weather_key == WEATHER_KEY
+
+
+async def test_an_unchanged_key_or_a_removal_makes_no_call(key_check, client, env):
+    await put(client, body(0, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
+    key_check.calls.clear()
+    again = await put(client, body(1, weather={"provider": "open-meteo", "pirate_weather_key": WEATHER_KEY}))
+    removed = await put(client, body(2, weather={"provider": "open-meteo", "pirate_weather_key": ""}))
+    assert again.status == 200 and removed.status == 200 and key_check.calls == []
+    assert "weather_key_check" not in await again.json() and "weather_key_check" not in await removed.json()
+
+
+async def test_a_save_that_fails_anyway_makes_no_key_call(key_check, client, env):
+    resp = await put(client, body(0, retry_count=99, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
+    assert resp.status == 422 and key_check.calls == []

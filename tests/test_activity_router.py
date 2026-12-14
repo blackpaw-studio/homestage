@@ -3,7 +3,7 @@
 from types import MappingProxyType
 
 from director.activities.board import ActivityBoard
-from director.activities.model import Activity
+from director.activities.model import WEATHER_RAIN, Activity, is_virtual
 from director.activities.router import EntityRouter
 from director.activities.select import Selected
 from director.ha import EntityData
@@ -75,3 +75,29 @@ def test_the_board_over_a_router_selects_on_a_virtual_entity_and_wakes_on_its_ch
     assert heard == [1]
     got = board.select(NOW, {"alert"})
     assert isinstance(got, Selected) and got.activity is activity
+
+
+def test_weather_rain_is_virtual_by_exact_id_while_other_weather_entities_stay_with_ha():
+    ha = Source(weather__home=data("sunny"), weather__rain=data("leak"))
+    rain = Source(weather__rain=data("0.4"))
+    router = EntityRouter(ha, {WEATHER_RAIN: rain})
+    assert router.entity("weather.rain").state == "0.4"
+    assert router.entity("weather.home").state == "sunny"
+
+
+def test_an_exact_id_source_is_heard_by_listeners():
+    ha, rain = Source(), Source()
+    heard = []
+    EntityRouter(ha, {WEATHER_RAIN: rain}).add_listener(lambda: heard.append(1))
+    rain.fire()
+    assert heard == [1]
+
+
+def test_nws_stays_a_reserved_domain_next_to_an_exact_id_source():
+    router = EntityRouter(Source(nws__other=data("leak")), {"nws": Source(), WEATHER_RAIN: Source()})
+    assert router.entity("nws.other") is None
+
+
+def test_is_virtual_matches_reserved_domains_and_exact_ids_only():
+    assert is_virtual("nws.alerts") and is_virtual("nws.anything") and is_virtual(WEATHER_RAIN)
+    assert not is_virtual("weather.home") and not is_virtual("sensor.x")

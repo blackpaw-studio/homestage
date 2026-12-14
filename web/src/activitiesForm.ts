@@ -15,6 +15,8 @@ export const DEFAULT_RAIN_ATTRIBUTE = 'forecast';
 export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud_rain'];
 /** The virtual entity the NWS poller serves: an alert activity always reads it, so it has no entity picker. */
 export const NWS_ALERTS = 'nws.alerts';
+/** The virtual entity the built-in rain poller serves (Open-Meteo or Pirate Weather): no Home Assistant entity needed. */
+export const WEATHER_RAIN = 'weather.rain';
 export const ALERT_SEVERITIES: readonly AlertSeverity[] = ['Extreme', 'Severe', 'Moderate', 'Minor', 'Unknown'];
 export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   rain: 'Rain in the next hour',
@@ -44,11 +46,24 @@ export const emptyActivity = (): Activity => ({
   id: null, name: '', enabled: true, entity: '', template: DEFAULT_TEMPLATES.text, active_when: null,
 });
 
+export const isBuiltInRain = (activity: Activity): boolean => activity.template.type === 'rain' && activity.entity === WEATHER_RAIN;
+
+/** Rain reads the built-in weather source or a Home Assistant entity. Built-in fixes the entity and the attribute;
+ * going back to Home Assistant drops the fixed id so one is picked. */
+export const setRainSource = (activity: Activity, source: 'builtin' | 'ha'): Activity => {
+  if (activity.template.type !== 'rain' || isBuiltInRain(activity) === (source === 'builtin')) return activity;
+  return source === 'builtin'
+    ? { ...activity, entity: WEATHER_RAIN, template: { type: 'rain', attribute: DEFAULT_RAIN_ATTRIBUTE } }
+    : { ...activity, entity: '' };
+};
+
 /** The same activity on another template, with that template's defaults. */
 export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity => {
   if (activity.template.type === type) return activity;
-  // The alert type owns its entity; leaving it must not carry `nws.alerts` into a template that would read it as HA's.
-  const entity = type === 'alert' ? NWS_ALERTS : activity.template.type === 'alert' ? '' : activity.entity;
+  // The alert type and built-in rain own their entity; leaving them must not carry `nws.alerts` or `weather.rain`
+  // into a template that would read it as HA's.
+  const owned = activity.template.type === 'alert' || isBuiltInRain(activity);
+  const entity = type === 'alert' ? NWS_ALERTS : owned ? '' : activity.entity;
   return { ...activity, entity, template: DEFAULT_TEMPLATES[type] };
 };
 

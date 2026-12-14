@@ -101,10 +101,28 @@ def _colour_at(f: float) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _area(mm: Sequence[float], known: int, x0: float, x1: float, top: float,
-          base: float) -> list[tuple[float, float]]:
+def step_curve(mm: Sequence[float], known: int, x0: float, x1: float, top: float,
+               base: float) -> list[tuple[float, float]]:
+    """The first `known` minutes of `mm` as a flat-topped step outline: each run of equal values is one flat step with
+    vertical edges, so a 15-minute feed is drawn as the buckets it is, with no smoothing to suggest more precision."""
+    w, h = x1 - x0, base - top
+    n = len(mm)
+    runs = [(k, sum(1 for _ in g)) for k, g in groupby(mm[:known])]
+    out: list[tuple[float, float]] = []
+    minute = 0
+    for value, length in runs:
+        y = min(base, max(top, base - h * band_height(value)))
+        out += [(x0 + minute / n * w, y), (x0 + (minute + length) / n * w, y)]
+        minute += length
+    return out
+
+
+def _area(mm: Sequence[float], known: int, x0: float, x1: float, top: float, base: float,
+          stepped: bool = False) -> list[tuple[float, float]]:
     """The curve over the first `known` minutes of `mm`; past them the feed says nothing, so nothing is drawn and
     the area ends square at the last known minute."""
+    if stepped:
+        return step_curve(mm, known, x0, x1, top, base)
     w, h = x1 - x0, base - top
     n = len(mm)
     pts = [(x0, base)] + [(x0 + (i + 0.5) / n * w, base - h * band_height(v)) for i, v in enumerate(smooth(mm[:known]))]
@@ -172,12 +190,14 @@ class Chart:
 
 
 def chart(mm: Sequence[float], x0: float, x1: float, top: float, base: float, label_base: float,
-          known: int | None = None) -> Chart:
+          known: int | None = None, stepped: bool = False) -> Chart:
     """The next hour (`mm`, one value per minute, mm/h) between x0 and x1, the area filling `top`..`base`. Only
-    the first `known` minutes (default all) are data; the guides and axis still span the hour."""
+    the first `known` minutes (default all) are data; the guides and axis still span the hour. `stepped` draws the
+    values as flat steps instead of a smoothed curve."""
     labels = axis_labels(x1 - x0)
     anchors = {"ls": x0, "ms": (x0 + x1) / 2, "rs": x1}
     keys = ("ls", "ms", "rs") if len(labels) == 3 else ("ls", "rs")
     text = tuple(T(anchors[k], label_base, CAPTION, SEMIBOLD, SECONDARY, s, k) for s, k in zip(labels, keys))
-    curve = _area([v if v > 0 else 0.0 for v in mm], len(mm) if known is None else known, x0, x1, top, base)
+    curve = _area([v if v > 0 else 0.0 for v in mm], len(mm) if known is None else known, x0, x1, top, base,
+                  stepped)
     return Chart(tuple(_guides(x0, x1, base, base - top)), tuple(_fill(curve, top, base)), text)

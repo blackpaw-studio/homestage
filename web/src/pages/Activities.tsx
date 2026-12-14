@@ -4,11 +4,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Activity, ActivityTemplateType, HaEntity } from '../api';
 import {
-  MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
+  isBuiltInRain, MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
   rowsOf, setTemplateType, toActivityPayload, validateAll,
 } from '../activitiesForm';
 import { countChanges } from '../changes';
-import { ConditionFields, TemplateFields } from '../components/ActivityFields';
+import { ConditionFields, RainSource, TemplateFields } from '../components/ActivityFields';
+import { OpenMeteoCredit } from '../components/WeatherGroup';
 import { EntityPicker } from '../components/EntityPicker';
 import { Icon } from '../components/ui';
 import { ListHead } from '../components/v3';
@@ -92,7 +93,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
           const id = `act-${i}`;
           const own = activityErrorsFromServer(errors, i);
           const entity = known(activity.entity);
-          const fixedEntity = activity.template.type === 'alert'; // read from the National Weather Service, not Home Assistant
+          const builtInRain = isBuiltInRain(activity); // the built-in weather source, not Home Assistant
+          const fixedEntity = activity.template.type === 'alert' || builtInRain; // alerts read the National Weather Service
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
             <section class="group" key={key} aria-labelledby={`${id}-title`}>
@@ -124,7 +126,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                     </select>
                   </span>
                 </li>
-                <TemplateFields id={id} template={activity.template} errors={own} onChange={(template) => replace(i, { ...activity, template })} />
+                {activity.template.type === 'rain' ? <RainSource id={id} activity={activity} onChange={(next) => replace(i, next)} /> : null}
+                <TemplateFields id={id} template={activity.template} builtIn={builtInRain} errors={own} onChange={(template) => replace(i, { ...activity, template })} />
                 <ConditionFields api={api} id={id} activity={activity} watched={watched} errors={own}
                   onChange={(active_when) => replace(i, { ...activity, active_when })}
                   onPick={(e) => setPicked({ ...picked, [e.entity_id]: e })} />
@@ -149,7 +152,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                 </li>
               </ul>
               <GroupFoot error={own.form ?? own.id ?? own.entity ?? null}>
-                {fixedEntity ? 'Reads National Weather Service alerts for your home location.'
+                {builtInRain ? 'Reads the forecast for your home location from Open-Meteo, or Pirate Weather if you add a key under Settings.'
+                  : fixedEntity ? 'Reads National Weather Service alerts for your home location.'
                   : entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
               </GroupFoot>
             </section>
@@ -176,6 +180,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
           </GroupFoot>
         </section>
         <p class="group__foot">{draft.length} of {MAX_ACTIVITIES} activities. Changes apply to the display as soon as they’re saved.</p>
+        {draft.some(isBuiltInRain) ? <p class="group__foot"><OpenMeteoCredit /></p> : null}
         <SaveBar changes={changes} saving={save.saving} label="Save changes" savedAt={savedAt}
           onDiscard={() => {
             setDraft(original);

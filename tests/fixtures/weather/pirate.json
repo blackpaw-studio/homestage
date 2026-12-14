@@ -1,0 +1,47 @@
+{
+ "latitude": 41.0,
+ "longitude": -122.4,
+ "timezone": "America/Los_Angeles",
+ "offset": -8,
+ "minutely": {
+  "summary": "Light rain starting in 3 min.",
+  "icon": "rain",
+  "data": [
+   {
+    "time": 1797271200,
+    "precipIntensity": 0.0,
+    "precipProbability": 0.5,
+    "precipIntensityError": 0.0,
+    "precipType": "rain"
+   },
+   {
+    "time": 1797271260,
+    "precipIntensity": 0.2,
+    "precipProbability": 0.5,
+    "precipIntensityError": 0.0,
+    "precipType": "rain"
+   },
+   {
+    "time": 1797271320,
+    "precipIntensity": null,
+    "precipProbability": 0.5,
+    "precipIntensityError": 0.0,
+    "precipType": "rain"
+   },
+   {
+    "time": 1797271380,
+    "precipIntensity": 1.5,
+    "precipProbability": 0.5,
+    "precipIntensityError": 0.0,
+    "precipType": "rain"
+   },
+   {
+    "time": 1797271440,
+    "precipIntensity": 0.0,
+    "precipProbability": 0.5,
+    "precipIntensityError": 0.0,
+    "precipType": "rain"
+   }
+  ]
+ }
+}

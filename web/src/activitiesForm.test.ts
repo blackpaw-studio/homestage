@@ -6,6 +6,9 @@ import {
   MAX_COMPACT_ROTATE_S,
   MIN_COMPACT_ROTATE_S,
   NWS_ALERTS,
+  WEATHER_RAIN,
+  isBuiltInRain,
+  setRainSource,
   compactRotateOf,
   validateCompactRotate,
   TEMPLATE_LABELS,
@@ -174,5 +177,30 @@ describe('compact rotation', () => {
 
   it('rejects anything outside 5 to 60 or not a whole number', () => {
     for (const n of [0, 4, 61, 7.5, Number.NaN]) expect(validateCompactRotate(n)).toBe('Between 5 and 60 seconds.');
+  });
+});
+
+describe('the rain source', () => {
+  it('reads built-in rain by its fixed entity', () => {
+    expect(isBuiltInRain({ ...RAIN, entity: WEATHER_RAIN })).toBe(true);
+    expect(isBuiltInRain(RAIN)).toBe(false);
+    expect(isBuiltInRain({ ...GARAGE, entity: WEATHER_RAIN })).toBe(false);
+  });
+
+  it('switching to built-in fixes the entity and the forecast attribute, and back drops the id', () => {
+    const builtin = setRainSource({ ...RAIN, template: { type: 'rain', attribute: 'precip' } }, 'builtin');
+    expect(builtin).toMatchObject({ entity: WEATHER_RAIN, template: { type: 'rain', attribute: 'forecast' } });
+    expect(setRainSource(builtin, 'ha').entity).toBe('');
+    expect(setRainSource(RAIN, 'ha')).toBe(RAIN);
+  });
+
+  it('leaving built-in rain for another type does not carry weather.rain into it', () => {
+    const builtin = setRainSource(RAIN, 'builtin');
+    expect(setTemplateType(builtin, 'text').entity).toBe('');
+    expect(setTemplateType(builtin, 'alert').entity).toBe(NWS_ALERTS);
+  });
+
+  it('a built-in rain activity is valid without picking an entity', () => {
+    expect(validateActivity({ ...setRainSource(RAIN, 'builtin'), name: 'Rain' })).toEqual({});
   });
 });

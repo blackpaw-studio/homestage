@@ -188,6 +188,16 @@ export interface MapTiles {
   readonly api_key?: string;
 }
 
+export type WeatherProvider = 'auto' | 'open-meteo';
+
+/** The rain source. `pirate_weather_key` is write-only: GET says only whether one is set and its last characters. */
+export interface WeatherSettings {
+  readonly provider: WeatherProvider;
+  readonly key_set?: boolean;
+  readonly key_hint?: string | null;
+  readonly pirate_weather_key?: string;
+}
+
 export interface Rule {
   readonly id: string | null;
   readonly name: string;
@@ -270,6 +280,8 @@ export interface RulesSettings {
   readonly compact_rotate_s?: number;
   /** The saved override of the config's location. The server omits it while unset; null clears it on a save. */
   readonly location?: Location | null;
+  /** The rain provider and key. The server omits it at the default (automatic, no key); absent keeps it on a save. */
+  readonly weather?: WeatherSettings;
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
@@ -316,6 +328,8 @@ export interface RulesSettingsResponse {
   settings_version: number;
   settings: RulesSettings;
   info: RulesInfo;
+  /** After a save that set a new Pirate Weather key: the test call's result. */
+  weather_key_check?: 'ok' | 'unverified';
 }
 
 export interface CurrentShow {
