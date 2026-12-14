@@ -1,10 +1,10 @@
 """An offline RTSP camera for the composite path: a synthetic H.264 stream, served over RTSP-over-TCP in bursts.
 
 The picture is testsrc2 (for motion) with a frame counter burned into its top bar as COUNTER_BITS black/white
-blocks, so every decoded frame of the composite's output names the source frame it shows. ffmpeg's own RTP
-muxer packetizes the stream (so B-frames and FU-A fragments are exactly what a camera's RTP looks like), and a
-tiny stdlib RTSP server replays those packets interleaved on the RTSP connection in decode order, releasing them
-in bursts the way a camera's RTSP over TCP arrives.
+blocks, so every decoded frame of the composite's output names the source frame it shows. ffmpeg's own RTSP
+muxer packetizes the stream (so B-frames and FU-A fragments are exactly what a camera's RTP looks like) and
+publishes it over TCP to a capture server here; a tiny stdlib RTSP server then replays those packets interleaved
+on the RTSP connection in decode order, releasing them in bursts the way a camera's RTSP over TCP arrives.
 """
 
 from __future__ import annotations
@@ -13,9 +13,7 @@ import asyncio
 import random
 import re
 import shutil
-import socket
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,14 +23,27 @@ SOURCE_W, SOURCE_H = 640, 360
 SOURCE_FPS = 30
 COUNTER_BITS = 11  # 2048 frames: past any stream the fixture plays
 BAR_H = 48  # source rows of the counter bar
-_UDP_BUF = 8 << 20
-_RTP_HEADER = 12
+ENCODE_TIMEOUT_S = 30  # the encode runs unpaced: ~1-3 s for 14 s of stream on an M4 Pro, more under load
 
 
 @dataclass(frozen=True)
 class RtpStream:
     sdp: str
     units: tuple[tuple[bytes, ...], ...]  # access units in decode order, each its RTP packets
+
+
+@dataclass(frozen=True)
+class Request:
+    method: str
+    url: str
+    headers: dict[str, str]
+    body: str
+
+
+@dataclass(frozen=True)
+class Interleaved:
+    channel: int
+    payload: bytes
 
 
 def _counter_filter() -> str:
@@ -42,36 +53,64 @@ def _counter_filter() -> str:
             f":cb='if(lt(Y,{BAR_H // 2}),128,cb(X,Y))':cr='if(lt(Y,{BAR_H // 2}),128,cr(X,Y))'")
 
 
-def encode_rtp(seconds: float, b_frames: int) -> RtpStream:
+class _Capture:
+    """The receiving end of ffmpeg's RTSP publish (ANNOUNCE, SETUP, RECORD): the SDP and every RTP packet, in
+    the order sent. TCP is lossless and back-pressures the encoder, so no pacing or socket buffer is involved."""
+
+    def __init__(self) -> None:
+        self.sdp = ""
+        self.packets: list[bytes] = []
+        self.finished = asyncio.Event()
+
+    async def client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while message := await _read_message(reader):
+                if isinstance(message, Interleaved):
+                    if message.channel == 0:
+                        self.packets.append(message.payload)
+                    continue
+                if message.method == "ANNOUNCE":
+                    self.sdp = message.body
+                extra = {"SETUP": ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1;mode=record", "Session: 1"],
+                         "RECORD": ["Session: 1"]}.get(message.method, [])
+                _respond(writer, message.headers.get("cseq", "0"), extra, "")
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+            self.finished.set()
+
+
+async def encode_rtp(seconds: float, b_frames: int) -> RtpStream:
     """Encode `seconds` of the counter stream with `b_frames` B-frames (forced, not adaptive) and GOP 60, and
-    capture ffmpeg's RTP packets over loopback UDP. A lost packet raises: the fixture must replay all of them."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock, tempfile.TemporaryDirectory() as tmp:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _UDP_BUF)
-        sock.bind(("127.0.0.1", 0))
-        sock.settimeout(0.5)
-        port = sock.getsockname()[1]
-        sdp_path = Path(tmp) / "stream.sdp"
-        proc = subprocess.Popen([
+    capture ffmpeg's RTP packets as it publishes them over RTSP/TCP. A sequence gap raises: the fixture must
+    replay all of them."""
+    capture = _Capture()
+    server = await asyncio.start_server(capture.client, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-loglevel", "error",
             "-f", "lavfi", "-i", f"testsrc2=s={SOURCE_W}x{SOURCE_H}:r={SOURCE_FPS}:d={seconds}",
             "-vf", _counter_filter(), "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high",
-            "-bf", str(b_frames), "-x264-params", "b-adapt=0", "-g", "60", "-b:v", "2M",
-            "-f", "rtp", "-payload_type", "96", "-sdp_file", str(sdp_path), f"rtp://127.0.0.1:{port}?pkt_size=1200",
-        ])
-        packets = []
-        while True:
-            try:
-                packets.append(sock.recv(65536))
-            except TimeoutError:
-                if proc.poll() is not None:
-                    break
-        if proc.wait() != 0:
-            raise RuntimeError(f"ffmpeg rtp encode exited {proc.returncode}")
-        sdp = sdp_path.read_text()
-    seqs = [int.from_bytes(p[2:4], "big") for p in packets]
-    if any((b - a) % 65536 != 1 for a, b in zip(seqs, seqs[1:])):
-        raise RuntimeError("lost RTP packets on loopback")
-    return RtpStream(sdp, _access_units(packets))
+            "-bf", str(b_frames), "-x264-params", "b-adapt=0", "-g", "60", "-b:v", "2M", "-pkt_size", "1200",
+            "-f", "rtsp", "-rtsp_transport", "tcp", f"rtsp://127.0.0.1:{port}/cam",
+            stdin=subprocess.DEVNULL)
+        if await asyncio.wait_for(proc.wait(), ENCODE_TIMEOUT_S) != 0:
+            raise RuntimeError(f"ffmpeg rtsp publish exited {proc.returncode}")
+        await asyncio.wait_for(capture.finished.wait(), ENCODE_TIMEOUT_S)
+    finally:
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        server.close()
+        await server.wait_closed()
+    seqs = [int.from_bytes(p[2:4], "big") for p in capture.packets]
+    if not seqs or any((b - a) % 65536 != 1 for a, b in zip(seqs, seqs[1:])):
+        raise RuntimeError(f"RTP capture is empty or has gaps ({len(seqs)} packets)")
+    return RtpStream(capture.sdp, _access_units(capture.packets))
 
 
 def _access_units(packets: list[bytes]) -> tuple[tuple[bytes, ...], ...]:
@@ -86,7 +125,7 @@ def _access_units(packets: list[bytes]) -> tuple[tuple[bytes, ...], ...]:
 
 
 def _session_sdp(sdp: str) -> str:
-    """ffmpeg's SDP for its UDP target, made servable over RTSP: any address, one control track."""
+    """The publisher's SDP, made servable: any address, one control track."""
     lines = [line for line in sdp.strip().splitlines() if not line.startswith(("c=", "a=control"))]
     lines = [re.sub(r"^m=video \d+", "m=video 0", line) for line in lines]
     return "\r\n".join([*lines, "c=IN IP4 0.0.0.0", "a=control:track0"]) + "\r\n"
@@ -119,9 +158,10 @@ class BurstyRtspServer:
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._tasks.add(task := asyncio.current_task())
         try:
-            while request := await _read_request(reader):
-                method, url, headers = request
-                cseq = headers.get("cseq", "0")
+            while message := await _read_message(reader):
+                if isinstance(message, Interleaved):
+                    continue  # the client's RTCP
+                method, url, cseq = message.method, message.url, message.headers.get("cseq", "0")
                 extra: list[str] = []
                 body = ""
                 if method == "DESCRIBE":
@@ -165,23 +205,21 @@ class BurstyRtspServer:
             pass
 
 
-async def _read_request(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str]] | None:
-    """One RTSP request (interleaved data from the client, i.e. RTCP, is skipped), or None at EOF."""
-    while True:
-        first = await reader.read(1)
-        if not first:
-            return None
-        if first == b"$":
-            header = await reader.readexactly(3)
-            await reader.readexactly(int.from_bytes(header[1:], "big"))
-            continue
-        head = first + await reader.readuntil(b"\r\n\r\n")
-        lines = head.decode(errors="replace").split("\r\n")
-        method, url, _ = lines[0].split(" ", 2)
-        headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:] if line)}
-        if length := int(headers.get("content-length", "0")):
-            await reader.readexactly(length)
-        return method, url, headers
+async def _read_message(reader: asyncio.StreamReader) -> Request | Interleaved | None:
+    """One RTSP request or interleaved packet, or None at EOF."""
+    first = await reader.read(1)
+    if not first:
+        return None
+    if first == b"$":
+        header = await reader.readexactly(3)
+        return Interleaved(header[0], await reader.readexactly(int.from_bytes(header[1:], "big")))
+    head = first + await reader.readuntil(b"\r\n\r\n")
+    lines = head.decode(errors="replace").split("\r\n")
+    method, url, _ = lines[0].split(" ", 2)
+    headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:] if line)}
+    length = int(headers.get("content-length", "0"))
+    body = (await reader.readexactly(length)).decode(errors="replace") if length else ""
+    return Request(method, url, headers, body)
 
 
 def _respond(writer: asyncio.StreamWriter, cseq: str, extra: list[str], body: str) -> None:

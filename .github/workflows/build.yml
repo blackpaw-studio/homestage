@@ -15,7 +15,15 @@ jobs:
     runs-on: ubuntu-latest
     # A healthy run takes a couple of minutes; a hang fails here instead of burning the 6 h default.
     timeout-minutes: 15
+    # The image's base, with ffmpeg from the same apt (bookworm's 5.1), so tests/test_remuxer_rtsp.py drives
+    # the ffmpeg that ships rather than skipping on a runner without one.
+    container: python:3.12-slim-bookworm
     steps:
+      - name: Install ffmpeg and patch (as the Dockerfile does)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ffmpeg patch git ca-certificates
+          ffmpeg -hide_banner -version | head -1
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:

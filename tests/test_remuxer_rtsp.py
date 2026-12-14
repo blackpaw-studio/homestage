@@ -72,7 +72,7 @@ def longest_repeat(counters: list[int]) -> int:
 
 
 async def test_a_bursty_rtsp_camera_plays_every_frame_once_in_order_under_a_synced_overlay(tmp_path):
-    stream = encode_rtp(STREAM_S, B_FRAMES)
+    stream = await encode_rtp(STREAM_S, B_FRAMES)
     server, feed = BurstyRtspServer(stream, BURST_S), MarkerFeed()
     out = tmp_path / "out"
     async with server as url:
