@@ -229,6 +229,30 @@ export interface Activity {
   readonly active_when: HaStateTrigger | null;
 }
 
+/** The home: what the weather, the sun and every clock use. */
+export interface Location {
+  readonly lat: number;
+  readonly lon: number;
+  readonly tz: string;
+}
+
+/** Where the effective location comes from: the config file, or saved on the Settings page. */
+export type LocationSource = 'config' | 'settings';
+
+/** One result of a place search. */
+export interface GeocodePlace extends Location {
+  readonly name: string;
+  readonly admin: string | null;
+  readonly country: string | null;
+}
+
+/** Home Assistant's configured home; `tz` is null when it has no zone we can use. */
+export interface HaHome {
+  readonly lat: number;
+  readonly lon: number;
+  readonly tz: string | null;
+}
+
 /** Rules are in priority order: the first matching rule wins. */
 export interface RulesSettings {
   readonly enabled: boolean;
@@ -244,6 +268,8 @@ export interface RulesSettings {
   readonly activities?: readonly Activity[];
   /** Seconds each later active activity holds the compact beside the island, 5 to 60. The server omits the default (10). */
   readonly compact_rotate_s?: number;
+  /** The saved override of the config's location. The server omits it while unset; null clears it on a save. */
+  readonly location?: Location | null;
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
@@ -268,7 +294,11 @@ export interface RulesInfo {
   device_name: string | null;
   device_ip: string | null;
   output_size: Size | null;
-  location: { lat: number; lon: number; tz: string };
+  /** The effective location. */
+  location: Location;
+  location_source: LocationSource;
+  /** The config file's location: what "Reset to config" restores. */
+  location_default: Location;
   /** Known frame size per saved source id. */
   frame_sizes: Readonly<Record<string, Size | null>>;
   ha: HaLink;
@@ -654,6 +684,11 @@ export interface Api {
   haPlayer(entityId: string): Promise<HaPlayer>;
   refreshAppleTvApps(id: string): Promise<readonly AtvApp[]>;
 
+  /** Up to 8 places matching `q` (at most 100 characters). Rejects with the server's message when the search is down. */
+  geocode(q: string, signal?: AbortSignal): Promise<readonly GeocodePlace[]>;
+  /** Home Assistant's home; null when it isn't connected or has none. */
+  haHome(): Promise<HaHome | null>;
+
   /** Every app an Apple TV has reported, and every app with an upload. */
   appIcons(): Promise<readonly AppIcon[]>;
   /** The file's bytes as they are; the director decides the type from them (PNG or JPEG). */
@@ -796,6 +831,12 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
       (await readJson<{ apps: AtvApp[] }>(await fetchFn(`/api/apple-tvs/${encodeURIComponent(id)}/apps`, { cache: 'no-store' }))).apps,
     refreshAppleTvApps: async (id) =>
       (await postJson<{ apps: AtvApp[] }>(`/api/apple-tvs/${encodeURIComponent(id)}/apps/refresh`, {})).apps,
+    geocode: async (q, signal) =>
+      (await readJson<{ results: GeocodePlace[] }>(await fetchFn(`/api/geocode?q=${encodeURIComponent(q)}`, { signal, cache: 'no-store' }))).results,
+    haHome: async () => {
+      const res = await fetchFn('/api/ha-home', { cache: 'no-store' });
+      return res.status === 404 ? null : readJson<HaHome>(res);
+    },
     appIcons: async () => (await readJson<{ apps: AppIcon[] }>(await fetchFn('/api/app-icons', { cache: 'no-store' }))).apps,
     uploadAppIcon: async (bundleId, file) => readJson<AppIconChange>(await fetchFn(appIconPath(bundleId), {
       method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,

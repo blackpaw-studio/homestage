@@ -387,3 +387,31 @@ describe('app icons', () => {
     expect(appIconUrl('com.example.a b', 3)).toBe('/api/app-icons/com.example.a%20b?v=3');
   });
 });
+
+describe('place search and the Home Assistant home', () => {
+  it('geocode sends the query encoded and returns the results', async () => {
+    let seen = '';
+    const place = { name: 'Springfield', admin: null, country: null, lat: 41.5, lon: -121.9, tz: 'America/Chicago' };
+    const api = createApi(async (url) => {
+      seen = String(url);
+      return json(200, { results: [place] });
+    });
+    expect(await api.geocode('St. John & Co')).toEqual([place]);
+    expect(seen).toBe('/api/geocode?q=St.%20John%20%26%20Co');
+  });
+
+  it('geocode throws the server message on a 502', async () => {
+    const api = createApi(async () => json(502, { error: 'geocode_failed', message: 'couldn’t reach the search service' }));
+    await expect(api.geocode('x')).rejects.toMatchObject({ message: 'couldn’t reach the search service' });
+  });
+
+  it('haHome is null when Home Assistant has no home (404)', async () => {
+    const api = createApi(async () => json(404, { error: 'no_home' }));
+    expect(await api.haHome()).toBeNull();
+  });
+
+  it('haHome returns the home', async () => {
+    const api = createApi(async () => json(200, { lat: 41, lon: -122.4, tz: null }));
+    expect(await api.haHome()).toEqual({ lat: 41, lon: -122.4, tz: null });
+  });
+});

@@ -5,12 +5,14 @@ import type { HaLink, ReceiverInfo } from '../api';
 import { countChanges } from '../changes';
 import { storefrontError } from '../appIconsModel';
 import { AppIconsGroup } from '../components/AppIconsGroup';
+import { LocationGroup } from '../components/LocationGroup';
 import { MapTilesGroup } from '../components/MapTilesGroup';
 import { isWholeIn } from '../formRules';
 import { fmtTime } from '../format';
 import { AppleTvsGroup } from '../components/AppleTvsGroup';
 import { ReceiverGroup } from '../components/ReceiverGroup';
 import type { AppleTvsState } from '../hooks';
+import { locationDraft, toLocationPayload, validateLocation, type LocationDraft } from '../locationForm';
 import { DEFAULT_ROTATE_S, intervalOptions, validateInterval } from '../rotationForm';
 import { tilesDraft, toTilesPayload, validateTiles, type TilesDraft } from '../tilesForm';
 import { ConflictNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -23,9 +25,9 @@ interface Draft {
   readonly tiles: TilesDraft;
   readonly icon_storefront: string;
   readonly rotate_interval_s: number;
+  readonly location: LocationDraft;
 }
 
-const formatCoord = (n: number): string => n.toFixed(4).replace('-', '−');
 const retryError = (n: number): string | null => (isWholeIn(n, 0, MAX_RETRIES) ? null : `Retries must be 0 to ${MAX_RETRIES}.`);
 
 function HaValue({ link, host }: { readonly link: HaLink; readonly host: string | null }) {
@@ -43,6 +45,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const pick = (r: typeof loaded): Draft => ({
     enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles),
     icon_storefront: r.settings.icon_storefront, rotate_interval_s: r.settings.rotate_interval_s ?? DEFAULT_ROTATE_S,
+    location: locationDraft(r.info),
   });
   const [original, setOriginal] = useState<Draft>(() => pick(loaded));
   const [draft, setDraft] = useState<Draft>(original);
@@ -63,18 +66,23 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const intervalClient = validateInterval(draft.rotate_interval_s);
   const interval = (tried ? intervalClient : null) ?? save.fields.rotate_interval_s ?? null;
   const tileErrors = validateTiles(draft.tiles);
+  const locationClient = validateLocation(draft.location);
+  const locationShown = { ...save.fields, ...(tried ? locationClient : {}) };
+  const locationCount = Object.keys(locationShown).filter((k) => k.startsWith('location.')).length;
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
   const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
-  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0) + (interval ? 1 : 0);
+  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0) + (interval ? 1 : 0) + locationCount;
 
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTried(true);
-    if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length) return;
+    if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length || Object.keys(locationClient).length) return;
+    const location = toLocationPayload(draft.location, original.location); // undefined: the saved one stays
     const res = await save.save((base) => ({
       ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
       icon_storefront: draft.icon_storefront, rotate_interval_s: draft.rotate_interval_s,
+      ...(location === undefined ? {} : { location }),
     }));
     if (!res) return;
     if (res.settings.icon_storefront !== original.icon_storefront) setIconsKey((k) => k + 1); // sources may change
@@ -162,6 +170,9 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
             </GroupFoot>
           </section>
 
+          <LocationGroup api={api} info={info} ha={status.ha} draft={draft.location} original={original.location}
+            errors={locationShown} onChange={(location) => setDraft({ ...draft, location })} />
+
           <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
             errors={tilesShown} onChange={(tiles) => setDraft({ ...draft, tiles })} />
 
@@ -194,12 +205,10 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
           <h2 class="group__label" id="g-device">Device and service</h2>
           <ul class="list surface">
             <li><span class="k">Output</span><span class="v">{info.output_size ? `${info.output_size.w} × ${info.output_size.h}` : '—'}</span></li>
-            <li><span class="k">Location</span><span class="v">{formatCoord(info.location.lat)}, {formatCoord(info.location.lon)}</span></li>
-            <li><span class="k">Time zone</span><span class="v">{tz}</span></li>
             <li><span class="k">Home Assistant</span><span class="v"><HaValue link={status.ha} host={info.ha_host} /></span></li>
             <li><span class="k">Version</span><span class="v mono">{status.version}</span></li>
           </ul>
-          <p class="group__foot">These come from the job file. Change them there and redeploy.</p>
+          <p class="group__foot">These come from the job file. Change them there and redeploy. The location is set under Location.</p>
         </aside>
       </div>
     </>
