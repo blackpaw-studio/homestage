@@ -354,3 +354,54 @@ def render_scene(scene: Scene, size: int = SIZE):
     result = renderer.render(scene.card, scene.ha, now, image=picture, tile=tile, map_tiles=scene.map_tiles,
                              api_key=None, motion=motion, image_at=scene.image_at)
     return replace(result, image=replay_tag(result.image, scene.replay_at, TZ)) if replay else result
+
+
+# ---- two activities at once in the header (the design mock's cases) ----------------------------------------
+
+@dataclass(frozen=True)
+class HeaderPairScene:
+    case: str  # a tests/pair_cases.py case
+    at: str  # a tests/test_header_island.py TIMES key
+    clock: bool
+
+
+HEADER_PAIR_SCENES: dict[str, HeaderPairScene] = {
+    f"header-pair-{case}-{at.replace(':', '')}-{'clock' if clock else 'noclock'}": HeaderPairScene(case, at, clock)
+    for case in ("alert+rain", "rain+alert", "score+text", "text+score")
+    for at in ("9:14", "10:30") for clock in (True, False)
+}
+
+
+def header_backdrop() -> Image.Image:
+    """A soft, uneven synthetic backdrop for the header band, so the islands' edges show against light and dark."""
+    import math
+
+    from PIL import ImageDraw, ImageFilter
+
+    from director.card.header.tokens import FRAME, RESERVE
+
+    w, h = FRAME, RESERVE + 10
+    img = Image.new("RGB", (w, h))
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            v = 72 + 55 * math.sin(x / 170) * math.cos(y / 90) + 0.05 * x
+            px[x, y] = (int(v), int(v * 0.98), int(v * 0.95))
+    draw = ImageDraw.Draw(img)
+    for cx, cy, r, c in ((260, 40, 120, (205, 205, 200)), (720, 150, 90, (180, 182, 186)),
+                         (980, 20, 80, (215, 212, 205))):
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=c)
+    return img.filter(ImageFilter.GaussianBlur(22))
+
+
+def render_header_pair_scene(scene: HeaderPairScene) -> PanelFrame:
+    """The header band, with both islands at rest, over the backdrop."""
+    from director.card.header.paint import paint_header
+    from tests.pair_cases import CASES
+    from tests.test_header_island import TIMES, Ha, header
+
+    now = TIMES[scene.at]
+    activities, data = CASES[scene.case](now)
+    ha = Ha(**{entity.replace(".", "__"): value for entity, value in data.items()})
+    pose = header(*activities, ha=ha, clock=scene.clock).pose(now, None)
+    return PanelFrame(paint_header(header_backdrop(), pose))
