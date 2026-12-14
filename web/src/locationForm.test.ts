@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GeocodePlace, HaHome, Location, LocationSource } from './api';
 import {
   applyHaHome, editLocation, locationChanged, locationDraft, locationSourceLabel, pickPlace, resetLocation,
-  toLocationPayload, validateLocation,
+  toLocationPayload, validateLocation, endSentence, formatCoord,
 } from './locationForm';
 
 const CONFIG: Location = { lat: 41, lon: -122.4, tz: 'America/Los_Angeles' };
@@ -100,4 +100,17 @@ describe('toLocationPayload', () => {
     expect(edited.reset).toBe(false);
     expect(toLocationPayload(edited, saved)).toEqual({ lat: 40, lon: -122.4, tz: 'America/Los_Angeles' });
   });
+});
+
+describe('endSentence', () => {
+  it('adds a period to a message with no closing punctuation', () => {
+    expect(endSentence('couldn’t reach the search service')).toBe('couldn’t reach the search service.');
+  });
+  it.each(['Try later.', 'Really?', 'No!'])('leaves %s as it is', (m) => expect(endSentence(m)).toBe(m));
+});
+
+describe('formatCoord', () => {
+  it('uses four places and a true minus', () => expect(formatCoord(-122.4)).toBe('−122.4000'));
+  it('formats a typed number the same way', () => expect(formatCoord('41.004081')).toBe('41.0041'));
+  it('shows unfinished text as typed', () => expect(formatCoord('4x')).toBe('4x'));
 });

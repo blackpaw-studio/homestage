@@ -4,7 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { ApiError, type Api, type GeocodePlace, type HaHome, type HaLink, type RulesInfo } from '../api';
 import type { FieldErrors } from '../formRules';
 import {
-  MAX_QUERY_LENGTH, applyHaHome, editLocation, locationChanged, locationSourceLabel, pickPlace, resetLocation,
+  MAX_QUERY_LENGTH, applyHaHome, editLocation, endSentence, formatCoord, locationChanged, locationSourceLabel, pickPlace, resetLocation,
   type LocationDraft,
 } from '../locationForm';
 import { GroupFoot } from '../pages/common';
@@ -23,7 +23,6 @@ export interface LocationGroupProps {
 type Search = { readonly kind: 'idle' } | { readonly kind: 'busy' } | { readonly kind: 'done'; readonly places: readonly GeocodePlace[] }
   | { readonly kind: 'failed'; readonly message: string };
 
-const coord = (n: number): string => n.toFixed(4).replace('-', '−');
 const placeLabel = (p: GeocodePlace): string => [p.name, p.admin, p.country].filter(Boolean).join(', ');
 
 /** The browser's zone list, with the draft's own zone kept in it; null where the browser can't list them. */
@@ -72,7 +71,7 @@ export function LocationGroup({ api, info, ha, draft, original, errors, onChange
 
   const status = changed
     ? 'Unsaved'
-    : `${locationSourceLabel(info.location_source)}${info.location_source === 'settings' ? ` · the config has ${coord(def.lat)}, ${coord(def.lon)}` : ''}`;
+    : `${locationSourceLabel(info.location_source)}${info.location_source === 'settings' ? ` · the config has ${formatCoord(def.lat)}, ${formatCoord(def.lon)}` : ''}`;
 
   return (
     <section class="group" aria-labelledby="g-location">
@@ -81,7 +80,7 @@ export function LocationGroup({ api, info, ha, draft, original, errors, onChange
         <li class={changed ? 'is-changed' : undefined}>
           <span class="k">Home</span>
           <span class="v">
-            <span class="v__line mono">{draft.reset ? `${def.lat}, ${def.lon}` : `${draft.lat}, ${draft.lon}`}</span>
+            <span class="v__line mono">{draft.reset ? `${formatCoord(def.lat)}, ${formatCoord(def.lon)}` : `${formatCoord(draft.lat)}, ${formatCoord(draft.lon)}`}</span>
             <span class="v__line">{draft.reset ? def.tz : draft.tz || '—'}</span>
             <span class="v__line" style={{ color: 'var(--text-3)' }}>{draft.reset ? 'Back to the config on save' : status}</span>
           </span>
@@ -95,7 +94,7 @@ export function LocationGroup({ api, info, ha, draft, original, errors, onChange
             <button class="btn btn--small" type="submit" disabled={search.kind === 'busy' || !query.trim()}>{Icon.search()}Search</button>
           </form>
           {search.kind === 'busy' ? <p class="group__foot" role="status">Searching…</p> : null}
-          {search.kind === 'failed' ? <p class="group__foot v--error" role="alert">{search.message} Enter the numbers below instead.</p> : null}
+          {search.kind === 'failed' ? <p class="group__foot v--error" role="alert">{endSentence(search.message)} Enter the numbers below instead.</p> : null}
           {search.kind === 'done' && search.places.length === 0
             ? <p class="group__foot" role="status">No places found. Try another spelling, or enter the numbers below.</p> : null}
           {search.kind === 'done' && search.places.length > 0 ? (
@@ -111,7 +110,7 @@ export function LocationGroup({ api, info, ha, draft, original, errors, onChange
         </li>
         {home ? (
           <li>
-            <span class="k">Home Assistant’s home <span style={{ color: 'var(--text-3)' }}>{coord(home.lat)}, {coord(home.lon)}</span></span>
+            <span class="k">Home Assistant’s home <span style={{ color: 'var(--text-3)' }}>{formatCoord(home.lat)}, {formatCoord(home.lon)}</span></span>
             <button class="btn btn--small" type="button" onClick={() => { onChange(applyHaHome(draft, home)); setManualOpen(home.tz === null); }}>
               Use Home Assistant’s home
             </button>
@@ -127,18 +126,18 @@ export function LocationGroup({ api, info, ha, draft, original, errors, onChange
         <ul class="list">
           <li>
             <label class="k" for="loc-lat">Latitude</label>
-            <input id="loc-lat" type="text" inputMode="decimal" spellcheck={false} autocomplete="off" aria-describedby="loc-msg"
+            <input class="text" id="loc-lat" type="text" inputMode="decimal" spellcheck={false} autocomplete="off" aria-describedby="loc-msg"
               value={draft.lat} aria-invalid={latError ? 'true' : undefined} onInput={(e) => onChange(editLocation(draft, { lat: e.currentTarget.value }))} />
           </li>
           <li>
             <label class="k" for="loc-lon">Longitude</label>
-            <input id="loc-lon" type="text" inputMode="decimal" spellcheck={false} autocomplete="off" aria-describedby="loc-msg"
+            <input class="text" id="loc-lon" type="text" inputMode="decimal" spellcheck={false} autocomplete="off" aria-describedby="loc-msg"
               value={draft.lon} aria-invalid={lonError ? 'true' : undefined} onInput={(e) => onChange(editLocation(draft, { lon: e.currentTarget.value }))} />
           </li>
           <li>
             <label class="k" for="loc-tz">Time zone</label>
             {zones ? (
-              <select class="select" id="loc-tz" aria-describedby="loc-msg" aria-invalid={tzError ? 'true' : undefined}
+              <select class="select loc-field" id="loc-tz" aria-describedby="loc-msg" aria-invalid={tzError ? 'true' : undefined}
                 value={draft.tz} onChange={(e) => onChange(editLocation(draft, { tz: e.currentTarget.value }))}>
                 {draft.tz === '' ? <option value="">Choose a time zone</option> : null}
                 {zones.map((z) => <option key={z} value={z}>{z}</option>)}

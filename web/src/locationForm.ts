@@ -22,6 +22,18 @@ const fromLocation = (l: Location): Pick<LocationDraft, 'lat' | 'lon' | 'tz'> =>
 export const locationDraft = (info: LocationInfo): LocationDraft =>
   ({ ...fromLocation(info.location), reset: false, zoneNeeded: false });
 
+/** A coordinate to four places with a true minus; text that isn't a number yet (mid-typing) is shown as typed. */
+export const formatCoord = (value: number | string): string => {
+  const n = typeof value === 'number' ? value : numberOf(value);
+  return Number.isFinite(n) ? n.toFixed(4).replace('-', '−') : String(value);
+};
+
+/** The message ended as a sentence: a period is added only when it doesn't already end in punctuation. */
+export const endSentence = (message: string): string => {
+  const text = message.trimEnd();
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+};
+
 export const locationSourceLabel = (source: LocationSource): string => (source === 'config' ? 'from config' : 'set here');
 
 export const pickPlace = (draft: LocationDraft, place: GeocodePlace): LocationDraft =>
