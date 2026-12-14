@@ -28,6 +28,7 @@ from PIL import Image
 
 from director.activities.board import ActivityBoard
 from director.activities.model import Activity
+from director.activities.rotation import CompactRotation
 from director.card import ENCODE_FPS
 from director.card.feed import CardFeed, FeedDeps
 from director.card.header_feed import HeaderFeed, TransparentOverlay
@@ -49,6 +50,7 @@ from tests.test_np_feed import PLAYING, FakeLive
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
 FRAME_INTERVAL_S = 1.0 / ENCODE_FPS
+ROTATE_S = 10  # the compact's rotation, the setting's default
 MIN_FRAMES = 4  # distinct frames in one transition (the plan's rule)
 EASED_STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
 SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
@@ -202,7 +204,7 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
                "binary_sensor.shed": ent("closed"), **{entity: make(scenario.start) for entity, make in scenario.data}}
     ha.order = list(scenario.activities)  # what a script reorders
     board = ha.board = ActivityBoard(lambda: tuple(ha.order), ha)
-    header = ActivityHeader(TZ, board)
+    header = ActivityHeader(TZ, board, rotation=CompactRotation(clock.monotonic, lambda: ROTATE_S))
     real_paint, real_pose = header_renderer.paint_header, MotionTracker.pose
     trace = Trace(moves=scenario.moves, paint_cost_s=max(paint_cost, default=0.0))
     costs = itertools.cycle(paint_cost or (0.0,))
@@ -516,5 +518,16 @@ def pair_reorder() -> Scenario:
                     data=(("cover.garage", _open), ("binary_sensor.door", _open)))
 
 
+def rotation3() -> Scenario:
+    """Three open at once: a pair appears, and with nothing else happening the compact rotates every 10 s."""
+
+    def open_all(ha: FakeHa) -> None:
+        for entity in ("cover.garage", "binary_sensor.door", "binary_sensor.shed"):
+            ha.change(entity, ent("open"))
+
+    return Scenario("rotation across three", EVENING, (GARAGE, DOOR, SHED), ((1.0, open_all),), end=24.0,
+                    moves=(1.0, 1.0 + ROTATE_S, 1.0 + 2 * ROTATE_S))
+
+
 SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change)
-PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder)
+PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder, rotation3)

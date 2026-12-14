@@ -48,6 +48,11 @@ class HeaderSource(Protocol):
         """Call `listener` when the key may have changed (HA state or an edit to the activities)."""
         ...
 
+    def next_change(self, now: datetime) -> float | None:
+        """Seconds until the key changes with nothing else happening (the compact's next rotation); None for
+        never."""
+        ...
+
 
 class ClockHeader:
     """The clock alone, centred: there are no activities yet. `clock=False` leaves the header empty."""
@@ -67,6 +72,9 @@ class ClockHeader:
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return lambda: None
+
+    def next_change(self, now: datetime) -> float | None:
+        return None
 
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         if not self._clock or isinstance(content, NpIdle):  # the idle face is the clock, at 322 px
@@ -124,6 +132,14 @@ class ActivityHeader:
 
     def add_listener(self, listener: Callable[[], None]) -> Remove:
         return self._board.add_listener(listener)
+
+    def next_change(self, now: datetime) -> float | None:
+        chosen = self._board.select(now, TEMPLATES.keys())
+        if not isinstance(chosen, Selected):
+            return None
+        candidates = tuple(e.activity.id for e in chosen.rest)
+        self._rotation.pick(candidates, self._board.order(), now)
+        return self._rotation.due(candidates, now)
 
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         shown = self._clock and not isinstance(content, NpIdle)  # the idle face is the clock, at 322 px

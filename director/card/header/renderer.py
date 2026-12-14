@@ -67,6 +67,10 @@ class HeaderedRenderer:
         """Whether the header is mid-transition at `now`, so it wants repainting at the burst rate."""
         return self._tracker.animating(self._mono(now))
 
+    def header_next_change(self, now: datetime) -> float | None:
+        """Seconds until the header changes on its own (a rotation of the compact); None for never."""
+        return self._source.next_change(now)
+
     def add_header_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call `listener` when the header's key may have changed; returns the remover."""
         return self._source.add_listener(listener)

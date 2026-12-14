@@ -26,7 +26,8 @@ async def test_the_header_moves_smoothly_through_the_scenario(scenario, paint_co
 
 @PAINT_COSTS
 @pytest.mark.parametrize("feed_kind", ("np", "overlay"))
-@pytest.mark.parametrize("scenario", (off_on_off, rollover, animating_card, reorder), ids=lambda make: make.__name__)
+@pytest.mark.parametrize("scenario", (off_on_off, rollover, animating_card, reorder, *PAIR_SCENARIOS),
+                         ids=lambda make: make.__name__)
 async def test_every_feed_kind_moves_the_header_smoothly_too(scenario, feed_kind, paint_cost):
     if scenario is animating_card and feed_kind == "overlay":
         pytest.skip("a header-only stream has no card to animate")

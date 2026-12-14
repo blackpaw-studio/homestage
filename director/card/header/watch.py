@@ -5,10 +5,14 @@ calls `repaint`: the cached inner frame with a fresh header, which costs a fract
 activity starts a transition, so `on_change` is told it is urgent and the feed paints it at once; the header then
 reports `animating` until the transition settles, and the feed repaints at the burst rate meanwhile. A renderer
 with no header (a test double) never reports a change.
+
+Some changes need no event: the compact beside the island rotates on a timer. The watch keeps one wake-up on the
+injected clock for the header's next change of its own, and looks again when it fires.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +26,7 @@ HEADER_INTERVAL_S = 1.0  # at most one header-only repaint per second, for a cha
 # While the header moves, and for the change that starts it: two paints per encoded frame, so the frame the encoder
 # takes is always a fresh one (a header-only paint costs ~10 ms) and no pose is ever written twice.
 BURST_INTERVAL_S = 0.5 / ENCODE_FPS
+WAKE_SLACK_S = 0.001  # a wake lands just past its deadline, so the change it is for has happened
 
 
 class HeaderWatch:
@@ -31,21 +36,48 @@ class HeaderWatch:
         self._on_change = on_change
         self._seen: object = None
         self._remove: Callable[[], None] | None = None
+        self._wake: asyncio.Task | None = None
+        self._deadline: float | None = None  # when `_wake` fires, on the clock's monotonic reading
 
     def start(self) -> None:
         if self._renderer is not None and self._remove is None:
-            self.sync()
             self._remove = self._renderer.add_header_listener(self._heard)
+            self.sync()
 
     def stop(self) -> None:
         remove, self._remove = self._remove, None
         if remove is not None:
             remove()
+        self._cancel_wake()
 
     def sync(self) -> None:
         """Note the header as it is now: a full render has just painted it."""
         if self._renderer is not None:
             self._seen = self._renderer.header_key(self._clock.now())
+            self._schedule()
+
+    def _schedule(self) -> None:
+        """Keep one wake-up for the header's next change of its own, if it has one and the watch is running."""
+        assert self._renderer is not None
+        due = None if self._remove is None else self._renderer.header_next_change(self._clock.now())
+        deadline = None if due is None else self._clock.monotonic() + due + WAKE_SLACK_S
+        if deadline is not None and self._deadline is not None and abs(deadline - self._deadline) < WAKE_SLACK_S:
+            return  # the wake already set is the one wanted
+        self._cancel_wake()
+        if deadline is not None:
+            self._deadline = deadline
+            self._wake = asyncio.get_running_loop().create_task(self._sleep_then_look(due + WAKE_SLACK_S))
+
+    async def _sleep_then_look(self, seconds: float) -> None:
+        await self._clock.sleep(seconds)
+        self._wake, self._deadline = None, None  # this task is done: looking again must not cancel it
+        if self._remove is not None:
+            self._heard()
+
+    def _cancel_wake(self) -> None:
+        wake, self._wake, self._deadline = self._wake, None, None
+        if wake is not None and wake is not asyncio.current_task():
+            wake.cancel()
 
     def repaint(self) -> RenderResult | None:
         """The last inner frame under the header as it is now; None when there is nothing to repaint."""
@@ -65,3 +97,4 @@ class HeaderWatch:
             urgent = self._renderer.header_shown(key) != self._renderer.header_shown(self._seen)
             self._seen = key
             self._on_change(urgent)
+        self._schedule()
