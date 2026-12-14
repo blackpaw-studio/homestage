@@ -10,7 +10,7 @@ import pytest
 from director.rules import SunTrigger
 from director.scheduler import Scheduler
 from director.settings import from_config, to_dict, to_file_dict
-from director.settings_store import SettingsStore, StaleVersion
+from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
 from tests.test_settings import CROP, CAM_URL, make_cfg, raw, rule, source
 
 CFG = make_cfg()
@@ -161,8 +161,33 @@ def test_unreadable_file_falls_back(tmp_path):
     assert store_at(tmp_path).current() == DEFAULTS
 
 
-def test_after_fallback_the_next_save_starts_from_version_zero(tmp_path):
-    (tmp_path / "settings.json").write_text("garbage")
+def test_an_unusable_file_is_read_only_and_a_save_is_refused_without_touching_it(tmp_path, caplog):
+    unknown_field = json.dumps({"version": 3, "schema": 2, "settings": {**raw(), "from_a_newer_build": 1}})
+    for content in (unknown_field, "{not json"):
+        path = tmp_path / "settings.json"
+        path.write_text(content)
+        store = store_at(tmp_path)
+        assert store.read_only and store.current() == DEFAULTS and store.version == 0
+        with caplog.at_level(logging.ERROR, logger="director.settings_store"):
+            caplog.clear()
+            for _ in range(3):
+                with pytest.raises(SettingsReadOnly) as err:
+                    store.save(0, edited(enabled=False))
+            assert str(path) in str(err.value) and "blocked" in str(err.value)
+            assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1  # once, not per save
+        assert path.read_text() == content
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json"]
+
+
+def test_a_file_that_cannot_be_read_is_read_only_too(tmp_path):
+    (tmp_path / "settings.json").mkdir()  # reading a directory raises OSError
     store = store_at(tmp_path)
+    with pytest.raises(SettingsReadOnly):
+        store.save(0, edited(enabled=False))
+
+
+def test_a_missing_file_is_not_read_only_and_the_first_save_creates_it(tmp_path):
+    store = store_at(tmp_path)
+    assert not store.read_only
     assert store.save(0, edited(enabled=False)) == 1
     assert store_at(tmp_path).current().enabled is False

@@ -74,6 +74,13 @@ describe('error codes', () => {
     expect(((await api2.snapshot('camera').catch((e: unknown) => e)) as Error).message).toBe('The source didn’t return a picture.');
   });
 
+  it('shows the backend’s own message when it sends one, such as a blocked save naming the file', async () => {
+    const message = 'The settings file /data/settings.json couldn’t be loaded, so saves are blocked.';
+    const api = createApi(async () => json(423, { error: 'settings_unreadable', message }));
+    const err = await api.putRulesSettings(1, SETTINGS).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 423, code: 'settings_unreadable', message });
+  });
+
   it('passes unknown codes through', async () => {
     const api = createApi(async () => json(500, { error: 'weird' }));
     expect(((await api.getStatus().catch((e: unknown) => e)) as Error).message).toBe('weird');

@@ -35,7 +35,7 @@ from director.settings import (
     validate,
 )
 from director.rules import CardSource, CardSourcePatch, NowPlayingSource, Source, StreamSource, StreamSourcePatch
-from director.settings_store import SettingsStore, StaleVersion
+from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
 from director.snapshot import GrabFailed, GrabTimeout, SnapshotCache
 from director.receiver_runtime import ReceiverNotReady, ReceiverRuntime
 from director.static import static_handler
@@ -304,6 +304,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
     async def put_settings(request: web.Request) -> web.Response:
         version, raw = await _read_put_body(request)
         async with save_lock:  # one version check + probe + write at a time
+            if deps.store.read_only:  # refuse before probing sources
+                return _read_only(deps)
             if version != deps.store.version:
                 return _stale(deps)
             try:
@@ -319,6 +321,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
                 deps.store.save(version, settings)
             except StaleVersion:
                 return _stale(deps)
+            except SettingsReadOnly as exc:
+                return _read_only(deps, exc)
             except OSError as exc:
                 _LOGGER.error("could not save settings: %s", exc)
                 return web.json_response({"error": "save_failed"}, status=500)
@@ -424,6 +428,11 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
     app.router.add_get("/api/status", get_status)
     app.router.add_post("/resume", post_resume)
     app.router.add_get("/{tail:.*}", static_handler(deps.web_root))
+
+
+def _read_only(deps: ApiV2, refusal: SettingsReadOnly | None = None) -> web.Response:
+    refusal = refusal or SettingsReadOnly(deps.store.path)
+    return web.json_response({"error": "settings_unreadable", "message": str(refusal)}, status=423)
 
 
 def _stale(deps: ApiV2) -> web.Response:

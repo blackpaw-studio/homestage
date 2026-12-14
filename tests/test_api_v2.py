@@ -432,12 +432,28 @@ async def test_concurrent_puts_on_one_version_save_exactly_one(client, env):
 
 
 async def test_disk_failure_is_a_500_and_keeps_the_old_settings(aiohttp_client, tmp_path):
+    def failing_writer(fh, text):
+        raise OSError("disk full")
+
     env = Env(tmp_path)
-    env.path.parent.joinpath("settings.json").mkdir()  # replacing a directory with a file fails
+    env.store = SettingsStore(env.path, CFG, writer=failing_writer)
     client = await aiohttp_client(env.app())
     resp = await put(client, body(0, enabled=False))
     assert resp.status == 500 and (await resp.json())["error"] == "save_failed"
     assert env.store.current().enabled is True and env.control.settings_changes == 0
+
+
+async def test_a_save_over_an_unreadable_settings_file_is_423_names_the_file_and_leaves_it_alone(aiohttp_client, tmp_path):
+    content = json.dumps({"version": 3, "schema": 2, "settings": {"from_a_newer_build": 1}})
+    (tmp_path / "settings.json").write_text(content)
+    env = Env(tmp_path)
+    client = await aiohttp_client(env.app())
+    resp = await put(client, body(0, enabled=False))
+    data = await resp.json()
+    assert resp.status == 423 and data["error"] == "settings_unreadable"
+    assert str(tmp_path / "settings.json") in data["message"] and "blocked" in data["message"]
+    assert (tmp_path / "settings.json").read_text() == content
+    assert env.control.settings_changes == 0 and env.saves == 0
 
 
 # ---- Origin check ------------------------------------------------------------
