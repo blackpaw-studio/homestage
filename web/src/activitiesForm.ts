@@ -1,6 +1,6 @@
 // The Activities page's draft: pure edits on the ordered list, validation that mirrors director/activities/model.py
 // and director/settings.py, and the payload the server takes. List order is priority.
-import type { Activity, ActivitySymbol, ActivityTemplate, ActivityTemplateType, HaStateTrigger } from './api';
+import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, ActivityTemplateType, HaStateTrigger } from './api';
 import { nameError, scopedErrors, type FieldErrors } from './formRules';
 import { DEFAULT_HOLD_MIN, haErrors } from './ruleForm';
 import { moveTo } from './ruleOrder';
@@ -9,10 +9,14 @@ export const MAX_ACTIVITIES = 10;
 export const MAX_TITLE_LENGTH = 60;
 export const DEFAULT_RAIN_ATTRIBUTE = 'forecast';
 export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud_rain'];
+/** The virtual entity the NWS poller serves: an alert activity always reads it, so it has no entity picker. */
+export const NWS_ALERTS = 'nws.alerts';
+export const ALERT_SEVERITIES: readonly AlertSeverity[] = ['Extreme', 'Severe', 'Moderate', 'Minor', 'Unknown'];
 export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   rain: 'Rain in the next hour',
   text: 'Text',
   score: 'Live score',
+  alert: 'Weather alerts',
 };
 
 const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
@@ -24,6 +28,7 @@ const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTemplate>
   rain: { type: 'rain', attribute: DEFAULT_RAIN_ATTRIBUTE },
   text: { type: 'text', title: '', subtitle: 'state', symbol: 'bell' },
   score: { type: 'score', note_attribute: null },
+  alert: { type: 'alert', min_severity: 'Moderate' },
 };
 
 /** A condition to start from when "Active when" moves from the template's default to a custom one. */
@@ -36,8 +41,12 @@ export const emptyActivity = (): Activity => ({
 });
 
 /** The same activity on another template, with that template's defaults. */
-export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity =>
-  activity.template.type === type ? activity : { ...activity, template: DEFAULT_TEMPLATES[type] };
+export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity => {
+  if (activity.template.type === type) return activity;
+  // The alert type owns its entity; leaving it must not carry `nws.alerts` into a template that would read it as HA's.
+  const entity = type === 'alert' ? NWS_ALERTS : activity.template.type === 'alert' ? '' : activity.entity;
+  return { ...activity, entity, template: DEFAULT_TEMPLATES[type] };
+};
 
 export const addActivity = <T>(list: readonly T[], item: T): readonly T[] => [...list, item];
 export const removeActivity = <T>(list: readonly T[], index: number): readonly T[] => list.filter((_, i) => i !== index);
@@ -62,6 +71,7 @@ type Errors = Record<string, string>;
 function templateErrors(t: ActivityTemplate): Errors {
   const attribute = 'Use lowercase letters, digits and underscores.';
   if (t.type === 'rain') return ATTRIBUTE.test(t.attribute) ? {} : { 'template.attribute': attribute };
+  if (t.type === 'alert') return {};
   if (t.type === 'score') {
     return t.note_attribute === null || t.note_attribute.trim() === '' || ATTRIBUTE.test(t.note_attribute)
       ? {} : { 'template.note_attribute': attribute };
@@ -90,7 +100,9 @@ export function validateActivity(activity: Activity): FieldErrors {
   const errors: Errors = {};
   const name = nameError(activity.name);
   if (name) errors.name = name;
-  if (!ENTITY_ID.test(activity.entity.trim())) errors.entity = 'Pick a Home Assistant entity.';
+  if (activity.template.type === 'alert') {
+    if (activity.entity !== NWS_ALERTS) errors.entity = 'Weather alerts read the National Weather Service.';
+  } else if (!ENTITY_ID.test(activity.entity.trim())) errors.entity = 'Pick a Home Assistant entity.';
   return { ...errors, ...templateErrors(activity.template), ...(activity.active_when ? conditionErrors(activity.active_when) : {}) };
 }
 

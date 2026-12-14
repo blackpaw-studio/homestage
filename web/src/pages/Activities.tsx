@@ -84,6 +84,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
           const id = `act-${i}`;
           const own = activityErrorsFromServer(errors, i);
           const entity = known(activity.entity);
+          const fixedEntity = activity.template.type === 'alert'; // read from the National Weather Service, not Home Assistant
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
             <section class="group" key={key} aria-labelledby={`${id}-title`}>
@@ -96,14 +97,16 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                       aria-invalid={own.name ? 'true' : undefined} onInput={(e) => replace(i, { ...activity, name: e.currentTarget.value })} />
                   </span>
                 </li>
-                <li class="stack">
-                  <span class="k" id={`${id}-entity`}>Home Assistant entity</span>
-                  <EntityPicker api={api} entity={entity} entityId={activity.entity} invalid={Boolean(own.entity)} labelledBy={`${id}-entity`}
-                    onPick={(e) => {
-                      setPicked({ ...picked, [e.entity_id]: e });
-                      replace(i, { ...activity, entity: e.entity_id });
-                    }} />
-                </li>
+                {fixedEntity ? null : (
+                  <li class="stack">
+                    <span class="k" id={`${id}-entity`}>Home Assistant entity</span>
+                    <EntityPicker api={api} entity={entity} entityId={activity.entity} invalid={Boolean(own.entity)} labelledBy={`${id}-entity`}
+                      onPick={(e) => {
+                        setPicked({ ...picked, [e.entity_id]: e });
+                        replace(i, { ...activity, entity: e.entity_id });
+                      }} />
+                  </li>
+                )}
                 <li>
                   <label class="k" for={`${id}-template`}>Shows</label>
                   <span>
@@ -138,7 +141,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                 </li>
               </ul>
               <GroupFoot error={own.form ?? own.id ?? own.entity ?? null}>
-                {entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
+                {fixedEntity ? 'Reads National Weather Service alerts for your home location.'
+                  : entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
               </GroupFoot>
             </section>
           );

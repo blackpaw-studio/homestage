@@ -204,12 +204,17 @@ export type RuleMode = 'takeover' | 'rotate';
 /** The text template's symbols (director/activities/model.py TEXT_SYMBOLS). */
 export type ActivitySymbol = 'bell' | 'garage' | 'cloud_rain';
 
+/** The alert template's minimum severity, most severe first (director/activities/model.py SEVERITY_ORDER). */
+export type AlertSeverity = 'Extreme' | 'Severe' | 'Moderate' | 'Minor' | 'Unknown';
+
 /** What an activity draws, by `type`; each carries only its own options. */
 export type ActivityTemplate =
   | { readonly type: 'rain'; readonly attribute: string }
   /** `subtitle`: "state", "since_change" or "attribute:<name>". */
   | { readonly type: 'text'; readonly title: string; readonly subtitle: string; readonly symbol: ActivitySymbol }
-  | { readonly type: 'score'; readonly note_attribute: string | null };
+  | { readonly type: 'score'; readonly note_attribute: string | null }
+  /** NWS alerts for the home location; the entity is always `nws.alerts`. */
+  | { readonly type: 'alert'; readonly min_severity: AlertSeverity };
 
 export type ActivityTemplateType = ActivityTemplate['type'];
 
