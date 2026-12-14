@@ -1,5 +1,6 @@
 """NWS alerts: the GeoJSON reply reduced to the normalized alert list, and the request point."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -63,3 +64,14 @@ def test_a_body_that_is_not_an_alert_collection_raises(body):
 def test_a_point_is_rounded_to_four_decimals_without_trailing_zeros():
     assert point(41.0, -122.40001) == "41,-122.4"
     assert point(41.123456, -122.987654) == "41.1235,-122.9877"
+
+
+def test_an_oversized_event_or_headline_is_capped_so_a_hostile_body_cannot_stall_the_header():
+    from director.nws.parse import MAX_TEXT_CHARS
+
+    body = json.dumps({"features": [{"properties": {
+        "id": "urn:test:long", "event": "E" * 5000, "headline": "H" * 5000, "severity": "Minor",
+        "status": "Actual", "messageType": "Alert"}}]}).encode()
+    [alert] = parse_alerts(body)
+    assert len(alert["event"]) <= MAX_TEXT_CHARS and len(alert["headline"]) <= MAX_TEXT_CHARS
+    assert alert["event"].startswith("EEE")

@@ -9,6 +9,7 @@ from typing import Any
 from director.activities.model import SEVERITY_ORDER
 
 POINT_DECIMALS = 4
+MAX_TEXT_CHARS = 120  # event and headline are drawn and logged; a body can hold far more than any header shows
 
 
 class NwsParseError(Exception):
@@ -26,21 +27,21 @@ def _coordinate(value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
+def _text(value: object, limit: int | None = None) -> str | None:
+    return value[:limit] if isinstance(value, str) and value else None
 
 
 def _normalized(props: Mapping[str, Any]) -> dict | None:
     """One alert; None when it is not a live, real alert (a cancellation, a test) or lacks an id or event."""
     if props.get("status") != "Actual" or props.get("messageType") == "Cancel":
         return None
-    alert_id, event = _text(props.get("id")), _text(props.get("event"))
+    alert_id, event = _text(props.get("id")), _text(props.get("event"), MAX_TEXT_CHARS)
     if alert_id is None or event is None:
         return None
     severity = props.get("severity")
     return {"id": alert_id, "event": event,
             "severity": severity if severity in SEVERITY_ORDER else "Unknown",
-            "headline": _text(props.get("headline")), "onset": _text(props.get("onset")),
+            "headline": _text(props.get("headline"), MAX_TEXT_CHARS), "onset": _text(props.get("onset")),
             "ends": _text(props.get("ends")) or _text(props.get("expires")), "sent": _text(props.get("sent"))}
 
 

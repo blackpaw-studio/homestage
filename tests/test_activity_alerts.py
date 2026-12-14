@@ -66,10 +66,10 @@ def test_an_unrecognised_severity_string_ranks_as_unknown():
 
 def test_the_probe_is_active_when_an_alert_qualifies_and_not_otherwise():
     assert probe(alert_activity(), ent(wire()), NOW) == Valid(True)
-    assert probe(alert_activity(), ent(), NOW) == Valid(False)
-    assert probe(alert_activity(), ent(wire(severity="Minor")), NOW) == Valid(False)
+    assert probe(alert_activity(), ent(), NOW) == Valid(False, drawable=False)
+    assert probe(alert_activity(), ent(wire(severity="Minor")), NOW) == Valid(False, drawable=False)
     assert probe(alert_activity("Minor"), ent(wire(severity="Minor")), NOW) == Valid(True)
-    assert probe(alert_activity(), ent(wire(ends=NOW - HOUR)), NOW) == Valid(False)
+    assert probe(alert_activity(), ent(wire(ends=NOW - HOUR)), NOW) == Valid(False, drawable=False)
 
 
 def test_a_missing_alerts_attribute_is_invalid():
@@ -91,3 +91,15 @@ def test_the_severity_floor_decides_which_activity_wins_the_selection():
     data = Ha(ent(wire(severity="Minor")))
     assert isinstance(select((alert_activity("Minor"),), data, NOW), Selected)
     assert select((alert_activity("Moderate"),), data, NOW) == Inactive(())
+
+
+def test_an_alert_activity_with_nothing_qualifying_is_skipped_even_when_its_condition_holds():
+    when = {"type": "ha_state", "entity_id": "nws.alerts", "match": {"above": 0}, "hold_after_min": 5,
+            "max_min": None}
+    gated = Activity(id="weather-alerts", name="Weather", enabled=True, entity="nws.alerts",
+                     template={"type": "alert", "min_severity": "Moderate"}, active_when=when)
+    note = Activity(id="note", name="Note", enabled=True, entity="nws.alerts", template={"type": "text", "title": "T"})
+    got = select((gated, note), Ha(ent(wire(severity="Minor"))), NOW)  # one Minor alert: state "1", nothing qualifies
+    assert isinstance(got, Selected) and got.activity.id == "note"
+    shown = select((gated, note), Ha(ent(wire(severity="Severe"))), NOW)
+    assert shown.activity.id == "weather-alerts"

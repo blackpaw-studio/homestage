@@ -27,9 +27,11 @@ SCORE_LIVE_STATE = "IN"
 
 @dataclass(frozen=True)
 class Valid:
-    """The data is usable; `active` is the template's default condition."""
+    """The data is usable; `active` is the template's default condition. `drawable` is false when there is nothing
+    to draw at all, whatever `active_when` says (an alert activity with no alert at its floor)."""
 
     active: bool
+    drawable: bool = True
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,8 @@ def _alert(template: AlertTemplate, entity: EntityData, now: datetime) -> Verdic
     alerts = alert_list(entity.attributes)
     if alerts is None:
         return Invalid("alert data malformed: the 'alerts' attribute is not a list of alerts")
-    return Valid(bool(qualifying(alerts, template.min_severity, now)))
+    shown = bool(qualifying(alerts, template.min_severity, now))
+    return Valid(shown, drawable=shown)
 
 
 def _text(template: TextTemplate, entity: EntityData, now: datetime) -> Verdict:

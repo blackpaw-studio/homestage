@@ -36,11 +36,18 @@ def cap(px: float) -> float:
 
 
 def ellipsize(s: str, px: float, weight: int, width: float) -> str:
+    """`s` cut to fit `width` with a trailing "…". Binary search on the cut, so text of any length costs a handful
+    of measurements, not one per character."""
     if measure(s, px, weight) <= width:
         return s
-    while s and measure(s + "…", px, weight) > width:
-        s = s[:-1]
-    return s.rstrip() + "…"
+    low, high = 0, len(s)  # the longest prefix that fits with the ellipsis lies in [low, high]
+    while low < high:
+        mid = (low + high + 1) // 2
+        if measure(s[:mid] + "…", px, weight) <= width:
+            low = mid
+        else:
+            high = mid - 1
+    return s[:low].rstrip() + "…"
 
 
 def figure_w(px: float, weight: int) -> float:
