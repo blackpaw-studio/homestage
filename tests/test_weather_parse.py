@@ -76,6 +76,19 @@ def test_a_non_finite_or_negative_amount_is_dropped_not_drawn() -> None:
     assert [mm for _, mm in parse_open_meteo(body, LA)] == [4.0]
 
 
+@pytest.mark.parametrize("stamp", ["1797271200000", "99999999999999999999999999", "-99999999999999"])
+def test_an_out_of_range_open_meteo_time_is_a_parse_error(stamp: str) -> None:
+    body = ('{"minutely_15": {"time": [%s], "precipitation": [1.0]}}' % stamp).encode()
+    with pytest.raises(WeatherParseError):
+        parse_open_meteo(body, LA)
+
+
+@pytest.mark.parametrize("amount", ["1e308", "Infinity", "1" + "0" * 400])
+def test_a_huge_open_meteo_amount_is_dropped_not_an_escaping_error(amount: str) -> None:
+    body = ('{"minutely_15": {"time": [1797271200, 1797272100], "precipitation": [%s, 1.0]}}' % amount).encode()
+    assert [mm for _, mm in parse_open_meteo(body, LA)] == [4.0]
+
+
 # ---- Pirate Weather ------------------------------------------------------------------------------------
 
 def test_the_pirate_request_is_metric_and_asks_for_the_minutely_block_only() -> None:
@@ -95,6 +108,20 @@ def test_pirate_minutes_are_read_as_given_in_mm_per_hour() -> None:
 def test_a_malformed_pirate_body_is_a_parse_error(body: bytes) -> None:
     with pytest.raises(WeatherParseError):
         parse_pirate(body, LA)
+
+
+@pytest.mark.parametrize("stamp", ["1797271200000", "99999999999999999999999999"])
+def test_an_out_of_range_pirate_time_is_a_parse_error(stamp: str) -> None:
+    body = ('{"minutely": {"data": [{"time": %s, "precipIntensity": 1.0}]}}' % stamp).encode()
+    with pytest.raises(WeatherParseError):
+        parse_pirate(body, LA)
+
+
+@pytest.mark.parametrize("amount", ["Infinity", "1" + "0" * 400])
+def test_a_huge_pirate_amount_is_dropped_not_an_escaping_error(amount: str) -> None:
+    body = ('{"minutely": {"data": [{"time": 1797271200, "precipIntensity": %s}, '
+            '{"time": 1797271260, "precipIntensity": 2.0}]}}' % amount).encode()
+    assert [mm for _, mm in parse_pirate(body, LA)] == [2.0]
 
 
 # ---- fetch ---------------------------------------------------------------------------------------------

@@ -37,9 +37,22 @@ def _timestamp(raw: object) -> int | None:
 
 def _rate(raw: object) -> float | None:
     """A finite, non-negative amount; None for a null, a bad value or a negative one (a step that says nothing)."""
-    if not isinstance(raw, (int, float)) or isinstance(raw, bool) or not math.isfinite(raw) or raw < 0:
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
         return None
-    return float(raw)
+    try:
+        amount = float(raw)  # a huge integer overflows here
+    except OverflowError:
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
+def _instant(stamp: int, tz: tzinfo) -> datetime:
+    """A unix time in the home's zone; one the platform cannot represent (milliseconds, a huge integer) is not the
+    reply that was asked for."""
+    try:
+        return datetime.fromtimestamp(stamp, tz)
+    except (ValueError, OverflowError, OSError):
+        raise WeatherParseError("a time is out of range") from None
 
 
 def _in_time_order(points: list[Point]) -> tuple[Point, ...]:
@@ -49,7 +62,8 @@ def _in_time_order(points: list[Point]) -> tuple[Point, ...]:
 
 
 def parse_open_meteo(body: bytes, tz: tzinfo) -> tuple[Point, ...]:
-    """The steps in a `minutely_15` reply: stamped at their start, in mm/h, null steps skipped, in time order."""
+    """The steps in a `minutely_15` reply: stamped at their start, in mm/h, in time order. A step with a bad amount is
+    skipped; a bad time makes the whole reply a `WeatherParseError`."""
     doc = _json(body)
     block = doc.get("minutely_15") if isinstance(doc, Mapping) else None
     times = block.get("time") if isinstance(block, Mapping) else None
@@ -63,9 +77,11 @@ def parse_open_meteo(body: bytes, tz: tzinfo) -> tuple[Point, ...]:
         label = _timestamp(raw_time)
         if label is None:
             raise WeatherParseError("a step has no time")
+        at = _instant(label - OM_STEP_S, tz)
         mm = _rate(raw_mm)
-        if mm is not None:
-            points.append((datetime.fromtimestamp(label - OM_STEP_S, tz), mm * OM_STEPS_PER_HOUR))
+        hourly = mm * OM_STEPS_PER_HOUR if mm is not None else None
+        if hourly is not None and math.isfinite(hourly):  # 1e308 is finite until it is scaled
+            points.append((at, hourly))
     return _in_time_order(points)
 
 
@@ -83,7 +99,8 @@ def parse_pirate(body: bytes, tz: tzinfo) -> tuple[Point, ...]:
         stamp = _timestamp(minute.get("time"))
         if stamp is None:
             raise WeatherParseError("a minute has no time")
+        at = _instant(stamp, tz)
         mm = _rate(minute.get("precipIntensity"))
         if mm is not None:
-            points.append((datetime.fromtimestamp(stamp, tz), mm))
+            points.append((at, mm))
     return _in_time_order(points)

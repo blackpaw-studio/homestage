@@ -176,6 +176,29 @@ async def test_a_rejected_pirate_key_falls_back_to_open_meteo_in_the_same_poll_a
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
 
 
+async def test_a_malformed_reply_is_logged_and_polling_continues_on_the_next_cycle(rig_for, caplog):
+    bad = ok(b'{"minutely_15": {"time": [99999999999999999999], "precipitation": [1.0]}}')
+    om = Script(bad, ok(om_body(START)))
+    with caplog.at_level(logging.INFO):
+        rig = await rig_for(om)
+        assert rig.entity() is None
+        await rig.clock.advance(OM_POLL_S)
+    assert len(om.calls) == 2 and rig.entity() is not None
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+@pytest.mark.parametrize("body", [b'{"minutely": {"data": []}}', b"{}", None])
+async def test_an_unusable_pirate_reply_falls_back_to_open_meteo_in_the_same_poll(rig_for, caplog, body):
+    if body is None:  # parses, but covers well under an hour
+        data = json.loads(pw_body(START))["minutely"]["data"][:10]
+        body = json.dumps({"minutely": {"data": data}}).encode()
+    om = Script(ok(om_body(START)))
+    with caplog.at_level(logging.INFO):
+        rig = await rig_for(om, pw=Script(ok(body)), weather=PIRATE)
+    assert len(om.calls) == 1 and rig.entity().attributes["source"] == "open-meteo"
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
 async def test_pirate_recovery_is_logged_and_the_source_switches_back(rig_for, caplog):
     pw = Script(WeatherReply(401, b""), ok(pw_body(START)))
     with caplog.at_level(logging.INFO):

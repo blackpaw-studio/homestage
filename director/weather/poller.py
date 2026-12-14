@@ -140,7 +140,11 @@ class RainNowcast:
 
     async def _pirate(self, settings: WeatherSettings, where: LocationConfig) -> _Snapshot:
         reply = await self._pw_fetch(settings.pirate_weather_key or "", where.lat, where.lon)
-        return _Snapshot(_points(reply, parse_pirate, where), PIRATE)
+        snapshot = _Snapshot(_points(reply, parse_pirate, where), PIRATE)
+        now = self._clock.now()
+        if not rain_usable(self._attributes(snapshot, now), now):  # else it would shadow the fallback, serving nothing
+            raise WeatherParseError("the reply does not cover the next hour")
+        return snapshot
 
     async def _open_meteo(self, where: LocationConfig) -> _Snapshot:
         reply = await self._om_fetch(where.lat, where.lon)
