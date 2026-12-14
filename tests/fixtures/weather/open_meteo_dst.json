@@ -1,0 +1,38 @@
+{
+ "latitude": 41.0,
+ "longitude": -122.4,
+ "utc_offset_seconds": 0,
+ "timezone": "GMT",
+ "timezone_abbreviation": "GMT",
+ "minutely_15_units": {
+  "time": "unixtime",
+  "precipitation": "mm",
+  "precipitation_probability": "%"
+ },
+ "minutely_15": {
+  "time": [
+   1793520900,
+   1793521800,
+   1793522700,
+   1793523600,
+   1793524500,
+   1793525400
+  ],
+  "precipitation": [
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.4,
+   0.4
+  ],
+  "precipitation_probability": [
+   50,
+   50,
+   50,
+   50,
+   50,
+   50
+  ]
+ }
+}
