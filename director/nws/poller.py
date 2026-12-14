@@ -17,7 +17,8 @@ from types import MappingProxyType
 from director.activities.model import NWS_ALERTS
 from director.clock import Clock
 from director.ha import EntityData
-from director.nws.fetch import NwsFetch, NwsFetchFailed
+from director.location import LocationSource
+from director.nws.fetch import NwsFetch, NwsFetchFailed, alerts_url
 from director.nws.parse import NwsParseError, parse_alerts
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,10 +36,11 @@ class _Snapshot:
 
 
 class NwsAlerts:
-    def __init__(self, fetch: NwsFetch, clock: Clock, url: str, wanted: Callable[[], bool]) -> None:
+    def __init__(self, fetch: NwsFetch, clock: Clock, location: LocationSource, wanted: Callable[[], bool]) -> None:
         self._fetch = fetch
         self._clock = clock
-        self._url = url
+        self._location = location
+        self._generation = 0  # bumped on a location change, so a poll in flight across it is discarded
         self._wanted = wanted
         self._snapshot: _Snapshot | None = None
         self._announced: tuple[dict, ...] | None = None  # the alerts listeners last heard; None for unavailable
@@ -66,6 +68,14 @@ class NwsAlerts:
         """Look again now: the set of activities wanting the alerts may have changed."""
         self._wake.set()
 
+    def location_changed(self) -> None:
+        """The home moved: forget the old place's alerts now, and poll the new point."""
+        self._generation += 1
+        self._snapshot = None
+        self._failing = False
+        self._announce()
+        self.wake()
+
     async def run(self) -> None:
         while True:
             if self._wanted():
@@ -86,16 +96,22 @@ class NwsAlerts:
         self._wake.clear()
 
     async def _poll(self) -> None:
+        generation = self._generation
+        where = self._location()
         try:
-            reply = await self._fetch(self._url)
+            reply = await self._fetch(alerts_url(where.lat, where.lon))
             if reply.status != 200:
                 raise NwsFetchFailed(f"HTTP {reply.status}")
             alerts = parse_alerts(reply.body)
         except (NwsFetchFailed, NwsParseError) as exc:
+            if generation != self._generation:
+                return
             if not self._failing:
                 _LOGGER.warning("NWS alerts poll failed: %s", exc)
             self._failing = True
             return
+        if generation != self._generation:
+            return  # the location changed while this was in flight: these are the old place's alerts
         if self._failing:
             _LOGGER.info("NWS alerts poll recovered")
         self._failing = False

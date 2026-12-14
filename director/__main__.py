@@ -60,7 +60,7 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
-from director.nws.fetch import NwsFetch, alerts_url, points_url
+from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
@@ -365,7 +365,7 @@ def build_services(
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
     weather = nws_fetch or http_nws_fetch(http, version)
-    alerts = NwsAlerts(weather, clock, alerts_url(cfg.location.lat, cfg.location.lon),
+    alerts = NwsAlerts(weather, clock, lambda: cfg.location,
                        lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera, virtual={"nws": alerts})
