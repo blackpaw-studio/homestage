@@ -159,3 +159,82 @@ def test_both_islands_keep_their_pair_padding(case, at) -> None:
     assert content_insets(pgeo, pc).within(P_EDGE, P_EDGE), content_insets(pgeo, pc)
     assert content_insets(cgeo, cc).within(C_LEAD, C_TRAIL if case != "text+score" else C_LEAD), \
         content_insets(cgeo, cc)
+
+
+# ---- the width cap: with the clock off the primary never grows past its natural width ------------------------------
+
+def test_capped_the_primary_takes_its_natural_width_against_the_compact_and_leaves_the_rest_empty() -> None:
+    pgeo, _, cgeo, _ = lay_out(MARGIN, X1, primary(400), tiers(260, 210), capped=True)
+    assert pgeo.w == 400 and pgeo.x0 > MARGIN
+    assert cgeo.x1 == X1 and cgeo.x0 - pgeo.x1 == PAIR_GAP
+
+
+def test_capped_an_optional_part_that_fits_joins_the_natural_width() -> None:
+    form = PairPrimary(400, 400, Drawn()("primary"), extras=((500, 640),))
+    pgeo, *_ = lay_out(MARGIN, X1, form, tiers(260), capped=True)
+    assert pgeo.w == 640
+
+
+def test_capped_the_primary_still_takes_the_whole_row_when_that_is_less_than_natural() -> None:
+    x0 = row(0, 400, 260)
+    form = PairPrimary(400, 400, Drawn()("primary"), extras=((500, 640),))
+    pgeo, *_ = lay_out(x0, X1, form, tiers(260), capped=True)
+    assert pgeo.x0 == x0 and pgeo.w == 400
+
+
+from director.card.header.templates.rain import CHART_LONG, PAIR_CHART_GAP  # noqa: E402
+from director.card.header.templates.rain_chart import MIN_CHART  # noqa: E402
+from tests.test_header_island import Ha, header  # noqa: E402
+
+
+def clock_off_pose(case: str, at: str):
+    now = TIMES[at]
+    activities, data = CASES[case](now)
+    ha = Ha(**{entity.replace(".", "__"): value for entity, value in data.items()})
+    return header(*activities, ha=ha, clock=False).pose(now, None)
+
+
+def lone_form(case: str, at: str) -> PairPrimary:
+    now = TIMES[at]
+    (first, _), data = CASES[case](now)
+    return TEMPLATES[first.template.type].pair(first, data[first.entity], now, TZ, NO_LOGOS)
+
+
+# rain+alert's natural width (two lines + a 420 px chart) is wider than its clock-off row, so it fills the row.
+@pytest.mark.parametrize("case,at", [k for k in MOCK if k[0] != "rain+alert"])
+def test_with_the_clock_off_the_pair_sits_against_the_right_edge_and_the_left_stays_empty(case, at) -> None:
+    pose = clock_off_pose(case, at)
+    p, c = pose.island.geometry, pose.compact.geometry
+    assert c.x1 == X1 and c.x0 - p.x1 == pytest.approx(PAIR_GAP)
+    assert p.x0 > MARGIN, f"{case} at {at} filled the row: {p.w:.0f} px"
+
+
+@pytest.mark.parametrize("case", ["alert+rain", "text+score"])
+def test_with_the_clock_off_a_text_primary_is_exactly_as_wide_as_its_two_lines(case) -> None:
+    assert clock_off_pose(case, "9:14").island.geometry.w == pytest.approx(lone_form(case, "9:14").need)
+
+
+def test_capped_the_rain_chart_grows_no_wider_than_its_natural_width() -> None:
+    form = lone_form("rain+alert", "9:14")
+    pgeo, *_ = lay_out(MARGIN, X1, form, tiers(minimal=148)[-1:], capped=True)
+    assert pgeo.w == pytest.approx(form.need + PAIR_CHART_GAP + CHART_LONG) and pgeo.x0 > MARGIN
+
+
+def test_capped_a_rain_row_too_narrow_for_its_least_chart_takes_only_the_two_lines() -> None:
+    form = lone_form("rain+alert", "9:14")
+    x0 = X1 - 148 - PAIR_GAP - (form.need + PAIR_CHART_GAP + MIN_CHART - 1)
+    pgeo, *_ = lay_out(x0, X1, form, tiers(minimal=148)[-1:], capped=True)
+    assert pgeo.w == pytest.approx(form.need)
+
+
+def test_with_the_clock_off_a_rain_primary_wider_than_its_row_fills_it() -> None:
+    p = clock_off_pose("rain+alert", "9:14").island.geometry
+    assert p.x0 == MARGIN
+
+
+def test_with_the_clock_off_the_score_keeps_its_period_and_takes_no_more() -> None:
+    pose = clock_off_pose("score+text", "9:14")
+    texts = [getattr(prim, "s", "") for prim in pose.island.content.prims]
+    assert any("P2" in t for t in texts)
+    narrower = Geometry(pose.island.geometry.x0 + 1, pose.island.geometry.x1)
+    assert not any("P2" in getattr(prim, "s", "") for prim in lone_form("score+text", "9:14").draw(narrower).prims)

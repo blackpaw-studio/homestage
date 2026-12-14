@@ -156,7 +156,7 @@ PAIR_CHART_GAP = 24  # the pair's text → chart
 
 def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
     """The terse headline over the band word in its colour; the chart from what the row has to spare (at least
-    MIN_CHART). The essentials are the two lines."""
+    MIN_CHART). The essentials are the two lines; the chart's natural width is CHART_LONG."""
     window = _window(activity, entity, now)
     facts = rain_facts(window, now, tz)
     head = heads(facts).terse
@@ -174,7 +174,8 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _log
                            window.known).prims
         return Content(tuple(prims), ACCENT, COMPACT_KEYLINE_ALPHA)
 
-    return PairPrimary(need, need, draw)
+    charted = need + PAIR_CHART_GAP
+    return PairPrimary(need, need, draw, ((charted + MIN_CHART, charted + CHART_LONG),))
 
 
 def compact_values(facts: RainFacts, now: datetime, tz: tzinfo) -> tuple[str, ...]:

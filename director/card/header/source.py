@@ -15,10 +15,10 @@ from director.activities.rotation import CompactRotation
 from director.activities.select import Inactive, Selected
 from director.card.header.clock import Slot, clock_pose, clock_slot
 from director.card.header.island import Geometry, IslandPose
-from director.card.header.pair import pick_tier
+from director.card.header.pair import pick_tier, primary_geometry
 from director.card.header.paint import HeaderPose
 from director.card.header.templates import RENDERERS, TEMPLATES
-from director.card.header.tokens import FRAME, ISLAND_GAP, MARGIN, PAIR_GAP
+from director.card.header.tokens import FRAME, ISLAND_GAP, MARGIN
 from director.settings import DEFAULT_COMPACT_ROTATE_S
 from director.card.np_layout import NpIdle
 
@@ -155,7 +155,7 @@ class ActivityHeader:
         x0 = MARGIN + slot.width + ISLAND_GAP if clock_shown else MARGIN
         if key.compact is None:
             return self._lone(key.chosen, x0, now), None
-        return self._pair(key.chosen, key.compact, x0, now)
+        return self._pair(key.chosen, key.compact, x0, now, capped=not clock_shown)
 
     def _lone(self, chosen: Selected, x0: float, now: datetime) -> IslandPose | None:
         geo = Geometry(x0)
@@ -167,8 +167,8 @@ class ActivityHeader:
             return None
         return IslandPose(geo, drawn, key=chosen.activity.id)
 
-    def _pair(self, primary: Selected, compact: Selected, x0: float,
-              now: datetime) -> tuple[IslandPose | None, IslandPose | None]:
+    def _pair(self, primary: Selected, compact: Selected, x0: float, now: datetime,
+              capped: bool) -> tuple[IslandPose | None, IslandPose | None]:
         """The primary's pair form beside the compact's richest tier that fits. A compact that cannot be drawn
         leaves the primary alone, as a lone island; a primary that cannot be drawn leaves no island at all."""
         args = (now, self._tz, self._logos)
@@ -186,7 +186,7 @@ class ActivityHeader:
         except Exception as exc:
             _failed(compact, exc)
             return self._lone(primary, x0, now), None
-        pgeo = Geometry(x0, cgeo.x0 - PAIR_GAP)
+        pgeo = primary_geometry(x0, cgeo.x0, form, capped)
         try:
             return IslandPose(pgeo, form.draw(pgeo), key=primary.activity.id), drawn
         except Exception as exc:

@@ -193,7 +193,8 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, logo
         washes = (Wash(away.colour, "left"), Wash(home.colour, "right"))
         return Content((*left, *right, *block), LABEL, KEYLINE_ALPHA, washes)
 
-    return PairPrimary(need, need, draw)
+    with_period = need - LIVE_DOT + _status(status, 0, 0, False, "")[1]
+    return PairPrimary(need, need, draw, ((with_period, with_period),))
 
 
 def _compact_tier(away: Team, home: Team, crests: bool, logos: Logos) -> CompactTier:

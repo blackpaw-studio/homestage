@@ -185,8 +185,10 @@ the lone island above.
    compact: the compact goes glyph-only instead. It still ellipsizes when it can't fit even alone.
 4. Otherwise the leanest tier. If even that does not fit, the primary is squeezed: the second activity never drops
    silently.
-5. The primary fills what is left. Its extras use the surplus: the rain chart (at least 80 px, 24 after the text),
-   then the score's period (`● P2`). The game clock never shows in a pair.
+5. With the clock on, the primary fills what is left, docked to the clock. Its extras use the surplus: the rain
+   chart (at least 80 px, 24 after the text), then the score's period (`● P2`). With the clock off it never grows
+   past its natural width, its content plus the extras that fit, the chart at most 420. The extra width stays
+   empty on the left, and the pair stays 24 apart against the right margin. The game clock never shows in a pair.
 
 ### Compact tiers, richest first
 

@@ -224,10 +224,10 @@ def test_two_active_activities_show_as_a_pair_beside_the_docked_clock() -> None:
     assert (pose.island.key, pose.compact.key) == ("garage", "door")
 
 
-def test_with_the_clock_off_the_pair_spans_margin_to_margin() -> None:
+def test_with_the_clock_off_the_pair_sits_against_the_right_margin_at_its_natural_width() -> None:
     pose = header(garage(), door(), ha=both(), clock=False).pose(TIMES["9:14"], None)
     assert pose.clock is None
-    assert (pose.island.geometry.x0, pose.compact.geometry.x1) == (MARGIN, FRAME - MARGIN)
+    assert pose.compact.geometry.x1 == FRAME - MARGIN and pose.island.geometry.x0 > MARGIN
 
 
 def test_one_active_activity_has_no_compact_and_todays_key() -> None:
