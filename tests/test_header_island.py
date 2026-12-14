@@ -190,3 +190,90 @@ def test_a_text_primary_squeezed_to_its_floor_ellipsizes_its_title() -> None:
     form = TEMPLATES["text"].pair(garage(), cover(), NOW, TZ, NO_LOGOS)
     drawn = form.draw(Geometry(300.0, 300.0 + form.floor))
     assert [p.s for p in drawn.prims if isinstance(p, T)][0].endswith("…")
+
+
+# ---- two at once: the header's two islands ----------------------------------------------------------------------
+
+import logging  # noqa: E402
+
+from director.activities.select import Selected  # noqa: E402
+from director.card.header.clock import clock_slot  # noqa: E402
+from director.card.header.source import HeaderKey  # noqa: E402
+from director.card.header.tokens import PAIR_GAP  # noqa: E402
+
+
+def door(symbol="bell") -> Activity:
+    return Activity(id="door", name="Door", enabled=True, entity="binary_sensor.door",
+                    template={"type": "text", "title": "Front door open", "subtitle": "state", "symbol": symbol},
+                    active_when={"type": "ha_state", "entity_id": "binary_sensor.door", "match": {"equals": "on"},
+                                 "hold_after_min": 5, "max_min": None})
+
+
+def both() -> Ha:
+    return Ha(cover__garage=cover(), binary_sensor__door=cover("on"))
+
+
+def test_two_active_activities_show_as_a_pair_beside_the_docked_clock() -> None:
+    now = TIMES["9:14"]
+    pose = header(garage(), door(), ha=both()).pose(now, None)
+    assert pose.clock is not None and pose.clock.anchor == "l" and pose.clock.x == MARGIN
+    primary, compact = pose.island.geometry, pose.compact.geometry
+    assert primary.x0 == MARGIN + clock_slot(now, TZ).width + ISLAND_GAP
+    assert compact.x1 == FRAME - MARGIN and compact.x0 - primary.x1 == PAIR_GAP
+    assert (compact.top, compact.h) == (ISLAND_TOP, ISLAND_H)
+    assert (pose.island.key, pose.compact.key) == ("garage", "door")
+
+
+def test_with_the_clock_off_the_pair_spans_margin_to_margin() -> None:
+    pose = header(garage(), door(), ha=both(), clock=False).pose(TIMES["9:14"], None)
+    assert pose.clock is None
+    assert (pose.island.geometry.x0, pose.compact.geometry.x1) == (MARGIN, FRAME - MARGIN)
+
+
+def test_one_active_activity_has_no_compact_and_todays_key() -> None:
+    h = header(garage(), door(), ha=Ha(cover__garage=cover(), binary_sensor__door=cover("off")))
+    pose = h.pose(TIMES["9:14"], None)
+    assert pose.compact is None
+    key = h.key(TIMES["9:14"])
+    assert key == HeaderKey(Selected(garage(), cover())) and h.shown(key) == "garage"
+
+
+def test_a_pair_shows_both_activities_so_a_change_of_either_is_a_transition() -> None:
+    h = header(garage(), door(), ha=both())
+    assert h.shown(h.key(TIMES["9:14"])) == ("garage", "door")
+
+
+def test_a_compact_that_fails_to_draw_leaves_the_primary_alone_and_says_so(monkeypatch, caplog) -> None:
+    from director.card.header.templates import TEMPLATES, Template
+
+    def broken(*_):
+        raise ValueError("bad value")
+
+    text = TEMPLATES["text"]
+    monkeypatch.setitem(TEMPLATES, "text", Template(text.content, text.pair, broken))
+    caplog.set_level(logging.WARNING)
+    pose = header(garage(), door(), ha=both()).pose(TIMES["9:14"], None)
+    assert pose.compact is None and pose.island.key == "garage" and pose.island.geometry.x1 == FRAME - MARGIN
+    assert any("door" in r.getMessage() for r in caplog.records)
+
+
+def test_a_primary_that_fails_to_draw_leaves_no_islands(monkeypatch) -> None:
+    from director.card.header.templates import TEMPLATES, Template
+
+    def broken(*_):
+        raise ValueError("bad value")
+
+    text = TEMPLATES["text"]
+    monkeypatch.setitem(TEMPLATES, "text", Template(text.content, broken, text.compact))
+    pose = header(garage(), door(), ha=both()).pose(TIMES["9:14"], None)
+    assert pose.island is None and pose.compact is None and pose.clock.anchor == "m"
+
+
+def test_the_pair_paints_both_islands_over_the_band() -> None:
+    base = Image.new("RGB", (FRAME, FRAME), (250, 250, 250))
+    pose = header(garage(), door(), ha=both()).pose(TIMES["9:14"], None)
+    out = paint_header(base, pose)
+    for geo in (pose.island.geometry, pose.compact.geometry):
+        assert out.getpixel((round(geo.x1) - 10, round(geo.cy)))[:3] == (0, 0, 0)
+    gap = round(pose.island.geometry.x1 + PAIR_GAP / 2)
+    assert out.getpixel((gap, round(pose.island.geometry.cy)))[:3] == (250, 250, 250)

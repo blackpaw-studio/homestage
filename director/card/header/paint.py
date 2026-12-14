@@ -2,7 +2,8 @@
 
 Glyphs are drawn at SS× into an L mask covering the header band only, downsampled with Lanczos and composited with
 straight alpha, so the same painter serves an opaque RGB card and a stream overlay's RGBA frame. The island, when
-there is one, goes over the clock's halo.
+there is one, goes over the clock's halo; with two at once the compact goes under the primary, so the circle it grows
+from hides under the primary's end cap.
 """
 
 from __future__ import annotations
@@ -25,10 +26,12 @@ HALO_BLUR, HALO_ALPHA = CLOCK_HALO
 
 @dataclass(frozen=True)
 class HeaderPose:
-    """Where everything in the header is right now. `clock` None draws no clock, `island` None no island."""
+    """Where everything in the header is right now. `clock` None draws no clock, `island` None no island, and
+    `compact` None no compact pill beside it."""
 
     clock: ClockPose | None
     island: IslandPose | None = None
+    compact: IslandPose | None = None
 
 
 def _rgb(hex_color: str) -> tuple[int, int, int]:
@@ -78,12 +81,14 @@ def _island(island: IslandPose, size: tuple[int, int]) -> Image.Image:
 
 def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
     """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
-    if pose.clock is None and pose.island is None:
+    if pose.clock is None and pose.island is None and pose.compact is None:
         return base.copy()
     size = (base.width, min(base.height, round(RESERVE * base.width / FRAME)))
     band = base.crop((0, 0, *size)).convert("RGBA")
     if pose.clock is not None:
         band.alpha_composite(_overlay(pose.clock, size))
+    if pose.compact is not None:
+        band.alpha_composite(_island(pose.compact, size))
     if pose.island is not None:
         band.alpha_composite(_island(pose.island, size))
     out = base.copy()
