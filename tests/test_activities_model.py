@@ -119,3 +119,9 @@ def test_an_alert_activity_must_read_the_nws_entity():
     assert errors(raw(activities=[bad]))
     # Other templates may still read it.
     assert check(raw(activities=[{**GARAGE, "entity": "nws.alerts"}])).activities[0].entity == "nws.alerts"
+
+
+def test_the_virtual_nws_entity_is_never_subscribed_from_home_assistant():
+    s = check(with_activities(ALERT, RAIN))
+    assert "nws.alerts" not in s.ha_entities()
+    assert "sensor.rain_next_hour" in s.ha_entities()

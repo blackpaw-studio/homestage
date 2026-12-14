@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr, ValidationError
 
-from director.activities.model import TEMPLATE_TYPES, Activity, ActivityPatch, activity_to_dict
+from director.activities.model import TEMPLATE_TYPES, VIRTUAL_DOMAINS, Activity, ActivityPatch, activity_to_dict
 from director.config import Config, CropConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.rules import (
@@ -96,13 +96,15 @@ class EffectiveSettings:
         """Entity ids the rules and cards reference (what the HA client subscribes to).
 
         Cards count whether or not they are playing, so the editor's preview has live data.
+        Virtual domains (nws) are served in-process, so HA is never asked for them.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
         activities = (e for a in self.activities for e in a.entities)
-        return frozenset((*rules, *cards, *overlays, *activities, *self.ha_players()))
+        everything = (*rules, *cards, *overlays, *activities, *self.ha_players())
+        return frozenset(e for e in everything if e.partition(".")[0] not in VIRTUAL_DOMAINS)
 
     def ha_players(self) -> frozenset[str]:
         """The HA media players any Now Playing source or rule names."""
