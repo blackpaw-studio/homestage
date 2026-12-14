@@ -18,9 +18,11 @@ from director.activities.model import Activity, ScoreTemplate
 from director.card.fonts import BOLD, SEMIBOLD
 from director.card.header.glyphs import crest
 from director.card.header.island import Content, Geometry, Wash
+from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import D, Logo, Prim, T
+from director.card.header.templates.forms import COMPACT_KEYLINE_ALPHA
 from director.card.header.tokens import (
-    EDGE, FOOTNOTE, HERO, LABEL, LINE_GAP, RED, SECONDARY,
+    C_GAP, C_LEAD, C_SCORE_PX, C_SYMBOL, EDGE, FOOTNOTE, HERO, LABEL, LINE_GAP, P_EDGE, RED, SECONDARY,
 )
 from director.card.header.type import cap, ellipsize, measure, numeric, numeric_w
 from director.card.layout import GOLD
@@ -80,10 +82,10 @@ def team(attrs: Mapping[str, Any], prefix: str) -> Team:
                 team_colour(attrs.get(f"{prefix}_colors")), logo if isinstance(logo, str) and logo else None)
 
 
-def _mark(t: Team, cx: float, cy: float, logos: Logos) -> list[Prim]:
+def _mark(t: Team, cx: float, cy: float, logos: Logos, size: float = CREST) -> list[Prim]:
     """The team's logo when it has arrived (in the crest's footprint), else a crest in the team's colour."""
     logo = None if t.logo is None else logos.get(t.logo)
-    return crest(cx, cy, CREST, t.colour) if logo is None else [Logo(cx, cy, CREST_W, t.logo, logo)]
+    return crest(cx, cy, size, t.colour) if logo is None else [Logo(cx, cy, 0.84 * size, t.logo, logo)]
 
 
 def _side(t: Team, cx: float, cy: float, sign: int, show_abbr: bool, hero: float,
@@ -134,6 +136,11 @@ def _status(s: Status, mid: float, cy: float, wide: bool, note: str) -> tuple[li
     return out, max(w1, numeric_w(s.clock, px, SEMIBOLD))
 
 
+def _status_of(entity: EntityData, clock: str) -> Status:
+    live = entity.state == "IN"
+    return Status(_text(entity.attributes.get("quarter"), 8) or ("LIVE" if live else entity.state), clock, live)
+
+
 def _note(template: ScoreTemplate, attrs: Mapping[str, Any]) -> str:
     return "" if template.note_attribute is None else _text(attrs.get(template.note_attribute), 80)
 
@@ -144,9 +151,7 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     attrs = entity.attributes
     away, home = team(attrs, "team"), team(attrs, "opponent")
     wide = not geo.beside_clock
-    live = entity.state == "IN"
-    status = Status(_text(attrs.get("quarter"), 8) or ("LIVE" if live else entity.state), _text(attrs.get("clock"), 8),
-                    live)
+    status = _status_of(entity, _text(attrs.get("clock"), 8))
     cy, mid = geo.cy, (geo.x0 + geo.x1) / 2
     note = _note(template, attrs)
     block, sw = _status(status, mid, cy, wide, "")
@@ -161,3 +166,66 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
         block, _ = _status(status, mid, cy, wide, ellipsize(note, FOOTNOTE, SEMIBOLD, room))
     washes = (Wash(away.colour, "left"), Wash(home.colour, "right"))
     return Content((*left, *right, *block), LABEL, KEYLINE_ALPHA, washes)
+
+
+# ---- two at once -------------------------------------------------------------------------------------------------
+
+PAIR_HERO = HERO_STEPS[-1]  # the pair's numerals: the scorebug's smallest step
+COMPACT_WASH_REACH = 0.55  # a compact is short: each team's wash reaches further in
+
+
+def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, logos: Logos) -> PairPrimary:
+    """The scorebug at its smallest numerals. Essentials: the crests, the scores and the live dot; the period
+    (`● P2`) shows only from what the row has to spare, and the game clock never does."""
+    assert isinstance(activity.template, ScoreTemplate)
+    away, home = team(entity.attributes, "team"), team(entity.attributes, "opponent")
+    status = _status_of(entity, "")
+    side = CREST_W + SIDE_GAP + max(numeric_w(t.score, PAIR_HERO, BOLD) for t in (away, home))
+    need = 2 * (P_EDGE + side + SCORE_CLEAR) + LIVE_DOT
+
+    def draw(geo: Geometry) -> Content:
+        cy, mid = geo.cy, (geo.x0 + geo.x1) / 2
+        left, lx = _side(away, geo.x0 + P_EDGE + CREST_W / 2, cy, 1, False, PAIR_HERO, logos)
+        right, rx = _side(home, geo.x1 - P_EDGE - CREST_W / 2, cy, -1, False, PAIR_HERO, logos)
+        block, sw = _status(status, mid, cy, False, "")
+        if mid - sw / 2 - lx < SCORE_CLEAR or rx - (mid + sw / 2) < SCORE_CLEAR:
+            block = [D(mid, cy, LIVE_DOT, RED)] if status.live else []
+        washes = (Wash(away.colour, "left"), Wash(home.colour, "right"))
+        return Content((*left, *right, *block), LABEL, KEYLINE_ALPHA, washes)
+
+    return PairPrimary(need, need, draw)
+
+
+def _compact_tier(away: Team, home: Team, crests: bool, logos: Logos) -> CompactTier:
+    """`crest 3 – 2 crest` (each crest concentric in its end cap), or `3 – 2` alone; each end washed in its team's
+    colour."""
+    px, mark_w = C_SCORE_PX, 0.84 * C_SYMBOL
+    sw = numeric_w(away.score, px, BOLD) + measure(" – ", px, BOLD) + numeric_w(home.score, px, BOLD)
+    side = mark_w + C_GAP if crests else 0
+    w = 2 * (C_LEAD + side) + sw
+
+    def draw(geo: Geometry) -> Content:
+        cy = geo.cy
+        prims: list[Prim] = []
+        if crests:
+            prims += _mark(away, geo.x0 + C_LEAD + mark_w / 2, cy, logos, C_SYMBOL)
+            prims += _mark(home, geo.x1 - C_LEAD - mark_w / 2, cy, logos, C_SYMBOL)
+        x, base = geo.x0 + (geo.w - sw) / 2, cy + cap(px) / 2
+        prims += _digits(x, base, px, BOLD, LABEL, away.score, "l")
+        x += numeric_w(away.score, px, BOLD)
+        prims.append(T(x, base, px, BOLD, SECONDARY, " – "))
+        x += measure(" – ", px, BOLD)
+        prims += _digits(x, base, px, BOLD, LABEL, home.score, "l")
+        washes = (Wash(away.colour, "left", reach=COMPACT_WASH_REACH),
+                  Wash(home.colour, "right", reach=COMPACT_WASH_REACH))
+        return Content(tuple(prims), RED, COMPACT_KEYLINE_ALPHA, washes)
+
+    return CompactTier(w, True, draw)
+
+
+def compact(activity: Activity, entity: EntityData, _now: datetime, _tz: tzinfo,
+            logos: Logos) -> tuple[CompactTier, ...]:
+    """crest–score–crest, then the score alone: a score has no glyph-only form."""
+    assert isinstance(activity.template, ScoreTemplate)
+    away, home = team(entity.attributes, "team"), team(entity.attributes, "opponent")
+    return _compact_tier(away, home, True, logos), _compact_tier(away, home, False, logos)

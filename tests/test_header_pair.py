@@ -116,3 +116,46 @@ def test_the_title_and_body_lines_follow_the_type_they_are_set_in() -> None:
     geo = Geometry(300.0)
     assert geo.lines() == geo.lines(TITLE, 44)
     assert geo.lines(44, 40) != geo.lines()
+
+
+# ---- the design mock's cases, through the real templates -------------------------------------------------------
+
+from director.activities.logos import NO_LOGOS  # noqa: E402
+from director.card.header.clock import clock_slot  # noqa: E402
+from director.card.header.templates import TEMPLATES  # noqa: E402
+from director.card.header.tokens import C_LEAD, C_TRAIL, ISLAND_GAP, P_EDGE  # noqa: E402
+from tests.island_padding import content_insets  # noqa: E402
+from tests.pair_cases import CASES  # noqa: E402
+from tests.test_header_island import TIMES, TZ  # noqa: E402
+
+# The reference renderer's "primary N px · compact M px (tier k/n)" for each case, at 9:14 and 10:30.
+MOCK = {
+    ("alert+rain", "9:14"): (521, 148, 3, 3), ("alert+rain", "10:30"): (476, 148, 3, 3),
+    ("rain+alert", "9:14"): (403, 266, 1, 2), ("rain+alert", "10:30"): (358, 266, 1, 2),
+    ("score+text", "9:14"): (417, 252, 1, 2), ("score+text", "10:30"): (372, 252, 1, 2),
+    ("text+score", "9:14"): (485, 184, 2, 2), ("text+score", "10:30"): (440, 184, 2, 2),
+}
+
+
+def mock_case(case: str, at: str):
+    now = TIMES[at]
+    (first, second), data = CASES[case](now)
+    primary = TEMPLATES[first.template.type].pair(first, data[first.entity], now, TZ, NO_LOGOS)
+    tiers = TEMPLATES[second.template.type].compact(second, data[second.entity], now, TZ, NO_LOGOS)
+    x0 = MARGIN + clock_slot(now, TZ).width + ISLAND_GAP
+    return lay_out(x0, X1, primary, tiers), tiers
+
+
+@pytest.mark.parametrize("case,at", MOCK)
+def test_the_real_templates_reproduce_the_mocks_widths_and_tiers(case, at) -> None:
+    (pgeo, _, cgeo, content), tiers = mock_case(case, at)
+    index = next(i for i, t in enumerate(tiers) if t.draw(cgeo) == content)
+    assert (round(pgeo.w), round(cgeo.w), index + 1, len(tiers)) == MOCK[(case, at)]
+
+
+@pytest.mark.parametrize("case,at", MOCK)
+def test_both_islands_keep_their_pair_padding(case, at) -> None:
+    (pgeo, pc, cgeo, cc), _ = mock_case(case, at)
+    assert content_insets(pgeo, pc).within(P_EDGE, P_EDGE), content_insets(pgeo, pc)
+    assert content_insets(cgeo, cc).within(C_LEAD, C_TRAIL if case != "text+score" else C_LEAD), \
+        content_insets(cgeo, cc)
