@@ -16,6 +16,7 @@ from director.remuxer import (
     composite_argv,
     Remuxer,
     RemuxStartFailed,
+    STALL_TIMEOUT_S,
     StreamParams,
     card_argv,
     ffmpeg_argv,
@@ -233,9 +234,19 @@ def test_rtsp_input_uses_tcp_transport_before_the_input(url):
         assert argv[argv.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
 
 
+@pytest.mark.parametrize("url", ["rtsp://u:p@cam.lan:554/x", "RTSPS://cam.lan/x"])
+def test_a_silent_rtsp_peer_ends_ffmpeg_before_the_stall_rule(url):
+    """A camera that stops sending without closing the connection: ffmpeg gives up on the socket itself, naming
+    the timeout, rather than hanging until the stall rule kills it."""
+    argv = ffmpeg_argv(url)
+    i = argv.index("-timeout")
+    assert i < argv.index("-i")
+    assert 0 < int(argv[i + 1]) / 1_000_000 < STALL_TIMEOUT_S  # microseconds
+
+
 @pytest.mark.parametrize("url", [SRC, "http://cam.lan/x.m3u8"])
 def test_http_input_has_no_rtsp_options(url):
-    assert "-rtsp_transport" not in ffmpeg_argv(url)
+    assert "-rtsp_transport" not in ffmpeg_argv(url) and "-timeout" not in ffmpeg_argv(url)
     assert ffmpeg_input_args(url) == ["-protocol_whitelist", "http,https,tcp,tls,crypto"]
 
 
@@ -489,8 +500,8 @@ def test_camera_with_overlay_argv_is_the_locked_b0_command():
 def test_url_with_overlay_argv_keeps_the_network_whitelist_and_the_source_rate():
     crop = CropConfig(x=200, y=0, w=1440, h=1440)
     assert composite_argv(UrlIn("rtsp://cam.lan/x"), crop, overlay_fd=7, overlay_fps=2, threads=2, panel=True) == [
-        *HEAD, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rtsp_transport", "tcp", "-threads", "2",
-        "-i", "rtsp://cam.lan/x", *OVERLAY_INPUT,
+        *HEAD, "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rtsp_transport", "tcp",
+        "-timeout", "10000000", "-threads", "2", "-i", "rtsp://cam.lan/x", *OVERLAY_INPUT,
         "-filter_complex", frost_graph(SQUARE_CROP, "'clip(source_fps,2,30)'"), *COMPOSITE_OUT]
 
 
