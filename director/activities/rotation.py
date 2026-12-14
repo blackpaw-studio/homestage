@@ -2,7 +2,8 @@
 
 With two or more candidates the compact advances to the next one every interval and wraps round. When the set of
 candidates changes the compact stays if it is still one; otherwise the slot takes the first candidate after its
-place in the list. Any change of compact restarts the timer.
+place in the list. Any change of compact restarts the timer, and so does the set growing from one candidate to more,
+so the first rotation always comes a full interval after there is something to rotate to.
 
 `advance` and `due` are pure; `CompactRotation` holds the one state a board's feeds share, so every feed shows the
 same compact. `advance` is idempotent for the same inputs, so whichever feed looks first moves it for all.
@@ -18,10 +19,12 @@ from datetime import datetime
 
 @dataclass(frozen=True)
 class RotationState:
-    """The compact on show (None for none) and since when, on a steady clock."""
+    """The compact on show (None for none) and since when, on a steady clock. `rotating`: the last look had two or
+    more candidates, so the timer is running."""
 
     compact: str | None
     since: float
+    rotating: bool = False
 
 
 def _after(departed: str, candidates: Sequence[str], order: Sequence[str]) -> str:
@@ -37,17 +40,22 @@ def _after(departed: str, candidates: Sequence[str], order: Sequence[str]) -> st
 def advance(state: RotationState, candidates: Sequence[str], order: Sequence[str], now: float,
             interval: float) -> RotationState:
     """The rotation at `now`, given the compact candidates (in list order) and the whole list's ids."""
+    several = len(candidates) >= 2
     if not candidates:
         return state if state.compact is None else RotationState(None, now)
     if state.compact is None:
-        return RotationState(candidates[0], now)
+        return RotationState(candidates[0], now, several)
     if state.compact not in candidates:
-        return RotationState(_after(state.compact, candidates, order), now)
+        return RotationState(_after(state.compact, candidates, order), now, several)
+    if not several:
+        return RotationState(state.compact, state.since)
+    if not state.rotating:  # something to rotate to at last: a full interval from now
+        return RotationState(state.compact, now, True)
     steps = math.floor((now - state.since) / interval)
     if steps < 1:
         return state
     at = list(candidates).index(state.compact)
-    return RotationState(candidates[(at + steps) % len(candidates)], state.since + steps * interval)
+    return RotationState(candidates[(at + steps) % len(candidates)], state.since + steps * interval, True)
 
 
 def due(state: RotationState, candidates: Sequence[str], now: float, interval: float) -> float | None:

@@ -19,7 +19,7 @@ START = RotationState(None, 0.0)
 
 
 def test_the_first_compact_is_the_first_candidate_and_its_timer_starts_now() -> None:
-    assert run(START, ("b", "c", "d"), 3.0) == RotationState("b", 3.0)
+    assert run(START, ("b", "c", "d"), 3.0) == RotationState("b", 3.0, True)
 
 
 def test_the_compact_advances_every_interval_and_wraps_round() -> None:
@@ -33,27 +33,27 @@ def test_the_compact_advances_every_interval_and_wraps_round() -> None:
 
 def test_a_late_look_catches_up_by_whole_steps_without_drifting() -> None:
     state = run(run(START, ("b", "c", "d", "e"), 0.0), ("b", "c", "d", "e"), 35.0)
-    assert state == RotationState("e", 30.0)
+    assert state == RotationState("e", 30.0, True)
 
 
 def test_when_the_set_changes_the_current_compact_stays_and_its_timer_runs_on() -> None:
     state = run(run(START, ("b", "c"), 0.0), ("b", "c"), 10.0)  # c since 10
-    assert run(state, ("b", "c", "d"), 14.0) == RotationState("c", 10.0)
+    assert run(state, ("b", "c", "d"), 14.0) == RotationState("c", 10.0, True)
 
 
 def test_when_the_compact_leaves_the_next_candidate_after_its_place_in_the_list_takes_over() -> None:
     state = RotationState("c", 0.0)
-    assert run(state, ("b", "d", "e"), 4.0) == RotationState("d", 4.0)
-    assert run(RotationState("e", 0.0), ("b", "c"), 4.0) == RotationState("b", 4.0)  # wraps round
+    assert run(state, ("b", "d", "e"), 4.0) == RotationState("d", 4.0, True)
+    assert run(RotationState("e", 0.0), ("b", "c"), 4.0) == RotationState("b", 4.0, True)  # wraps round
 
 
 def test_a_compact_that_left_the_list_entirely_gives_way_to_the_first_candidate() -> None:
-    assert run(RotationState("x", 0.0), ("c", "d"), 4.0) == RotationState("c", 4.0)
+    assert run(RotationState("x", 0.0), ("c", "d"), 4.0) == RotationState("c", 4.0, True)
 
 
 def test_a_compact_promoted_to_primary_gives_way_to_the_candidate_after_it() -> None:
     # a closes: b becomes the primary, so the candidates are c, d
-    assert run(RotationState("b", 0.0), ("c", "d"), 4.0) == RotationState("c", 4.0)
+    assert run(RotationState("b", 0.0), ("c", "d"), 4.0) == RotationState("c", 4.0, True)
 
 
 def test_any_change_of_compact_restarts_the_timer() -> None:
@@ -120,3 +120,18 @@ def test_without_a_steady_clock_the_wall_time_drives_it() -> None:
     rotation = CompactRotation(None, lambda: EVERY)
     assert rotation.pick(("b", "c"), ORDER, WALL) == "b"
     assert rotation.pick(("b", "c"), ORDER, WALL.replace(second=10)) == "c"
+
+
+def test_a_second_candidate_arriving_gets_a_full_interval_before_the_first_rotation() -> None:
+    state = run(START, ("b",), 0.0)
+    state = run(state, ("b",), 87.0)  # one candidate for a long while
+    state = run(state, ("b", "c"), 95.0)
+    assert state.compact == "b" and due(state, ("b", "c"), 95.0, EVERY) == EVERY
+    assert run(state, ("b", "c"), 104.9).compact == "b" and run(state, ("b", "c"), 105.0).compact == "c"
+
+
+def test_the_set_shrinking_to_one_and_growing_again_restarts_the_timer() -> None:
+    state = run(run(START, ("b", "c"), 0.0), ("b", "c"), 8.0)
+    state = run(state, ("b",), 9.0)
+    state = run(state, ("b", "d"), 30.0)
+    assert state.compact == "b" and due(state, ("b", "d"), 30.0, EVERY) == EVERY
