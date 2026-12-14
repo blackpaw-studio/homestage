@@ -6,6 +6,11 @@
 * **Switching activities, or a change of width (the 10:00 rollover):** the island's edges ease to the new place and
   the content cross-fades.
 * **A new target mid-flight** starts from the pose the header is in right now, so nothing ever jumps.
+* **Two at once:** each island is a slot that moves on its own by the same rules. A compact comes and goes as a
+  148 px circle tucked under the primary's right end cap (it is painted beneath the primary), so one to two is the
+  primary narrowing while the compact grows out from under it, and two to one is that played backwards. A rotation
+  or a change of primary cross-fades each slot to its new content and place; both ease alike, so the gap between
+  them holds.
 
 `pose_at` is the whole model; `MotionTracker` is the little state a renderer keeps to turn a stream of rest poses
 (what the source says the header should be) into the poses to paint.
@@ -95,6 +100,31 @@ def _scaled(layers: tuple[Layer, ...], keep: float, shift: float) -> tuple[Layer
     return tuple(lay for lay in scaled if lay.alpha > 0)
 
 
+def _tucked(primary: Geometry) -> Geometry:
+    """Where a compact is when it is only a circle: under the primary's right end cap."""
+    return replace(primary, x0=primary.x1 - primary.h)
+
+
+def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Geometry, e: float,
+          p: float) -> IslandPose | None:
+    """One island `e` of the way (eased) and `p` of the way (in time) from `a` to `b`. A missing end is at its
+    seed geometry (`geo_a` or `geo_b`)."""
+    if a is None and b is None:
+        return None
+    geo = _geometry(geo_a, geo_b, e)
+    shift = geo.x0 - geo_a.x0  # layers that were there follow the island's left edge
+    if a is None:  # in: the content fades in last
+        return replace(b, geometry=geo, alpha=_ramp_in(p), dx=0.0, below=())
+    if b is None:  # out, from wherever it is: the content fades out first
+        keep = 1 - _clamp(p / FADE_SPAN)
+        return replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0))
+    # a different activity or a different width: cross-fade
+    same = a.content == b.content and a.key == b.key
+    top = a.alpha + (1 - a.alpha) * p if same else p
+    below = _scaled(a.below if same else a.layers, 1 - p, shift)
+    return replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, below=below)
+
+
 def _blend(s: HeaderPose, t: HeaderPose, e: float, p: float) -> HeaderPose:
     """The pose `e` of the way (eased) and `p` of the way (in time) from `s` to `t`, at least one of which has an
     island."""
@@ -102,19 +132,11 @@ def _blend(s: HeaderPose, t: HeaderPose, e: float, p: float) -> HeaderPose:
     assert a is not None or b is not None
     geo_a = a.geometry if a is not None else _circle(s, b.geometry)  # type: ignore[union-attr]
     geo_b = b.geometry if b is not None else _circle(t, a.geometry)  # type: ignore[union-attr]
-    geo = _geometry(geo_a, geo_b, e)
-    shift = geo.x0 - geo_a.x0  # layers that were there follow the island's left edge
-    if a is None:  # in: the content fades in last
-        island = replace(b, geometry=geo, alpha=_ramp_in(p), dx=0.0, below=())
-    elif b is None:  # out, from wherever it is: the content fades out first
-        keep = 1 - _clamp(p / FADE_SPAN)
-        island = replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0))
-    else:  # a different activity or a different width: cross-fade
-        same = a.content == b.content and a.key == b.key
-        top = a.alpha + (1 - a.alpha) * p if same else p
-        below = _scaled(a.below if same else a.layers, 1 - p, shift)
-        island = replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, below=below)
-    return HeaderPose(_clock(s, t, e), island)
+    island = _slot(a, b, geo_a, geo_b, e, p)
+    ca, cb = s.compact, t.compact
+    compact = _slot(ca, cb, ca.geometry if ca is not None else _tucked(geo_a),
+                    cb.geometry if cb is not None else _tucked(geo_b), e, p)
+    return HeaderPose(_clock(s, t, e), island, compact)
 
 
 def pose_at(motion: HeaderMotion, now: float) -> HeaderPose:
@@ -123,13 +145,18 @@ def pose_at(motion: HeaderMotion, now: float) -> HeaderPose:
     start, target = motion.start, motion.target
     if p >= 1.0 or (start.island is None and target.island is None):
         return target
-    if target.island is None and motion.from_rest:
+    if _loses(start, target) and motion.from_rest:
         # The way out is the way in, backwards: the same poses in the opposite order.
         back = 1 - p
         pose = _blend(target, start, ease_out(back), back)
         return replace(pose, clock=_text_of(pose.clock, target.clock))
     pose = _blend(start, target, ease_out(p), p)
     return replace(pose, clock=_text_of(pose.clock, target.clock))
+
+
+def _loses(start: HeaderPose, target: HeaderPose) -> bool:
+    """Whether the move takes a slot away: its way there is the gaining move's, backwards."""
+    return target.island is None or (start.compact is not None and target.compact is None)
 
 
 def _text_of(clock: ClockPose | None, newest: ClockPose | None) -> ClockPose | None:
@@ -145,13 +172,16 @@ def follow(motion: HeaderMotion, target: HeaderPose, now: float) -> HeaderMotion
 # ---- what a renderer keeps ---------------------------------------------------------------------------------------
 
 
-def _moves(prev: HeaderPose, new: HeaderPose) -> bool:
-    """Whether going from rest pose `prev` to `new` is a motion: an island comes, goes or changes activity or place.
-    A clock tick, or new content in the same activity and place, is only a repaint."""
-    a, b = prev.island, new.island
+def _slot_moves(a: IslandPose | None, b: IslandPose | None) -> bool:
     if a is None or b is None:
         return a is not b
     return a.key != b.key or a.geometry != b.geometry
+
+
+def _moves(prev: HeaderPose, new: HeaderPose) -> bool:
+    """Whether going from rest pose `prev` to `new` is a motion: either island comes, goes or changes activity or
+    place. A clock tick, or new content in the same activities and places, is only a repaint."""
+    return _slot_moves(prev.island, new.island) or _slot_moves(prev.compact, new.compact)
 
 
 class MotionTracker:
