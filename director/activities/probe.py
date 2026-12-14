@@ -13,7 +13,9 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from director.activities.alerts import instant, alert_list, qualifying
-from director.activities.model import Activity, AlertTemplate, RainTemplate, ScoreTemplate, TextTemplate
+from director.activities.model import (
+    DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, RainTemplate, ScoreTemplate, TextTemplate,
+)
 from director.ha import EntityData
 
 RAIN_THRESHOLD_MM = 0.1  # a minute above this counts as rain
@@ -110,21 +112,31 @@ def is_wet(mm: float, step: int) -> bool:
 
 
 def _rain(template: RainTemplate, entity: EntityData, now: datetime) -> Verdict:
-    series = rain_series(entity.attributes, template.attribute)
+    return _rain_verdict(entity.attributes, template.attribute, now)
+
+
+def rain_usable(attributes: Mapping[str, Any], now: datetime, attribute: str = DEFAULT_RAIN_ATTRIBUTE) -> bool:
+    """Whether a rain activity would accept these attributes at `now`: what a data source checks before it serves
+    them, so it goes away exactly when the activity would stop drawing."""
+    return isinstance(_rain_verdict(attributes, attribute, now), Valid)
+
+
+def _rain_verdict(attributes: Mapping[str, Any], attribute: str, now: datetime) -> Verdict:
+    series = rain_series(attributes, attribute)
     if series is None:
-        return Invalid(f"rain data missing: no usable {template.attribute!r} attribute")
+        return Invalid(f"rain data missing: no usable {attribute!r} attribute")
     age = now - series[0][0]
     if age > RAIN_MAX_AGE:
         # No age in the text: it would change every minute and the reason log would repeat it each time.
         return Invalid(f"rain data stale (more than {int(RAIN_MAX_AGE.total_seconds() // 60)} min old)")
-    step = resolution(entity.attributes)
+    step = resolution(attributes)
     # The feed must reach RAIN_MINUTES from its first point: a minutely feed's last point is 59 minutes out, a coarse
     # feed's last bucket ends 15 minutes after its start.
     if series[-1][0] - series[0][0] + step * MINUTE < RAIN_MINUTES * MINUTE:
-        return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {template.attribute!r}")
+        return Invalid(f"rain data short: fewer than {RAIN_MINUTES} minutes in {attribute!r}")
     window = rain_window(series, now, step)
     if window.known == 0:
-        return Invalid(f"rain data has a gap at the current minute in {template.attribute!r}")
+        return Invalid(f"rain data has a gap at the current minute in {attribute!r}")
     return Valid(any(is_wet(mm, step) for mm in window.mm[:window.known]))
 
 
