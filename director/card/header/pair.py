@@ -7,7 +7,8 @@ margin and hugs its content; the primary ends PAIR_GAP before it. Width goes, in
 2. The compact's richest tier that fits the rest of the row.
 3. If only the glyph-only tier would fit, the primary's title may give way down to its floor
    (`PairPrimary.floor`) to keep the compact's leanest value tier. An alert's floor is its whole width: its title
-   is never cut, and the compact goes glyph-only instead.
+   is never cut to make room for the compact, which goes glyph-only instead. (It still ellipsizes when it cannot
+   fit even alone.)
 4. Otherwise the leanest tier. If even that does not fit, the primary is squeezed: the second activity never
    drops out silently.
 5. The primary fills what is left; its extras (a rain chart, a score's period) use the surplus.

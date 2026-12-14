@@ -181,8 +181,8 @@ the lone island above.
    crests, scores and live dot.
 2. The compact takes its richest tier that fits the rest of the row.
 3. If only the glyph-only tier fits, the primary's title may be cut to its floor (80 % of its width, never less than
-   its first word and "…") to keep the compact's leanest value tier. An alert's title is never cut: the compact
-   goes glyph-only instead.
+   its first word and "…") to keep the compact's leanest value tier. An alert title is never cut to make room for the
+   compact: the compact goes glyph-only instead. It still ellipsizes when it can't fit even alone.
 4. Otherwise the leanest tier. If even that does not fit, the primary is squeezed: the second activity never drops
    silently.
 5. The primary fills what is left. Its extras use the surplus: the rain chart (at least 80 px, 24 after the text),

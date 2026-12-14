@@ -48,8 +48,9 @@ def glyph_tiers(symbol: str, accent: str, values: Sequence[str], colour: str = L
 def two_lines(title: str, detail: str, accent: str, keyline_alpha: float, symbol: str | None = None,
               cut: bool = True, more: str = "") -> PairPrimary:
     """The pair primary's title over its detail, one type step down from the lone island's, with no leading symbol
-    unless `symbol` (an alert's triangle). `more` (" +2") ends the title and is never cut. `cut` False keeps the
-    whole title: its floor is its need."""
+    unless `symbol` (an alert's triangle). `more` (" +2") ends the title and is never cut. `cut` False means the title is
+    never cut to make room for the compact (its floor is its need); it still ellipsizes when it cannot fit even
+    alone."""
     lead = P_SYMBOL + P_SYMBOL_GAP if symbol else 0
     title_w = measure(title + more, P_TITLE, SEMIBOLD)
     detail_w = measure(detail, P_BODY, SEMIBOLD)

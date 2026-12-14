@@ -93,7 +93,7 @@ def short_hazard(event: str) -> str:
 
 def pair(activity: Activity, entity, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
     """The triangle in the severity's colour, then the event (and " +N") over when it runs. The title is never cut
-    to make room for the compact."""
+    to make room for the compact; it still ellipsizes when it cannot fit even alone, like the lone island's."""
     alert, shown = _shown(activity, entity, now)
     more = f" +{len(shown) - 1}" if len(shown) > 1 else ""
     return two_lines(alert.event, subtitle(alert, now, tz), ACCENTS[alert.severity], KEYLINE_ALPHA, "warning",
