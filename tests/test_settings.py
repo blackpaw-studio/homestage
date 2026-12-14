@@ -994,3 +994,26 @@ def test_ha_entities_leave_out_the_built_in_rain_entity_but_keep_other_weather_e
     s = check(raw(sources=[source("camera", crop=dict(CROP))], activities=[rain, other]))
     assert "weather.rain" not in s.ha_entities()
     assert "weather.home" in s.ha_entities()
+
+
+# ---- weather rules --------------------------------------------------------------------------
+
+
+def test_a_weather_rule_saves_round_trips_and_needs_no_home_assistant_entity():
+    from director.settings import to_dict, to_file_dict
+
+    trigger = {"type": "weather", "condition": "rain_within", "within_min": 20, "hold_after_min": 5, "max_min": None}
+    s = check(raw(rules=[rule(None, name="Rain soon", trigger=trigger)]))
+    assert to_dict(s)["rules"][0]["trigger"] == trigger
+    assert check(to_file_dict(s), current=None).rules[0].trigger == s.rules[0].trigger
+    assert s.ha_entities() == frozenset()
+
+
+@pytest.mark.parametrize(("trigger", "field"), [
+    ({"type": "weather", "condition": "alert", "within_min": 30}, "rules.0.trigger.within_min"),
+    ({"type": "weather", "condition": "raining", "min_severity": "severe"}, "rules.0.trigger.min_severity"),
+    ({"type": "weather", "condition": "rain_within", "within_min": 61}, "rules.0.trigger.within_min"),
+    ({"type": "weather", "condition": "alert", "hold_after_min": 500}, "rules.0.trigger.hold_after_min"),
+])
+def test_a_bad_weather_trigger_is_a_field_error_without_the_union_tag_in_the_path(trigger, field):
+    assert field in errors(raw(rules=[rule(None, trigger=trigger)]))

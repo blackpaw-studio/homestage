@@ -209,10 +209,53 @@ class NowPlayingTrigger(_PlayerKey):
         return self
 
 
-# The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
-HeldTrigger = HaStateTrigger | NowPlayingTrigger
+WeatherCondition = Literal["alert", "raining", "rain_within"]
+WeatherSeverity = Literal["moderate", "severe", "extreme"]
+DEFAULT_WEATHER_SEVERITY: WeatherSeverity = "severe"
+DEFAULT_WITHIN_MIN = 30
+MIN_WITHIN_MIN = 5
+MAX_WITHIN_MIN = 60  # the rain feed covers an hour
 
-Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger],
+
+class WeatherTrigger(_Model):
+    """A built-in weather source as a trigger, no Home Assistant needed: an NWS alert at or above `min_severity`
+    (`alert`), rain now (`raining`), or rain now or within `within_min` minutes (`rain_within`).
+
+    Only the field a condition uses may be set: an omitted one is filled with its default, so the omitted and the
+    explicit form are one trigger (triggers key the hold history)."""
+
+    type: Literal["weather"]
+    condition: WeatherCondition
+    min_severity: WeatherSeverity | None = None  # alert only
+    within_min: Annotated[StrictInt, Field(ge=MIN_WITHIN_MIN, le=MAX_WITHIN_MIN)] | None = None  # rain_within only
+    hold_after_min: Annotated[StrictInt, Field(ge=0, le=MAX_HOLD_MIN)] = DEFAULT_HOLD_MIN
+    max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_defaults(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        defaults = {"alert": ("min_severity", DEFAULT_WEATHER_SEVERITY),
+                    "rain_within": ("within_min", DEFAULT_WITHIN_MIN)}.get(data.get("condition"))
+        if defaults is None or data.get(defaults[0]) is not None:
+            return data
+        return {**data, defaults[0]: defaults[1]}
+
+    @field_validator("min_severity", "within_min")
+    @classmethod
+    def _only_for_its_condition(cls, value: object, info: ValidationInfo) -> object:
+        owner = {"min_severity": "alert", "within_min": "rain_within"}[info.field_name]
+        condition = info.data.get("condition")
+        if value is not None and condition is not None and condition != owner:
+            raise ValueError(f"only applies to the {owner} condition")
+        return value
+
+
+# The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
+HeldTrigger = HaStateTrigger | NowPlayingTrigger | WeatherTrigger
+
+Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger, WeatherTrigger],
                     Field(discriminator="type")]
 
 
@@ -454,7 +497,13 @@ Source = Annotated[
 ]
 
 
-def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger) -> dict:
+def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger
+                    ) -> dict:
+    if isinstance(trigger, WeatherTrigger):
+        own = {"min_severity": trigger.min_severity} if trigger.condition == "alert" else {}
+        own = {"within_min": trigger.within_min} if trigger.condition == "rain_within" else own
+        return {"type": trigger.type, "condition": trigger.condition, **own,
+                "hold_after_min": trigger.hold_after_min, "max_min": trigger.max_min}
     if isinstance(trigger, NowPlayingTrigger):
         return {"type": trigger.type, **trigger.key_dict(), "apps": list(trigger.apps),
                 "hold_after_min": trigger.hold_after_min, "max_min": trigger.max_min}
