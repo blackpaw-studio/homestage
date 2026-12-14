@@ -94,11 +94,19 @@ async def test_a_full_activities_list_gets_the_flag_and_a_warning_but_no_activit
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
 
 
-async def test_an_id_clash_gets_a_unique_slug_and_the_existing_activities_keep_their_place(tmp_path):
+async def test_the_seeded_activity_goes_first_so_selection_shows_it_ahead_of_existing_ones(tmp_path):
+    mine = other("rain", "Rain")
+    rig = Rig(tmp_path, covered(), activities=(mine,))
+    await rig.seed()
+    added, existing = rig.store.current().activities
+    assert added.name == "Weather alerts" and existing == mine
+
+
+async def test_an_id_clash_gets_a_unique_slug_and_the_existing_activities_follow_unchanged(tmp_path):
     mine = other("weather-alerts")
     rig = Rig(tmp_path, covered(), activities=(mine,))
     await rig.seed()
-    first, added = rig.store.current().activities
+    added, first = rig.store.current().activities
     assert first == mine and added.id == "weather-alerts-2"
 
 
@@ -111,4 +119,4 @@ async def test_a_save_that_lands_during_the_fetch_is_not_overwritten(tmp_path):
         return covered()
 
     await seed_weather_alerts(rig.store, fetch, URL, rig._saved)
-    assert [a.id for a in rig.store.current().activities] == ["note", "weather-alerts"]
+    assert [a.id for a in rig.store.current().activities] == ["weather-alerts", "note"]
