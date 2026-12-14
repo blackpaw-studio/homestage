@@ -13,6 +13,8 @@
 - `chamber-{normal,dark,bright}.png`: a drawn 3D-printer chamber, the stand-in camera frame for the
   snapshot-card baselines (`progress-image`, `progress-camera`). Regenerate with
   `scripts/chamber-fixture.py`; its noise is seeded, so the output is reproducible. No photographs.
+- `nws/`: hand-written api.weather.gov alert replies (synthetic alerts for a fake point near 41.0,-122.4, not real NWS
+  data).
 - `frame_320x180.jpg`: a generated test pattern.
 
 There is no real dismissal or takeover capture; tests that need those shapes build

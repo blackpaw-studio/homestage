@@ -1,0 +1,162 @@
+{
+  "@context": [
+    "https://geojson.org/geojson-ld/geojson-context.jsonld"
+  ],
+  "type": "FeatureCollection",
+  "title": "current watches, warnings, and advisories for 41.0,-122.4",
+  "features": [
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:wind",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:wind",
+        "event": "Wind Advisory",
+        "severity": "Moderate",
+        "status": "Actual",
+        "messageType": "Alert",
+        "headline": "Wind Advisory issued",
+        "onset": "2026-12-14T10:00:00-08:00",
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:storm",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:storm",
+        "event": "Severe Thunderstorm Warning",
+        "severity": "Severe",
+        "status": "Actual",
+        "messageType": "Alert",
+        "headline": "Severe Thunderstorm Warning issued",
+        "onset": "2026-12-14T12:00:00-08:00",
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:fog",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:fog",
+        "event": "Dense Fog Advisory",
+        "severity": "Minor",
+        "status": "Actual",
+        "messageType": "Alert",
+        "headline": "Dense Fog Advisory issued",
+        "onset": "2026-12-14T10:00:00-08:00",
+        "ends": null,
+        "expires": "2026-12-14T11:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:later",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:later",
+        "event": "Frost Advisory",
+        "severity": "Minor",
+        "status": "Actual",
+        "messageType": "Alert",
+        "headline": "Frost Advisory issued",
+        "onset": null,
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:cancel",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:cancel",
+        "event": "Flood Watch",
+        "severity": "Severe",
+        "status": "Actual",
+        "messageType": "Cancel",
+        "headline": "Flood Watch issued",
+        "onset": "2026-12-14T10:00:00-08:00",
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:drill",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:drill",
+        "event": "Tornado Warning",
+        "severity": "Extreme",
+        "status": "Test",
+        "messageType": "Alert",
+        "headline": "Tornado Warning issued",
+        "onset": "2026-12-14T10:00:00-08:00",
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "https://api.weather.gov/alerts/urn:test:dire",
+      "type": "Feature",
+      "geometry": null,
+      "properties": {
+        "id": "urn:test:dire",
+        "event": "Mystery Alert",
+        "severity": "Dire",
+        "status": "Actual",
+        "messageType": "Alert",
+        "headline": "Mystery Alert issued",
+        "onset": "2026-12-14T10:00:00-08:00",
+        "ends": "2026-12-14T20:00:00-08:00",
+        "expires": "2026-12-14T19:00:00-08:00",
+        "sent": "2026-12-14T08:00:00-08:00",
+        "description": "Synthetic text.",
+        "areaDesc": "Example County"
+      }
+    },
+    {
+      "id": "x",
+      "type": "Feature",
+      "properties": {
+        "event": "No Id",
+        "severity": "Minor",
+        "status": "Actual",
+        "messageType": "Alert"
+      }
+    },
+    {
+      "id": "y",
+      "type": "Feature",
+      "properties": {
+        "id": "urn:test:noevent",
+        "severity": "Minor",
+        "status": "Actual",
+        "messageType": "Alert"
+      }
+    }
+  ]
+}
