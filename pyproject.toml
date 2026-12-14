@@ -38,3 +38,6 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # No test needs real time; a hang is a bug, fail fast instead of blocking.
 timeout = 10
+markers = [
+    "slow: drives real ffmpeg end to end (skipped without ffmpeg); deselect with -m \"not slow\"",
+]
