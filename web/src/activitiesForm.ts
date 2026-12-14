@@ -6,6 +6,10 @@ import { DEFAULT_HOLD_MIN, haErrors } from './ruleForm';
 import { moveTo } from './ruleOrder';
 
 export const MAX_ACTIVITIES = 10;
+/** The compact beside the island rotates through the later active activities: whole seconds (settings.py). */
+export const DEFAULT_COMPACT_ROTATE_S = 10;
+export const MIN_COMPACT_ROTATE_S = 5;
+export const MAX_COMPACT_ROTATE_S = 60;
 export const MAX_TITLE_LENGTH = 60;
 export const DEFAULT_RAIN_ATTRIBUTE = 'forecast';
 export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud_rain'];
@@ -144,3 +148,12 @@ export const toActivityPayload = (activity: Activity): Activity => ({
     : { ...activity.active_when, entity_id: activity.active_when.entity_id.trim(), hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
 });
 
+
+/** The stored compact rotation: the server omits its default. */
+export const compactRotateOf = (settings: { readonly compact_rotate_s?: number }): number =>
+  settings.compact_rotate_s ?? DEFAULT_COMPACT_ROTATE_S;
+
+/** An error for a typed compact rotation, or null. */
+export const validateCompactRotate = (seconds: number): string | null =>
+  Number.isInteger(seconds) && seconds >= MIN_COMPACT_ROTATE_S && seconds <= MAX_COMPACT_ROTATE_S
+    ? null : `Between ${MIN_COMPACT_ROTATE_S} and ${MAX_COMPACT_ROTATE_S} seconds.`;

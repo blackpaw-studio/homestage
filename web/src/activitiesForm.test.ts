@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity } from './api';
 import {
+  DEFAULT_COMPACT_ROTATE_S,
   MAX_ACTIVITIES,
+  MAX_COMPACT_ROTATE_S,
+  MIN_COMPACT_ROTATE_S,
   NWS_ALERTS,
+  compactRotateOf,
+  validateCompactRotate,
   TEMPLATE_LABELS,
   activityErrorsFromServer,
   addActivity,
@@ -153,5 +158,21 @@ describe('weather alerts', () => {
 
   it('is listed as "Weather alerts"', () => {
     expect(TEMPLATE_LABELS.alert).toBe('Weather alerts');
+  });
+});
+
+describe('compact rotation', () => {
+  it('defaults to 10 seconds when the server omits it', () => {
+    expect(DEFAULT_COMPACT_ROTATE_S).toBe(10);
+    expect(compactRotateOf({})).toBe(10);
+    expect(compactRotateOf({ compact_rotate_s: 25 })).toBe(25);
+  });
+
+  it('accepts whole seconds from 5 to 60', () => {
+    for (const n of [MIN_COMPACT_ROTATE_S, 10, MAX_COMPACT_ROTATE_S]) expect(validateCompactRotate(n)).toBeNull();
+  });
+
+  it('rejects anything outside 5 to 60 or not a whole number', () => {
+    for (const n of [0, 4, 61, 7.5, Number.NaN]) expect(validateCompactRotate(n)).toBe('Between 5 and 60 seconds.');
   });
 });
