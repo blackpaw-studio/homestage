@@ -43,11 +43,12 @@ class Geometry:
         """Whether the clock sits at the margin to the island's left (without one the island starts there)."""
         return self.x0 > MARGIN
 
-    def lines(self) -> tuple[float, float]:
-        """Baselines of a title over a body line: the ink block, cap top to the body's descender, centred."""
-        block = cap(TITLE) + LINE_GAP + cap(BODY) + DESCENDER * BODY
-        b1 = self.cy - block / 2 + cap(TITLE)
-        return b1, b1 + LINE_GAP + cap(BODY)
+    def lines(self, title: float = TITLE, body: float = BODY) -> tuple[float, float]:
+        """Baselines of a title over a body line (at `title` and `body` px): the ink block, cap top to the body's
+        descender, centred."""
+        block = cap(title) + LINE_GAP + cap(body) + DESCENDER * body
+        b1 = self.cy - block / 2 + cap(title)
+        return b1, b1 + LINE_GAP + cap(body)
 
 
 @dataclass(frozen=True)

@@ -40,3 +40,18 @@ KEYLINE = 2  # px, inside the capsule's edge
 HERO, TITLE, BODY, FOOTNOTE = 76, 52, 44, 40
 LINE_GAP = 16
 DESCENDER = 0.21  # Inter's y/g descender per px
+
+# ---- two at once: the primary island and the compact pill beside it ------------------------------------------
+
+PAIR_GAP = 24  # primary → compact: tighter than the clock gap, so the two read as one group
+P_TITLE, P_BODY = BODY, FOOTNOTE  # the pair primary's type: one step down from the lone island's
+P_EDGE = 48  # the pair primary's end padding (a 52 symbol at 48 is concentric with the end cap)
+P_SYMBOL, P_SYMBOL_GAP = 52, 18  # an alert primary's triangle, kept in a pair
+C_SYMBOL = 52  # the compact's glyph
+C_LEAD = 38  # glyph ink (or a score's crest or numerals) from the compact's left end
+C_TRAIL = 42  # value ink to the compact's right end
+C_GAP = 12  # glyph → value
+C_VALUE = BODY  # the compact's value: the pair title's size, semibold
+C_SCORE_PX = 48  # a compact score's numerals, bold
+C_MINIMAL = SYMBOL  # the glyph-only compact: a circle with the lone island's symbol
+TRUNCATE_FLOOR = 0.8  # a pair title may lose at most a fifth of its width to keep the compact's value
