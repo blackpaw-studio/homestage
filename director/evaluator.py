@@ -32,13 +32,14 @@ from director.rules import (
     Rule,
     ScheduleTrigger,
     SunTrigger,
+    WeatherTrigger,
     parse_hhmm,
 )
 from director.settings import MANUAL_RULE_ID, EffectiveSettings
 from director.sun import Sun
 
 MANUAL = MANUAL_RULE_ID
-HELD = (HaStateTrigger, NowPlayingTrigger)  # isinstance form of HeldTrigger
+HELD = (HaStateTrigger, NowPlayingTrigger, WeatherTrigger)  # isinstance form of HeldTrigger
 _SEARCH_DAYS = 9  # a weekly schedule's next window is at most 8 days out
 
 
@@ -292,12 +293,16 @@ def now_playing_matches(trigger: NowPlayingTrigger, state: NpState | None) -> bo
 
 
 def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
-                 now_playing: Mapping[str, NpState]) -> Matches:
-    """Whether each held trigger matches, from one snapshot of HA and of the Apple TVs. A
-    disconnected HA client or a non-numeric state for a numeric match counts as not matching."""
+                 now_playing: Mapping[str, NpState],
+                 weather: Callable[[WeatherTrigger], bool] = lambda _trigger: False) -> Matches:
+    """Whether each held trigger matches, from one snapshot of HA, of the Apple TVs and (through `weather`) of the
+    built-in weather sources. A disconnected HA client or a non-numeric state for a numeric match counts as not
+    matching; a weather trigger does not depend on HA at all."""
     def matches(trigger: HeldTrigger) -> bool:
         if isinstance(trigger, NowPlayingTrigger):
             return now_playing_matches(trigger, now_playing.get(trigger.key))
+        if isinstance(trigger, WeatherTrigger):
+            return weather(trigger)
         return ha_connected and trigger.match.matches(ha_states.get(trigger.entity_id))
 
     return matches

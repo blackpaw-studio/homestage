@@ -58,6 +58,7 @@ from director.sender import (
 from director.settings import EffectiveSettings, NoSource, UnknownSource
 from director.state_store import LastShow, Persisted
 from director.sun import Sun
+from director.weather_rules import NO_WEATHER, WeatherReaders, weather_matches, weather_status
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -176,6 +177,7 @@ class Runner:
         max_sleep_s: float = MAX_SLEEP_S,
         configured: bool = True,
         now_playing: NowPlayingLike | None = None,
+        weather: WeatherReaders = NO_WEATHER,
     ) -> None:
         # The driver owns the one AirPlay session and the per-source pipelines behind it.
         self._driver = SeamlessDriver(sender, splicer, source_remuxers, settings, self._enqueue,
@@ -185,6 +187,7 @@ class Runner:
         self._sun = sun
         self._ha = ha
         self._now_playing = _NoAppleTvs() if now_playing is None else now_playing
+        self._weather = weather
         self._max_sleep_s = max_sleep_s
         self._store = store
         self._clock = clock
@@ -211,6 +214,10 @@ class Runner:
 
     def now_playing_changed(self) -> None:
         """An Apple TV's play state, app or link changed: re-evaluate now."""
+        self._queue.put_nowait(_Queued(None))
+
+    def weather_changed(self) -> None:
+        """A built-in weather source (NWS alerts, the rain nowcast) has new data: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
 
     # ---- control API ----------------------------------------------------------------
@@ -280,6 +287,7 @@ class Runner:
             "next": None if upcoming is None else
             {"rule_id": upcoming.rule_id, "rule_name": upcoming.rule_name, "at": upcoming.at},
             "ha": self._ha.status,
+            "weather": weather_status(self._weather, now),
             "skip_until": skip,
             "rules": [{"rule_id": o.rule_id, "at": o.at} for o in rule_outlook(now, inputs)],
             "sun": {"today": self._sun_day(today), "tomorrow": self._sun_day(today + timedelta(days=1))},
@@ -424,7 +432,8 @@ class Runner:
 
     def _refresh(self, now: datetime) -> None:
         rules = self._settings().rules
-        matches = held_matches(self._ha.states(), self._ha.connected, self._now_playing.snapshot())
+        matches = held_matches(self._ha.states(), self._ha.connected, self._now_playing.snapshot(),
+                               lambda trigger: weather_matches(trigger, self._weather, now))
         self._ha_history = advance_held(self._ha_history, rules, matches, now)
         self._prune(now)
         # Stored at the same `now` desired() is evaluated with (see _apply_due), so the cursor is stable.
