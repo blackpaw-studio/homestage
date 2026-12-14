@@ -62,7 +62,7 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
-from director.location import LocationSource
+from director.location import LiveLocation, LocationSource
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -358,6 +358,7 @@ def build_services(
     makes the boot receiver playable (serve does this before the runner starts)."""
     check_environment()  # fail fast, even before a receiver is set up
     settings = SettingsStore(cfg.resolved_settings_path, cfg)
+    location = LiveLocation(cfg.location, settings.current)  # the home now: the web override over the config
     runner: Runner | None = None
     env = os.environ if environ is None else environ
     ha, connector = build_ha(cfg, clock, lambda: runner and runner.ha_changed(), env)
@@ -378,24 +379,24 @@ def build_services(
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
     weather = nws_fetch or http_nws_fetch(http, version)
-    alerts = NwsAlerts(weather, clock, lambda: cfg.location,
+    alerts = NwsAlerts(weather, clock, location,
                        lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts})
+                         pictures.camera, virtual={"nws": alerts}, location=location)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
     # The shared remuxer serves the setup wizard; shows run on per-source remuxers behind the splicer.
     remuxer = Remuxer(cfg.hls.out_dir, slot.base_url, **remux_kwargs)
     runner = Runner(
-        tz=lambda: cfg.location.zone,
+        tz=lambda: location().zone,
         sender=SlotSender(slot),
         source_remuxers=lambda src_dir: Remuxer(str(src_dir), slot.base_url, hold_feeds=kit.hold_feed, **remux_kwargs),
         splicer=Splicer(Path(cfg.hls.out_dir), clock, base_url=slot.base_url),
         store=StateStore(cfg.state_path),
         clock=clock,
         settings=settings.current,
-        sun=AstralSun(lambda: cfg.location),
+        sun=AstralSun(location),
         ha=ha,
         configured=boot.runtime is not None,
         now_playing=hub,
@@ -410,19 +411,22 @@ def build_services(
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
     install_ha_players(api_app, ha_now_playing)
 
+    location.add_listener(alerts.location_changed)
+
     def after_save() -> None:
+        location.refresh()  # first: the alerts and the zone are already the new place's when the rest looks
         icons.settings_saved()
         ha_now_playing.reconcile()  # after set_entities: new players are tracked, removed ones dropped
         alerts.wake()  # an activity may now want the alerts, or no longer
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
-    replay = CardReplay(kit, HistoryCache(ha, clock), clock, lambda: cfg.location.zone)
-    install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit,
+    replay = CardReplay(kit, HistoryCache(ha, clock), clock, lambda: location().zone)
+    install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit, location=location,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
                                       receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                       after_save=after_save))
-    seed = lambda: seed_weather_alerts(settings, weather, points_url(cfg.location.lat, cfg.location.lon),  # noqa: E731
+    seed = lambda: seed_weather_alerts(settings, weather, points_url(location().lat, location().lon),  # noqa: E731
                                        after_save)
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
                     gate, icons, icon_tasks, ha_now_playing, alerts, seed)

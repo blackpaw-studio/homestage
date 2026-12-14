@@ -618,3 +618,51 @@ async def test_seeding_adds_the_weather_alerts_activity_once_and_not_again(aioht
     assert (await (await client.get("/api/settings")).json())["settings"].get("activities") is None
     assert len(fetch.calls) == 1
     await services.close()
+
+
+# ---- live location wiring ---------------------------------------------------------------
+
+async def _put_location(client, location):
+    import json
+
+    current = await (await client.get("/api/settings")).json()
+    body = {"settings_version": current["settings_version"], "settings": {**current["settings"],
+                                                                         "location": location}}
+    return await client.put("/api/settings", data=json.dumps(body), headers={"Content-Type": "application/json"})
+
+
+async def test_saving_a_location_applies_live_to_the_alerts_the_sun_and_the_card_zone(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from director.__main__ import build_services
+    from tests.fakes import FakeClock, settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    cfg, fetch = _cfg(tmp_path), _NwsScript()
+    services = build_services(cfg, _boot(cfg), FakeClock(datetime(2026, 12, 14, 18, 0, tzinfo=timezone.utc)), None, "1",
+                              environ={}, nws_fetch=fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.alerts.run())
+    await settle()
+    assert (await _put_activities(client, ALERT_ACTIVITY)).status == 200
+    await settle()
+    assert services.alerts.entity("nws.alerts") is not None
+    assert services.runner.status()["sun"]["today"]["sunset"].tzinfo.key == "America/Los_Angeles"
+
+    moved = {"lat": 41.2, "lon": -122.6, "tz": "America/Denver"}
+    assert (await _put_location(client, moved)).status == 200
+    assert services.alerts.entity("nws.alerts") is None  # the old place's alerts are gone before the next poll
+    await settle()
+    assert "point=41.2,-122.6" in fetch.calls[-1]
+    assert services.runner.status()["sun"]["today"]["sunset"].tzinfo.key == "America/Denver"
+    assert services.card_kit.renderer.with_clock(True) is not None  # previews rebuild for the new zone
+
+    assert (await _put_location(client, None)).status == 200
+    await settle()
+    assert "point=41.0041,-122.4014" in fetch.calls[-1]
+    assert services.runner.status()["sun"]["today"]["sunset"].tzinfo.key == "America/Los_Angeles"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
