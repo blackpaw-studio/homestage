@@ -51,3 +51,38 @@ async def test_settles_catches_a_header_frozen_part_way_through_a_width_change()
     with patch.object(MotionTracker, "animating", gives_up_early):
         trace = await play(width_change())
     assert any("not the target pose" in found for found in settles(trace))
+
+
+# ---- the pops invariant catches what it is for --------------------------------------------------------------------
+
+from tests.header_trace import Tick, Trace, pops  # noqa: E402
+
+W = 600.0  # a primary's width at rest
+
+
+def tick(t, island=None, compact=None, alpha=1.0, calpha=1.0) -> Tick:
+    """A painted frame: `island` / `compact` are (x0, x1) or None."""
+    x0, x1 = island or (None, None)
+    cx0, cx1 = compact or (None, None)
+    return Tick(t, 0, None, x0, x1, alpha if island else None, island is not None, True, cx0, cx1,
+                calpha if compact else None, compact is not None)
+
+
+def test_pops_catches_an_island_that_vanishes_at_full_width_even_faded() -> None:
+    gone = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.1, (300, 300 + W), alpha=0.0), tick(0.2)])
+    assert any("left" in p for p in pops(gone))
+
+
+def test_pops_lets_an_island_go_from_within_one_eased_step_of_its_circle() -> None:
+    shrinking = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.3, (300, 300 + 200), alpha=0.0), tick(0.4)])
+    assert pops(shrinking) == []
+
+
+def test_pops_catches_a_compact_that_appears_away_from_the_primarys_end_cap() -> None:
+    loose = Trace(painted=[tick(0.0, (300, 1024)), tick(0.1, (300, 900), (876, 1024), calpha=0.0)])
+    assert any("tucked" in p for p in pops(loose))
+
+
+def test_pops_lets_a_compact_appear_tucked_under_the_primarys_end_cap() -> None:
+    tucked = Trace(painted=[tick(0.0, (300, 1024)), tick(0.1, (300, 1024), (876, 1024), calpha=0.0)])
+    assert pops(tucked) == []

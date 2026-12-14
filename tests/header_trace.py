@@ -353,19 +353,28 @@ def blinks(trace: Trace) -> list[str]:
 
 
 def pops(trace: Trace) -> list[str]:
-    """An island (either one) that appears at more than a circle's width or with its content showing, or that
-    goes while its content still shows: a teleport, however briefly. The first frame is where the scenario starts,
-    not an appearance."""
+    """An island (either one) that appears at more than a circle's width or with its content showing, a compact that
+    appears anywhere but tucked under the primary's right end cap, or an island that goes while its content still
+    shows or while it is wider than one eased step from its circle (its black capsule paints at full opacity, so a
+    wide vanish is seen whatever the content's alpha). The first frame is where the scenario starts, not an
+    appearance."""
     found = []
+    step = eased_step(trace.paint_cost_s)
     slots = (("island", lambda tk: (tk.visible, tk.x0, tk.x1, tk.alpha)),
              ("compact", lambda tk: (tk.cvisible, tk.cx0, tk.cx1, tk.calpha)))
     for name, of in slots:
-        for a, b in zip(trace.painted, trace.painted[1:]):
-            (was, *_, before), (now, x0, x1, alpha) = of(a), of(b)
+        for i, (a, b) in enumerate(zip(trace.painted, trace.painted[1:])):
+            (was, ax0, ax1, before), (now, x0, x1, alpha) = of(a), of(b)
             if now and not was and (x1 - x0 > ISLAND_H + SPAN_TOLERANCE_PX or alpha > 0):
                 found.append(f"the {name} appeared {x1 - x0:.0f} px wide at alpha {alpha:.2f}, t={b.t:.3f}")
-            if was and not now and before > 0:
-                found.append(f"the {name} went at alpha {before:.2f}, t={b.t:.3f}")
+            if now and not was and name == "compact" and (b.x1 is None or abs(x1 - b.x1) > SPAN_TOLERANCE_PX):
+                found.append(f"the compact appeared ending at {x1:.0f}, not tucked under the primary's end "
+                             f"({b.x1}), t={b.t:.3f}")
+            if was and not now:
+                widest = max(w for tk in trace.painted[:i + 1] if tk.t >= a.t - DURATION_S - FRAME_INTERVAL_S
+                             for v, w0, w1, _ in (of(tk),) if v for w in (w1 - w0,))
+                if before > 0 or ax1 - ax0 > ISLAND_H + (widest - ISLAND_H) * step + SPAN_TOLERANCE_PX:
+                    found.append(f"the {name} left {ax1 - ax0:.0f} px wide at alpha {before:.2f}, t={b.t:.3f}")
     return found
 
 
