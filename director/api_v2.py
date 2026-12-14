@@ -40,6 +40,7 @@ from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersio
 from director.snapshot import GrabFailed, GrabTimeout, SnapshotCache
 from director.receiver_runtime import ReceiverNotReady, ReceiverRuntime
 from director.static import static_handler
+from director.weather.check import KeyChecker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +84,8 @@ class ApiV2:
     after_save: Callable[[], None] | None = None
     # The home as it is now; None = the settings' override over the config's location.
     location: LocationSource | None = None
+    # Checks a new Pirate Weather key on save; None = the key is saved unchecked.
+    weather_check: KeyChecker | None = None
 
 
 def _location_json(location: LocationConfig) -> dict[str, Any]:
@@ -164,7 +167,24 @@ async def _read_put_body(request: web.Request) -> tuple[int, Any]:
     return version, payload["settings"]
 
 
-async def _validated(deps: ApiV2, raw: Any, current: EffectiveSettings) -> EffectiveSettings:
+WEATHER_KEY_FIELD = "weather.pirate_weather_key"
+
+
+async def _validated(deps: ApiV2, raw: Any, current: EffectiveSettings) -> tuple[EffectiveSettings, str | None]:
+    """The settings to save and the outcome of testing a new Pirate Weather key ("ok" or "unverified"; None when
+    no key was set). Raises SettingsInvalid when the key is rejected."""
+    settings = await _validated_settings(deps, raw, current)
+    key = settings.weather.pirate_weather_key
+    if deps.weather_check is None or key is None or key == current.weather.pirate_weather_key:
+        return settings, None
+    where = effective_location(deps.cfg, settings)
+    outcome = await deps.weather_check(key, where.lat, where.lon)
+    if outcome == "rejected":
+        raise SettingsInvalid({WEATHER_KEY_FIELD: "Pirate Weather rejected this key"})
+    return settings, "ok" if outcome == "ok" else "unverified"
+
+
+async def _validated_settings(deps: ApiV2, raw: Any, current: EffectiveSettings) -> EffectiveSettings:
     """Parse and validate; probe a source for its frame only when its crop or URL changed.
 
     Every cheap check (counts, URLs, references, ranges, known frames) runs first, so a
@@ -319,7 +339,7 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
             if version != deps.store.version:
                 return _stale(deps)
             try:
-                settings = await _validated(deps, raw, deps.store.current())
+                settings, key_check = await _validated(deps, raw, deps.store.current())
             except SettingsInvalid as exc:
                 return _invalid(exc.fields)
             except SourceInUse as exc:
@@ -342,7 +362,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
             deps.card_snapshots.clear()
         if deps.after_save is not None:
             deps.after_save()
-        return web.json_response(settings_response(deps))
+        extra = {} if key_check is None else {"weather_key_check": key_check}
+        return web.json_response({**settings_response(deps), **extra})
 
     async def get_picture(request: web.Request) -> web.Response:
         """The current picture of an image.* or camera.* entity as a JPEG, for the card crop editor."""

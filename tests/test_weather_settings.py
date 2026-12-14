@@ -96,3 +96,29 @@ def test_validation_logs_nothing_that_holds_the_key(caplog) -> None:
         saved(SENT)
         errors(raw(sources=[source("camera", crop=dict(CROP))], weather={"provider": "nope", "pirate_weather_key": KEY}))
     assert KEY not in caplog.text
+
+
+# ---- the key check -----------------------------------------------------------------------------------
+
+import asyncio
+
+from director.weather.check import pirate_key_checker
+from director.weather.fetch import WeatherFetchFailed, WeatherReply
+
+
+def check_with(reply) -> str:
+    async def fetch(key, lat, lon):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return asyncio.run(pirate_key_checker(fetch)(KEY, 41.0, -122.4))
+
+
+@pytest.mark.parametrize("reply,outcome", [
+    (WeatherReply(200, b"{}"), "ok"), (WeatherReply(401, b""), "rejected"), (WeatherReply(403, b""), "rejected"),
+    (WeatherReply(429, b""), "unreachable"), (WeatherReply(500, b""), "unreachable"),
+    (WeatherFetchFailed("TimeoutError"), "unreachable"),
+])
+def test_the_key_check_tells_a_rejected_key_from_an_unreachable_service(reply, outcome) -> None:
+    assert check_with(reply) == outcome
