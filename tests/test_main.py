@@ -666,3 +666,25 @@ async def test_saving_a_location_applies_live_to_the_alerts_the_sun_and_the_card
     poller.cancel()
     await asyncio.gather(poller, return_exceptions=True)
     await services.close()
+
+
+async def test_geocode_search_is_served_through_the_injected_fetch(aiohttp_client, tmp_path, monkeypatch):
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.http_get import Reply
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    urls = []
+
+    async def geocode(url):
+        urls.append(url)
+        return Reply(200, b'{"results": [{"name": "Springfield", "latitude": 41.1, "longitude": -122.5, '
+                          b'"timezone": "America/Los_Angeles"}]}')
+
+    cfg = _cfg(tmp_path)
+    services = build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ={}, geocode_fetch=geocode)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    resp = await client.get("/api/geocode", params={"q": "Springfield"})
+    assert resp.status == 200 and (await resp.json())["results"][0]["tz"] == "America/Los_Angeles"
+    assert (await client.get("/api/ha-home")).status == 404  # no HA in the test config
+    await services.close()

@@ -63,6 +63,7 @@ from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
 from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
+from director.geocode import GeocodeFetch, http_geocode_fetch
 from director.location import LiveLocation, LocationSource
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
@@ -352,6 +353,7 @@ def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
+    geocode_fetch: GeocodeFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -411,7 +413,7 @@ def build_services(
     install_apple_tvs(api_app, apple_tv_setup, now_playing, apple_tvs, settings.current)
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
     install_ha_players(api_app, ha_now_playing)
-    install_location(api_app, ha)
+    install_location(api_app, ha, geocode_fetch or http_geocode_fetch(http, version))
 
     location.add_listener(alerts.location_changed)
 
