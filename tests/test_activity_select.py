@@ -156,3 +156,37 @@ def test_a_stale_rain_reason_is_logged_once_however_many_minutes_pass(caplog):
     for minutes in range(0, 6):
         log.observe(select((rain(),), stale, NOW + timedelta(minutes=minutes)))
     assert len(caplog.records) == 1
+
+
+def test_the_later_active_entries_follow_the_first_in_list_order():
+    ha = Ha(sensor__a=ent(), sensor__b=ent("off"), sensor__c=ent(), sensor__d=ent())
+    acts = (text("a", "sensor.a"), text("b", "sensor.b", when=("sensor.b", "on")), text("c", "sensor.c"),
+            text("d", "sensor.d"))
+    got = select(acts, ha, NOW)
+    assert got.activity.id == "a"
+    assert [(e.activity.id, e.entity) for e in got.rest] == [("c", ent()), ("d", ent())]
+
+
+def test_one_active_entry_has_no_rest():
+    got = select((text("a", "sensor.a"),), Ha(sensor__a=ent()), NOW)
+    assert got.rest == ()
+
+
+def test_an_unusable_entry_after_the_first_active_one_still_gets_a_reason():
+    ha = Ha(sensor__a=ent(), sensor__b=ent("unavailable"), sensor__c=ent())
+    got = select((text("a", "sensor.a"), text("b", "sensor.b"), text("c", "sensor.c")), ha, NOW)
+    assert [r.activity_id for r in got.skipped] == ["b"]
+    assert [e.activity.id for e in got.rest] == ["c"]
+
+
+def test_a_disabled_entry_after_the_first_active_one_stays_silent_and_out_of_the_rest():
+    ha = Ha(sensor__a=ent(), sensor__b=ent())
+    got = select((text("a", "sensor.a"), text("b", "sensor.b", enabled=False)), ha, NOW)
+    assert got.skipped == () and got.rest == ()
+
+
+def test_the_reason_log_speaks_for_an_entry_after_the_one_shown(caplog):
+    log, ha = ReasonLog(), Ha(sensor__a=ent(), sensor__b=ent("unavailable"))
+    caplog.set_level(logging.INFO)
+    log.observe(select((text("a", "sensor.a"), text("b", "sensor.b")), ha, NOW))
+    assert [r.getMessage() for r in caplog.records] == ["activity b is not shown: sensor.b is unavailable"]
