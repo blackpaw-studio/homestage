@@ -9,24 +9,34 @@ from unittest.mock import patch
 import pytest
 
 from director.card.header.motion import MotionTracker
-from tests.header_trace import (SCENARIOS, animating_card, off_on_off, play, problems, reorder, rollover, settles, swap,
-                                width_change)
+from tests.header_trace import (PAIR_SCENARIOS, SCENARIOS, animating_card, off_on_off, play, problems, reorder, rollover,
+                                settles, swap, width_change)
 
-CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": []}
+# Until the motion model moves the compact (it pops in after the move, and out when it starts), every scenario that
+# shows two at once fails: the compact appears at full width or leaves at full alpha, and blinks across a change.
+UNMOVED = pytest.mark.xfail(strict=True, reason="the motion does not move the compact yet")
+
+
+def _pending(*scenarios):
+    return tuple(pytest.param(s, marks=UNMOVED, id=s.__name__) if s in (swap, reorder, *PAIR_SCENARIOS)
+                 else pytest.param(s, id=s.__name__) for s in scenarios)
+
+
+CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "gaps": [], "pops": []}
 # What painting really costs: 6-31 ms in production, and more on a busy host; the clock moves while it is done.
 PAINT_COST_S = (0.04,)
 PAINT_COSTS = pytest.mark.parametrize("paint_cost", ((), PAINT_COST_S), ids=("instant", "costly"))
 
 
 @PAINT_COSTS
-@pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda make: make.__name__)
+@pytest.mark.parametrize("scenario", _pending(*SCENARIOS, *PAIR_SCENARIOS))
 async def test_the_header_moves_smoothly_through_the_scenario(scenario, paint_cost):
     assert problems(await play(scenario(), paint_cost=paint_cost)) == CLEAN
 
 
 @PAINT_COSTS
 @pytest.mark.parametrize("feed_kind", ("np", "overlay"))
-@pytest.mark.parametrize("scenario", (off_on_off, rollover, animating_card, reorder), ids=lambda make: make.__name__)
+@pytest.mark.parametrize("scenario", _pending(off_on_off, rollover, animating_card, reorder))
 async def test_every_feed_kind_moves_the_header_smoothly_too(scenario, feed_kind, paint_cost):
     if scenario is animating_card and feed_kind == "overlay":
         pytest.skip("a header-only stream has no card to animate")
