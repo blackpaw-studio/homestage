@@ -875,3 +875,34 @@ def test_ha_entities_include_the_overlay_cards_entities():
 def test_a_clock_off_source_keeps_its_choice_through_validation_and_a_default_stays_on():
     s = check(raw(sources=[{**source("camera"), "clock": False}, source(None, name="Nursery", url=SKY_URL)]))
     assert [x.clock for x in s.sources] == [False, True]
+
+
+# ---- weather alerts seeding flag ----------------------------------------------------------
+
+
+def test_the_weather_alerts_flag_defaults_to_false_and_is_left_out_of_the_dicts():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    assert s.weather_alerts_seeded is False
+    for data in (to_dict(s), to_file_dict(s)):
+        assert "weather_alerts_seeded" not in data
+
+
+def test_the_weather_alerts_flag_survives_the_file_round_trip():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(raw(weather_alerts_seeded=True))
+    assert s.weather_alerts_seeded is True and to_dict(s)["weather_alerts_seeded"] is True
+    assert check(to_file_dict(s), current=None).weather_alerts_seeded is True
+
+
+def test_a_save_without_the_flag_keeps_it_so_a_web_save_never_clears_it():
+    cur = check(raw(weather_alerts_seeded=True))
+    assert check(raw(), current=cur).weather_alerts_seeded is True
+    assert check(raw(), current=None).weather_alerts_seeded is False
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
+def test_a_non_boolean_weather_alerts_flag_is_rejected(value):
+    assert "weather_alerts_seeded" in errors(raw(weather_alerts_seeded=value))
