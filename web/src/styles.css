@@ -317,6 +317,7 @@ a.pill:hover { background: var(--nav-track); }
 .list input:focus { outline: none; background: var(--fill-2); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.5); }
 .list .unit { color: var(--text-3); font-size: var(--t-footnote); margin-left: 6px; }
 .hint { color: var(--text-2); font-size: var(--t-footnote); padding: 0 var(--s-2); }
+.hint--flush { padding: 0; }
 .save { display: grid; gap: var(--s-2); }
 .save .btn { width: 100%; }
 .save__status { text-align: center; color: var(--text-2); font-size: var(--t-footnote); }

@@ -48,6 +48,7 @@ class RainFacts:
     peak_at: str | None  # when the peak comes; None: the line says "now" (it is raining and no heavier band follows)
     start_at: str | None = None  # coarse feeds: the wall clock of the first wet bucket (None while raining or dry)
     stop_at: str | None = None  # coarse feeds: the wall clock of the first dry bucket after the rain now
+    all_hour: bool = False  # coarse feeds: it rains through the whole hour the feed covers
 
 
 @dataclass(frozen=True)
@@ -95,11 +96,13 @@ def coarse_facts(series: Sequence[tuple[datetime, float]], now: datetime, tz: tz
 
     peak = max(range(len(buckets)), key=lambda i: buckets[i][1])
     level = band_name(buckets[peak][1])
-    peak_at = None if raining and band_name(buckets[0][1]) == level else wall_clock(buckets[peak][0], tz)
+    # The peak is only worth a time when it is later than where the rain starts (or, while raining, than the band now).
+    first_band = band_name(buckets[0][1]) if raining else None
+    peak_at = None if peak == wet[0] or level == first_band else wall_clock(buckets[peak][0], tz)
     if raining:
         stop_at = None if stop is None else wall_clock(buckets[stop][0], tz)
         return RainFacts(0, None if stop is None else minutes_until(stop), window.known, level, peak_at,
-                         None, stop_at)
+                         None, stop_at, stop is None and window.known >= RAIN_MINUTES)
     return RainFacts(minutes_until(wet[0]), None, window.known, level, peak_at, wall_clock(buckets[wet[0]][0], tz))
 
 
@@ -142,6 +145,15 @@ def body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
     return ((facts.level, BAND_HUES[facts.level]), (when, SECONDARY))
 
 
+def coarse_body(facts: RainFacts) -> tuple[tuple[str, str], ...]:
+    """The intensity line for a 15-minute feed: the band alone, "by 9:45" when a later bucket peaks, or "all hour"
+    when it rains through everything the feed covers."""
+    if facts.start is None:
+        return ((DRY_BODY, SECONDARY),)
+    when = f" by {facts.peak_at}" if facts.peak_at is not None else " all hour" if facts.all_hour else ""
+    return ((facts.level, BAND_HUES[facts.level]), *(((when, SECONDARY),) if when else ()))
+
+
 @dataclass(frozen=True)
 class Plan:
     """Which headline tier fits, and the room it leaves: `tx` is where the text starts, the chart spans x0..x1."""
@@ -180,6 +192,10 @@ class Reading:
         return coarse_heads(self.facts) if self.step > 1 else heads(self.facts)
 
     @property
+    def lines(self) -> tuple[tuple[str, str], ...]:
+        return coarse_body(self.facts) if self.step > 1 else body(self.facts)
+
+    @property
     def stepped(self) -> bool:
         return self.step > 1
 
@@ -200,7 +216,7 @@ def _read(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo) -> 
 def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime, tz: tzinfo, _logos: Logos) -> Content:
     reading = _read(activity, entity, now, tz)
     window = reading.window
-    lines = body(reading.facts)
+    lines = reading.lines
     b1, b2 = geo.lines()
     layout = plan(reading.titles, lines, geo)
     prims = list(cloud_rain(geo.x0 + EDGE + SYMBOL / 2, geo.cy, SYMBOL, LABEL, BLUE)) if layout.symbol else []
@@ -227,7 +243,7 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _log
     reading = _read(activity, entity, now, tz)
     window = reading.window
     head = reading.titles.terse
-    line, colour = body(reading.facts)[0]
+    line, colour = reading.lines[0]
     text_w = max(measure(head, P_TITLE, SEMIBOLD), measure(line, P_BODY, SEMIBOLD))
     need = 2 * P_EDGE + text_w
 

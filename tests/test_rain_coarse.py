@@ -156,11 +156,33 @@ def test_a_bucket_just_under_point_four_is_dry_and_point_four_is_wet_in_the_head
     assert rain_template.coarse_heads(facts_for([0.0, RAIN_WET_COARSE, 0.0, 0.0])).long == "Rain around 1:15"
 
 
-def test_the_body_line_is_the_peak_band_by_its_bucket_start_or_now_when_it_does_not_get_stronger() -> None:
+def lines_of(mm: list[float]) -> str:
+    facts = facts_for(mm)
+    return "".join(text for text, _ in rain_template.coarse_body(facts))
+
+
+def test_the_body_is_the_band_alone_when_the_peak_is_the_first_wet_bucket_or_the_one_raining_now() -> None:
+    assert lines_of([0.0, 1.2, 0.5, 0.0]) == "Moderate"  # peak is the first wet bucket
+    assert lines_of([2.0, 1.5, 0.0, 0.0]) == "Moderate"  # raining, and no heavier band follows
+
+
+def test_the_body_names_the_peak_bucket_when_it_comes_after_the_first_wet_one() -> None:
     soon = facts_for([0.0, 0.5, 2.0, 0.5])
     assert (soon.level, soon.peak_at) == ("Moderate", "1:30")
-    now = facts_for([2.0, 1.5, 0.0, 0.0])
-    assert (now.level, now.peak_at) == ("Moderate", None)
+    assert lines_of([0.0, 0.5, 2.0, 0.5]) == "Moderate by 1:30"
+    assert lines_of([0.5, 5.0, 0.0, 0.0]) == "Heavy by 1:15"  # raining now, and it gets heavier
+
+
+def test_the_body_says_all_hour_when_it_rains_through_everything_the_feed_covers() -> None:
+    assert lines_of([0.8] * 6) == "Light all hour"
+    assert lines_of([0.8, 0.8, 0.8, 0.0, 0.8, 0.8]) == "Light"  # it stops: not all hour
+    short = rain_template.coarse_body(facts_for([0.8] * 3))
+    assert "".join(t for t, _ in short) == "Light"  # a feed that sees under an hour claims no hour
+
+
+def test_the_minutely_body_still_says_now_and_by() -> None:
+    now = rain_template.body(rain_template.RainFacts(0, None, 60, "Light", None))
+    assert "".join(t for t, _ in now) == "Light now"
 
 
 def test_the_wet_start_is_a_wall_clock_across_a_dst_change() -> None:

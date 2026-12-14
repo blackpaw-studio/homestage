@@ -51,7 +51,7 @@ export function WeatherGroup({ draft, original, errors, keyCheck, onChange }: We
             placeholder={draft.key.kind === 'clear' ? 'Removed on save' : draft.keySet ? 'Replace: paste a new key' : 'Optional: paste your key'}
             value={typed} disabled={draft.key.kind === 'clear'} aria-invalid={error ? true : undefined}
             onInput={(e) => onChange(replaceKey(draft, e.currentTarget.value))} />
-          {status ? <span class="hint" role="status">{status}</span> : null}
+          {status ? <span class="hint hint--flush" role="status">{status}</span> : null}
         </li>
       </ul>
       {error ? <GroupFoot id="weather-key-msg" error={error} /> : (
