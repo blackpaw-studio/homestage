@@ -63,7 +63,7 @@ test('My team with the camera switch on adds the score card and the game rule in
   const camera = sheet(page).getByRole('switch', { name: /Also play the camera while the game is on/ });
   await expect(camera).not.toBeChecked();
   await camera.check();
-  await expect(sheet(page).getByLabel('Camera', { exact: true })).toBeVisible();
+  await expect(sheet(page).getByLabel('Play', { exact: true })).toBeVisible();
   await add(page).click();
   await expect(sheet(page)).toHaveAccessibleName('Add from gallery');
   await expect(tile(page, 'My team')).toBeFocused();
