@@ -34,6 +34,11 @@ test('dashboard shows the next show, and Play now opens a source menu', async ({
   await expect(page.getByRole('button', { name: 'Play now' })).toBeFocused();
 });
 
+test('the favicon is served from the built UI', async ({ request }) => {
+  const res = await request.get('/favicon.ico');
+  expect(res.status()).toBe(200);
+});
+
 test('Skip today shows the paused banner and Resume clears it', async ({ page }) => {
   await page.goto('/');
   const banner = page.getByRole('status').filter({ hasText: 'Paused' });
