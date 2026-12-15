@@ -150,7 +150,7 @@ function NoCameraHero({ view }: { readonly view: DashboardView }) {
     <section class={`hero${view.hero.live ? '' : ' is-off'}`} aria-labelledby="hero-empty-title">
       <div class="hero__img" aria-hidden="true" />
       <div class="frame-state" role="status">
-        {Icon.photoPlain()}
+        {Icon.photo()}
         <h2 id="hero-empty-title">No camera: add one</h2>
         <p>Add a camera from the Gallery and it shows here.</p>
         <a class="btn btn--small btn--primary" href={hashFor({ page: 'gallery' })}>Open the Gallery</a>
@@ -217,6 +217,7 @@ function StatusCard({ view, settings, frames, busy, error, playingSourceId, onPl
         {controls.skip ? <Button label="Skip today" icon="skip" disabled={busy !== null} busy={busy === 'skip'} onClick={onSkip} /> : null}
         <GalleryButton onOpen={openGallery} />
       </div>
+      {controls.playBlockedReason ? <p class="status__hint" id="play-blocked">{controls.playBlockedReason}</p> : null}
     </section>
   );
 }
@@ -279,7 +280,6 @@ function PlayMenu({ settings, frames, primary, disabled, blockedReason, busy, ac
       >
         {Icon.play()}Play now<span class="caret">{Icon.caret()}</span>
       </button>
-      {blockedReason ? <p class="menu-wrap__hint" id="play-blocked">{blockedReason}</p> : null}
       {open ? (
         <div class="menu" role="menu" aria-label="Play a source now">
           <div class="menu__head">Play a source now</div>

@@ -485,4 +485,4 @@ a.pill:hover { background: var(--nav-track); }
 /* The dashboard hero's failed / empty message sits under the pill and title, over the black picture. */
 .hero .frame-state { z-index: 0; }
 
-.menu-wrap__hint { margin: var(--s-2) 0 0; color: var(--text-2); font-size: var(--t-footnote); }
+.status__hint { margin: var(--s-3) 0 0; color: var(--text-2); font-size: var(--t-footnote); }
