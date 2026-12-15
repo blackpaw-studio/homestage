@@ -25,6 +25,7 @@ from typing import Protocol
 
 from director.clock import Clock
 from director.ha import EntityData
+from director.rules import SportsTrigger
 from director.sports.attributes import chosen_event, team_tracker_entity
 from director.sports.fetch import ScoreboardFetch, SportsFetchFailed
 from director.sports.ids import parse_sports_id
@@ -48,13 +49,22 @@ class _HasEntities(Protocol):
     entities: tuple[str, ...]
 
 
-class _HasActivities(Protocol):
+class _HasTrigger(Protocol):
+    enabled: bool
+    trigger: object
+
+
+class _HasWants(Protocol):
     activities: Iterable[_HasEntities]
+    rules: Iterable[_HasTrigger]
 
 
-def wanted_sports(settings: _HasActivities) -> frozenset[str]:
-    """The built-in team entities something reads: those of enabled activities (their entity or their condition's)."""
-    return frozenset(e for a in settings.activities if a.enabled for e in a.entities if parse_sports_id(e) is not None)
+def wanted_sports(settings: _HasWants) -> frozenset[str]:
+    """The built-in team entities something reads: those of enabled activities (their entity or their condition's)
+    and of enabled rules with a sports trigger."""
+    from_activities = (e for a in settings.activities if a.enabled for e in a.entities)
+    from_rules = (r.trigger.team for r in settings.rules if r.enabled and isinstance(r.trigger, SportsTrigger))
+    return frozenset(e for e in (*from_activities, *from_rules) if parse_sports_id(e) is not None)
 
 
 @dataclass(frozen=True)
