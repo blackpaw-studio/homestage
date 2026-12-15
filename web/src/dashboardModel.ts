@@ -1,8 +1,8 @@
 // Pure derivation of everything the v3 dashboard shows").
-import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, Status, TriggerType } from './api';
+import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, Status, TriggerType, WeatherTrigger } from './api';
 import { dashboardLines } from './atvModel';
 import { dayOffset, fmtAtDay, fmtDay, fmtFromNow, fmtTime, fmtWhen } from './format';
-import { appsText, clock12, inHours } from './ruleText';
+import { SEVERITY_NAME, appsText, clock12, inHours } from './ruleText';
 import {
   DISMISSALS, MANUAL, appNamesOf, appleTvOf, dismissedToday, findRule, playerName, sourceName, type DashContext,
 } from './dashContext';
@@ -88,6 +88,13 @@ function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
     const cap = cur.max_until ? `· ${clockOrDay(cur.max_until, c)} at the latest` : null;
     return { text: `Until it’s quiet for ${rule.trigger.hold_after_min} min`, small: cap };
   }
+  if (cur.until_kind === 'sensor' && rule?.trigger.type === 'weather') {
+    const cap = cur.max_until ? ` · ${clockOrDay(cur.max_until, c)} at the latest` : '';
+    return {
+      text: rule.trigger.condition === 'alert' ? 'Until the alert ends' : 'Until the rain stops',
+      small: `· then ${rule.trigger.hold_after_min} min hold${cap}`,
+    };
+  }
   return cur.until ? { text: `Until ${clockOrDay(cur.until, c)}`, small: null } : null;
 }
 
@@ -119,6 +126,7 @@ const HA_DETAIL: Readonly<Record<Status['ha'], DashboardView['details']['ha']>> 
  * rule whose Apple TV can still match. */
 function canWait(r: Rule, s: Status, c: DashContext): boolean {
   if (r.trigger.type === 'ha_state') return s.ha === 'connected';
+  if (r.trigger.type === 'weather') return r.trigger.condition !== 'alert' || s.weather.alerts !== 'not_covered';
   return r.trigger.type === 'now_playing' && appleTvOf(c, r.trigger.device_id ?? '')?.status !== 'needs_repair';
 }
 
@@ -135,7 +143,13 @@ const appsIn = (t: NowPlayingTrigger, c: DashContext): string =>
 
 const nextTimed = (s: Status) => (s.next?.at ? s.next : null);
 
+function weatherWhen(t: WeatherTrigger): string {
+  if (t.condition === 'alert') return `a ${SEVERITY_NAME[t.min_severity].toLowerCase()} alert is issued`;
+  return t.condition === 'raining' ? 'it starts raining' : `rain is due within ${t.within_min} min`;
+}
+
 function sensorWhen(rule: Rule): string {
+  if (rule.trigger.type === 'weather') return weatherWhen(rule.trigger);
   if (rule.trigger.type !== 'ha_state') return '';
   const m = rule.trigger.match;
   if ('equals' in m) return m.equals === 'on' ? 'the sensor turns on' : `it’s ${m.equals}`;
@@ -191,10 +205,11 @@ function idleBody(s: Status, c: DashContext): Body {
           : { heroSub: `Waiting on ${device}`, heroSource: armed.source_id }),
       };
     }
+    const weather = armed.trigger.type === 'weather';
     return {
-      pill: PILL.idle, headline: text(`Waiting on ${entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
+      pill: PILL.idle, headline: text(`Waiting on ${weather ? 'the weather' : entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
       meta: `Plays when ${sensorWhen(armed)}${until}.${timedPhrase ? ` After that, ${timedPhrase}.` : ''}`,
-      notice, heroSub: 'Waiting on sensor', heroSource: armed.source_id,
+      notice, heroSub: weather ? 'Waiting on the weather' : 'Waiting on sensor', heroSource: armed.source_id,
     };
   }
   if (timed?.at && timedRule) {
