@@ -56,6 +56,16 @@ class Espn:
         return self.calls.count(league)
 
 
+class Espn_wrap:
+    """The same fake ESPN behind a different fetch function (its calls and replies are still `inner`'s)."""
+
+    def __init__(self, inner: Espn, fetch) -> None:
+        self.inner, self._fetch = inner, fetch
+
+    async def __call__(self, league: str) -> bytes:
+        return await self._fetch(league)
+
+
 class Rig:
     def __init__(self, espn: Espn, wanted: set[str]) -> None:
         self.clock = FakeClock(START)
@@ -195,6 +205,34 @@ async def test_a_team_going_live_after_the_league_was_idle_is_polled_fast_from_t
     assert espn.count("nba") == 1
     await rig.after(20)
     assert espn.count("nba") == 2
+
+
+async def test_a_league_that_falls_due_during_another_leagues_slow_fetch_is_polled_as_soon_as_it_ends(rig_for) -> None:
+    gate = asyncio.Event()
+    espn = Espn(nba=nba("in", hours(-1), period=2), nhl=nhl("in", hours(-1), period=2))
+    held = espn.__call__
+
+    async def slow(league: str) -> bytes:
+        if league == "nhl" and espn.count("nhl") == 1:  # the second poll, at 20 s: held while time passes
+            espn.calls.append(league)
+            await gate.wait()
+            return espn.replies["nhl"]
+        return await held(league)
+
+    rig = await rig_for(Espn_wrap(espn, slow), wanted=(NHL_TEAM,))
+    await rig.after(10)
+    rig.wanted = {NHL_TEAM, KNICKS}
+    rig.scores.wake()
+    await settle()
+    assert espn.count("nba") == 1  # fetched at 10 s, due again at 30 s
+    await rig.after(10)  # NHL is due at 20 s and its fetch hangs
+    await rig.after(15)  # NBA falls due at 30 s meanwhile
+    gate.set()
+    await settle()
+    assert espn.count("nba") == 2  # polled the moment the NHL fetch ended, not at some later wake-up
+    for _ in range(60):
+        await rig.after(1)
+        assert rig.entity() is not None  # the scorebug never flickers off
 
 
 # ---- the final linger ---------------------------------------------------------------------------------------------

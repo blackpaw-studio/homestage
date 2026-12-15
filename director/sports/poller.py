@@ -161,11 +161,16 @@ class SportsScores:
         self._final_seen = {k: v for k, v in self._final_seen.items() if k[0] in wanted}
 
     async def _poll_due(self) -> None:
-        wanted = self._teams()
-        self._forget_unwanted(wanted)
-        for league in sorted(wanted):
-            if self._due(league, wanted[league]) <= self._clock.monotonic():
-                await self._poll(league)
+        """Poll every league that is due, looking again after each fetch: a league can fall due while another's
+        fetch is in flight. Each poll records its attempt, so a league is never due again at once."""
+        while True:
+            wanted = self._teams()
+            self._forget_unwanted(wanted)
+            now = self._clock.monotonic()
+            due = next((lg for lg in sorted(wanted) if self._due(lg, wanted[lg]) <= now), None)
+            if due is None:
+                break
+            await self._poll(due)
         now = self._clock.monotonic()
         self._final_seen = {k: v for k, v in self._final_seen.items() if now - v < LINGER_S}
 
