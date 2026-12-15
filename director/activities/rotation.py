@@ -6,12 +6,15 @@ place in the list. Any change of compact restarts the timer, and so does the set
 so the first rotation always comes a full interval after there is something to rotate to.
 
 `advance` and `due` are pure; `CompactRotation` holds the one state a board's feeds share, so every feed shows the
-same compact. `advance` is idempotent for the same inputs, so whichever feed looks first moves it for all.
+same compact. `advance` is idempotent for the same inputs, so whichever feed looks first moves it for all. Feeds look from render
+threads as well as the loop, so a look is atomic under a lock.
 """
 
 from __future__ import annotations
 
 import math
+import threading
+from contextlib import AbstractContextManager
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -69,7 +72,9 @@ class CompactRotation:
     """The rotation one board's feeds share. `monotonic` times it (None: the frame's wall time, for previews);
     `interval_s` is read on every look, so a settings change applies at once."""
 
-    def __init__(self, monotonic: Callable[[], float] | None, interval_s: Callable[[], float]) -> None:
+    def __init__(self, monotonic: Callable[[], float] | None, interval_s: Callable[[], float],
+                 lock: AbstractContextManager[object] | None = None) -> None:
+        self._lock = threading.Lock() if lock is None else lock
         self._monotonic = monotonic
         self._interval_s = interval_s
         self._state = RotationState(None, 0.0)
@@ -78,10 +83,12 @@ class CompactRotation:
         return wall.timestamp() if self._monotonic is None else self._monotonic()
 
     def pick(self, candidates: Sequence[str], order: Sequence[str], wall: datetime) -> str | None:
-        """The compact to show now among `candidates`."""
-        self._state = advance(self._state, candidates, order, self._now(wall), self._interval_s())
-        return self._state.compact
+        """The compact to show now among `candidates`. Atomic: feeds pick from render threads and the loop."""
+        with self._lock:
+            self._state = advance(self._state, candidates, order, self._now(wall), self._interval_s())
+            return self._state.compact
 
     def due(self, candidates: Sequence[str], wall: datetime) -> float | None:
         """Seconds until the compact next rotates, from the state the last `pick` left."""
-        return due(self._state, candidates, self._now(wall), self._interval_s())
+        with self._lock:
+            return due(self._state, candidates, self._now(wall), self._interval_s())

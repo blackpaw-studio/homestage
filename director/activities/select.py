@@ -4,7 +4,9 @@ the rest are candidates for the compact beside it."""
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -91,14 +93,16 @@ def select(activities: Sequence[Activity], ha: EntityView, now: datetime) -> Sel
 class ReasonLog:
     """Logs why an activity can't show once each time that reason changes, not on every state update."""
 
-    def __init__(self, logger: logging.Logger = _LOGGER) -> None:
+    def __init__(self, logger: logging.Logger = _LOGGER, lock: AbstractContextManager[object] | None = None) -> None:
+        self._lock = threading.Lock() if lock is None else lock
         self._logger = logger
         self._seen: dict[str, str] = {}
 
     def observe(self, result: Selected | Inactive) -> None:
         reasons: Iterable[Reason] = result.skipped if isinstance(result, Selected) else result.reasons
         current = {r.activity_id: r.text for r in reasons}
-        for activity_id, text in current.items():
-            if self._seen.get(activity_id) != text:
-                self._logger.info("activity %s is not shown: %s", activity_id, text)
-        self._seen = current
+        with self._lock:  # observed from render threads and the loop: each change logs once
+            for activity_id, text in current.items():
+                if self._seen.get(activity_id) != text:
+                    self._logger.info("activity %s is not shown: %s", activity_id, text)
+            self._seen = current

@@ -190,3 +190,24 @@ def test_the_reason_log_speaks_for_an_entry_after_the_one_shown(caplog):
     caplog.set_level(logging.INFO)
     log.observe(select((text("a", "sensor.a"), text("b", "sensor.b")), ha, NOW))
     assert [r.getMessage() for r in caplog.records] == ["activity b is not shown: sensor.b is unavailable"]
+
+
+def test_reason_log_logs_each_change_once_across_threads() -> None:
+    import threading
+
+    from tests.fakes import SignallingLock, race
+
+    a_inside, release_a, progress = threading.Event(), threading.Event(), threading.Event()
+    lines: list[str] = []
+
+    class Logger:
+        def info(self, msg: str, *args: object) -> None:
+            lines.append(msg % args)
+            if threading.current_thread().name == "A":
+                a_inside.set()
+                release_a.wait(5.0)
+
+    log, ha = ReasonLog(Logger(), lock=SignallingLock(progress)), Ha(sensor__note=ent("unavailable"))
+    result = select((text(),), ha, NOW)
+    race(lambda: log.observe(result), lambda: log.observe(result), a_inside, release_a, progress)
+    assert len(lines) == 1
