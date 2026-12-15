@@ -58,7 +58,8 @@ class FakeRenderer:
         self.calls: list[tuple[NpState, datetime, Image.Image | None, str]] = []
         self.fail = False
 
-    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str) -> RenderResult:
+    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str,
+               icon: Image.Image | None = None) -> RenderResult:
         if self.fail:
             raise ValueError("boom")
         self.calls.append((state, now, artwork, device))
@@ -208,7 +209,7 @@ class GatedNpRenderer(FakeRenderer):
         self.threads: list[str] = []
         self._loop = loop
 
-    def render(self, state, now, *, artwork, device):
+    def render(self, state, now, *, artwork, device, icon=None):
         self.threads.append(threading.current_thread().name)
         self._loop.call_soon_threadsafe(self.entered.put_nowait, "np")
         assert self.gate.wait(DEADLOCK_GUARD_S)

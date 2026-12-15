@@ -29,6 +29,7 @@ from director.card.header.renderer import HeaderedRenderer, InnerRenderer, LiveR
 from director.card.header.source import ActivityHeader, ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, draw_np, np_inputs
+from director.card.np_render import IconSource
 from director.card.render import HaView, RenderResult
 from director.card.render_pool import RenderPool, inline_pool
 from director.card.snapshots import encode_jpeg
@@ -69,6 +70,7 @@ class NowPlayingKit:
     live: NowPlayingLive
     renderer: Callable[[], NpRenderer]
     preview: NpRenderer
+    icons: IconSource | None = None  # the apps' icons; loop-only, read while gathering a frame's inputs
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,7 @@ class CardKit:
         playing = self._now_playing(source_id)
         if playing is not None:
             source, np = playing
-            deps = NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock, self.pool)
+            deps = NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock, self.pool, np.icons)
             return NowPlayingFeed(source.now_playing.key, deps)
         source, current = self._card(source_id)
         return CardFeed(source, replace(self._deps(current), renderer=clocked(self._feed_renderer(), source.clock)))
@@ -230,7 +232,7 @@ class CardKit:
                 raise LookupError("Now Playing has no history to replay")
             source, np = playing
             renderer = clocked(np.preview, source.clock)
-            inputs = np_inputs(NpFeedDeps(renderer, np.live, self.clock), source.now_playing.key)
+            inputs = np_inputs(NpFeedDeps(renderer, np.live, self.clock, icons=np.icons), source.now_playing.key)
             return (await self._preview_render(partial(draw_np, renderer, inputs))).image
         source, current = self._card(source_id)
         first = await self._preview_render(self._frame_job(source_id, picture, view=view, now=now))

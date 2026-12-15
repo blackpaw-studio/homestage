@@ -400,8 +400,8 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
         return with_header(CardRenderer(1088, tz), tz)
 
     renderer = new_renderer()
-    np_kit = NowPlayingKit(live=hub, renderer=lambda: with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz),
-                           preview=with_header(NowPlayingRenderer(1088, tz, icons.icon_for), tz))
+    np_kit = NowPlayingKit(live=hub, renderer=lambda: with_header(NowPlayingRenderer(1088, tz), tz),
+                           preview=with_header(NowPlayingRenderer(1088, tz), tz), icons=icons.icon_for)
 
     def test_card_info() -> TestCardInfo | None:
         runtime = slot.current

@@ -75,7 +75,7 @@ class NpInner:
     def __init__(self) -> None:
         self.busy = 0
 
-    def render(self, state, now, *, artwork, device):
+    def render(self, state, now, *, artwork, device, icon=None):
         animating = self.busy > 0
         self.busy = max(0, self.busy - 1)
         return RenderResult(Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)), None, (), animating=animating)

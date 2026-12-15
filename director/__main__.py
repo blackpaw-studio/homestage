@@ -293,8 +293,9 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
-        renderer=lambda: with_header(NowPlayingRenderer(size, zone(), icons), zone(), board, clock, logos, rotation),
-        preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz, icons), tz), where))
+        renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation),
+        preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
+        icons=icons)
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
                    panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,

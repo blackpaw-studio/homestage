@@ -100,13 +100,13 @@ def test_a_portrait_poster_fills_the_frame_with_no_empty_band_on_its_left() -> N
 def test_the_resolved_icon_is_drawn_and_a_missing_one_draws_nothing() -> None:
     red = Image.new("RGB", (512, 512), (220, 30, 30))
     icons: dict[str, Image.Image] = {}
-    renderer = NowPlayingRenderer(SIZE, TZ, icons=icons.get)
+    renderer = NowPlayingRenderer(SIZE, TZ)
     bare = replace(NP_SCENES["np-noart"].state, app_id="com.example.player", app_name="Example+")
-    first = renderer.render(bare, NOW, artwork=None, device=DEVICE)
+    first = renderer.render(bare, NOW, artwork=None, device=DEVICE, icon=icons.get(bare.app_id))
     assert not [op for op in layout_now_playing(first.content, *metrics(2.0)).static if type(op).__name__ == "Icon"]
     assert ImageChops.difference(first.image, reference(first, None, icons=icons.get)).getbbox() is None
     icons["com.example.player"] = red  # the lookup finished: the next frame shows the icon
-    second = renderer.render(bare, NOW, artwork=None, device=DEVICE)
+    second = renderer.render(bare, NOW, artwork=None, device=DEVICE, icon=icons.get(bare.app_id))
     icon = next(op for op in layout_now_playing(second.content, *metrics(2.0)).static if type(op).__name__ == "Icon")
     middle = (round(icon.x + icon.side / 2), round(icon.y + icon.side / 2))
     assert second.image.getpixel(middle) == (220, 30, 30)

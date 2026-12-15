@@ -26,7 +26,8 @@ from PIL import Image
 
 from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S, to_next_minute, wait_dirty
 from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
-from director.card.np_layout import APP_FALLBACK
+from director.card.np_layout import APP_FALLBACK, shows_media
+from director.card.np_render import IconSource, icon_image
 from director.card.render import RenderResult
 from director.card.render_pool import RenderLane, RenderPool, RenderRefused, inline_pool
 from director.clock import Clock
@@ -37,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 
 class NpRenderer(Protocol):
     def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None,
-               device: str) -> RenderResult: ...
+               device: str, icon: Image.Image | None = None) -> RenderResult: ...
 
 
 class NowPlayingLive(Protocol):
@@ -58,6 +59,7 @@ class NpFeedDeps:
     live: NowPlayingLive
     clock: Clock
     pool: RenderPool = field(default_factory=inline_pool, compare=False)
+    icons: IconSource | None = None  # loop-only: read in np_inputs, never on a render thread
 
 
 def to_next_second(state: NpState, now: datetime) -> float:
@@ -76,18 +78,22 @@ class NpInputs:
     now: datetime
     artwork: Image.Image | None
     device: str
+    icon: Image.Image | None = None
 
 
 def np_inputs(deps: NpFeedDeps, device_id: str) -> NpInputs:
-    """The service's current state for `device_id`; a missing device waits. Runs on the loop."""
+    """The service's current state for `device_id`; a missing device waits. Runs on the loop: the artwork cache
+    and the icon resolver (which may queue a fetch) are loop-only. The icon is looked up only while an item is
+    on screen, as the renderer draws it."""
     live = deps.live
-    return NpInputs(live.state(device_id) or NpState(), deps.clock.now(), live.artwork(device_id),
-                    live.name(device_id) or APP_FALLBACK)
+    state = live.state(device_id) or NpState()
+    icon = icon_image(deps.icons, state.app_id) if shows_media(state) else None
+    return NpInputs(state, deps.clock.now(), live.artwork(device_id), live.name(device_id) or APP_FALLBACK, icon)
 
 
 def draw_np(renderer: NpRenderer, inputs: NpInputs) -> RenderResult:
     """One frame from `inputs`. Safe on a render thread."""
-    return renderer.render(inputs.state, inputs.now, artwork=inputs.artwork, device=inputs.device)
+    return renderer.render(inputs.state, inputs.now, artwork=inputs.artwork, device=inputs.device, icon=inputs.icon)
 
 
 class NowPlayingFeed:
