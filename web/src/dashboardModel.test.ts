@@ -363,4 +363,62 @@ describe('a weather rule that plays', () => {
     expect(matching.meta).toBe('The weather matched at 2:00 PM and still does.');
     expect(play('hold').meta).toBe('The weather stopped matching. The show plays out its hold.');
   });
+
+  it('says what it holds until', () => {
+    expect(play('sensor').until).toEqual({ text: 'Until the alert ends', small: '· then 5 min hold' });
+    const noHold: Rule = { ...STORM, trigger: { ...STORM.trigger, hold_after_min: 0 } as Rule['trigger'] };
+    expect(derive({ state: 'playing', current: current('sensor') }, at('19:40'), { settings: { ...SETTINGS, rules: [noHold, ...SETTINGS.rules] } }).until?.small).toBeNull();
+    const rain: Rule = { ...STORM, trigger: { type: 'weather', condition: 'raining', hold_after_min: 10, max_min: null } };
+    const v = derive({ state: 'playing', current: { ...current('sensor'), max_until: at('20:30') } }, at('19:40'),
+      { settings: { ...SETTINGS, rules: [rain] } });
+    expect(v.until).toEqual({ text: 'Until the rain stops', small: '· then 10 min hold · 3:30 PM at the latest' });
+  });
+});
+
+describe('an idle weather rule', () => {
+  const STORM: Rule = {
+    id: 'storm', name: 'Storm', enabled: true, source_id: 'camera', active_hours: null,
+    trigger: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null },
+  };
+  const settings = { ...SETTINGS, rules: [STORM, GOLDEN] };
+  const idle = (s: Partial<Status>, over: Partial<DashContext> = {}) =>
+    derive({ rules: [{ rule_id: 'storm', at: null }, { rule_id: 'golden-hour', at: at('20:43') }], ...s }, at('19:40'),
+      { settings, ...over });
+
+  it('is waited on, ahead of the next timed show', () => {
+    const v = idle({});
+    expect(v.headline).toEqual({ kind: 'text', text: 'Waiting on the weather' });
+    expect(routeText(v.line)).toBe('Storm → Camera');
+    expect(v.meta).toBe('Plays when a Severe-or-worse alert is issued. After that, Golden hour today at 3:43 PM.');
+  });
+
+  it('can’t be waited on when the alert feed doesn’t cover the location', () => {
+    expect(idle({ weather: { alerts: 'not_covered', rain: 'ok' } }).headline)
+      .toEqual({ kind: 'text', text: 'Next show today at 3:43 PM' });
+  });
+
+  it('a rain rule still waits while the alert feed is down', () => {
+    const rain: Rule = { ...STORM, trigger: { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null } };
+    const v = idle({ weather: { alerts: 'not_covered', rain: 'ok' } }, { settings: { ...SETTINGS, rules: [rain, GOLDEN] } });
+    expect(v.headline).toEqual({ kind: 'text', text: 'Waiting on the weather' });
+  });
+
+  it('an extreme alert rule reads “an Extreme alert”', () => {
+    const extreme: Rule = { ...STORM, trigger: { ...STORM.trigger, min_severity: 'extreme' } as Rule['trigger'] };
+    expect(idle({}, { settings: { ...SETTINGS, rules: [extreme, GOLDEN] } }).meta)
+      .toContain('Plays when an Extreme alert is issued.');
+  });
+
+  it('a rain rule is not waited on while the rain provider is down, and says why', () => {
+    const rain: Rule = { ...STORM, trigger: { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null } };
+    const v = idle({ weather: { alerts: 'ok', rain: 'waiting' } }, { settings: { ...SETTINGS, rules: [rain, GOLDEN] } });
+    expect(v.headline).toEqual({ kind: 'text', text: 'Next show today at 3:43 PM' });
+    expect(v.notice?.title).toBe('No rain data right now');
+  });
+
+  it('is not waited on outside its active hours', () => {
+    const night: Rule = { ...STORM, active_hours: { start: '22:00', end: '23:00' } };
+    expect(idle({}, { settings: { ...SETTINGS, rules: [night, GOLDEN] } }).headline)
+      .toEqual({ kind: 'text', text: 'Next show today at 3:43 PM' });
+  });
 });
