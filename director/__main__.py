@@ -9,7 +9,9 @@ import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,6 +35,7 @@ from director.app_icons.uploads import IconUploads
 from director.card import CARD_SIZE_DEFAULT
 from director.card.feed import Renderer
 from director.card.render import CardRenderer
+from director.card.render_pool import RenderPool, inline_pool
 from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
@@ -45,6 +48,7 @@ from director.card.snapshots import CardSnapshots
 from director.card.tiles import TileCache, http_fetch
 from director.api_v2 import ApiV2, install_v2
 from director.clock import Clock, SystemClock
+from director.render_monitor import RenderMonitor
 from director.api_apple_tv import install_apple_tvs
 from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
@@ -91,6 +95,7 @@ _LOGGER = logging.getLogger("director")
 EXIT_CONFIG = 2
 DEFAULT_WEB_ROOT = "/app/web"
 VERSION_ENV = "HOMEVIEW_VERSION"
+RENDER_WORKERS = 2  # card renders in parallel: two feeds at once, or a feed and a preview
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -252,11 +257,12 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
                    icons: IconSource | None = None, images: HaImages | None = None,
                    camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None,
-                   location: LocationSource | None = None) -> CardKit:
+                   location: LocationSource | None = None, pool: RenderPool | None = None) -> CardKit:
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures. `virtual` maps a
     reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only. `location`
     is the home as it is now (default: the config's): every renderer, feed and preview takes its zone from it when
-    it is built, and the shared previews rebuild when it moves."""
+    it is built, and the shared previews rebuild when it moves. `pool` runs every render (default: inline)."""
+    pool = inline_pool() if pool is None else pool
     where = location or (lambda: cfg.location)
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
     size = card_size(cfg).w
@@ -297,9 +303,9 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
-                   test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info),
-                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, zone, label),
-                   now_playing=np_kit, board=board)
+                   test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info, pool),
+                   hold_card=lambda label: hold_card_feed(plain_renderer(), clock, zone, label, pool),
+                   now_playing=np_kit, board=board, pool=pool)
 
 
 def data_dir(cfg: Config) -> Path:
@@ -360,6 +366,7 @@ def build_services(
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
     geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
+    pool: RenderPool | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -395,7 +402,7 @@ def build_services(
                        lambda: settings.current().weather,
                        lambda: wants(settings.current(), WEATHER_RAIN))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain}, location=location)
+                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain}, location=location, pool=pool)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
@@ -456,7 +463,21 @@ def build_services(
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
                 version: str | None = None) -> None:
-    services = build_services(cfg, boot, SystemClock(), web_root, version or resolve_version())
+    clock = SystemClock()
+    # Card rendering runs here, off the loop; image decodes keep the default executor.
+    executor = ThreadPoolExecutor(max_workers=RENDER_WORKERS, thread_name_prefix="render")
+    monitor = RenderMonitor(clock)
+    try:
+        await _serve(cfg, boot, web_root, version, clock, RenderPool(executor, record=monitor.record), monitor)
+    finally:  # after every feed has stopped and drained its lane
+        await asyncio.get_running_loop().run_in_executor(
+            None, partial(executor.shutdown, wait=True, cancel_futures=True))
+    _LOGGER.info("stopped")
+
+
+async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version: str | None, clock: Clock,
+                 pool: RenderPool, monitor: RenderMonitor) -> None:
+    services = build_services(cfg, boot, clock, web_root, version or resolve_version(), pool=pool)
     runner = services.runner
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -472,17 +493,17 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
     alerts_task = asyncio.create_task(services.alerts.run())
     rain_task = asyncio.create_task(services.rain.run())
     seed_task = asyncio.create_task(services.seed())  # once: the default Weather alerts activity
+    monitor_task = asyncio.create_task(monitor.run())
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
-        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, seed_task)
+        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, seed_task, monitor_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await services.close()
         await api_site.cleanup()
-    _LOGGER.info("stopped")
 
 
 def set_boot_client_name(runtime: ReceiverRuntime | None, environ: MutableMapping[str, str]) -> None:
