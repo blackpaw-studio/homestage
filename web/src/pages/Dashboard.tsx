@@ -208,6 +208,7 @@ function StatusCard({ view, settings, frames, busy, error, playingSourceId, onPl
           frames={frames}
           primary={controls.playPrimary}
           disabled={!controls.play || busy !== null}
+          blockedReason={controls.playBlockedReason}
           busy={busy === 'play'}
           activeId={playingSourceId}
           onPick={onPlay}
@@ -225,13 +226,15 @@ interface PlayMenuProps {
   readonly frames: Frames;
   readonly primary: boolean;
   readonly disabled: boolean;
+  /** Why Play now is off (setup not done); shown as a tooltip and as helper text. */
+  readonly blockedReason: string | null;
   readonly busy: boolean;
   readonly activeId: string | null;
   readonly onPick: (sourceId: string) => void;
 }
 
 /** Play now always opens the source menu; choosing a source starts it at once. */
-function PlayMenu({ settings, frames, primary, disabled, busy, activeId, onPick }: PlayMenuProps) {
+function PlayMenu({ settings, frames, primary, disabled, blockedReason, busy, activeId, onPick }: PlayMenuProps) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -270,10 +273,13 @@ function PlayMenu({ settings, frames, primary, disabled, busy, activeId, onPick 
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled || sources.length === 0}
+        title={blockedReason ?? undefined}
+        aria-describedby={blockedReason ? 'play-blocked' : undefined}
         onClick={() => setOpen(!open)}
       >
         {Icon.play()}Play now<span class="caret">{Icon.caret()}</span>
       </button>
+      {blockedReason ? <p class="menu-wrap__hint" id="play-blocked">{blockedReason}</p> : null}
       {open ? (
         <div class="menu" role="menu" aria-label="Play a source now">
           <div class="menu__head">Play a source now</div>
