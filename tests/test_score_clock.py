@@ -86,7 +86,9 @@ TRACKER = [
     (dict(sport="hockey", league="NHL", quarter=3, clock="12:41"), ("P3", "12:41")),
     (dict(sport="hockey", league="NHL", quarter=4, clock="2:00"), ("OT", "2:00")),
     (dict(sport="baseball", league="MLB", quarter=9, clock="Top 9th"), ("▲9", "")),
-    (dict(sport="basketball", league="NCAAM", quarter=2, clock="8:12 - 2nd"), ("H2", "8:12")),
+    (dict(sport="basketball", league="NCAAM", quarter=2, clock="12:34 - 2nd Half"), ("H2", "12:34")),
+    (dict(sport="basketball", league="NCAAM", quarter=1, clock="End of 1st Half"), ("END H1", "")),
+    (dict(sport="basketball", league="NCAAM", quarter=2, clock="End of 2nd Half"), ("END H2", "")),
     (dict(sport="basketball", league="NCAAM", quarter=3, clock="4:00 - OT"), ("OT", "4:00")),
     # the league alone is enough
     (dict(league="NHL", quarter=2, clock="12:41 - 2nd"), ("P2", "12:41")),

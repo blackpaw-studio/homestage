@@ -39,8 +39,9 @@ LEAGUES = {"nba": BASKETBALL, "wnba": BASKETBALL, "ncaaw": BASKETBALL, "ncaam": 
 
 _CLOCK = r"\d{1,2}:\d{2}(?:\.\d)?|\d{1,2}\.\d"
 _PLAIN_CLOCK = re.compile(rf"^(?:{_CLOCK})$")
-_LIVE_DETAIL = re.compile(rf"^(?P<clock>{_CLOCK}) - (?P<period>\S+)$")
-_END_OF = re.compile(r"^End of (?P<period>\S+)$", re.I)
+_PERIOD_WORD = r"(?: Half| Qtr| Quarter| Period)?"  # ESPN's college `2nd Half`
+_LIVE_DETAIL = re.compile(rf"^(?P<clock>{_CLOCK}) - (?P<period>\S+){_PERIOD_WORD}$")
+_END_OF = re.compile(rf"^End of (?P<period>\S+){_PERIOD_WORD}$", re.I)
 _INNING = re.compile(r"^(?P<half>Top|Bot|Bottom|Mid|Middle|End) (?P<n>\d{1,2})(?:st|nd|rd|th)$", re.I)
 _ORDINAL = re.compile(r"^(?P<n>\d{1,2})(?:st|nd|rd|th)$", re.I)
 _OVERTIME = re.compile(r"^(?P<k>\d?)OT$", re.I)
