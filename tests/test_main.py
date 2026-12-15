@@ -1,5 +1,7 @@
 """Entrypoint argument handling."""
 
+import os
+
 import pytest
 import yaml
 
@@ -885,3 +887,25 @@ async def test_a_weather_rule_reads_the_rain_the_poller_serves(aiohttp_client, t
     poller.cancel()
     await asyncio.gather(poller, return_exceptions=True)
     await services.close()
+
+
+# ---- MediaRemote registration is the director's own business -------------------
+
+def test_startup_turns_mediaremote_registration_on(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AIRPLAY_MR_REGISTER", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump(VALID))
+    assert main(["--config", str(path)]) == 2  # stops at the missing credentials, not at the MR check
+    err = capsys.readouterr().err
+    assert "credentials" in err and "AIRPLAY_MR_REGISTER" not in err
+    assert os.environ["AIRPLAY_MR_REGISTER"] == "1"
+
+
+def test_explicit_mediaremote_off_is_still_a_hard_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "0")
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump({k: v for k, v in VALID.items() if k != "device"}))  # wizard boot: no credentials needed
+    assert main(["--config", str(path)]) == 2
+    assert "AIRPLAY_MR_REGISTER=1 is required" in capsys.readouterr().err

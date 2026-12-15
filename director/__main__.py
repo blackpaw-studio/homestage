@@ -92,7 +92,7 @@ from director import receiver_store
 from director.remuxer import Remuxer
 from director.runner import Runner
 from director.weather_rules import WeatherReaders, wants
-from director.sender import CLIENT_NAME_ENV, Sender, SenderConfigError, check_environment
+from director.sender import CLIENT_NAME_ENV, Sender, SenderConfigError, check_environment, ensure_mr_register
 from director.settings_store import SettingsStore
 from director.snapshot import FrameGrabber, SnapshotCache
 from director.state_store import StateStore
@@ -549,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.debug:
         parser.error("--debug is not supported: pyatv debug logs include pairing material")
     _configure_logging()
+    ensure_mr_register()
     try:
         cfg = load_config(args.config)
         if args.check_config:
