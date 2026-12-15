@@ -52,6 +52,6 @@ C_LEAD = 38  # glyph ink (or a score's crest or numerals) from the compact's lef
 C_TRAIL = 42  # value ink to the compact's right end
 C_GAP = 12  # glyph → value
 C_VALUE = BODY  # the compact's value: the pair title's size, semibold
-C_SCORE_PX = 48  # a compact score's numerals, bold
+C_SCORE_PX = 53  # a compact score's numerals, bold
 C_MINIMAL = SYMBOL  # the glyph-only compact: a circle with the lone island's symbol
 TRUNCATE_FLOOR = 0.8  # a pair title may lose at most a fifth of its width to keep the compact's value
