@@ -19,6 +19,21 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
+- Camera pop-up: a rule trigger, `ha_event`, shows a source for 10 to 600 seconds (30 by default) when a
+  Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, then returns to what was
+  playing. The setup gallery adds *Doorbell* and *Someone at the camera* topics that use it.
+- Setup gallery (`#/gallery`): ready-made cards and rules in a few taps, from the Dashboard, Activities
+  or Rules page. Topics: My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings.
+- Built-in ESPN sports scores for the NBA, NFL, MLB, NHL and WNBA, with a "team game is live" rule
+  trigger (`sports`) that plays a source only while the game is live.
+- Weather rule trigger (`weather`): an NWS alert at or above a severity, rain now, or rain within 5 to
+  60 minutes, with no Home Assistant needed.
+- Built-in rain nowcast from Open-Meteo, or Pirate Weather with a key, as the virtual `weather.rain`
+  entity. The home location is editable live in Settings.
+- Compact activities: two live activities can show at once.
+- Built-in NWS weather alerts live activity.
+- `duration_min` on `POST /play-now`, so a Home Assistant push sets how long a source stays up.
+
 - Rotation intervals down to 15 seconds. Settings → Rotation interval is now a preset picker (15 s
   to 60 min); the setting is stored as `rotate_interval_s`. The dashboard counts down in seconds under two
   minutes. `/api/settings` `info` gains `rotate_interval_effective_s`.
@@ -47,6 +62,15 @@ All notable changes to HomeStage are listed here. The format follows
 - A stream can carry an overlay card: a progress card drawn as a frosted panel over the live video,
   with the clock, kept current from Home Assistant. The source editor has a URL / Camera entity
   choice and an "Overlay card" section.
+
+### Fixed
+
+- A team whose colours are all too dark gets the neutral colour, and the score card uses a
+  sport-aware period label and a bare game clock.
+- Settings saves are blocked while the settings file is unreadable, so a bad read can't overwrite it.
+- RTSP camera judder (camera timestamps are kept) and an RTSP read timeout.
+- The header island always paints its rest frame after a transition.
+- Cards render off the event loop, so a slow card no longer stalls the stream.
 
 ## [0.1.0] - 2026-12-09
 

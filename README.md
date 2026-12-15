@@ -24,8 +24,9 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   washer, an oven or a print job with its end time and a bar, optionally over a camera snapshot.
 - **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
   artwork, title, series and episode, an app icon and progress.
-- **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state or what the
-  Apple TV or a Home Assistant media player is playing. They run in priority order, and the top rule that matches plays.
+- **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state, what the
+  Apple TV or a Home Assistant media player is playing, weather alerts and rain, a team's live game,
+  or a Home Assistant event such as a doorbell press. They run in priority order, and the top rule that matches plays.
 - **Comes with a web UI.** It has a setup wizard that pairs the HomeView, a dashboard with Play now
   and Skip today, editors for rules and sources, and a card preview that can replay a past
   activation from Home Assistant history.
@@ -46,16 +47,16 @@ The dashboard shows the camera preview, the next show and the rules coming up:
 
 ![Web UI dashboard: camera preview, next show, and the rules up next](docs/images/ui-dashboard.png)
 
+The setup gallery adds ready-made cards and rules in a few taps: pick a topic, answer the one or two things it asks, and Add. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`. Here, a team's live score plus the camera while their game is on:
+
+![Setup gallery topic page for My team, with the camera switch on](docs/images/ui-gallery.png)
+
 <details>
-<summary>More of the web UI: rules, the setup gallery, a card source and the setup wizard</summary>
+<summary>More of the web UI: rules, a card source and the setup wizard</summary>
 
 Rules run in priority order:
 
 ![Rules list in priority order](docs/images/ui-rules.png)
-
-The setup gallery adds ready-made cards and rules in a few taps: pick a topic, answer the one or two things it asks, and Add. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`. Here, a team's live score plus the camera while their game is on:
-
-![Setup gallery topic page for My team, with the camera switch on](docs/images/ui-gallery.png)
 
 A card source previews the card exactly as the HomeView will show it, here a progress card for a washer:
 
@@ -75,10 +76,11 @@ the UI shots come from the e2e test server's fake devices. `scripts/readme-cards
 ## Requirements
 
 - An Apple HomeView on the same LAN as the machine that runs HomeStage.
-- Docker on Linux. The images are `linux/amd64` and `linux/arm64`. The compose file uses host
-  networking, because the HomeView fetches the stream from HomeStage's own LAN address. Running
-  from source instead needs Python 3.12 with [uv](https://docs.astral.sh/uv/), `ffmpeg`, and
-  Node 22 to build the web UI.
+- Docker on **Linux**. The images are `linux/amd64` and `linux/arm64`. The compose file uses
+  `network_mode: host`, because the HomeView fetches the stream from HomeStage's own LAN address,
+  and host networking doesn't work the same on Docker Desktop. On macOS or Windows, run from
+  source: Python 3.12 with [uv](https://docs.astral.sh/uv/), `ffmpeg`, and Node 22 to build the
+  web UI (see below).
 - Optional:
   - a camera stream URL (HLS or RTSP);
   - Home Assistant, for state rules and cards;
@@ -101,6 +103,10 @@ source_url: https://example.com/camera/index.m3u8          # your HLS or RTSP st
 location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sun times
 ```
 
+To find the LAN address for `api.bind_ip`, run `hostname -I` on Linux (use the first one) or
+`ipconfig getifaddr en0` on a Mac (`en0` is usually Wi-Fi; try `en1` for Ethernet). It must be a
+private address, not `0.0.0.0`.
+
 Then start it:
 
 ```sh
@@ -114,6 +120,9 @@ Open `http://<api.bind_ip>:8780/`. With no receiver configured, the setup wizard
 3. **Network.** Pick the address the HomeView should stream from. The one on the HomeView's subnet
    is preselected.
 4. **Test.** HomeStage plays a test picture on the HomeView. Confirm you see it.
+5. **Play something.** Open the Dashboard and press **Play now**, or open the
+   [Gallery](#web-ui-gallery) (`#/gallery`) for ready-made cards and rules: Rain, Weather alerts,
+   My team, Now Playing, Golden hour, Mornings, Doorbell and Someone at the camera.
 
 On first start, HomeStage turns `source_url` and `window` into a **Camera** source and a
 **Golden hour** rule. With the example values, it plays from 45 minutes before sunset to 15 minutes
@@ -161,7 +170,7 @@ A source is what plays. There are three kinds:
 
 ### Rules
 
-A rule plays one source while its trigger matches. There are four triggers:
+A rule plays one source while its trigger matches. There are seven triggers:
 
 | Trigger | Matches |
 | --- | --- |
@@ -169,6 +178,9 @@ A rule plays one source while its trigger matches. There are four triggers:
 | Schedule | Chosen weekdays, between two times. |
 | Home Assistant state | While an entity equals a value, or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
 | Now Playing | While an Apple TV or a Home Assistant media player plays, in any app or in the apps you pick. |
+| Weather | While an NWS alert at or above a severity (moderate, severe or extreme) is active, while it is raining, or while rain is due within 5 to 60 minutes. See [Weather alerts and rain](#weather-alerts-and-rain). |
+| Sports | While a team you pick is playing a live game. See [Sports scores](#sports-scores). |
+| Camera / event pop-up | When a Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, for 10 to 600 seconds (30 by default). See [Camera pop-up](#camera-pop-up). |
 
 Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
 the next rule that still matches takes over. If someone stops the show on the HomeView, or another
@@ -182,7 +194,7 @@ as `retry` (or Settings) sets.
   rules always win, wherever they sit in the list.
 - **Rotate** rules share the screen. When two or more rotating rules match and no take-over rule does,
   each plays for one slot, in list order, then the next takes its turn, wrapping round. The slot
-  length is **Settings → Rotation interval** (1 to 60 minutes, 5 by default). A lone rotating rule
+  length is **Settings → Rotation interval** (15 seconds to 60 minutes, 5 minutes by default). A lone rotating rule
   plays like any other rule.
 
 Rotation details:
@@ -229,6 +241,43 @@ no tile, over a neutral glow.
   (64 to 2048 px, up to 1 MiB) to replace an icon, or remove the upload to go back to the lookup.
   A Home Assistant player that doesn't report a bundle id (`app_id`) is listed under its own name
   and takes an upload. It is never looked up.
+
+### Weather alerts and rain
+
+Neither needs Home Assistant. A fresh install seeds a **Weather alerts** activity and a **Rain**
+activity (see [Built-in rain](#built-in-rain)), and a **Weather** rule trigger can play a source when
+one applies:
+
+- **Alert.** An active US National Weather Service alert at or above the severity you pick
+  (default severe). NWS alerts cover the United States only.
+- **Raining** or **Rain within N minutes** (5 to 60, default 30), from the rain nowcast.
+
+Both use your home location (Settings, or `location` in the config). The gallery's *Rain* and
+*Weather alerts* topics add the activity and a rule in one step.
+
+### Sports scores
+
+A built-in score activity follows a team with no Home Assistant, using ESPN's public scoreboard.
+Teams come from the NBA, NFL, MLB, NHL and WNBA, and are identified as
+`sports.<league>_<ESPN team id>`, such as `sports.nba_18`. The card shows the live score beside the
+clock while the team plays, then the final. A **Sports** rule trigger plays a source (the camera, say)
+only while that team's game is live, and ends the moment it stops. The gallery's *My team* topic sets
+up both: pick a team, and optionally the camera while their game is on.
+
+### Camera pop-up
+
+An **event** trigger shows a source for a short time when something happens, then goes back to
+whatever was playing. It watches a Home Assistant `event.*` entity (optionally only for chosen
+`event_type` values, such as `person`) or a `binary_sensor.*` turning on. It needs Home Assistant.
+The gallery has two ready-made versions, which add a camera source and the rule:
+
+- **Doorbell.** Pick the camera and the doorbell entity.
+- **Someone at the camera.** Pick the camera and its person-detection `event.*` entity.
+
+### Web UI gallery
+
+The gallery adds ready-made cards and rules in a few taps. Open it from the Dashboard, Activities
+or Rules page, or at `#/gallery`.
 
 ### Home Assistant
 
@@ -305,7 +354,9 @@ The old `rotate_interval_min` is still accepted on PUT and converted (sending bo
 
 ### Managing the receiver from the config file
 
-The wizard is the easy path. To pin the receiver in the config instead, set `device` and
+The wizard is the easy path, and the one to use. Pairing by hand with `device` and
+`HOMEVIEW_CREDS_FILE` needs a source checkout (`./setup.sh`), because it uses the patched
+`atvremote` from the `.venv`. To pin the receiver in the config instead, set `device` and
 `hls.bind_ip`, and pair by hand with the patched `atvremote`. Stock pyatv omits a header that the
 HomeView needs before it shows a code.
 
@@ -348,6 +399,21 @@ rest_command:
         source_id: camera
         duration_min: 2
 ```
+
+To check it from a shell first (use your `api.bind_ip` and the id of one of your sources; with no
+body it plays the default source for the default length):
+
+```sh
+curl -X POST http://192.168.1.10:8780/play-now \
+  -H 'Content-Type: application/json' \
+  -d '{"source_id": "camera", "duration_min": 2}'
+# {"ok": true, "status": {...}}
+```
+
+Errors come back as `{"error": "<code>"}`: `unknown_source` (404), `no_source` and
+`receiver_not_ready` (409), `bad_body` or `bad_json` (400). A request whose Host isn't allowed gets
+`403 {"error": "forbidden_host"}`, for example when you call it by a hostname or address that
+isn't in the list.
 
 The URL's `host:port` must be in `allowed_hosts`, or the request is refused. By default that list already
 includes `api.bind_ip:port`, plus `localhost` and `127.0.0.1` on the same port.
