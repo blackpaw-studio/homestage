@@ -1,0 +1,220 @@
+// The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
+// There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
+// New items carry `id: null` and are appended, so nothing already saved is touched.
+import type { Activity, PlayerKey, Rule, RulesSettings, Source, SunTrigger } from './api';
+import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, sportsEntity, type SportsLeague } from './activitiesForm';
+import { MAX_NAME_LENGTH } from './formRules';
+import { DEFAULT_HOLD_MIN, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
+import { MAX_SOURCES } from './sourceForm';
+
+/** Which pickers a recipe's card shows. */
+export type InputKind = 'team' | 'player' | 'source' | 'window';
+export type RecipeGroup = 'Cards' | 'Rules';
+
+export interface TeamPick { readonly league: SportsLeague; readonly id: string; readonly name: string }
+
+export interface GalleryInputs {
+  readonly team: TeamPick | null;
+  readonly player: PlayerKey | null;
+  /** A saved source's id. */
+  readonly source: string | null;
+  /** 24-hour "HH:MM". */
+  readonly start: string;
+  readonly end: string;
+}
+
+export type BuildResult = { readonly settings: RulesSettings } | { readonly blocked: string };
+
+export interface Recipe {
+  readonly id: string;
+  readonly title: string;
+  readonly blurb: string;
+  readonly group: RecipeGroup;
+  readonly inputs: readonly InputKind[];
+  /** Can be added again (another team, another window); never shown as "Added". */
+  readonly repeatable: boolean;
+  /** How many of each list it appends to, for the capacity check. */
+  readonly adds: Readonly<{ activities?: number; sources?: number; rules?: number }>;
+  /** Already in the settings (for Now Playing, for the selected player). */
+  readonly added: (settings: RulesSettings, inputs?: GalleryInputs) => boolean;
+  readonly build: (settings: RulesSettings, inputs: GalleryInputs) => BuildResult;
+}
+
+export interface GalleryContext {
+  /** Apple TVs and Home Assistant media players a Now Playing recipe can use. */
+  readonly players: readonly PlayerKey[];
+  readonly haConnected: boolean;
+}
+
+export const DEFAULT_WINDOW = { start: '07:00', end: '09:00' } as const;
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const;
+const NOW_PLAYING_NAME = 'Now Playing';
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** The server reserves this id for the web UI's create routes (director/settings.py NEW_ID). */
+const RESERVED_IDS: readonly string[] = ['new'];
+const SLUG_BASE_MAX = 60 - 4; // director/rules.py SLUG_MAX less the room for a "-NN" suffix
+
+const LIST_LIMITS = {
+  activities: { max: MAX_ACTIVITIES, noun: 'Activities' },
+  sources: { max: MAX_SOURCES, noun: 'Sources' },
+  rules: { max: MAX_RULES, noun: 'Rules' },
+} as const;
+type ListName = keyof typeof LIST_LIMITS;
+const LIST_ORDER: readonly ListName[] = ['activities', 'sources', 'rules'];
+
+const listOf = (s: RulesSettings, name: ListName): readonly unknown[] => s[name] ?? [];
+const NO_SOURCE = 'Add a source first: a rule needs something to play.';
+const NO_PLAYER = 'Pair an Apple TV in Settings or connect Home Assistant to use this.';
+
+/** The id the server will give a new item named `name` (director/rules.py slugify), for ASCII names. */
+export function predictNewId(name: string, taken: readonly string[], fallback = 'item'): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, SLUG_BASE_MAX).replace(/^-+|-+$/g, '') || fallback;
+  const used = new Set([...taken, ...RESERVED_IDS]);
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
+const sourceIds = (s: RulesSettings): string[] => s.sources.flatMap((src) => (src.id === null ? [] : [src.id]));
+
+/** The source a rule recipe starts on: the first stream (camera), else the first source of any kind. */
+export function defaultSource(s: RulesSettings): string | null {
+  const saved = s.sources.filter((src) => src.id !== null);
+  return (saved.find((src) => src.kind === 'stream') ?? saved[0])?.id ?? null;
+}
+
+export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
+  team: null, player: players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
+});
+
+const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
+
+const full = (s: RulesSettings, adds: Recipe['adds']): string | null => {
+  const name = LIST_ORDER.find((n) => listOf(s, n).length + (adds[n] ?? 0) > LIST_LIMITS[n].max);
+  return name ? `${LIST_LIMITS[name].noun} are full (${LIST_LIMITS[name].max}). Remove one to add this.` : null;
+};
+
+/** Why a recipe can't be added to these settings at all, whatever the inputs; null when it can. */
+export function blockedReason(s: RulesSettings, recipe: Recipe, ctx: GalleryContext): string | null {
+  const reason = full(s, recipe.adds);
+  if (reason) return reason;
+  if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
+  if (recipe.inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
+  return null;
+}
+
+/** What `build` can know without the player list: capacity, then each input the recipe asks for. */
+function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): string | null {
+  const reason = full(s, recipe.adds);
+  if (reason) return reason;
+  if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
+  if (recipe.inputs.includes('team') && inputs.team === null) return 'Pick a team.';
+  if (recipe.inputs.includes('player') && inputs.player === null) return 'Pick a player.';
+  if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
+  if (recipe.inputs.includes('window')) {
+    if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';
+    if (inputs.start === inputs.end) return 'Start and end must differ.';
+  }
+  return null;
+}
+
+const append = <K extends 'activities' | 'sources' | 'rules'>(s: RulesSettings, key: K, items: readonly NonNullable<RulesSettings[K]>[number][]): RulesSettings =>
+  ({ ...s, [key]: [...(s[key] ?? []), ...items] });
+
+const newActivity = (name: string, entity: string, template: Activity['template']): Activity =>
+  ({ id: null, name, enabled: true, entity, template, active_when: null });
+
+const newRule = (name: string, source_id: string, trigger: Rule['trigger']): Rule =>
+  ({ id: null, name, enabled: true, source_id, trigger, active_hours: null, mode: 'takeover' });
+
+const hasActivity = (entity: string) => (s: RulesSettings): boolean => (s.activities ?? []).some((a) => a.entity === entity);
+
+const GOLDEN_HOUR = DEFAULT_TRIGGERS.sun as SunTrigger;
+const isGoldenHour = (r: Rule): boolean =>
+  r.trigger.type === 'sun' && r.trigger.event === GOLDEN_HOUR.event
+  && r.trigger.start_offset_min === GOLDEN_HOUR.start_offset_min && r.trigger.end_offset_min === GOLDEN_HOUR.end_offset_min;
+
+const samePlayer = (a: PlayerKey, b: PlayerKey): boolean =>
+  a.device_id !== undefined ? a.device_id === b.device_id : a.entity_id === b.entity_id;
+
+/** Builds a recipe from a `build` that only runs once its inputs are known to be present. */
+const recipe = (
+  def: Omit<Recipe, 'build' | 'adds'> & { readonly adds: Recipe['adds']; readonly make: (s: RulesSettings, i: GalleryInputs) => RulesSettings },
+): Recipe => {
+  const { make, ...rest } = def;
+  const self: Recipe = {
+    ...rest,
+    build: (s, inputs) => {
+      const blocked = missingInput(s, self, inputs);
+      return blocked ? { blocked } : { settings: make(s, inputs) };
+    },
+  };
+  return self;
+};
+
+// `team` and `source` are checked non-null by `missingInput` before any `make` runs.
+const teamOf = (i: GalleryInputs): TeamPick => i.team as TeamPick;
+const sourceOf = (i: GalleryInputs): string => i.source as string;
+const sportsId = (t: TeamPick): string => sportsEntity(t.league, t.id);
+
+export const RECIPES: readonly Recipe[] = [
+  recipe({
+    id: 'team-games', title: 'Team games', group: 'Cards', inputs: ['team'], repeatable: true, adds: { activities: 1 },
+    blurb: 'A live score beside the clock while your team plays, then the final.',
+    added: () => false,
+    make: (s, i) => append(s, 'activities', [newActivity(clip(teamOf(i).name, 0), sportsId(teamOf(i)), { type: 'score', note_attribute: null })]),
+  }),
+  recipe({
+    id: 'rain', title: 'Rain in the next hour', group: 'Cards', inputs: [], repeatable: false, adds: { activities: 1 },
+    blurb: 'A rain pill beside the clock when rain is on the way. No Home Assistant needed.',
+    added: hasActivity(WEATHER_RAIN),
+    make: (s) => append(s, 'activities', [newActivity('Rain', WEATHER_RAIN, DEFAULT_TEMPLATES.rain)]),
+  }),
+  recipe({
+    id: 'alerts', title: 'Severe weather alerts', group: 'Cards', inputs: [], repeatable: false, adds: { activities: 1 },
+    blurb: 'National Weather Service alerts of Moderate or worse for your home. US only.',
+    added: hasActivity(NWS_ALERTS),
+    make: (s) => append(s, 'activities', [newActivity('Weather alerts', NWS_ALERTS, { type: 'alert', min_severity: 'Moderate' })]),
+  }),
+  recipe({
+    id: 'now-playing', title: 'Now Playing', group: 'Cards', inputs: ['player'], repeatable: false, adds: { sources: 1, rules: 1 },
+    blurb: 'Show what an Apple TV or Home Assistant player is playing, while it plays.',
+    added: (s, i) => i?.player != null && s.rules.some((r) => r.trigger.type === 'now_playing' && samePlayer(r.trigger, i.player as PlayerKey)),
+    make: (s, i) => {
+      const player = i.player as PlayerKey;
+      const key: PlayerKey = player.device_id !== undefined ? { device_id: player.device_id } : { entity_id: player.entity_id as string };
+      const source: Source = { id: null, name: NOW_PLAYING_NAME, kind: 'now_playing', now_playing: key };
+      const sourceId = predictNewId(NOW_PLAYING_NAME, sourceIds(s));
+      const trigger = { type: 'now_playing', ...key, apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null } as Rule['trigger'];
+      return append(append(s, 'sources', [source]), 'rules', [newRule(NOW_PLAYING_NAME, sourceId, trigger)]);
+    },
+  }),
+  recipe({
+    id: 'rain-near', title: 'Camera when rain is near', group: 'Rules', inputs: ['source'], repeatable: true, adds: { rules: 1 },
+    blurb: 'Show a source when rain is due within 15 minutes.',
+    added: () => false,
+    make: (s, i) => append(s, 'rules', [newRule('Rain is near', sourceOf(i),
+      { type: 'weather', condition: 'rain_within', within_min: 15, hold_after_min: DEFAULT_HOLD_MIN, max_min: null })]),
+  }),
+  recipe({
+    id: 'golden-hour', title: 'Golden hour', group: 'Rules', inputs: ['source'], repeatable: false, adds: { rules: 1 },
+    blurb: 'Show a source from 45 minutes before sunset until 15 minutes after.',
+    added: (s) => s.rules.some(isGoldenHour),
+    make: (s, i) => append(s, 'rules', [newRule('Golden hour', sourceOf(i), { ...GOLDEN_HOUR })]),
+  }),
+  recipe({
+    id: 'weekday-mornings', title: 'Weekday mornings', group: 'Rules', inputs: ['source', 'window'], repeatable: true, adds: { rules: 1 },
+    blurb: 'Show a source Monday to Friday between two times.',
+    added: () => false,
+    make: (s, i) => append(s, 'rules', [newRule('Weekday mornings', sourceOf(i), { type: 'schedule', days: [...WEEKDAYS], start: i.start, end: i.end })]),
+  }),
+  recipe({
+    id: 'team-live', title: 'Team game is live', group: 'Rules', inputs: ['team', 'source'], repeatable: true, adds: { rules: 1 },
+    blurb: 'Show a source while your team’s game is on.',
+    added: () => false,
+    make: (s, i) => append(s, 'rules', [newRule(`${clip(teamOf(i).name, 5)} game`, sourceOf(i), { type: 'sports', team: sportsId(teamOf(i)) })]),
+  }),
+];
+
+export const recipeById = (id: string): Recipe | undefined => RECIPES.find((r) => r.id === id);
