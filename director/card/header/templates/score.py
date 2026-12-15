@@ -139,6 +139,9 @@ def _status(s: Status, mid: float, cy: float, wide: bool, note: str) -> tuple[li
 
 
 def _status_of(entity: EntityData, clock: str) -> Status:
+    """`● P2` over the clock while live; `FINAL` alone once the game is over (the clock line has nothing to say)."""
+    if entity.state == "POST":
+        return Status("FINAL", "", False)
     live = entity.state == "IN"
     return Status(_text(entity.attributes.get("quarter"), 8) or ("LIVE" if live else entity.state), clock, live)
 

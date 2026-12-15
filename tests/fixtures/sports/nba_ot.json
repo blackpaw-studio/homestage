@@ -1,0 +1,122 @@
+{
+ "day": null,
+ "events": [
+  {
+   "competitions": [
+    {
+     "broadcast": "",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "24",
+       "order": 0,
+       "score": "111",
+       "team": {
+        "abbreviation": "SA",
+        "alternateColor": "c4ced4",
+        "color": "000000",
+        "displayName": "San Antonio Spurs",
+        "id": "24",
+        "isActive": true,
+        "location": "San Antonio",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/sa.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/sa.png",
+        "name": "Spurs",
+        "shortDisplayName": "Spurs",
+        "uid": "s:40~l:46~t:24"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:24",
+       "winner": true
+      },
+      {
+       "homeAway": "away",
+       "id": "12",
+       "order": 1,
+       "score": "106",
+       "team": {
+        "abbreviation": "LAC",
+        "alternateColor": "c8102e",
+        "color": "12173f",
+        "displayName": "LA Clippers",
+        "id": "12",
+        "isActive": true,
+        "location": "LA",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/lac.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/lac.png",
+        "name": "Clippers",
+        "shortDisplayName": "Clippers",
+        "uid": "s:40~l:46~t:12"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:12",
+       "winner": false
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2026-12-14T00:00Z",
+     "id": "401910102",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-14T00:00Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0.0",
+      "period": 5,
+      "type": {
+       "altDetail": "OT",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final/OT",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final/OT",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:40~l:46~e:401910102~c:401910102"
+    }
+   ],
+   "date": "2026-12-14T00:00Z",
+   "id": "401910102",
+   "name": "LA Clippers at San Antonio Spurs",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "LAC @ SA",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0.0",
+    "period": 5,
+    "type": {
+     "altDetail": "OT",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final/OT",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final/OT",
+     "state": "post"
+    }
+   },
+   "uid": "s:40~l:46~e:401910102"
+  }
+ ],
+ "leagues": [
+  {
+   "abbreviation": "NBA",
+   "id": "46",
+   "name": "National Basketball Association",
+   "slug": "nba",
+   "uid": "s:40~l:46"
+  }
+ ],
+ "season": null
+}

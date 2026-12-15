@@ -17,6 +17,11 @@ export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud
 export const NWS_ALERTS = 'nws.alerts';
 /** The virtual entity the built-in rain poller serves (Open-Meteo or Pirate Weather): no Home Assistant entity needed. */
 export const WEATHER_RAIN = 'weather.rain';
+/** The leagues the built-in scores cover, in the order the League dropdown lists them (director/sports/ids.py). */
+export const SPORTS_LEAGUES = [
+  { id: 'nba', label: 'NBA' }, { id: 'nfl', label: 'NFL' }, { id: 'mlb', label: 'MLB' }, { id: 'nhl', label: 'NHL' }, { id: 'wnba', label: 'WNBA' },
+] as const;
+export type SportsLeague = (typeof SPORTS_LEAGUES)[number]['id'];
 export const ALERT_SEVERITIES: readonly AlertSeverity[] = ['Extreme', 'Severe', 'Moderate', 'Minor', 'Unknown'];
 export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   rain: 'Rain in the next hour',
@@ -25,6 +30,8 @@ export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   alert: 'Weather alerts',
 };
 
+const SPORTS_PREFIX = 'sports.';
+const SPORTS_ENTITY = new RegExp('^sports\\.(' + SPORTS_LEAGUES.map((l) => l.id).join('|') + ')_([1-9][0-9]{0,5})?$');
 const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 const ATTRIBUTE = /^[a-z0-9_]{1,64}$/;
 const SUBTITLE = /^(?:state|since_change|attribute:[a-z0-9_]{1,64})$/;
@@ -39,7 +46,9 @@ const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTemplate>
 
 /** A condition to start from when "Active when" moves from the template's default to a custom one. */
 export const emptyCondition = (entity: string): HaStateTrigger => ({
-  type: 'ha_state', entity_id: entity, match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null,
+  // A built-in team is no Home Assistant entity, so a custom condition on it starts empty.
+  type: 'ha_state', entity_id: entity.startsWith(SPORTS_PREFIX) ? '' : entity,
+  match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null,
 });
 
 export const emptyActivity = (): Activity => ({
@@ -57,12 +66,31 @@ export const setRainSource = (activity: Activity, source: 'builtin' | 'ha'): Act
     : { ...activity, entity: '' };
 };
 
+/** A built-in team's entity id as league and ESPN team id; the team is null while only a league is chosen
+ * (`sports.nba_`). Null for anything that is not a built-in team id. */
+export const parseSportsEntity = (entity: string): { readonly league: SportsLeague; readonly teamId: string | null } | null => {
+  const m = SPORTS_ENTITY.exec(entity);
+  return m === null ? null : { league: m[1] as SportsLeague, teamId: m[2] ?? null };
+};
+
+export const sportsEntity = (league: SportsLeague, teamId: string | null): string => SPORTS_PREFIX + league + '_' + (teamId ?? '');
+
+/** A score activity on a built-in team (or one being set up: a league with no team yet). */
+export const isBuiltInScore = (activity: Activity): boolean => activity.template.type === 'score' && activity.entity.startsWith(SPORTS_PREFIX);
+
+/** A score reads the built-in ESPN source or a Home Assistant entity. Built-in starts at the NBA with no team picked;
+ * going back to Home Assistant drops the id so an entity is picked. */
+export const setScoreSource = (activity: Activity, source: 'builtin' | 'ha'): Activity => {
+  if (activity.template.type !== 'score' || isBuiltInScore(activity) === (source === 'builtin')) return activity;
+  return { ...activity, entity: source === 'builtin' ? sportsEntity('nba', null) : '' };
+};
+
 /** The same activity on another template, with that template's defaults. */
 export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity => {
   if (activity.template.type === type) return activity;
-  // The alert type and built-in rain own their entity; leaving them must not carry `nws.alerts` or `weather.rain`
-  // into a template that would read it as HA's.
-  const owned = activity.template.type === 'alert' || isBuiltInRain(activity);
+  // The alert type, built-in rain and built-in scores own their entity; leaving them must not carry `nws.alerts`,
+  // `weather.rain` or a `sports.*` id into a template that would read it as HA's.
+  const owned = activity.template.type === 'alert' || isBuiltInRain(activity) || isBuiltInScore(activity);
   const entity = type === 'alert' ? NWS_ALERTS : owned ? '' : activity.entity;
   return { ...activity, entity, template: DEFAULT_TEMPLATES[type] };
 };
@@ -121,6 +149,8 @@ export function validateActivity(activity: Activity): FieldErrors {
   if (name) errors.name = name;
   if (activity.template.type === 'alert') {
     if (activity.entity !== NWS_ALERTS) errors.entity = 'Weather alerts read the National Weather Service.';
+  } else if (isBuiltInScore(activity)) {
+    if (parseSportsEntity(activity.entity.trim())?.teamId == null) errors.entity = 'Pick a team.';
   } else if (!ENTITY_ID.test(activity.entity.trim())) errors.entity = 'Pick a Home Assistant entity.';
   return { ...errors, ...templateErrors(activity.template), ...(activity.active_when ? conditionErrors(activity.active_when) : {}) };
 }

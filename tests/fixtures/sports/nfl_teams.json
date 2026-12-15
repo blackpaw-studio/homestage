@@ -1,0 +1,779 @@
+{
+ "sports": [
+  {
+   "id": "20",
+   "leagues": [
+    {
+     "abbreviation": "NFL",
+     "id": "28",
+     "name": "National Football League",
+     "slug": "nfl",
+     "teams": [
+      {
+       "team": {
+        "abbreviation": "KC",
+        "alternateColor": "ffb612",
+        "color": "e31837",
+        "displayName": "Kansas City Chiefs",
+        "id": "12",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Kansas City",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/kc.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/kc.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/kc.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/kc.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/grayscale.png",
+          "rel": [
+           "full",
+           "grayscale"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f68f2343-8ceb-7a02-740d-af6338be21d2/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Chiefs",
+        "nickname": "Chiefs",
+        "shortDisplayName": "Chiefs",
+        "slug": "kansas-city-chiefs",
+        "uid": "s:20~l:28~t:12"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "NE",
+        "alternateColor": "c60c30",
+        "color": "002a5c",
+        "displayName": "New England Patriots",
+        "id": "17",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "New England",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/ne.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/ne.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/ne.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/ne.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/grayscale.png",
+          "rel": [
+           "full",
+           "grayscale"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/0078f353-fe3e-67ed-a42c-43cca0568e21/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Patriots",
+        "nickname": "Patriots",
+        "shortDisplayName": "Patriots",
+        "slug": "new-england-patriots",
+        "uid": "s:20~l:28~t:17"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "NYJ",
+        "alternateColor": "ffffff",
+        "color": "115740",
+        "displayName": "New York Jets",
+        "id": "20",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "New York",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/nyj.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/nyj.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/nyj.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/nyj.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/grayscale.png",
+          "rel": [
+           "full",
+           "grayscale"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/732d3caf-b350-1e34-48c6-b7cebb4a0d88/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Jets",
+        "nickname": "Jets",
+        "shortDisplayName": "Jets",
+        "slug": "new-york-jets",
+        "uid": "s:20~l:28~t:20"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "WSH",
+        "alternateColor": "ffb612",
+        "color": "5a1414",
+        "displayName": "Washington Commanders",
+        "id": "28",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Washington",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/wsh.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/wsh.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/wsh.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/wsh.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/grayscale.png",
+          "rel": [
+           "full",
+           "grayscale"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fbeaf73e-6d6c-cca4-0809-713d9d741f90/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Commanders",
+        "nickname": "Commanders",
+        "shortDisplayName": "Commanders",
+        "slug": "washington-commanders",
+        "uid": "s:20~l:28~t:28"
+       }
+      }
+     ]
+    }
+   ],
+   "name": "Football",
+   "slug": "football"
+  }
+ ]
+}

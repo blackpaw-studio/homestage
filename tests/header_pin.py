@@ -50,6 +50,8 @@ TEMPLATES = {
     "alert": lambda now: (alert_activity(), _alert_ha(now)),
     "rain": lambda now: (rain_activity(), Ha(sensor__rain=rain_entity(now, storm()))),
     "score": lambda now: (score_activity(), Ha(sensor__game=game())),
+    "score-final": lambda now: (score_activity(),
+                                Ha(sensor__game=game("POST", quarter=4, clock="Final", show_final=True))),
     # The built-in 15-minute feed: rain on the way, raining with a stop, raining all hour.
     "rain-coarse-soon": lambda now: (coarse_activity(), Ha(weather__rain=coarse_entity(now, [0, 0, 1.2, 0.5, 0, 0]))),
     "rain-coarse-now": lambda now: (coarse_activity(), Ha(weather__rain=coarse_entity(now, [1.2, 2.5, 0, 0, 0, 0]))),

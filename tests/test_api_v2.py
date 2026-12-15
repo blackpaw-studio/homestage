@@ -1262,3 +1262,31 @@ async def test_an_unchanged_key_or_a_removal_makes_no_call(key_check, client, en
 async def test_a_save_that_fails_anyway_makes_no_key_call(key_check, client, env):
     resp = await put(client, body(0, retry_count=99, weather={"provider": "auto", "pirate_weather_key": WEATHER_KEY}))
     assert resp.status == 422 and key_check.calls == []
+
+
+# ---- built-in sports teams ---------------------------------------------------
+
+def team_activity(entity: str, template: dict | None = None) -> dict:
+    return {"id": None, "name": "Game", "enabled": True, "entity": entity,
+            "template": template or {"type": "score", "note_attribute": None}, "active_when": None}
+
+
+@pytest.mark.parametrize("entity", ["sports.nba_0", "sports.nba_abc", "sports.soccer_18"])
+async def test_a_bad_built_in_team_gets_422_naming_the_activity_and_changes_nothing(client, env, entity):
+    resp = await put(client, body(0, activities=[team_activity(entity)]))
+    assert resp.status == 422
+    data = await resp.json()
+    assert "sports.<nba|nfl|mlb|nhl|wnba>_<ESPN team id>" in data["fields"]["activities.0"]
+    assert env.store.version == 0
+
+
+async def test_a_built_in_team_on_another_template_gets_422(client):
+    resp = await put(client, body(0, activities=[team_activity("sports.nba_18", {"type": "rain", "attribute": "forecast"})]))
+    assert resp.status == 422
+    assert "built-in scores need the score template" in (await resp.json())["fields"]["activities.0"]
+
+
+async def test_a_valid_built_in_team_saves_and_is_never_subscribed_from_home_assistant(client, env):
+    resp = await put(client, body(0, activities=[team_activity("sports.nba_18")]))
+    assert resp.status == 200
+    assert all("sports.nba_18" not in entities for entities in env.ha.entity_sets)

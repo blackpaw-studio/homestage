@@ -1,0 +1,739 @@
+{
+ "sports": [
+  {
+   "id": "1",
+   "leagues": [
+    {
+     "abbreviation": "MLB",
+     "id": "10",
+     "name": "Major League Baseball",
+     "slug": "mlb",
+     "teams": [
+      {
+       "team": {
+        "abbreviation": "ATH",
+        "alternateColor": "efb21e",
+        "color": "003831",
+        "displayName": "Athletics",
+        "id": "11",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Athletics",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/ath.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/ath.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/scoreboard/ath.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/scoreboard/ath.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/1d8ed3a9-4c7d-0941-3677-bb6defe67c7a/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Athletics",
+        "nickname": "Athletics",
+        "shortDisplayName": "Athletics",
+        "slug": "athletics",
+        "uid": "s:1~l:10~t:11"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "LAD",
+        "alternateColor": "ffffff",
+        "color": "005a9c",
+        "displayName": "Los Angeles Dodgers",
+        "id": "19",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Los Angeles",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/lad.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/lad.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/scoreboard/lad.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/scoreboard/lad.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/fb7cf413-5156-9fc2-abe0-2273b89f70db/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Dodgers",
+        "nickname": "Los Angeles",
+        "shortDisplayName": "Dodgers",
+        "slug": "los-angeles-dodgers",
+        "uid": "s:1~l:10~t:19"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "NYY",
+        "alternateColor": "c4ced4",
+        "color": "132448",
+        "displayName": "New York Yankees",
+        "id": "10",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "New York",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/nyy.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/nyy.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/scoreboard/nyy.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/scoreboard/nyy.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2b9cedf3-ce60-0bcf-fafe-8cd055255685/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Yankees",
+        "nickname": "New York",
+        "shortDisplayName": "Yankees",
+        "slug": "new-york-yankees",
+        "uid": "s:1~l:10~t:10"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "SF",
+        "alternateColor": "fd5a1e",
+        "color": "000000",
+        "displayName": "San Francisco Giants",
+        "id": "26",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "San Francisco",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/sf.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/sf.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500/scoreboard/sf.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/mlb/500-dark/scoreboard/sf.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/e072b79c-4fa1-3a55-bdcd-4d7d9734d79b/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Giants",
+        "nickname": "San Francisco",
+        "shortDisplayName": "Giants",
+        "slug": "san-francisco-giants",
+        "uid": "s:1~l:10~t:26"
+       }
+      }
+     ]
+    }
+   ],
+   "name": "Baseball",
+   "slug": "baseball"
+  }
+ ]
+}

@@ -101,3 +101,16 @@ def test_nws_stays_a_reserved_domain_next_to_an_exact_id_source():
 def test_is_virtual_matches_reserved_domains_and_exact_ids_only():
     assert is_virtual("nws.alerts") and is_virtual("nws.anything") and is_virtual(WEATHER_RAIN)
     assert not is_virtual("weather.home") and not is_virtual("sensor.x")
+
+
+def test_a_built_in_team_is_answered_by_the_sports_source_and_never_by_ha():
+    ha = Source(sports__nba_18=data("leak"))
+    sports = Source(sports__nba_18=data("IN"))
+    router = EntityRouter(ha, {"sports": sports})
+    assert router.entity("sports.nba_18").state == "IN"
+    assert router.entity("sports.nba_99") is None  # unknown in a virtual domain: unavailable, HA never asked
+
+
+def test_is_virtual_covers_every_built_in_team_but_no_ha_entity():
+    assert is_virtual("sports.nba_18") and is_virtual("sports.wnba_5")
+    assert not is_virtual("sensor.sports_nba_18")

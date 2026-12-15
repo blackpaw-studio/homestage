@@ -405,6 +405,22 @@ describe('place search and the Home Assistant home', () => {
     await expect(api.geocode('x')).rejects.toMatchObject({ message: 'couldn’t reach the search service' });
   });
 
+  it('sportsTeams asks the director for one league and returns its teams', async () => {
+    let seen = '';
+    const teams = [{ id: '18', abbr: 'NY', name: 'New York Knicks', logo: 'https://a.espncdn.com/i/teamlogos/nba/500/ny.png' }];
+    const api = createApi(async (url) => {
+      seen = String(url);
+      return json(200, teams);
+    });
+    expect(await api.sportsTeams('nba')).toEqual(teams);
+    expect(seen).toBe('/api/sports/teams?league=nba');
+  });
+
+  it('sportsTeams rejects when the director cannot reach ESPN (502)', async () => {
+    const api = createApi(async () => json(502, { error: 'teams_failed' }));
+    await expect(api.sportsTeams('nba')).rejects.toBeInstanceOf(Error);
+  });
+
   it('haHome is null when Home Assistant has no home (404)', async () => {
     const api = createApi(async () => json(404, { error: 'no_home' }));
     expect(await api.haHome()).toBeNull();

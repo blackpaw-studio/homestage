@@ -610,6 +610,56 @@ async def test_saving_an_alert_activity_wakes_the_poller_and_the_board_then_show
     await services.close()
 
 
+# ---- the built-in sports scores wiring --------------------------------------------------
+
+KNICKS_ACTIVITY = {"id": None, "name": "Knicks", "enabled": True, "entity": "sports.nba_18",
+                   "template": {"type": "score", "note_attribute": None}, "active_when": None}
+
+
+class _SportsScript:
+    """A fake ESPN scoreboard: the Knicks live, every league asked recorded."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, league: str) -> bytes:
+        from tests.sports_fixtures import body, derive, load
+
+        self.calls.append(league)
+        return body(derive(load("nba_post"), "401910111", state="in", period=2, short_detail="5:00 - 2nd",
+                           scores=("55", "60")))
+
+
+async def test_saving_a_built_in_team_wakes_the_sports_poller_and_the_board_then_shows_the_game(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from director.__main__ import build_services
+    from director.activities.select import Selected
+    from director.clock import SystemClock
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    fetch, cfg = _SportsScript(), _cfg(tmp_path)
+    services = build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ={}, sports_fetch=fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.sports.run())
+    await settle()
+    assert fetch.calls == []  # no activity reads a built-in team yet: ESPN is never asked
+    assert (await _put_activities(client, KNICKS_ACTIVITY)).status == 200
+    await settle()
+    assert fetch.calls == ["nba"]
+    shown = services.card_kit.board.select(datetime.now(timezone.utc), {"score"})
+    assert isinstance(shown, Selected) and shown.activity.entity == "sports.nba_18"
+    assert (await _put_activities(client)).status == 200  # removing it stops the polling for good
+    await settle()
+    assert fetch.calls == ["nba"] and services.sports.entity("sports.nba_18") is None
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
 async def test_seeding_adds_the_weather_alerts_and_rain_activities_once_and_not_again(aiohttp_client, tmp_path, monkeypatch):
     monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
     fetch = _NwsScript(200, b"{}")

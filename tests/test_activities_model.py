@@ -125,3 +125,46 @@ def test_the_virtual_nws_entity_is_never_subscribed_from_home_assistant():
     s = check(with_activities(ALERT, RAIN))
     assert "nws.alerts" not in s.ha_entities()
     assert "sensor.rain_next_hour" in s.ha_entities()
+
+
+# ---- the built-in sports source (sports.<league>_<ESPN team id>) --------------------------------------------------
+
+KNICKS = {**SCORE, "name": "Knicks", "enabled": True, "entity": "sports.nba_18"}
+
+
+def test_a_built_in_team_on_the_score_template_saves_and_is_never_asked_of_home_assistant():
+    s = check(with_activities(KNICKS, RAIN))
+    assert s.activities[0].entity == "sports.nba_18"
+    assert "sports.nba_18" not in s.ha_entities() and "sensor.rain_next_hour" in s.ha_entities()
+
+
+@pytest.mark.parametrize("league", ["nba", "nfl", "mlb", "nhl", "wnba"])
+def test_every_supported_league_is_a_valid_team_source(league):
+    assert check(with_activities({**KNICKS, "entity": f"sports.{league}_30"}))
+
+
+@pytest.mark.parametrize("entity", ["sports.nba_0", "sports.nba_abc", "sports.nba_", "sports.soccer_18",
+                                    "sports.ncaaf_18", "sports.nba_1234567", "sports.nba", "sports.nba_01"])
+def test_a_team_that_is_not_a_league_and_a_positive_id_is_refused_with_the_form(entity):
+    got = errors(with_activities({**KNICKS, "entity": entity}))
+    assert any("sports.<nba|nfl|mlb|nhl|wnba>_<ESPN team id>" in message for message in got.values()), got
+
+
+def test_a_built_in_team_needs_the_score_template():
+    got = errors(with_activities({**GARAGE, "entity": "sports.nba_18"}))
+    assert any("built-in scores need the score template" in message for message in got.values()), got
+    assert errors(with_activities({**RAIN, "entity": "sports.nba_18"}))
+
+
+def test_a_condition_on_a_built_in_team_needs_a_valid_id_too():
+    ok = {**GARAGE, "active_when": {**HA_TRIGGER, "entity_id": "sports.nba_18"}}
+    assert check(with_activities(ok)).activities[0].active_when.entity_id == "sports.nba_18"
+    bad = {**GARAGE, "active_when": {**HA_TRIGGER, "entity_id": "sports.nba_x"}}
+    assert errors(with_activities(bad))
+
+
+def test_a_rule_cannot_be_triggered_by_a_built_in_team_yet():
+    from tests.test_settings import rule
+
+    got = errors(raw(rules=[rule("golden-hour", trigger={**HA_TRIGGER, "entity_id": "sports.nba_18"})]))
+    assert any("built-in scores can't drive rules yet" in message for message in got.values()), got

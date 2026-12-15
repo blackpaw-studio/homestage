@@ -287,3 +287,47 @@ def test_a_score_primary_needs_its_crests_scores_and_live_dot_and_shows_the_peri
     period = 10 + measure("P2", FOOTNOTE, SEMIBOLD)  # the dot's gap and the period beside it
     assert "P2" not in strings(form.need) and "P2" in strings(form.need + period)
     assert "12:41" not in strings(form.need + 400)  # the game clock never shows in a pair
+
+
+# ---- the default gate and the FINAL label ---------------------------------------------------------------------------
+
+def shown(state: str, **attrs) -> bool:
+    ha = Ha(sensor__game=game(state, **attrs))
+    return header(score_activity(), ha=ha).pose(TIMES["9:14"], None).island is not None
+
+
+def test_a_final_shows_only_while_the_source_says_to_show_it() -> None:
+    assert shown("POST", show_final=True)
+    assert probe(score_activity(), game("POST", show_final=True), TIMES["9:14"]) == Valid(True)
+    for attrs in ({}, {"show_final": False}, {"show_final": "true"}, {"show_final": 1}, {"show_final": "yes"}):
+        assert not shown("POST", **attrs), attrs  # a Home Assistant entity never has it; only a real bool counts
+
+
+def test_show_final_does_not_make_a_game_that_has_not_started_active() -> None:
+    assert not shown("PRE", show_final=True)
+    assert not shown("unknown", show_final=True)
+
+
+def test_a_team_with_no_game_today_is_inactive_and_has_nothing_to_draw() -> None:
+    bare = EntityData("NOT_FOUND", MappingProxyType({"league": "nba", "team_id": "18", "show_final": False}), None)
+    assert probe(score_activity(), bare, TIMES["9:14"]) == Valid(False, drawable=False)
+    ha = Ha(sensor__game=bare)
+    assert header(score_activity(), ha=ha).pose(TIMES["9:14"], None).island is None
+
+
+def test_active_when_still_overrides_the_default_gate() -> None:
+    activity = Activity(id="game", name="Game", enabled=True, entity="sensor.game", template={"type": "score"},
+                        active_when={"type": "ha_state", "entity_id": "sensor.game", "match": {"equals": "PRE"},
+                                     "hold_after_min": 5, "max_min": None})
+    ha = Ha(sensor__game=game("PRE"))
+    assert header(activity, ha=ha).pose(TIMES["9:14"], None).island is not None
+
+
+def test_a_final_reads_final_with_no_live_dot_and_no_clock_line_for_any_entity() -> None:
+    activity = Activity(id="game", name="Game", enabled=True, entity="sensor.game", template={"type": "score"},
+                        active_when={"type": "ha_state", "entity_id": "sensor.game", "match": {"equals": "POST"},
+                                     "hold_after_min": 5, "max_min": None})
+    ha = Ha(sensor__game=game("POST", quarter=4, clock="Final"))  # a Home Assistant entity: no show_final
+    p = header(activity, ha=ha).pose(TIMES["9:14"], None)
+    assert [text for text, _ in rows(p)] == ["FINAL"]
+    assert not any(isinstance(x, D) for x in p.island.content.prims)
