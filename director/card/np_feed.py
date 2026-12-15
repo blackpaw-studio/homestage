@@ -90,11 +90,6 @@ def draw_np(renderer: NpRenderer, inputs: NpInputs) -> RenderResult:
     return renderer.render(inputs.state, inputs.now, artwork=inputs.artwork, device=inputs.device)
 
 
-def render_now_playing(deps: NpFeedDeps, device_id: str) -> RenderResult:
-    """One frame for `device_id` from the service's current state, drawn here."""
-    return draw_np(deps.renderer, np_inputs(deps, device_id))
-
-
 class NowPlayingFeed:
     def __init__(self, device_id: str, deps: NpFeedDeps) -> None:
         self._device_id = device_id

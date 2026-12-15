@@ -18,7 +18,8 @@ from director.api import DirectorControl, _jsonable, serialize_status
 from director.card.history import HistoryBusy
 from director.card.replay import CardReplay, NotACard, ReplayBoundsError, ceil_ms, validate_range
 from director.card.service import CardKit
-from director.card.snapshots import CardSnapshots, encode_jpeg
+from director.card.render_pool import RenderRefused
+from director.card.snapshots import CardSnapshots
 from director.config import Config, LocationConfig
 from director.ha import HaStates, HaUnavailable, NullHa
 from director.location import LocationSource, effective_location
@@ -251,7 +252,21 @@ async def _camera_snapshot(deps: ApiV2, entity_id: str) -> web.Response:
     picture = await _fetch_picture(deps, entity_id)
     if picture is None:
         return web.json_response({"error": "snapshot_failed"}, status=502)
-    return _jpeg(encode_jpeg(picture), picture.size)
+    return await _picture_jpeg(deps, picture)
+
+
+async def _picture_jpeg(deps: ApiV2, picture) -> web.Response:
+    """A fetched picture as a JPEG response, encoded on the render pool (the picture came through the kit)."""
+    assert deps.card_kit is not None
+    try:
+        jpeg = await deps.card_kit.jpeg(picture)
+    except RenderRefused:
+        return _shutting_down()
+    return _jpeg(jpeg, picture.size)
+
+
+def _shutting_down() -> web.Response:
+    return web.json_response({"error": "shutting_down"}, status=503)
 
 
 def _unknown_source() -> web.Response:
@@ -279,6 +294,8 @@ async def _card_snapshot(deps: ApiV2, source: CardSource | NowPlayingSource) -> 
         snap = await deps.card_snapshots.get(source.id)
     except LookupError:  # deleted between the lookup and the render
         return _unknown_source()
+    except RenderRefused:
+        return _shutting_down()
     except Exception:
         _LOGGER.exception("card preview failed for %s", source.id)
         return web.json_response({"error": "snapshot_failed"}, status=502)
@@ -306,6 +323,8 @@ async def _replay(deps: ApiV2, source_id: str, run) -> web.Response:
         return web.json_response({"error": "busy"}, status=503)
     except HaUnavailable as exc:
         return web.json_response({"error": "ha_unavailable", "message": str(exc)}, status=503)
+    except RenderRefused:
+        return _shutting_down()
     except Exception:
         _LOGGER.exception("card replay failed for %s", source_id)
         return web.json_response({"error": "replay_failed"}, status=502)
@@ -319,7 +338,7 @@ async def _replay_snapshot(deps: ApiV2, source: CardSource, raw_at: str) -> web.
     async def run(replay: CardReplay) -> web.Response:
         at = replay.validate_at(raw_at)
         image = await replay.frame(source.id, at)
-        return _jpeg(encode_jpeg(image), image.size)
+        return _jpeg(await replay.kit.jpeg(image), image.size)
 
     return await _replay(deps, source.id, run)
 
@@ -373,7 +392,7 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
         picture = await _fetch_picture(deps, entity_id)
         if picture is None:
             return web.json_response({"error": "picture_failed"}, status=502)
-        return _jpeg(encode_jpeg(picture), picture.size)
+        return await _picture_jpeg(deps, picture)
 
     async def get_snapshot(request: web.Request) -> web.Response:
         source = _snapshot_source(deps, request)

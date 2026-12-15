@@ -161,4 +161,4 @@ class CardReplay:
         view = HistoryHaView(records, at, self.kit.ha.home)
         picture = photo_placeholder(PLACEHOLDER_PX) if source.card.image_entity is not None else None
         image = await self.kit.preview(source_id, view=view, now=at, picture=picture, skip_picture_fetch=True)
-        return replay_tag(image, at, self.tz())
+        return await self.kit.run_preview(replay_tag, image, at, self.tz())

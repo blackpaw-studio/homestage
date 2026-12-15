@@ -1,18 +1,25 @@
 """CardKit: builds a card's feed and one-off frames from the current settings."""
 
+import asyncio
+import io
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
+from PIL import Image
 
+from director.card.header_feed import TransparentOverlay
 from director.card.render import CardRenderer
-from director.card.service import CardKit
+from director.card.service import CardKit, with_header
 from director.config import RetryConfig
 from director.map_tiles import MapTiles
-from director.rules import CardSource, StreamSource
+from director.rules import CardSource, StreamOverlay, StreamSource
 from director.settings import EffectiveSettings
-from tests.card_scenes import DELIVERY, DELIVERY_ENTITIES, TZ, FakeHaView, fake_tile
-from tests.fakes import FakeClock
+from tests.card_scenes import DELIVERY, DELIVERY_ENTITIES, PANEL_CARD, TZ, FakeHaView, fake_tile
+from tests.fakes import DEADLOCK_GUARD_S, FakeClock
+from tests.render_fakes import Concurrency, CountingPool, SignallingAsyncLock, inline_counting_pool
 
 T0 = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)
 CARD = CardSource(id="delivery", name="Delivery", kind="card", card=DELIVERY)
@@ -230,3 +237,75 @@ def test_every_feed_gets_its_own_renderer_so_a_header_repaint_never_returns_anot
     made[1].render(other.card, k.ha, T0, **kw)
     assert made[0].repaint(T0).image.tobytes() == first.image.tobytes()
     assert a is not b
+
+
+# ---- the render pool ---------------------------------------------------------------------------------------------
+
+
+class GatedRenderer:
+    """A card renderer whose first render blocks on `gate`; notes how many renders run at once."""
+
+    def __init__(self, loop, progress: asyncio.Event) -> None:
+        self._inner = CardRenderer(96, TZ)
+        self._loop, self._progress = loop, progress
+        self.gate = threading.Event()
+        self.entered: asyncio.Queue[int] = asyncio.Queue()
+        self.concurrency = Concurrency()
+        self._count = 0
+        self._count_lock = threading.Lock()
+
+    def render(self, *args, **kwargs):
+        with self.concurrency:
+            with self._count_lock:
+                self._count += 1
+                n = self._count
+            self._loop.call_soon_threadsafe(self.entered.put_nowait, n)
+            if n == 1:
+                assert self.gate.wait(DEADLOCK_GUARD_S)
+            else:
+                self._loop.call_soon_threadsafe(self._progress.set)  # a second render got in
+            return self._inner.render(*args, **kwargs)
+
+
+async def test_preview_renders_on_pool_one_at_a_time():
+    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="render")
+    try:
+        progress = asyncio.Event()
+        renderer = GatedRenderer(asyncio.get_running_loop(), progress)
+        pool = CountingPool(executor)
+        k = kit(tiles=MapTiles("https://t.example/{z}/{x}/{y}.png", "© T"), pool=pool,
+                preview_lock=SignallingAsyncLock(progress))
+        k = replace(k, renderer=renderer)
+        first = asyncio.create_task(k.preview("delivery"))
+        assert await renderer.entered.get() == 1
+        second = asyncio.create_task(k.preview("delivery"))
+        await progress.wait()  # the second preview either queued on the lock or got a render in
+        renderer.gate.set()
+        await asyncio.gather(first, second)
+        assert renderer.concurrency.most == 1
+        assert set(pool.submitted) == {"preview"}
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+
+
+async def test_feeds_inherit_kit_pool():
+    pool = inline_counting_pool()
+    overlaid = StreamSource(id="overlaid", name="O", url="https://cam.example/y.m3u8",
+                            overlay=StreamOverlay(card=PANEL_CARD))
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, CARD, overlaid), rules=(),
+                                 map_tiles=KEYED)
+    k = CardKit(renderer=CardRenderer(96, TZ), ha=Ha(entities=DELIVERY_ENTITIES), images=None, tiles=Tiles(),
+                clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={}, pool=pool,
+                panel_renderer=CardRenderer(96, TZ),
+                new_header_renderer=lambda: with_header(TransparentOverlay(), TZ))
+    for feed in (k.feed("delivery"), k.overlay_feed("cam"), k.overlay_feed("overlaid")):
+        await feed.start()
+        await feed.stop()
+    assert pool.submitted == ["card", "header_repaint", "card"]
+
+
+async def test_jpeg_encodes_on_the_pool():
+    pool = inline_counting_pool()
+    jpeg = await kit(pool=pool).jpeg(Image.new("RGB", (16, 16), (200, 10, 10)))
+    assert Image.open(io.BytesIO(jpeg)).format == "JPEG"
+    assert pool.submitted == ["preview"]

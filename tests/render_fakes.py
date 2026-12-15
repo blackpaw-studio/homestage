@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor
 from typing import Any
 
-from director.card.render_pool import RenderPool
+from director.card.render_pool import InlineExecutor, RenderPool
 
 
 class Concurrency:
@@ -31,7 +31,7 @@ class Concurrency:
 class CountingPool(RenderPool):
     """Notes each job as it is submitted (on the loop) and as it finishes (back on the loop)."""
 
-    def __init__(self, executor: ThreadPoolExecutor) -> None:
+    def __init__(self, executor: Executor) -> None:
         super().__init__(executor, record=lambda kind, secs: self.finished.put_nowait(kind))
         self.submitted: list[str] = []
         self.finished: asyncio.Queue[str] = asyncio.Queue()
@@ -39,3 +39,21 @@ class CountingPool(RenderPool):
     async def run(self, kind: str, fn: Any, *args: Any) -> Any:
         self.submitted.append(kind)
         return await super().run(kind, fn, *args)
+
+
+class SignallingAsyncLock(asyncio.Lock):
+    """An asyncio.Lock that sets `contended` when a caller finds it held and has to wait."""
+
+    def __init__(self, contended: asyncio.Event) -> None:
+        super().__init__()
+        self._contended = contended
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self._contended.set()
+        return await super().acquire()
+
+
+def inline_counting_pool() -> CountingPool:
+    """A CountingPool that runs each job on the loop's own thread, at once."""
+    return CountingPool(InlineExecutor())

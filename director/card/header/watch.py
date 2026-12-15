@@ -88,11 +88,6 @@ class HeaderWatch:
         self.sync()
         return partial(self._renderer.repaint, self._clock.now())
 
-    def repaint(self) -> RenderResult | None:
-        """`repaint_job`, run here."""
-        job = self.repaint_job()
-        return None if job is None else job()
-
     def animating(self) -> bool:
         """Whether the header is mid-transition now."""
         return self._renderer is not None and self._renderer.header_animating(self._clock.now())
