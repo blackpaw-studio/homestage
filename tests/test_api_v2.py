@@ -324,6 +324,15 @@ async def test_invalid_put_gets_422_with_a_field_map_and_changes_nothing(client,
     assert env.store.version == 0 and not env.path.exists()
 
 
+async def test_an_ha_event_rule_on_another_domain_is_rejected_in_the_invalid_shape(client, env):
+    trigger = {"type": "ha_event", "entity_id": "sensor.x", "event_types": None, "show_for_s": 30}
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Bell", trigger=trigger)]))
+    assert resp.status == 422
+    data = await resp.json()
+    assert data["error"] == "invalid" and any(k.startswith("rules.1.trigger") for k in data["fields"])
+    assert env.store.version == 0
+
+
 @pytest.mark.parametrize("payload", [
     {"settings": {}},
     {"settings_version": "0", "settings": {}},

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import time
-from typing import Annotated, ClassVar, Literal, Union
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Union
 
 from pydantic import (
     BaseModel,
@@ -31,6 +31,9 @@ from pydantic import (
 from director.config import CropConfig
 from director.sports.ids import SPORTS_DOMAIN, SPORTS_FORM, parse_sports_id
 
+if TYPE_CHECKING:
+    from director.ha import EntityData
+
 MAX_OFFSET_MIN = 240
 MAX_HOLD_MIN = 120
 MAX_CAP_MIN = 720
@@ -46,6 +49,13 @@ MAX_STATUS_VALUE = 64
 MAX_STATUS_PHASES = 32
 MAX_PROGRESS_DETAILS = 3
 SLUG_MAX = 40
+MIN_SHOW_FOR_S = 10
+MAX_SHOW_FOR_S = 600
+DEFAULT_SHOW_FOR_S = 30
+MAX_EVENT_TYPES = 16
+MAX_EVENT_TYPE_LENGTH = 40
+HA_EVENT_DOMAINS = ("event", "binary_sensor")
+UNSETTLED_STATES = frozenset({"unknown", "unavailable"})
 MAX_TRIGGER_APPS = 50
 _SLUG_BASE_MAX = SLUG_MAX - 4  # room for a "-NN" collision suffix
 
@@ -270,11 +280,46 @@ class SportsTrigger(_Model):
         return value
 
 
+EventType = Annotated[StrictStr, StringConstraints(min_length=1, max_length=MAX_EVENT_TYPE_LENGTH)]
+
+
+class HaEventTrigger(_Model):
+    """A pop-up: an HA `event.*` entity firing, or a `binary_sensor.*` turning on, shows the rule's source for
+    `show_for_s` seconds. Fire times are runtime state (see evaluator.PopUp), so it is not a held trigger.
+
+    `event_types` filters an event entity by its `event_type` attribute: null matches every type."""
+
+    type: Literal["ha_event"]
+    entity_id: EntityId
+    event_types: tuple[EventType, ...] | None = Field(default=None, min_length=1, max_length=MAX_EVENT_TYPES)
+    show_for_s: Annotated[StrictInt, Field(ge=MIN_SHOW_FOR_S, le=MAX_SHOW_FOR_S)] = DEFAULT_SHOW_FOR_S
+
+    @model_validator(mode="after")
+    def _domain_and_types(self) -> "HaEventTrigger":
+        domain = self.entity_id.partition(".")[0]
+        if domain not in HA_EVENT_DOMAINS:
+            raise ValueError("must be an event.* or binary_sensor.* entity")
+        if domain != "event" and self.event_types is not None:
+            raise ValueError("event types only apply to an event entity")
+        return self
+
+    def fires(self, before: "EntityData | None", after: "EntityData") -> bool:
+        """Whether the change `before` -> `after` is a fire. A snapshot (no `before`) and any move to or from an
+        unknown or unavailable state are not."""
+        if before is None or before.state in UNSETTLED_STATES or after.state in UNSETTLED_STATES:
+            return False
+        if self.entity_id.startswith("binary_sensor."):
+            return after.state == "on" and before.state != "on"
+        if after.state == before.state:
+            return False
+        return self.event_types is None or after.attributes.get("event_type") in self.event_types
+
+
 # The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
 HeldTrigger = HaStateTrigger | NowPlayingTrigger | WeatherTrigger | SportsTrigger
 
 Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger, WeatherTrigger,
-                          SportsTrigger],
+                          SportsTrigger, HaEventTrigger],
                     Field(discriminator="type")]
 
 
@@ -524,7 +569,11 @@ Source = Annotated[
 
 
 def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger
-                    | SportsTrigger) -> dict:
+                    | SportsTrigger | HaEventTrigger) -> dict:
+    if isinstance(trigger, HaEventTrigger):
+        types = None if trigger.event_types is None else list(trigger.event_types)
+        return {"type": trigger.type, "entity_id": trigger.entity_id, "event_types": types,
+                "show_for_s": trigger.show_for_s}
     if isinstance(trigger, SportsTrigger):
         return {"type": trigger.type, "team": trigger.team}
     if isinstance(trigger, WeatherTrigger):
