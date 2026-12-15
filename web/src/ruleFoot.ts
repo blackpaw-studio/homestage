@@ -2,7 +2,7 @@
 import type { Day, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SportsTrigger, SunTrigger, WeatherStatus, WeatherTrigger } from './api';
 import { fmtRange, fmtTime } from './format';
 import { MAX_OFFSET_MIN } from './ruleForm';
-import { SEVERITY_NAME, appParts, clock12, crossesMidnight, matchPhrase, sportsTeamLabel, sunWindow, type AppNames, type TextPart } from './ruleText';
+import { SEVERITY_NAME, appParts, clock12, crossesMidnight, matchPhrase, possessive, sportsTeamLabel, sunWindow, type AppNames, type TextPart } from './ruleText';
 
 const b = (text: string): TextPart => ({ text, bold: true });
 const t = (text: string): TextPart => ({ text });
@@ -86,7 +86,7 @@ export function nowPlayingFoot(trigger: NowPlayingTrigger, device: string, apps:
 
 /** "Starts when **NBA team 18**'s game goes live. Ends as soon as it is over." */
 export function sportsFoot(trigger: SportsTrigger, teamName?: string): TextPart[] {
-  return [t('Starts when '), b(`${sportsTeamLabel(trigger, teamName)}’s game`), t(' goes live. Ends as soon as it is over, so the final score doesn’t keep it playing.')];
+  return [t('Starts when '), b(`${possessive(sportsTeamLabel(trigger, teamName))} game`), t(' goes live. Ends as soon as it is over, so the final score doesn’t keep it playing.')];
 }
 
 /** "Starts when an NWS alert of **Severe** or worse is active. Ends 5 min after the alert clears." */

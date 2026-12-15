@@ -110,6 +110,8 @@ export function sportsTeamLabel(t: SportsTrigger, teamName?: string): string {
   return `${SPORTS_LEAGUES.find((l) => l.id === parsed.league)?.label ?? parsed.league} team ${parsed.teamId}`;
 }
 
+export const possessive = (name: string): string => (name.endsWith('s') ? `${name}’` : `${name}’s`);
+
 /** One line per trigger: "45 min before to 15 min after sunset", "Fri, Sat · 10:00 PM – 1:00 AM".
  * `subjectName` is the sensor's or the Apple TV's name, when known. */
 export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames = {}): string {
@@ -119,7 +121,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
     case 'ha_state': return `While ${subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
     case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
     case 'weather': return weatherSummary(t);
-    case 'sports': return `While ${sportsTeamLabel(t, subjectName)}’s game is live`;
+    case 'sports': return `While ${possessive(sportsTeamLabel(t, subjectName))} game is live`;
   }
 }
 
@@ -209,7 +211,7 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
       ];
     }
     case 'sports':
-      return [...head, t(' while '), b(`${sportsTeamLabel(trig, subjectName)}’s game`), t(' is live'), ...hours,
+      return [...head, t(' while '), b(`${possessive(sportsTeamLabel(trig, subjectName))} game`), t(' is live'), ...hours,
         t('. It stops when the game ends.')];
   }
 }

@@ -93,7 +93,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const apps = appNames(atv, appList.apps);
   const haEntity = trig.type === 'now_playing' && trig.entity_id !== undefined
     ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
-  const subject = trig.type !== 'now_playing' ? entity?.name
+  const subject = trig.type === 'sports' ? teamName
+    : trig.type !== 'now_playing' ? entity?.name
     : trig.entity_id !== undefined ? haPlayer?.name ?? haEntity?.name ?? 'the media player' : atv?.name ?? 'the Apple TV';
   const source = sources.find((s) => s.id === draft.source_id);
   const set = (patch: Partial<Rule>) => setDraft({ ...draft, ...patch });
