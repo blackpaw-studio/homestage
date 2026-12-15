@@ -43,8 +43,10 @@ class TransparentOverlay:
 
 
 class HeaderFeed:
-    def __init__(self, renderer: HeaderRenderer, clock: Clock, pool: RenderPool | None = None) -> None:
+    def __init__(self, renderer: HeaderRenderer, clock: Clock, pool: RenderPool | None = None, *,
+                 source_id: str = "-") -> None:
         self._renderer = renderer
+        self._source_id = source_id  # the stream this overlay is for, in failure logs
         self._clock = clock
         self._lane = RenderLane(inline_pool() if pool is None else pool)
         self._frame: bytes | None = None
@@ -151,4 +153,5 @@ class HeaderFeed:
         error = (type(exc), str(exc))
         if error != self._last_error:
             self._last_error = error
-            _LOGGER.error("header repaint failed: %s: %s", type(exc).__name__, exc)
+            _LOGGER.error("header repaint failed: feed=header card=%s: %s: %s", self._source_id,
+                          type(exc).__name__, exc)

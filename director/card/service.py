@@ -172,7 +172,8 @@ class CardKit:
         if source.overlay is None:
             if self.new_header_renderer is None:
                 raise LookupError("stream headers are not wired")
-            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock, self.pool)
+            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock, self.pool,
+                              source_id=source.id)
         if self.panel_renderer is None:
             raise LookupError("stream overlays are not wired")
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})

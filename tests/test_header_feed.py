@@ -108,6 +108,34 @@ async def test_a_repaint_that_fails_once_does_not_freeze_the_clock(caplog):
         await feed.stop()
 
 
+async def test_a_repaint_failure_logs_the_feed_and_its_source(caplog):
+    clock = FakeClock(T0)
+    feed = HeaderFeed(FlakyRepaint(failures=1), clock, source_id="porch-cam")
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)  # the minute turns and the repaint raises
+        assert "header repaint failed: feed=header card=porch-cam: RuntimeError: repaint broke" in caplog.text
+    finally:
+        await feed.stop()
+
+
+async def test_the_overlay_feed_of_a_plain_stream_carries_its_source_id(caplog):
+    k = CardKit(renderer=TransparentOverlay(), ha=None, images=None, tiles=None, clock=FakeClock(T0),
+                settings=lambda: EffectiveSettings(enabled=True, retry=RetryConfig(),
+                                                   sources=(StreamSource(id="porch-cam", name="Porch",
+                                                                         url="https://cam.example/p.m3u8"),),
+                                                   rules=()),
+                key_env=None, environ={}, new_header_renderer=lambda: FlakyRepaint(failures=1))
+    clock = k.clock
+    feed = k.overlay_feed("porch-cam")
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)
+        assert "feed=header card=porch-cam" in caplog.text
+    finally:
+        await feed.stop()
+
+
 async def test_the_same_failure_is_logged_once_however_often_it_repeats(caplog):
     clock = FakeClock(T0)
     feed = HeaderFeed(FlakyRepaint(failures=5), clock)
