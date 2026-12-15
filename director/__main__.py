@@ -8,7 +8,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -63,6 +63,7 @@ from director.ha_camera import HaCamera
 from director.ha_image import HaImages, HaMediaArt
 from director.ha_now_playing import HaNowPlaying, NowPlayingHub
 from director.interfaces import host_addresses
+from director.preflight import check_runtime, prepare_dirs
 from director.airplay_info import AirPlayInfo
 from director.apple_tv_pyatv import PyatvAppleTvs
 from director.apple_tv_setup import AppleTvSetup
@@ -543,7 +544,8 @@ def _log_receiver(boot: ReceiverBoot) -> None:
     _LOGGER.info("receiver %s (from %s); serving HLS on %s", runtime.device.ip, source, runtime.bind_ip)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None,
+         host_ips: Callable[[], Iterable[str]] = lambda: [a.ip for a in host_addresses()]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.debug:
@@ -552,9 +554,14 @@ def main(argv: list[str] | None = None) -> int:
     ensure_mr_register()
     try:
         cfg = load_config(args.config)
+        problems = check_runtime(cfg, host_ips())
+        if problems:
+            print("\n".join(f"director: {problem}" for problem in problems), file=sys.stderr)
+            return EXIT_CONFIG
         if args.check_config:
             print(f"ok: {args.config}")
             return 0
+        prepare_dirs(cfg)
         boot = resolve_receiver(cfg, os.environ, data_dir(cfg))
         asyncio.run(serve(cfg, boot, Path(args.web_root)))
     except (ConfigError, SenderConfigError) as exc:
