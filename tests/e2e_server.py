@@ -56,7 +56,10 @@ from director.apple_tv_store import CREDS_DIR, LIBRARY_FILE, AppleTv, AppleTvCre
 from director.card.header_feed import TransparentOverlay
 from director.card.np_render import NowPlayingRenderer
 from director.card.test_card import TestCardInfo, test_card_feed
+from director.api_sports import install_sports
 from director.api_v2 import ApiV2, install_v2
+from director.sports.teams import TeamsDirectory
+from tests.sports_fixtures import raw as sports_fixture
 from director.clock import Clock, SystemClock
 from director.config import AirPlayServiceConfig, Config, Credentials
 from director.interfaces import Address
@@ -426,6 +429,11 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
     install_receiver(app, setup)
     install_apple_tvs(app, apple_tv_setup, now_playing, apple_tvs, store.current)
     install_ha_players(app, ha_now_playing)
+
+    async def teams_fetch(league: str) -> bytes:  # the recorded ESPN team lists, never the network
+        return sports_fixture(f"{league}_teams")
+
+    install_sports(app, TeamsDirectory(teams_fetch, clock))
 
     def after_save() -> None:
         icons.settings_saved()

@@ -26,6 +26,7 @@ from director.activities.router import EntityRouter
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
+from director.api_sports import install_sports
 from director.api_location import install_location
 from director.app_icons.fetch import CappedFetch
 from director.app_icons.fetch import http_fetch as icon_http_fetch
@@ -74,8 +75,11 @@ from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
 from director.sports.ids import SPORTS_DOMAIN
-from director.sports.fetch import SCOREBOARD_MAX_BYTES, ScoreboardFetch, scoreboard_fetch, sports_get
+from director.sports.fetch import (
+    SCOREBOARD_MAX_BYTES, TEAMS_MAX_BYTES, ScoreboardFetch, TeamsFetch, scoreboard_fetch, sports_get, teams_fetch as espn_teams,
+)
 from director.sports.poller import SportsScores, wanted_sports
+from director.sports.teams import TeamsDirectory
 from director.weather.check import pirate_key_checker
 from director.weather.fetch import OpenMeteoFetch, open_meteo_fetch, pirate_fetch, weather_get
 from director.weather.poller import RainNowcast
@@ -371,7 +375,7 @@ def build_services(
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
     geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
-    sports_fetch: ScoreboardFetch | None = None,
+    sports_fetch: ScoreboardFetch | None = None, teams_fetch: TeamsFetch | None = None,
     pool: RenderPool | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
@@ -442,6 +446,7 @@ def build_services(
     install_app_icons(api_app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
     install_ha_players(api_app, ha_now_playing)
     install_location(api_app, ha, geocode_fetch or http_geocode_fetch(http, version))
+    install_sports(api_app, TeamsDirectory(teams_fetch or espn_teams(sports_get(http, version, TEAMS_MAX_BYTES)), clock))
 
     alerts.add_listener(lambda: runner.weather_changed())  # a new alert or rain forecast starts a rule at once
     rain.add_listener(lambda: runner.weather_changed())
