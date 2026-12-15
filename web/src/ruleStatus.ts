@@ -14,7 +14,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     if (cur.until_kind === 'rotation' && cur.rotation) {
       return { text: `Rotating · ${cur.rotation.index} of ${cur.rotation.count}`, tone: 'live' };
     }
-    const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays' : ' while the sensor matches';
+    const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays'
+      : rule.trigger.type === 'weather' ? ' while the weather matches' : ' while the sensor matches';
     const until = cur.until_kind === 'sensor' ? held
       : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';
     return { text: `Playing${until}`, tone: 'live' };
@@ -25,6 +26,12 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
   const h = rule.active_hours;
   const hours = !h ? '' : inHours(h, now.toISOString(), tz) ? ` · until ${clock12(h.end)}` : ` · from ${clock12(h.start)}`;
   if (rule.trigger.type === 'now_playing') return { text: `Waiting on the Apple TV${hours}`, tone: '' };
+  if (rule.trigger.type === 'weather') {
+    if (rule.trigger.condition === 'alert' && s.weather.alerts === 'not_covered') {
+      return { text: 'NWS doesn’t cover this location', tone: 'error' };
+    }
+    return { text: `Waiting on the weather${hours}`, tone: '' };
+  }
   if (rule.trigger.type === 'ha_state') {
     if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
     if (s.ha === 'unconfigured') return { text: 'Can’t match until Home Assistant is configured', tone: 'error' };

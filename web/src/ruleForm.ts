@@ -2,6 +2,7 @@
 // from director/rules.py (each boundary matches the server's 422 boundary).
 import type {
   ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, TriggerType,
+  WeatherCondition, WeatherTrigger,
 } from './api';
 import { isWholeIn, nameError, scopedErrors, type FieldErrors } from './formRules';
 import { haAppsError, validPlayerId } from './haPlayerModel';
@@ -12,6 +13,9 @@ export const MAX_HOLD_MIN = 120;
 export const MAX_CAP_MIN = 720;
 export const DEFAULT_HOLD_MIN = 5;
 export const MAX_TRIGGER_APPS = 50;
+export const MIN_WITHIN_MIN = 5;
+export const MAX_WITHIN_MIN = 60;
+export const DEFAULT_WITHIN_MIN = 30;
 const MAX_STATE_LENGTH = 255;
 const MAX_ENTITY_LENGTH = 255;
 
@@ -26,7 +30,18 @@ const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
   schedule: { type: 'schedule', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], start: '18:00', end: '19:00' },
   ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   now_playing: { type: 'now_playing', device_id: '', apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+  weather: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
 };
+
+/** The same trigger on another condition: the fields it doesn't use go, its own defaults come in, and hold and
+ * cap carry over. The condition already set leaves the trigger as it is (so an edited severity survives). */
+export function setWeatherCondition(t: WeatherTrigger, condition: WeatherCondition): WeatherTrigger {
+  if (t.condition === condition) return t;
+  const base = { type: 'weather', hold_after_min: t.hold_after_min, max_min: t.max_min } as const;
+  if (condition === 'alert') return { ...base, condition, min_severity: 'severe' };
+  if (condition === 'rain_within') return { ...base, condition, within_min: DEFAULT_WITHIN_MIN };
+  return { ...base, condition };
+}
 
 export const emptyRule = (sourceId: string): Rule => ({
   id: null, name: '', enabled: true, source_id: sourceId, trigger: DEFAULT_TRIGGERS.sun, active_hours: null,
@@ -94,7 +109,7 @@ function matchError(m: Match): string | null {
 }
 
 /** Hold and cap, shared by the triggers that keep playing after they stop matching. */
-function heldErrors(t: HaStateTrigger | NowPlayingTrigger): Errors {
+function heldErrors(t: HaStateTrigger | NowPlayingTrigger | WeatherTrigger): Errors {
   const errors: Errors = {};
   if (!isWholeIn(t.hold_after_min, 0, MAX_HOLD_MIN)) errors['trigger.hold_after_min'] = `0 to ${MAX_HOLD_MIN} minutes.`;
   if (t.max_min !== null && !isWholeIn(t.max_min, 1, MAX_CAP_MIN)) errors['trigger.max_min'] = `1 to ${MAX_CAP_MIN} minutes, or no limit.`;
@@ -126,11 +141,20 @@ function nowPlayingErrors(t: NowPlayingTrigger): Errors {
   return { ...errors, ...heldErrors(t) };
 }
 
+function weatherErrors(t: WeatherTrigger): Errors {
+  const errors = heldErrors(t);
+  if (t.within_min !== undefined && !isWholeIn(t.within_min, MIN_WITHIN_MIN, MAX_WITHIN_MIN)) {
+    errors['trigger.within_min'] = `${MIN_WITHIN_MIN} to ${MAX_WITHIN_MIN} minutes.`;
+  }
+  return errors;
+}
+
 const TRIGGER_ERRORS: { readonly [K in TriggerType]: (t: Extract<Trigger, { type: K }>) => Errors } = {
   sun: sunErrors,
   schedule: scheduleErrors,
   ha_state: haErrors,
   now_playing: nowPlayingErrors,
+  weather: weatherErrors,
 };
 
 const triggerErrors = <T extends Trigger>(t: T): Errors =>

@@ -1,8 +1,8 @@
 // The When group's footer for each trigger type. Pure text parts.
-import type { Day, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SunTrigger } from './api';
+import type { Day, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SunTrigger, WeatherStatus, WeatherTrigger } from './api';
 import { fmtRange, fmtTime } from './format';
 import { MAX_OFFSET_MIN } from './ruleForm';
-import { appParts, clock12, crossesMidnight, matchPhrase, sunWindow, type AppNames, type TextPart } from './ruleText';
+import { SEVERITY_NAME, appParts, clock12, crossesMidnight, matchPhrase, sunWindow, type AppNames, type TextPart } from './ruleText';
 
 const b = (text: string): TextPart => ({ text, bold: true });
 const t = (text: string): TextPart => ({ text });
@@ -82,4 +82,30 @@ export function nowPlayingFoot(trigger: NowPlayingTrigger, device: string, apps:
     ? ` Ends ${hold}.`
     : ` Ends ${hold}, or ${cap} min after it started, whichever is first. After a ${cap}-min cutoff it waits for ${device} to stop playing before it can start again.`;
   return [...start, t(end)];
+}
+
+/** "Starts when an NWS alert of **Severe** or worse is active. Ends 5 min after the alert clears." */
+export function weatherFoot(trigger: WeatherTrigger): TextPart[] {
+  const alert = trigger.condition === 'alert';
+  const start = trigger.condition === 'alert'
+    ? [t('Starts when an NWS alert of '), b(SEVERITY_NAME[trigger.min_severity]),
+      t(trigger.min_severity === 'extreme' ? ' alert is active.' : ' or worse is active.')]
+    : trigger.condition === 'raining' ? [t('Starts when it is raining.')]
+      : [t('Starts when rain is expected within '), b(`${trigger.within_min} min`), t(', or it is already raining.')];
+  const clears = alert ? 'the alert clears' : 'the rain stops';
+  const hold = trigger.hold_after_min === 0 ? `as soon as ${clears}` : `${trigger.hold_after_min} min after ${clears}`;
+  const cap = trigger.max_min;
+  const end = cap === null
+    ? ` Ends ${hold}.`
+    : ` Ends ${hold}, or ${cap} min after it started, whichever is first. After a ${cap}-min cutoff it waits for ${alert ? 'the alert to clear' : 'the rain to stop'} before it can start again.`;
+  return [...start, t(end)];
+}
+
+/** What the trigger's built-in source is missing right now, or null when it can answer. Informational only. */
+export function weatherSourceNote(trigger: WeatherTrigger, status: WeatherStatus): string | null {
+  if (trigger.condition === 'alert') {
+    if (status.alerts === 'not_covered') return 'The NWS doesn’t cover this location, so this rule won’t match.';
+    return status.alerts === 'waiting' ? 'No alert data yet.' : null;
+  }
+  return status.rain === 'waiting' ? 'No rain data yet.' : null;
 }

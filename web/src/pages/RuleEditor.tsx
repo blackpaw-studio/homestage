@@ -11,13 +11,13 @@ import { BackLink, Thumb } from '../components/v3';
 import { Button, Icon, Notice } from '../components/ui';
 import { fmtAtDay, fmtRange, fmtTime } from '../format';
 import { NEW_ID } from '../navigation';
-import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf } from '../ruleFoot';
+import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
-import { HoursFields, ScheduleFields, SensorFields, SunFields } from './ruleFields';
+import { HoursFields, ScheduleFields, SensorFields, SunFields, WeatherFields } from './ruleFields';
 
 export interface RuleEditorProps extends EditorProps {
   readonly id: string;
@@ -26,8 +26,9 @@ export interface RuleEditorProps extends EditorProps {
   readonly appleTvs: readonly AppleTv[] | null;
 }
 
-const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying', string]> = [
+const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying' | 'cloudRain', string]> = [
   ['sun', 'sun', 'Sun'], ['schedule', 'calendar', 'Schedule'], ['ha_state', 'sensor', 'Sensor'], ['now_playing', 'nowPlaying', 'Now Playing'],
+  ['weather', 'cloudRain', 'Weather'],
 ];
 
 /** Names for a trigger's apps: what it has played, then its installed list. */
@@ -205,7 +206,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
 
           <section class="group" aria-labelledby="g-trigger">
             <h2 class="group__label" id="g-trigger">When</h2>
-            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'now_playing' ? { overflow: 'visible' } : undefined}>
+            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'now_playing' || trig.type === 'weather' ? { overflow: 'visible' } : undefined}>
               <li class="seg-row">
                 <div class="seg seg--4" role="radiogroup" aria-label="Trigger">
                   {TYPES.map(([v, icon, label]) => (
@@ -222,6 +223,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
                 <ScheduleFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'ha_state' ? (
                 <SensorFields api={api} trigger={trig} entity={entity} unit={unit} errors={errors} onPick={setPicked} onChange={(t) => set({ trigger: t })} />
+              ) : trig.type === 'weather' ? (
+                <WeatherFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
               ) : (
                 <NowPlayingFields api={api} trigger={trig} haPlayer={haPlayer} haEntity={haEntity} onPickEntity={setPicked}
                   list={appList} devices={appleTvs} errors={errors} onChange={(t) => set({ trigger: t })} />
@@ -232,12 +235,18 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               if (error) return <GroupFoot error={error} />;
               const parts = trig.type === 'sun' ? sunFoot(trig, status.sun.today, tz)
                 : trig.type === 'schedule' ? scheduleFoot(trig)
-                  : trig.type === 'ha_state' ? sensorFoot(trig, unit) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
+                  : trig.type === 'ha_state' ? sensorFoot(trig, unit)
+                    : trig.type === 'weather' ? weatherFoot(trig) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
               return <GroupFoot><Parts parts={parts} /></GroupFoot>;
             })()}
             {trig.type === 'ha_state' && status.ha === 'unconfigured' ? (
               <div style={{ marginTop: 'var(--s-3)' }}>
                 <Notice tone="info" title="Home Assistant isn’t configured">This rule can be saved but won’t match until it is.</Notice>
+              </div>
+            ) : null}
+            {trig.type === 'weather' && weatherSourceNote(trig, status.weather) ? (
+              <div style={{ marginTop: 'var(--s-3)' }}>
+                <Notice tone="info" title={weatherSourceNote(trig, status.weather) ?? ''}>You can still save this rule.</Notice>
               </div>
             ) : null}
           </section>
@@ -316,6 +325,10 @@ function facts(draft: Rule, original: Rule, changes: number, status: EditorProps
     return [['Today', day(status.sun.today)], ['Tomorrow', day(status.sun.tomorrow)]];
   }
   if (t.type === 'ha_state') return [['Sensor now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
+  if (t.type === 'weather') {
+    const source = t.condition === 'alert' ? status.weather.alerts : status.weather.rain;
+    return [['Weather data', source === 'ok' ? 'Available' : source === 'not_covered' ? 'Not covered' : 'Waiting', source === 'ok' ? undefined : 'wait']];
+  }
   if (t.type === 'now_playing' && t.entity_id !== undefined) {
     const now = playerSummary(haPlayer);
     return [['Player now', now.text, now.live ? 'live' : 'wait'], ['Matches now', matchesNowHa(t.apps, haPlayer) ? 'Yes' : 'No']];

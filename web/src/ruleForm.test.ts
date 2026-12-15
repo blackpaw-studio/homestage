@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger } from './api';
+import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
 import {
   DEFAULT_HOLD_MIN,
   MAX_RULES,
@@ -12,6 +12,7 @@ import {
   isRotate,
   matchKind,
   ruleErrorsFromServer,
+  setWeatherCondition,
   setMatch,
   setRotate,
   switchTrigger,
@@ -266,5 +267,51 @@ describe('rule mode', () => {
   it('loading a rotate rule turns the switch on; an explicit takeover reads as off', () => {
     expect(isRotate({ ...base, mode: 'rotate' })).toBe(true);
     expect(isRotate({ ...base, mode: 'takeover' })).toBe(false);
+  });
+});
+
+
+describe('weather trigger', () => {
+  const ALERT: WeatherTrigger = { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null };
+
+  it('switches in with the server’s defaults: alert, Severe, 5 min hold, no cap', () => {
+    const rule = switchTrigger(RULE, 'weather');
+    expect(rule.trigger).toEqual(ALERT);
+    expect(errors({ ...rule, name: 'x' })).toEqual({});
+  });
+
+  it('changing the condition drops the fields it doesn’t use, adds its defaults and keeps hold and cap', () => {
+    const held: WeatherTrigger = { ...ALERT, min_severity: 'extreme', hold_after_min: 10, max_min: 90 };
+    const within = setWeatherCondition(held, 'rain_within');
+    expect(within).toEqual({ type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 10, max_min: 90 });
+    expect(setWeatherCondition(within, 'raining')).toEqual({ type: 'weather', condition: 'raining', hold_after_min: 10, max_min: 90 });
+    expect(setWeatherCondition(within, 'alert')).toEqual({ ...ALERT, hold_after_min: 10, max_min: 90 });
+  });
+
+  it('choosing the condition already set leaves the trigger as it is', () => {
+    const edited: WeatherTrigger = { ...ALERT, min_severity: 'moderate' };
+    expect(setWeatherCondition(edited, 'alert')).toBe(edited);
+    const within = setWeatherCondition(ALERT, 'rain_within');
+    expect(setWeatherCondition({ ...within, within_min: 45 } as WeatherTrigger, 'rain_within')).toMatchObject({ within_min: 45 });
+  });
+
+  it('within_min: whole minutes 5 to 60, like the server', () => {
+    const within = (n: number) => withTrigger({ type: 'weather', condition: 'rain_within', within_min: n, hold_after_min: 5, max_min: null });
+    expect(errors(within(5))).toEqual({});
+    expect(errors(within(60))).toEqual({});
+    for (const bad of [4, 61, 30.5, Number.NaN]) expect(errors(within(bad))).toHaveProperty('trigger.within_min');
+  });
+
+  it('hold and cap use the same bounds as a sensor rule', () => {
+    expect(errors(withTrigger({ ...ALERT, hold_after_min: 121 }))).toHaveProperty('trigger.hold_after_min');
+    expect(errors(withTrigger({ ...ALERT, hold_after_min: -1 }))).toHaveProperty('trigger.hold_after_min');
+    expect(errors(withTrigger({ ...ALERT, max_min: 0 }))).toHaveProperty('trigger.max_min');
+    expect(errors(withTrigger({ ...ALERT, max_min: 720 }))).toEqual({});
+    expect(errors(withTrigger({ ...ALERT, max_min: 721 }))).toHaveProperty('trigger.max_min');
+  });
+
+  it('a payload carries only the fields of its condition, so it round-trips with the server', () => {
+    const payload = toRulePayload(withTrigger(setWeatherCondition(ALERT, 'raining')));
+    expect(Object.keys(payload.trigger).sort()).toEqual(['condition', 'hold_after_min', 'max_min', 'type']);
   });
 });

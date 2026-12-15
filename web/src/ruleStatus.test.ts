@@ -13,7 +13,8 @@ const HA: Rule = {
   trigger: { type: 'ha_state', entity_id: 'binary_sensor.x', match: { equals: 'on' }, hold_after_min: 5, max_min: null },
 };
 const status = (over: Partial<Status>) => ({
-  enabled: true, ha: 'connected', state: 'idle', current: null, rules: [], skip_until: null, ...over,
+  enabled: true, ha: 'connected', state: 'idle', current: null, rules: [], skip_until: null,
+  weather: { alerts: 'ok', rain: 'ok' }, ...over,
 }) as unknown as Status;
 const line = (rule: Rule, s: Partial<Status>) => ruleStatusLine(rule, status(s), NOW, TZ);
 
@@ -66,5 +67,31 @@ describe('ruleStatusLine while rotating', () => {
 
   it('leaves the other rules on their usual line', () => {
     expect(line(HA, { state: 'playing', current } as Partial<Status>).tone).not.toBe('live');
+  });
+});
+
+
+describe('weather rules', () => {
+  const storm: Rule = {
+    ...HA, id: 'storm', active_hours: null,
+    trigger: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null },
+  };
+  const rain: Rule = { ...storm, trigger: { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null } };
+
+  it('wait on the weather, with their hours, whether or not Home Assistant is up', () => {
+    expect(line(storm, {})).toEqual({ text: 'Waiting on the weather', tone: '' });
+    expect(line({ ...storm, active_hours: HA.active_hours }, { ha: 'disconnected' }))
+      .toEqual({ text: 'Waiting on the weather · from 7:00 PM', tone: '' });
+  });
+
+  it('say so when the source can’t answer', () => {
+    expect(line(storm, { weather: { alerts: 'not_covered', rain: 'ok' } }))
+      .toEqual({ text: 'NWS doesn’t cover this location', tone: 'error' });
+    expect(line(rain, { weather: { alerts: 'not_covered', rain: 'ok' } }).text).toBe('Waiting on the weather');
+  });
+
+  it('play while the weather matches', () => {
+    const current = { rule_id: 'storm', until: null, until_kind: 'sensor' };
+    expect(line(storm, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the weather matches', tone: 'live' });
   });
 });

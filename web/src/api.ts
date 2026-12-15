@@ -72,7 +72,22 @@ export type NowPlayingTrigger = PlayerKey & {
   readonly max_min: number | null;
 };
 
-export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger;
+export type WeatherCondition = 'alert' | 'raining' | 'rain_within';
+export type WeatherSeverity = 'moderate' | 'severe' | 'extreme';
+
+/** A built-in weather source, no Home Assistant needed. Only the field a condition uses is present:
+ * `min_severity` for `alert`, `within_min` (5 to 60) for `rain_within`. */
+export type WeatherTrigger = {
+  readonly type: 'weather';
+  readonly hold_after_min: number;
+  readonly max_min: number | null;
+} & (
+  | { readonly condition: 'alert'; readonly min_severity: WeatherSeverity; readonly within_min?: undefined }
+  | { readonly condition: 'raining'; readonly min_severity?: undefined; readonly within_min?: undefined }
+  | { readonly condition: 'rain_within'; readonly within_min: number; readonly min_severity?: undefined }
+);
+
+export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger;
 export type TriggerType = Trigger['type'];
 
 export interface ActiveHours { readonly start: string; readonly end: string }
@@ -386,6 +401,11 @@ export interface PausedState {
   suppressed: Array<{ rule_id: string; rule_name: string; until: string }>;
 }
 
+export interface WeatherStatus {
+  readonly alerts: 'ok' | 'waiting' | 'not_covered';
+  readonly rain: 'ok' | 'waiting';
+}
+
 export interface Status {
   state: DirectorState;
   current_window: WindowSpan | null;
@@ -407,6 +427,8 @@ export interface Status {
   current: CurrentShow | null;
   next: NextRule | null;
   ha: HaLink;
+  /** Whether each built-in weather source can answer a weather rule right now. */
+  weather: WeatherStatus;
   skip_until: string | null;
   paused: PausedState;
   receiver: ReceiverStatus;

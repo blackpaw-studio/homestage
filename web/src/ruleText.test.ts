@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunDay, SunTrigger } from './api';
+import type { HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunDay, SunTrigger, WeatherTrigger } from './api';
 import {
   clock12,
   crossesMidnight,
@@ -17,6 +17,7 @@ const SCHEDULE: ScheduleTrigger = { type: 'schedule', days: ['fri', 'sat'], star
 const HA: HaStateTrigger = {
   type: 'ha_state', entity_id: 'binary_sensor.nursery_room_noise', match: { equals: 'on' }, hold_after_min: 5, max_min: 30,
 };
+const RULE: Rule = { id: 'r', name: 'R', enabled: true, source_id: 'camera', trigger: SUN, active_hours: null };
 const DAY: SunDay = {
   sunrise: '2026-12-05T12:10:00Z',
   sunset: '2026-12-05T21:28:00Z',
@@ -156,5 +157,31 @@ describe('the Now Playing trigger', () => {
 
   it('falls back to the bundle id for an app with no known name', () => {
     expect(plain(readback({ ...RULE, trigger: { ...NP, apps: ['com.x'] } }, 'TV time', 'Den'))).toContain('plays in com.x.');
+  });
+});
+
+
+describe('weather triggers in words', () => {
+  const alert = (min_severity: 'moderate' | 'severe' | 'extreme'): WeatherTrigger =>
+    ({ type: 'weather', condition: 'alert', min_severity, hold_after_min: 5, max_min: null });
+  const raining: WeatherTrigger = { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null };
+  const within = (n: number): WeatherTrigger =>
+    ({ type: 'weather', condition: 'rain_within', within_min: n, hold_after_min: 5, max_min: null });
+
+  it('summarises each condition in one line', () => {
+    expect(triggerSummary(alert('severe'))).toBe('Weather alert ≥ Severe');
+    expect(triggerSummary(alert('moderate'))).toBe('Weather alert ≥ Moderate');
+    expect(triggerSummary(alert('extreme'))).toBe('Weather alert ≥ Extreme');
+    expect(triggerSummary(raining)).toBe('Raining now');
+    expect(triggerSummary(within(30))).toBe('Rain within 30 min');
+  });
+
+  it('reads back what the rule does, with its hold and cap', () => {
+    const rule = (trigger: WeatherTrigger): Rule => ({ ...RULE, trigger });
+    const text = (trigger: WeatherTrigger) => readback(rule(trigger), 'Camera').map((p) => p.text).join('');
+    expect(text(alert('severe'))).toBe('Plays Camera while a weather alert is Severe or worse. It keeps playing for 5 min after the alert clears.');
+    expect(text(alert('extreme'))).toContain('while a weather alert is Extreme.');
+    expect(text(raining)).toBe('Plays Camera while it is raining. It keeps playing for 5 min after the rain stops.');
+    expect(text({ ...within(15), max_min: 60 })).toBe('Plays Camera when rain is expected within 15 min, or it is raining. It keeps playing for 5 min after the rain stops, and never longer than 60 min at a time.');
   });
 });
