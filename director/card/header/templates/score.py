@@ -21,6 +21,7 @@ from director.card.header.island import Content, Geometry, Wash
 from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import D, Logo, Prim, T
 from director.card.header.templates.forms import COMPACT_KEYLINE_ALPHA
+from director.card.header.templates.score_clock import period_clock
 from director.card.header.tokens import (
     C_GAP, C_LEAD, C_SCORE_PX, C_SYMBOL, EDGE, FOOTNOTE, LABEL, LINE_GAP, P_EDGE, RED, SECONDARY,
 )
@@ -138,12 +139,10 @@ def _status(s: Status, mid: float, cy: float, wide: bool, note: str) -> tuple[li
     return out, max(w1, numeric_w(s.clock, px, SEMIBOLD))
 
 
-def _status_of(entity: EntityData, clock: str) -> Status:
+def _status_of(entity: EntityData, with_clock: bool) -> Status:
     """`● P2` over the clock while live; `FINAL` alone once the game is over (the clock line has nothing to say)."""
-    if entity.state == "POST":
-        return Status("FINAL", "", False)
-    live = entity.state == "IN"
-    return Status(_text(entity.attributes.get("quarter"), 8) or ("LIVE" if live else entity.state), clock, live)
+    label, clock = period_clock(entity)
+    return Status(label, clock if with_clock else "", entity.state == "IN")
 
 
 def _note(template: ScoreTemplate, attrs: Mapping[str, Any]) -> str:
@@ -156,7 +155,7 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     attrs = entity.attributes
     away, home = team(attrs, "team"), team(attrs, "opponent")
     wide = not geo.beside_clock
-    status = _status_of(entity, _text(attrs.get("clock"), 8))
+    status = _status_of(entity, True)
     cy, mid = geo.cy, (geo.x0 + geo.x1) / 2
     note = _note(template, attrs)
     block, sw = _status(status, mid, cy, wide, "")
@@ -184,7 +183,7 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, logo
     (`● P2`) shows only from what the row has to spare, and the game clock never does."""
     assert isinstance(activity.template, ScoreTemplate)
     away, home = team(entity.attributes, "team"), team(entity.attributes, "opponent")
-    status = _status_of(entity, "")
+    status = _status_of(entity, False)
     side = CREST_W + SIDE_GAP + max(numeric_w(t.score, PAIR_HERO, BOLD) for t in (away, home))
     need = 2 * (P_EDGE + side + SCORE_CLEAR) + LIVE_DOT
 

@@ -139,7 +139,7 @@ def test_the_built_in_scorebug_draws_the_same_as_a_home_assistant_one_for_the_sa
     built = live()
     ha_shaped = game(
         "IN", team_score="60", opponent_score="55", team_abbr="NY", opponent_abbr="HOU", quarter=2,
-        clock="5:00 - 2nd", team_colors=["#1d428a", "#f58426"], opponent_colors=["#ce0e2d", "#000000"],
+        clock="5:00 - 2nd", sport="basketball", league="NBA", team_colors=["#1d428a", "#f58426"], opponent_colors=["#ce0e2d", "#000000"],
         team_logo=built.attributes["team_logo"], opponent_logo=built.attributes["opponent_logo"])
     assert island_texts(built, clock) == island_texts(ha_shaped, clock)
 
