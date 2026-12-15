@@ -44,7 +44,8 @@ test('add Rain from the dashboard sheet and find it on Activities', async ({ pag
   await add(page).click();
   // Back on the grid: the tile has its check and focus is on it.
   await expect(sheet(page)).toHaveAccessibleName('Add from gallery');
-  await expect(tile(page, 'Rain')).toHaveAccessibleName('Rain Added');
+  // Only the card was added; the camera rule is still on offer, so the tile has no check.
+  await expect(tile(page, 'Rain')).toHaveAccessibleName('Rain');
   await expect(tile(page, 'Rain')).toBeFocused();
   expect(saved().activities?.some((a) => a.entity === 'weather.rain')).toBe(true);
 

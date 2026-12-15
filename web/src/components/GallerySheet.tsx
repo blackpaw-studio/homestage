@@ -55,14 +55,14 @@ export function GallerySheet({ open, ...rest }: GallerySheetProps) {
   );
 }
 
-interface Attempt { readonly topic: Topic; readonly inputs: GalleryInputs; readonly camera: boolean }
+/** What the page planned when Add was tapped: a conflict retry saves these parts, not a fresh plan. */
+interface Attempt { readonly topic: Topic; readonly partIds: readonly string[]; readonly inputs: GalleryInputs }
 
 function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved, setHeader }: Omit<GallerySheetProps, 'open' | 'onClose'> & {
   readonly setHeader: (h: { readonly title: string; readonly onBack: (() => void) | undefined }) => void;
 }) {
   const save = useEditorSave(api, loaded, onSaved);
   const [view, setView] = useState<string | null>(null);
-  const [added, setAdded] = useState<readonly string[]>([]);
   const [pending, setPending] = useState<Attempt | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const tiles = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -98,9 +98,8 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved, setHead
   const run = async (attempt: Attempt): Promise<boolean> => {
     setPending(attempt);
     // Rebuilt against the latest settings, so a conflict rebase that finds the topic blocked stops and says why.
-    const res = await save.save(topicApply(attempt.topic, attempt.inputs, attempt.camera, ctx));
+    const res = await save.save(topicApply(attempt.topic, attempt.partIds, attempt.inputs, ctx));
     if (!res) return false;
-    setAdded([...added, attempt.topic.id]);
     setPending(null);
     onAdded();
     setNote(`Added ${attempt.topic.title}.`);
@@ -128,7 +127,7 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved, setHead
       <div class="gallery-page" key={topic.id}>
         {notices}
         <TopicPage api={api} topic={topic} settings={loaded.settings} ctx={ctx} players={players} locked={unsaved || save.saving} saving={save.saving}
-          onAdd={(t, inputs, camera) => run({ topic: t, inputs, camera })} />
+          onAdd={(t, partIds, inputs) => run({ topic: t, partIds, inputs })} />
       </div>
     );
   }
@@ -140,7 +139,7 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved, setHead
       {notices}
       <ul class="topics">
         {TOPICS.map((t) => {
-          const done = added.includes(t.id) || topicAdded(loaded.settings, t, inputs, ctx);
+          const done = topicAdded(loaded.settings, t, inputs, ctx);
           return (
             <li key={t.id}>
               <button class="topic-tile" type="button" ref={(el) => { tiles.current[t.id] = el; }} onClick={() => show(t.id)}>

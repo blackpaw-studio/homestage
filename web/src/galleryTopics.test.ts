@@ -131,14 +131,21 @@ describe('topicBlocked', () => {
 });
 
 describe('topicApply (what a save runs against the latest settings)', () => {
-  it('returns the settings with the topic added', () => {
-    expect(topicApply(topic('alerts'), INPUTS, false, CTX)(BASE).activities?.map((a) => a.entity)).toEqual(['nws.alerts']);
+  it('adds exactly the planned parts', () => {
+    expect(topicApply(topic('alerts'), ['alerts'], INPUTS, CTX)(BASE).activities?.map((a) => a.entity)).toEqual(['nws.alerts']);
+    const out = topicApply(topic('my-team'), ['team-games', 'team-live'], INPUTS, CTX)(BASE);
+    expect([out.activities?.length, out.rules.length]).toEqual([1, 1]);
   });
 
   it('throws the reason, never returns the settings unchanged, when a conflict rebase finds the topic blocked', () => {
     const latest = { ...BASE, activities: [rainCard], rules: [rainRule] };
-    expect(() => topicApply(topic('rain'), INPUTS, true, CTX)(latest)).toThrow('Rain is already added.');
+    expect(() => topicApply(topic('rain'), ['rain', 'rain-near'], INPUTS, CTX)(latest)).toThrow('Rain is already added.');
     const full = { ...BASE, rules: Array.from({ length: 20 }, (_, i) => ({ ...rainRule, id: `r${i}` })) };
-    expect(() => topicApply(topic('golden-hour'), INPUTS, false, CTX)(full)).toThrow('Rules are full (20). Remove one to add this.');
+    expect(() => topicApply(topic('golden-hour'), ['golden-hour'], INPUTS, CTX)(full)).toThrow('Rules are full (20). Remove one to add this.');
+  });
+
+  it('never adds a camera rule the user did not choose: the card appeared elsewhere while the camera was off', () => {
+    const latest = { ...BASE, activities: [rainCard] };
+    expect(() => topicApply(topic('rain'), ['rain'], INPUTS, CTX)(latest)).toThrow('Rain is already added.');
   });
 });

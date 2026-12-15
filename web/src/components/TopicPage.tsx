@@ -27,7 +27,7 @@ export interface TopicPageProps {
   readonly locked: boolean;
   readonly saving: boolean;
   /** Resolves true once it is saved. */
-  readonly onAdd: (topic: Topic, inputs: GalleryInputs, camera: boolean) => Promise<boolean>;
+  readonly onAdd: (topic: Topic, partIds: readonly string[], inputs: GalleryInputs) => Promise<boolean>;
 }
 
 export function TopicPage({ api, topic, settings, ctx, players, locked, saving, onAdd }: TopicPageProps) {
@@ -151,7 +151,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
       ) : null}
       {note ? <p class="topic__why" role="note">{Icon.alert()}<span>{note}</span></p> : null}
       <button class={`btn btn--primary btn--block${saving ? ' is-busy' : ''}`} type="button" disabled={locked || saving || problem !== null}
-        onClick={() => void onAdd(topic, inputs, camera)}>
+        onClick={() => void onAdd(topic, plan.parts.map((r) => r.id), inputs)}>
         {Icon.plus()}Add
       </button>
     </div>

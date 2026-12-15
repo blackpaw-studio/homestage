@@ -65,6 +65,8 @@ export interface TopicPlan {
   readonly inputs: readonly InputKind[];
 }
 
+const INPUT_KINDS = ['team', 'player', 'source', 'window'] as const;
+
 const recipeOf = (part: TopicPart): Recipe => {
   const r = recipeById(part.recipe);
   if (!r) throw new Error(`topic part names no recipe: ${part.recipe}`);
@@ -80,7 +82,7 @@ export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs,
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
   const kinds = new Set(parts.flatMap((r) => r.inputs));
-  return { added: remaining.length === 0, parts, toggle, inputs: (['team', 'player', 'source', 'window'] as const).filter((k) => kinds.has(k)) };
+  return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)) };
 }
 
 const sum = (parts: readonly Recipe[], key: 'activities' | 'sources' | 'rules'): number => parts.reduce((n, r) => n + (r.adds[key] ?? 0), 0);
@@ -91,15 +93,15 @@ export function topicBlocked(s: RulesSettings, plan: TopicPlan, ctx: GalleryCont
   return blockedFor(s, adds, plan.inputs, ctx);
 }
 
-/** The settings with every part of the topic added, or why it can't be. Re-plans against `s`, so a conflict rebase onto
- * newer settings never adds a one-off twice. */
-export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): BuildResult {
-  const plan = planTopic(s, topic, inputs, wantOptional, ctx);
-  if (plan.added) return { blocked: `${topic.title} is already added.` };
-  const blocked = topicBlocked(s, plan, ctx);
+/** The settings with exactly these parts added, or why they can't be. A part that is a one-off and already exists
+ * blocks the whole save, so a conflict rebase never adds, or drops, a part the user did not choose. */
+function buildParts(s: RulesSettings, topic: Topic, parts: readonly Recipe[], inputs: GalleryInputs, ctx: GalleryContext): BuildResult {
+  if (parts.some((r) => r.done(s, inputs, ctx))) return { blocked: `${topic.title} is already added.` };
+  const kinds = new Set(parts.flatMap((r) => r.inputs));
+  const blocked = blockedFor(s, { activities: sum(parts, 'activities'), sources: sum(parts, 'sources'), rules: sum(parts, 'rules') }, INPUT_KINDS.filter((k) => kinds.has(k)), ctx);
   if (blocked) return { blocked };
   let current = s;
-  for (const recipe of plan.parts) {
+  for (const recipe of parts) {
     const out = recipe.build(current, inputs);
     if ('blocked' in out) return out;
     current = out.settings;
@@ -107,15 +109,24 @@ export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs
   return { settings: current };
 }
 
+/** The settings with every part the page plans added, or why it can't be. */
+export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): BuildResult {
+  const plan = planTopic(s, topic, inputs, wantOptional, ctx);
+  if (plan.added) return { blocked: `${topic.title} is already added.` };
+  return buildParts(s, topic, plan.parts, inputs, ctx);
+}
+
 /** The topic is done for the grid's check: everything it can create exists. */
 export const topicAdded = (s: RulesSettings, topic: Topic, inputs: GalleryInputs, ctx: GalleryContext): boolean =>
   planTopic(s, topic, inputs, false, ctx).added;
 
-/** The edit a save applies to the latest settings. A blocked topic throws its reason: a save must stop and say why,
- * never report success for settings it left unchanged. */
-export const topicApply = (topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext) =>
+/** The edit a save applies to the latest settings: exactly the parts (recipe ids) the page planned when Add was tapped,
+ * not a fresh plan. A blocked topic throws its reason: a save must stop and say why, never report success for settings
+ * it left unchanged. */
+export const topicApply = (topic: Topic, partIds: readonly string[], inputs: GalleryInputs, ctx: GalleryContext) =>
   (base: RulesSettings): RulesSettings => {
-    const out = buildTopic(base, topic, inputs, wantOptional, ctx);
+    const parts = partIds.map((id) => recipeOf({ recipe: id }));
+    const out = buildParts(base, topic, parts, inputs, ctx);
     if ('blocked' in out) throw new Error(out.blocked);
     return out.settings;
   };
