@@ -110,6 +110,21 @@ class FakeWeather:
         self.on_change()
 
 
+class FakeSports:
+    """The built-in scores: `set_state` wakes the runner like a poller announce does."""
+
+    def __init__(self) -> None:
+        self.state = None
+        self.on_change = lambda: None
+
+    def entity(self, _team: str) -> EntityData | None:
+        return None if self.state is None else EntityData(self.state, MappingProxyType({}))
+
+    def set_state(self, state: str | None) -> None:
+        self.state = state
+        self.on_change()
+
+
 class Harness:
     """A runner on fakes. `outcomes` scripts the per-source remuxers in the order they are made:
     None starts at once, an exception fails the start, "hang" waits (see FakeSourceRemuxer)."""
@@ -124,11 +139,14 @@ class Harness:
         self.ha = FakeHaStates()
         self.now_playing = FakeNowPlaying()
         self.weather = FakeWeather()
+        self.sports = FakeSports()
         self.zone = NY  # tests reassign it (and sun.tz) to move the home
         self.sun = FakeSun(NY)
         self.runner = Runner(lambda: self.zone, self.sender, self.factory, self.splicer, self.store, self.clock,
                              self.settings, self.sun, self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
-                             now_playing=self.now_playing, weather=self.weather.readers())
+                             now_playing=self.now_playing, weather=self.weather.readers(),
+                             sports=self.sports.entity)
+        self.sports.on_change = self.runner.sports_changed
         self.weather.on_change = self.runner.weather_changed
         self.ha.on_change = self.runner.ha_changed
         self.now_playing.on_change = self.runner.now_playing_changed
@@ -894,6 +912,22 @@ async def test_a_weather_rule_plays_within_one_tick_of_an_alert_arriving_and_is_
         await h.clock.advance(1)
         assert h.status()["current"]["until_kind"] == "hold"
         await h.clock.advance(5 * 60 + 1)
+        assert h.state == "idle"
+
+
+GAME = rule("game", {"type": "sports", "team": "sports.nba_18"}, source_id="sky")
+
+
+async def test_a_sports_rule_plays_while_the_game_is_live_and_ends_the_moment_it_is_final(tmp_path):
+    async with Harness(tmp_path, value=settings(GAME)) as h:
+        h.sports.set_state("PRE")
+        await settle()
+        assert h.state == "idle"
+        h.sports.set_state("IN")
+        await settle()
+        assert h.playing == ("game", "sky")
+        h.sports.set_state("POST")  # the final linger is not live, and there is no hold
+        await settle()
         assert h.state == "idle"
 
 

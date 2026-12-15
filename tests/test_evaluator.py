@@ -601,3 +601,68 @@ def test_a_weather_rule_is_capped_by_max_min_and_waits_for_a_clear():
 def test_a_weather_rule_waits_on_its_source_in_the_outlook():
     rule = mk("storm", weather_trigger())
     assert [(o.rule_id, o.at) for o in rule_outlook(at(FRI, 12), inputs(rule))] == [("storm", None)]
+
+
+# ---- sports (the shared held-trigger path, zero hold) --------------------------------------------------
+
+from director.evaluator import sports_matches  # noqa: E402
+from director.ha import EntityData  # noqa: E402
+
+TEAM = "sports.nba_18"
+SPORTS = {"type": "sports", "team": TEAM}
+
+
+def board(state):
+    """A scores reader with one team's state (None: no entity, as for a stale or not yet polled board)."""
+    return lambda team: None if state is None else EntityData(state, {"team_id": "18"})
+
+
+def sports_feed(rules, steps, history=None):
+    """Run advance_held over [(now, team state | None)] with the sports callable reading that state."""
+    history = {} if history is None else history
+    for now, state in steps:
+        reader = board(state)
+        matches = held_matches({}, False, {}, sports=lambda trigger: sports_matches(trigger, reader(trigger.team)))
+        history = advance_held(history, rules, matches, now)
+    return history
+
+
+def sports_active(rule, history, now):
+    return desired(now, inputs(rule, ha_history=history)) is not None
+
+
+@pytest.mark.parametrize(("state", "live"), [("IN", True), ("PRE", False), ("POST", False), ("NOT_FOUND", False),
+                                             (None, False)])
+def test_a_sports_trigger_matches_only_a_live_game(state, live):
+    rule = mk("game", SPORTS)
+    assert sports_matches(rule.trigger, None if state is None else EntityData(state, {})) is live
+
+
+def test_a_sports_rule_turns_active_when_the_game_goes_live_and_inactive_the_tick_it_ends():
+    rule = mk("game", SPORTS)
+    start, end = at(FRI, 19), at(FRI, 21)
+    history = sports_feed([rule], [(at(FRI, 18), "PRE")])
+    assert not sports_active(rule, history, at(FRI, 18))
+    history = sports_feed([rule], [(start, "IN")], history)
+    assert desired(start, inputs(rule, ha_history=history)).start == start
+    history = sports_feed([rule], [(end, "POST")], history)  # the final linger is not live: no hold after it
+    assert not sports_active(rule, history, end)
+
+
+def test_a_game_that_is_not_found_is_inactive():
+    rule = mk("game", SPORTS)
+    assert not sports_active(rule, sports_feed([rule], [(at(FRI, 19), "NOT_FOUND")]), at(FRI, 19))
+
+
+def test_a_stale_board_is_inactive_and_a_live_game_re_arms_after_it():
+    rule = mk("game", SPORTS)
+    t0, gap, back = at(FRI, 19), at(FRI, 19, 30), at(FRI, 20)
+    history = sports_feed([rule], [(t0, "IN"), (gap, None)])
+    assert not sports_active(rule, history, gap)
+    history = sports_feed([rule], [(back, "IN")], history)
+    assert desired(back, inputs(rule, ha_history=history)).start == back
+
+
+def test_without_a_scores_reader_a_sports_rule_never_matches():
+    rule = mk("game", SPORTS)
+    assert held_matches({}, True, {})(rule.trigger) is False

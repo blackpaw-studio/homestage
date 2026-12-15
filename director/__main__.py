@@ -435,6 +435,7 @@ def build_services(
         now_playing=hub,
         weather=WeatherReaders(lambda: alerts.entity(NWS_ALERTS), lambda: rain.entity(WEATHER_RAIN),
                                lambda: alerts.covered),
+        sports=sports.entity,
     )
     gate = PairingGate(clock)  # one pairing at a time: the receiver wizard or Add Apple TV
     setup = build_setup(cfg, boot, runner, slot, remuxer, clock, http, gate)
@@ -450,6 +451,7 @@ def build_services(
 
     alerts.add_listener(lambda: runner.weather_changed())  # a new alert or rain forecast starts a rule at once
     rain.add_listener(lambda: runner.weather_changed())
+    sports.add_listener(runner.sports_changed)  # a wanted team going live (or not) starts or ends a rule at once
     location.add_listener(alerts.location_changed)
     location.add_listener(rain.location_changed)
 

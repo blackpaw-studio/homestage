@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Literal
 
-from director.ha import HistoryRecord
+from director.ha import EntityData, HistoryRecord
 from director.now_playing_state import NpState
 from director.rules import (
     DAYS,
@@ -31,6 +31,7 @@ from director.rules import (
     NowPlayingTrigger,
     Rule,
     ScheduleTrigger,
+    SportsTrigger,
     SunTrigger,
     WeatherTrigger,
     parse_hhmm,
@@ -39,7 +40,7 @@ from director.settings import MANUAL_RULE_ID, EffectiveSettings
 from director.sun import Sun
 
 MANUAL = MANUAL_RULE_ID
-HELD = (HaStateTrigger, NowPlayingTrigger, WeatherTrigger)  # isinstance form of HeldTrigger
+HELD = (HaStateTrigger, NowPlayingTrigger, WeatherTrigger, SportsTrigger)  # isinstance form of HeldTrigger
 _SEARCH_DAYS = 9  # a weekly schedule's next window is at most 8 days out
 
 
@@ -292,17 +293,29 @@ def now_playing_matches(trigger: NowPlayingTrigger, state: NpState | None) -> bo
     return trigger.entity_id is not None and state.app_name is not None and state.app_name in trigger.apps
 
 
+LIVE_GAME = "IN"
+
+
+def sports_matches(trigger: SportsTrigger, entity: EntityData | None) -> bool:
+    """A live game only: no entity (not polled yet, or stale) and PRE, POST and NOT_FOUND all count as not matching,
+    so the 30 minute final linger never keeps the rule on."""
+    return entity is not None and entity.state == LIVE_GAME
+
+
 def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
                  now_playing: Mapping[str, NpState],
-                 weather: Callable[[WeatherTrigger], bool] = lambda _trigger: False) -> Matches:
-    """Whether each held trigger matches, from one snapshot of HA, of the Apple TVs and (through `weather`) of the
-    built-in weather sources. A disconnected HA client or a non-numeric state for a numeric match counts as not
-    matching; a weather trigger does not depend on HA at all."""
+                 weather: Callable[[WeatherTrigger], bool] = lambda _trigger: False,
+                 sports: Callable[[SportsTrigger], bool] = lambda _trigger: False) -> Matches:
+    """Whether each held trigger matches, from one snapshot of HA, of the Apple TVs and (through `weather` and
+    `sports`) of the built-in weather and score sources. A disconnected HA client or a non-numeric state for a numeric
+    match counts as not matching; a weather or sports trigger does not depend on HA at all."""
     def matches(trigger: HeldTrigger) -> bool:
         if isinstance(trigger, NowPlayingTrigger):
             return now_playing_matches(trigger, now_playing.get(trigger.key))
         if isinstance(trigger, WeatherTrigger):
             return weather(trigger)
+        if isinstance(trigger, SportsTrigger):
+            return sports(trigger)
         return ha_connected and trigger.match.matches(ha_states.get(trigger.entity_id))
 
     return matches
