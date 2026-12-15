@@ -80,7 +80,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
 
   const sourceRow = (
     <li>
-      <label class="k" for={`${uid}-source`}>Camera</label>
+      <label class="k" for={`${uid}-source`}>Play</label>
       <span>
         <select class="select" id={`${uid}-source`} value={inputs.source ?? ''} onChange={(e) => set({ source: e.currentTarget.value })}>
           {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
