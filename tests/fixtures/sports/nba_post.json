@@ -1,0 +1,230 @@
+{
+ "day": {
+  "date": "2026-12-14"
+ },
+ "events": [
+  {
+   "competitions": [
+    {
+     "broadcast": "",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "10",
+       "order": 0,
+       "score": "107",
+       "team": {
+        "abbreviation": "HOU",
+        "alternateColor": "000000",
+        "color": "ce0e2d",
+        "displayName": "Houston Rockets",
+        "id": "10",
+        "isActive": true,
+        "location": "Houston",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/hou.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/hou.png",
+        "name": "Rockets",
+        "shortDisplayName": "Rockets",
+        "uid": "s:40~l:46~t:10"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:10",
+       "winner": false
+      },
+      {
+       "homeAway": "away",
+       "id": "18",
+       "order": 1,
+       "score": "113",
+       "team": {
+        "abbreviation": "NY",
+        "alternateColor": "f58426",
+        "color": "1d428a",
+        "displayName": "New York Knicks",
+        "id": "18",
+        "isActive": true,
+        "location": "New York",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/ny.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/ny.png",
+        "name": "Knicks",
+        "shortDisplayName": "Knicks",
+        "uid": "s:40~l:46~t:18"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:18",
+       "winner": true
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2026-12-15T01:30Z",
+     "id": "401910111",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-15T01:30Z",
+     "status": {
+      "clock": 720.0,
+      "displayClock": "12:00",
+      "period": 4,
+      "type": {
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:40~l:46~e:401910111~c:401910111"
+    }
+   ],
+   "date": "2026-12-15T01:30Z",
+   "id": "401910111",
+   "name": "New York Knicks at Houston Rockets",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "NY @ HOU",
+   "status": {
+    "clock": 720.0,
+    "displayClock": "12:00",
+    "period": 4,
+    "type": {
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final",
+     "state": "post"
+    }
+   },
+   "uid": "s:40~l:46~e:401910111"
+  },
+  {
+   "competitions": [
+    {
+     "broadcast": "",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "8",
+       "order": 0,
+       "score": "106",
+       "team": {
+        "abbreviation": "DET",
+        "alternateColor": "c8102e",
+        "color": "1d428a",
+        "displayName": "Detroit Pistons",
+        "id": "8",
+        "isActive": true,
+        "location": "Detroit",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/det.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/det.png",
+        "name": "Pistons",
+        "shortDisplayName": "Pistons",
+        "uid": "s:40~l:46~t:8"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:8",
+       "winner": false
+      },
+      {
+       "homeAway": "away",
+       "id": "17",
+       "order": 1,
+       "score": "108",
+       "team": {
+        "abbreviation": "BKN",
+        "alternateColor": "ffffff",
+        "color": "000000",
+        "displayName": "Brooklyn Nets",
+        "id": "17",
+        "isActive": true,
+        "location": "Brooklyn",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/bkn.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/bkn.png",
+        "name": "Nets",
+        "shortDisplayName": "Nets",
+        "uid": "s:40~l:46~t:17"
+       },
+       "type": "team",
+       "uid": "s:40~l:46~t:17",
+       "winner": true
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2026-12-15T00:00Z",
+     "id": "401910105",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-15T00:00Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0.0",
+      "period": 4,
+      "type": {
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:40~l:46~e:401910105~c:401910105"
+    }
+   ],
+   "date": "2026-12-15T00:00Z",
+   "id": "401910105",
+   "name": "Brooklyn Nets at Detroit Pistons",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "BKN @ DET",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0.0",
+    "period": 4,
+    "type": {
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final",
+     "state": "post"
+    }
+   },
+   "uid": "s:40~l:46~e:401910105"
+  }
+ ],
+ "leagues": [
+  {
+   "abbreviation": "NBA",
+   "id": "46",
+   "name": "National Basketball Association",
+   "slug": "nba",
+   "uid": "s:40~l:46"
+  }
+ ],
+ "season": {
+  "type": 2,
+  "year": 2027
+ }
+}

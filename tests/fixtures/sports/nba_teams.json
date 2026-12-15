@@ -1,0 +1,739 @@
+{
+ "sports": [
+  {
+   "id": "40",
+   "leagues": [
+    {
+     "abbreviation": "NBA",
+     "id": "46",
+     "name": "National Basketball Association",
+     "slug": "nba",
+     "teams": [
+      {
+       "team": {
+        "abbreviation": "ATL",
+        "alternateColor": "fdb927",
+        "color": "c8102e",
+        "displayName": "Atlanta Hawks",
+        "id": "1",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Atlanta",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/atl.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/atl.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/atl.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/atl.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/15096a54-f015-c987-5ec8-55afedf6272f/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Hawks",
+        "nickname": "Atlanta",
+        "shortDisplayName": "Hawks",
+        "slug": "atlanta-hawks",
+        "uid": "s:40~l:46~t:1"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "BOS",
+        "alternateColor": "ffffff",
+        "color": "008348",
+        "displayName": "Boston Celtics",
+        "id": "2",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Boston",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/bos.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/bos.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/bos.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/bos.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/2ca761df-5f60-b2e9-22ed-e099c46d889b/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Celtics",
+        "nickname": "Boston",
+        "shortDisplayName": "Celtics",
+        "slug": "boston-celtics",
+        "uid": "s:40~l:46~t:2"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "BKN",
+        "alternateColor": "ffffff",
+        "color": "000000",
+        "displayName": "Brooklyn Nets",
+        "id": "17",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Brooklyn",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/bkn.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/bkn.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/bkn.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/bkn.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/926db769-d35e-e282-9d7e-a05001d774ab/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Nets",
+        "nickname": "Brooklyn",
+        "shortDisplayName": "Nets",
+        "slug": "brooklyn-nets",
+        "uid": "s:40~l:46~t:17"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "NY",
+        "alternateColor": "f58426",
+        "color": "1d428a",
+        "displayName": "New York Knicks",
+        "id": "18",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "New York",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/ny.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/ny.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/ny.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nba/500-dark/scoreboard/ny.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/61719eb2-11c3-4e3d-90c3-0a1319fd850b/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Knicks",
+        "nickname": "New York",
+        "shortDisplayName": "Knicks",
+        "slug": "new-york-knicks",
+        "uid": "s:40~l:46~t:18"
+       }
+      }
+     ]
+    }
+   ],
+   "name": "Basketball",
+   "slug": "basketball"
+  }
+ ]
+}

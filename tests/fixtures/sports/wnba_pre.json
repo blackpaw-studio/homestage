@@ -1,0 +1,226 @@
+{
+ "day": {
+  "date": "2027-05-07"
+ },
+ "events": [
+  {
+   "competitions": [
+    {
+     "broadcast": "",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "131935",
+       "order": 0,
+       "score": "0",
+       "team": {
+        "abbreviation": "TOR",
+        "alternateColor": "7B1B38",
+        "color": "33476D",
+        "displayName": "Toronto Tempo",
+        "id": "131935",
+        "isActive": true,
+        "location": "Toronto",
+        "logo": "https://a.espncdn.com/i/teamlogos/wnba/500/tor.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/wnba/500-dark/tor.png",
+        "name": "Tempo",
+        "shortDisplayName": "Tempo",
+        "uid": "s:40~l:59~t:131935"
+       },
+       "type": "team",
+       "uid": "s:40~l:59~t:131935"
+      },
+      {
+       "homeAway": "away",
+       "id": "16",
+       "order": 1,
+       "score": "0",
+       "team": {
+        "abbreviation": "WSH",
+        "alternateColor": "002b5c",
+        "color": "e03a3e",
+        "displayName": "Washington Mystics",
+        "id": "16",
+        "isActive": true,
+        "location": "Washington",
+        "logo": "https://a.espncdn.com/i/teamlogos/wnba/500/scoreboard/wsh.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/wnba/500-dark/scoreboard/wsh.png",
+        "name": "Mystics",
+        "shortDisplayName": "Mystics",
+        "uid": "s:40~l:59~t:16"
+       },
+       "type": "team",
+       "uid": "s:40~l:59~t:16"
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2027-05-07T23:30Z",
+     "id": "401942633",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2027-05-07T23:30Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0.0",
+      "period": 0,
+      "type": {
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Fri, May 7th at 7:30 PM EDT",
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "shortDetail": "5/7 - 7:30 PM EDT",
+       "state": "pre"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:40~l:59~e:401942633~c:401942633"
+    }
+   ],
+   "date": "2027-05-07T23:30Z",
+   "id": "401942633",
+   "name": "Washington Mystics at Toronto Tempo",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "WSH @ TOR",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0.0",
+    "period": 0,
+    "type": {
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Fri, May 7th at 7:30 PM EDT",
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "shortDetail": "5/7 - 7:30 PM EDT",
+     "state": "pre"
+    }
+   },
+   "uid": "s:40~l:59~e:401942633"
+  },
+  {
+   "competitions": [
+    {
+     "broadcast": "",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "4",
+       "order": 0,
+       "score": "0",
+       "team": {
+        "abbreviation": "HOU",
+        "alternateColor": "0c2340",
+        "color": "ce0e2d",
+        "displayName": "Houston Comets",
+        "id": "4",
+        "isActive": true,
+        "location": "Houston",
+        "logo": "https://a.espncdn.com/i/teamlogos/wnba/500/hou.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/wnba/500-dark/hou.png",
+        "name": "Comets",
+        "shortDisplayName": "Comets",
+        "uid": "s:40~l:59~t:4"
+       },
+       "type": "team",
+       "uid": "s:40~l:59~t:4"
+      },
+      {
+       "homeAway": "away",
+       "id": "9",
+       "order": 1,
+       "score": "0",
+       "team": {
+        "abbreviation": "NY",
+        "alternateColor": "000000",
+        "color": "86cebc",
+        "displayName": "New York Liberty",
+        "id": "9",
+        "isActive": true,
+        "location": "New York",
+        "logo": "https://a.espncdn.com/i/teamlogos/wnba/500/ny.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/wnba/500-dark/ny.png",
+        "name": "Liberty",
+        "shortDisplayName": "Liberty",
+        "uid": "s:40~l:59~t:9"
+       },
+       "type": "team",
+       "uid": "s:40~l:59~t:9"
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2027-05-07T23:30Z",
+     "id": "401942634",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2027-05-07T23:30Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0.0",
+      "period": 0,
+      "type": {
+       "completed": false,
+       "description": "Scheduled",
+       "detail": "Fri, May 7th at 7:30 PM EDT",
+       "id": "1",
+       "name": "STATUS_SCHEDULED",
+       "shortDetail": "5/7 - 7:30 PM EDT",
+       "state": "pre"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:40~l:59~e:401942634~c:401942634"
+    }
+   ],
+   "date": "2027-05-07T23:30Z",
+   "id": "401942634",
+   "name": "New York Liberty at Houston Comets",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "NY @ HOU",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0.0",
+    "period": 0,
+    "type": {
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Fri, May 7th at 7:30 PM EDT",
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "shortDetail": "5/7 - 7:30 PM EDT",
+     "state": "pre"
+    }
+   },
+   "uid": "s:40~l:59~e:401942634"
+  }
+ ],
+ "leagues": [
+  {
+   "abbreviation": "WNBA",
+   "id": "59",
+   "name": "Women's National Basketball Association",
+   "slug": "wnba",
+   "uid": "s:40~l:59"
+  }
+ ],
+ "season": {
+  "type": 2,
+  "year": 2027
+ }
+}

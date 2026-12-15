@@ -1,0 +1,336 @@
+{
+ "day": {
+  "date": "2026-12-14"
+ },
+ "events": [
+  {
+   "competitions": [
+    {
+     "broadcast": "ESPN+",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "10",
+       "order": 0,
+       "score": "4",
+       "team": {
+        "abbreviation": "MTL",
+        "alternateColor": "013a81",
+        "color": "c41230",
+        "displayName": "Montreal Canadiens",
+        "id": "10",
+        "isActive": true,
+        "location": "Montreal",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/mtl.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/mtl.png",
+        "name": "Canadiens",
+        "shortDisplayName": "Canadiens",
+        "uid": "s:70~l:90~t:10"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:10",
+       "winner": true
+      },
+      {
+       "homeAway": "away",
+       "id": "6",
+       "order": 1,
+       "score": "1",
+       "team": {
+        "abbreviation": "EDM",
+        "alternateColor": "ff4c00",
+        "color": "00205b",
+        "displayName": "Edmonton Oilers",
+        "id": "6",
+        "isActive": true,
+        "location": "Edmonton",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/edm.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/edm.png",
+        "name": "Oilers",
+        "shortDisplayName": "Oilers",
+        "uid": "s:70~l:90~t:6"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:6",
+       "winner": false
+      }
+     ],
+     "date": "2026-12-15T00:30Z",
+     "id": "401892928",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-15T00:30Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 3,
+      "type": {
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:70~l:90~e:401892928~c:401892928"
+    }
+   ],
+   "date": "2026-12-15T00:30Z",
+   "id": "401892928",
+   "name": "Edmonton Oilers at Montreal Canadiens",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "EDM @ MTL",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 3,
+    "type": {
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final",
+     "state": "post"
+    }
+   },
+   "uid": "s:70~l:90~e:401892928"
+  },
+  {
+   "competitions": [
+    {
+     "broadcast": "ESPN+",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "15",
+       "order": 0,
+       "score": "4",
+       "team": {
+        "abbreviation": "PHI",
+        "alternateColor": "000000",
+        "color": "fe5823",
+        "displayName": "Philadelphia Flyers",
+        "id": "15",
+        "isActive": true,
+        "location": "Philadelphia",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/phi.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/phi.png",
+        "name": "Flyers",
+        "shortDisplayName": "Flyers",
+        "uid": "s:70~l:90~t:15"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:15",
+       "winner": true
+      },
+      {
+       "homeAway": "away",
+       "id": "26",
+       "order": 1,
+       "score": "3",
+       "team": {
+        "abbreviation": "FLA",
+        "alternateColor": "002d62",
+        "color": "e51937",
+        "displayName": "Florida Panthers",
+        "id": "26",
+        "isActive": true,
+        "location": "Florida",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/fla.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/fla.png",
+        "name": "Panthers",
+        "shortDisplayName": "Panthers",
+        "uid": "s:70~l:90~t:26"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:26",
+       "winner": false
+      }
+     ],
+     "date": "2026-12-15T00:00Z",
+     "id": "401892927",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-15T00:00Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 5,
+      "type": {
+       "altDetail": "SO",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final/SO",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final/SO",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:70~l:90~e:401892927~c:401892927"
+    }
+   ],
+   "date": "2026-12-15T00:00Z",
+   "id": "401892927",
+   "name": "Florida Panthers at Philadelphia Flyers",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "FLA @ PHI",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 5,
+    "type": {
+     "altDetail": "SO",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final/SO",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final/SO",
+     "state": "post"
+    }
+   },
+   "uid": "s:70~l:90~e:401892927"
+  },
+  {
+   "competitions": [
+    {
+     "broadcast": "ESPN+/NHL Net",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "14",
+       "order": 0,
+       "score": "3",
+       "team": {
+        "abbreviation": "OTT",
+        "alternateColor": "b79257",
+        "color": "dd1a32",
+        "displayName": "Ottawa Senators",
+        "id": "14",
+        "isActive": true,
+        "location": "Ottawa",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/ott.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/ott.png",
+        "name": "Senators",
+        "shortDisplayName": "Senators",
+        "uid": "s:70~l:90~t:14"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:14",
+       "winner": false
+      },
+      {
+       "homeAway": "away",
+       "id": "2",
+       "order": 1,
+       "score": "4",
+       "team": {
+        "abbreviation": "BUF",
+        "alternateColor": "fdb71a",
+        "color": "00468b",
+        "displayName": "Buffalo Sabres",
+        "id": "2",
+        "isActive": true,
+        "location": "Buffalo",
+        "logo": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/buf.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/buf.png",
+        "name": "Sabres",
+        "shortDisplayName": "Sabres",
+        "uid": "s:70~l:90~t:2"
+       },
+       "type": "team",
+       "uid": "s:70~l:90~t:2",
+       "winner": true
+      }
+     ],
+     "date": "2026-12-14T19:00Z",
+     "id": "401892926",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-14T19:00Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "altDetail": "OT",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final/OT",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final/OT",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:70~l:90~e:401892926~c:401892926"
+    }
+   ],
+   "date": "2026-12-14T19:00Z",
+   "id": "401892926",
+   "name": "Buffalo Sabres at Ottawa Senators",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2027
+   },
+   "shortName": "BUF @ OTT",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 4,
+    "type": {
+     "altDetail": "OT",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final/OT",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final/OT",
+     "state": "post"
+    }
+   },
+   "uid": "s:70~l:90~e:401892926"
+  }
+ ],
+ "leagues": [
+  {
+   "abbreviation": "NHL",
+   "id": "90",
+   "name": "National Hockey League",
+   "slug": "nhl",
+   "uid": "s:70~l:90"
+  }
+ ],
+ "season": {
+  "type": 2,
+  "year": 2027
+ }
+}

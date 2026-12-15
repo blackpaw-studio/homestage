@@ -1,0 +1,739 @@
+{
+ "sports": [
+  {
+   "id": "70",
+   "leagues": [
+    {
+     "abbreviation": "NHL",
+     "id": "90",
+     "name": "National Hockey League",
+     "slug": "nhl",
+     "teams": [
+      {
+       "team": {
+        "abbreviation": "EDM",
+        "alternateColor": "ff4c00",
+        "color": "00205b",
+        "displayName": "Edmonton Oilers",
+        "id": "6",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Edmonton",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/edm.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/edm.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/edm.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/edm.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/c78600f3-cea1-f6e0-11cf-dfeefe1897ff/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Oilers",
+        "nickname": "Edmonton",
+        "shortDisplayName": "Oilers",
+        "slug": "edmonton-oilers",
+        "uid": "s:70~l:90~t:6"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "MTL",
+        "alternateColor": "013a81",
+        "color": "c41230",
+        "displayName": "Montreal Canadiens",
+        "id": "10",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Montreal",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/mtl.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/mtl.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/mtl.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/mtl.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4110452f-e35d-14fe-8fbb-cdb21e269149/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Canadiens",
+        "nickname": "Montreal",
+        "shortDisplayName": "Canadiens",
+        "slug": "montreal-canadiens",
+        "uid": "s:70~l:90~t:10"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "NYR",
+        "alternateColor": "e51937",
+        "color": "0056ae",
+        "displayName": "New York Rangers",
+        "id": "13",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "New York",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/nyr.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/nyr.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/nyr.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/nyr.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/4e807ac9-f3b7-8e3b-8549-441c1e604c17/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Rangers",
+        "nickname": "New York",
+        "shortDisplayName": "Rangers",
+        "slug": "new-york-rangers",
+        "uid": "s:70~l:90~t:13"
+       }
+      },
+      {
+       "team": {
+        "abbreviation": "UTAH",
+        "alternateColor": "7ab2e1",
+        "color": "000000",
+        "displayName": "Utah Mammoth",
+        "id": "129764",
+        "isActive": true,
+        "isAllStar": false,
+        "location": "Utah",
+        "logos": [
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/utah.png",
+          "rel": [
+           "full",
+           "default"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/utah.png",
+          "rel": [
+           "full",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/utah.png",
+          "rel": [
+           "full",
+           "scoreboard"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 500,
+          "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/utah.png",
+          "rel": [
+           "full",
+           "scoreboard",
+           "dark"
+          ],
+          "width": 500
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "primary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_black.png",
+          "rel": [
+           "full",
+           "primary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/primary_logo_white.png",
+          "rel": [
+           "full",
+           "primary_logo_white"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_on_white_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_white_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_on_black_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_black_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_on_primary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_primary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_on_secondary_color.png",
+          "rel": [
+           "full",
+           "secondary_logo_on_secondary_color"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_black.png",
+          "rel": [
+           "full",
+           "secondary_logo_black"
+          ],
+          "width": 4096
+         },
+         {
+          "alt": "",
+          "height": 4096,
+          "href": "https://a.espncdn.com/guid/f7e8115e-e00b-315d-8018-d2b38e4f420a/logos/secondary_logo_white.png",
+          "rel": [
+           "full",
+           "secondary_logo_white"
+          ],
+          "width": 4096
+         }
+        ],
+        "name": "Mammoth",
+        "nickname": "Utah",
+        "shortDisplayName": "Mammoth",
+        "slug": "utah-mammoth",
+        "uid": "s:70~l:90~t:129764"
+       }
+      }
+     ]
+    }
+   ],
+   "name": "Ice Hockey",
+   "slug": "hockey"
+  }
+ ]
+}

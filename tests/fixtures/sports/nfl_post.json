@@ -1,0 +1,238 @@
+{
+ "day": null,
+ "events": [
+  {
+   "competitions": [
+    {
+     "broadcast": "CBS",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "28",
+       "order": 0,
+       "score": "22",
+       "team": {
+        "abbreviation": "WSH",
+        "alternateColor": "ffb612",
+        "color": "5a1414",
+        "displayName": "Washington Commanders",
+        "id": "28",
+        "isActive": true,
+        "location": "Washington",
+        "logo": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/wsh.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/wsh.png",
+        "name": "Commanders",
+        "shortDisplayName": "Commanders",
+        "uid": "s:20~l:28~t:28"
+       },
+       "type": "team",
+       "uid": "s:20~l:28~t:28",
+       "winner": true
+      },
+      {
+       "homeAway": "away",
+       "id": "34",
+       "order": 1,
+       "score": "19",
+       "team": {
+        "abbreviation": "HOU",
+        "alternateColor": "eb0028",
+        "color": "021018",
+        "displayName": "Houston Texans",
+        "id": "34",
+        "isActive": true,
+        "location": "Houston",
+        "logo": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/hou.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/hou.png",
+        "name": "Texans",
+        "shortDisplayName": "Texans",
+        "uid": "s:20~l:28~t:34"
+       },
+       "type": "team",
+       "uid": "s:20~l:28~t:34",
+       "winner": false
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2026-12-13T18:00Z",
+     "id": "401873113",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-13T18:00Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "isTBDFlex": false,
+      "period": 5,
+      "type": {
+       "altDetail": "OT",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final/OT",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final/OT",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:20~l:28~e:401873113~c:401873113"
+    }
+   ],
+   "date": "2026-12-13T18:00Z",
+   "id": "401873113",
+   "name": "Houston Texans at Washington Commanders",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2026
+   },
+   "shortName": "HOU @ WSH",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 5,
+    "type": {
+     "altDetail": "OT",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final/OT",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final/OT",
+     "state": "post"
+    }
+   },
+   "uid": "s:20~l:28~e:401873113",
+   "week": {
+    "number": 14
+   }
+  },
+  {
+   "competitions": [
+    {
+     "broadcast": "Prime Video",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "id": "17",
+       "order": 0,
+       "score": "9",
+       "team": {
+        "abbreviation": "NE",
+        "alternateColor": "c60c30",
+        "color": "002a5c",
+        "displayName": "New England Patriots",
+        "id": "17",
+        "isActive": true,
+        "location": "New England",
+        "logo": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/ne.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/ne.png",
+        "name": "Patriots",
+        "shortDisplayName": "Patriots",
+        "uid": "s:20~l:28~t:17"
+       },
+       "type": "team",
+       "uid": "s:20~l:28~t:17",
+       "winner": false
+      },
+      {
+       "homeAway": "away",
+       "id": "16",
+       "order": 1,
+       "score": "10",
+       "team": {
+        "abbreviation": "MIN",
+        "alternateColor": "ffc62f",
+        "color": "4f2683",
+        "displayName": "Minnesota Vikings",
+        "id": "16",
+        "isActive": true,
+        "location": "Minnesota",
+        "logo": "https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/min.png",
+        "logoDark": "https://a.espncdn.com/i/teamlogos/nfl/500-dark/scoreboard/min.png",
+        "name": "Vikings",
+        "shortDisplayName": "Vikings",
+        "uid": "s:20~l:28~t:16"
+       },
+       "type": "team",
+       "uid": "s:20~l:28~t:16",
+       "winner": true
+      }
+     ],
+     "conferenceCompetition": false,
+     "date": "2026-12-11T01:15Z",
+     "id": "401873109",
+     "neutralSite": false,
+     "recent": false,
+     "startDate": "2026-12-11T01:15Z",
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "isTBDFlex": false,
+      "period": 4,
+      "type": {
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "shortDetail": "Final",
+       "state": "post"
+      }
+     },
+     "timeValid": true,
+     "type": {
+      "abbreviation": "STD",
+      "id": "1"
+     },
+     "uid": "s:20~l:28~e:401873109~c:401873109"
+    }
+   ],
+   "date": "2026-12-11T01:15Z",
+   "id": "401873109",
+   "name": "Minnesota Vikings at New England Patriots",
+   "season": {
+    "slug": "regular-season",
+    "type": 2,
+    "year": 2026
+   },
+   "shortName": "MIN @ NE",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 4,
+    "type": {
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "shortDetail": "Final",
+     "state": "post"
+    }
+   },
+   "uid": "s:20~l:28~e:401873109",
+   "week": {
+    "number": 14
+   }
+  }
+ ],
+ "leagues": [
+  {
+   "abbreviation": "NFL",
+   "id": "28",
+   "name": "National Football League",
+   "slug": "nfl",
+   "uid": "s:20~l:28"
+  }
+ ],
+ "season": {
+  "type": 2,
+  "year": 2026
+ }
+}
