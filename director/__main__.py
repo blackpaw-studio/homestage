@@ -357,7 +357,8 @@ def build_setup(cfg: Config, boot: ReceiverBoot, runner: Runner, slot: ReceiverS
         fixed_bind_ip=cfg.hls.bind_ip, gate=gate)
 
 
-def build_ha(cfg: Config, clock: Clock, on_change, environ: Mapping[str, str]) -> tuple[HaService, WsConnector | None]:
+def build_ha(cfg: Config, clock: Clock, on_change, environ: Mapping[str, str],
+             on_entity_change=lambda _entity_id, _before, _after: None) -> tuple[HaService, WsConnector | None]:
     """HaClient when `ha` is configured and its token env var is set; NullHa ('unconfigured') otherwise."""
     if cfg.ha is None:
         return NullHa(), None
@@ -367,7 +368,7 @@ def build_ha(cfg: Config, clock: Clock, on_change, environ: Mapping[str, str]) -
                       cfg.ha.token_env)
         return NullHa(), None
     connector = WsConnector()
-    return HaClient(cfg.ha.ws_url, token, connector, clock, on_change), connector
+    return HaClient(cfg.ha.ws_url, token, connector, clock, on_change, on_entity_change=on_entity_change), connector
 
 
 def build_services(
@@ -387,7 +388,8 @@ def build_services(
     location = LiveLocation(cfg.location, settings.current)  # the home now: the web override over the config
     runner: Runner | None = None
     env = os.environ if environ is None else environ
-    ha, connector = build_ha(cfg, clock, lambda: runner and runner.ha_changed(), env)
+    ha, connector = build_ha(cfg, clock, lambda: runner and runner.ha_changed(), env,
+                             lambda *change: runner and runner.ha_entity_changed(*change))
     ha.set_entities(settings.current().ha_entities())
     http = LazyHttp()
     hls_app = build_hls_app(cfg.hls.out_dir)

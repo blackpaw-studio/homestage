@@ -38,6 +38,7 @@ from director.evaluator import (
     next_local_midnight,
     next_wake,
     rotation_cursor,
+    record_fire,
     rotation_suppressions,
     rule_outlook,
     suppression_for,
@@ -198,6 +199,7 @@ class Runner:
         self._state: m.State = m.Idle() if configured else m.Unconfigured()
         self._queue: asyncio.Queue[_Queued] = asyncio.Queue()
         self._ha_history: dict = {}
+        self._popups: dict = {}  # open ha_event windows: in memory only, a restart loses them
         self._persisted = Persisted()
         self._manual: Manual | None = None
         self._rotation: Rotation | None = None  # in memory only: a restart begins at the top
@@ -216,6 +218,13 @@ class Runner:
         """An HA entity changed or the link went up/down: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
 
+    def ha_entity_changed(self, entity_id: str, before: EntityData | None, after: EntityData) -> None:
+        """A tracked entity's state changed live (never a snapshot): open or extend the pop-up windows it fires."""
+        popups = record_fire(self._popups, self._settings().rules, entity_id, before, after, self._clock.now())
+        if popups != self._popups:
+            self._popups = popups
+            self._queue.put_nowait(_Queued(None))
+
     def now_playing_changed(self) -> None:
         """An Apple TV's play state, app or link changed: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
@@ -233,7 +242,7 @@ class Runner:
     def _inputs(self) -> Inputs:
         p = self._persisted
         return Inputs(self._settings(), self._sun, self._tz(), self._ha_history, p.suppressions, p.skip_until,
-                      self._manual, self._rotation)
+                      self._manual, self._rotation, self._popups)
 
     def _playing(self) -> Desired | None:
         return self._state.desired if isinstance(self._state, m.ACTIVE) else None

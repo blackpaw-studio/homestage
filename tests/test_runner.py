@@ -26,6 +26,7 @@ DEN = ZoneInfo("America/Denver")
 FRI = date(2026, 12, 4)
 SAT = FRI + timedelta(days=1)
 NOISE = "binary_sensor.noise"
+BELL = "event.doorbell"
 RETRY = RetryConfig(count=3, delays_s=(15, 60, 180))
 FAKE_MAX_SLEEP_S = 3 * 24 * 3600
 HARBOR = StreamSource(id="camera", name="Camera", url="https://cam.example/x.m3u8")
@@ -167,6 +168,11 @@ class Harness:
 
     async def stop(self) -> None:
         await self.runner.stop()
+        await settle()
+
+    async def ring(self, entity_id=BELL, before="2026-12-15T10:00:00", after="2026-12-15T10:05:00", **attrs) -> None:
+        """A live change of an event entity, as the HA client reports it."""
+        self.runner.ha_entity_changed(entity_id, EntityData(before, {}), EntityData(after, attrs))
         await settle()
 
     def assert_no_resources(self) -> None:
@@ -965,3 +971,93 @@ async def test_status_reports_whether_each_built_in_source_is_ready(tmp_path):
         h.weather.covered = True
         h.weather.set_alerts()
         assert h.status()["weather"]["alerts"] == "ok"
+
+
+# ---- ha_event pop-ups ---------------------------------------------------------------------------------
+
+
+def bell(show_for_s=30, source_id="sky", **trigger) -> Rule:
+    return rule("bell", {"type": "ha_event", "entity_id": BELL, "event_types": None, "show_for_s": show_for_s,
+                         **trigger}, source_id=source_id)
+
+
+LUNCH = rule("lunch", {"type": "schedule", "days": ["fri"], "start": "12:00", "end": "13:00"})
+
+
+async def test_a_ring_pops_the_camera_up_then_goes_back_to_the_show(tmp_path):
+    async with Harness(tmp_path, value=settings(bell(), LUNCH)) as h:
+        assert h.playing == ("lunch", "camera")
+        await h.ring()
+        assert h.playing == ("bell", "sky")
+        current = h.status()["current"]
+        assert (current["until_kind"], current["until"]) == ("window", at(FRI, 12) + timedelta(seconds=30))
+        await h.clock.advance(29)
+        assert h.playing == ("bell", "sky")
+        await h.clock.advance(2)  # the window ends on the clock, with no other wake
+        assert h.playing == ("lunch", "camera")
+
+
+async def test_a_ring_inside_the_window_extends_the_pop_up_without_a_restart(tmp_path):
+    async with Harness(tmp_path, value=settings(bell())) as h:
+        await h.ring()
+        await h.clock.advance(20)
+        await h.ring(after="2026-12-15T10:06:00")
+        await h.clock.advance(20)
+        assert h.playing == ("bell", "sky") and len(h.factory.instances) == 1
+        await h.clock.advance(11)
+        assert h.state == "idle"
+
+
+async def test_a_play_now_interrupted_by_a_pop_up_resumes_after_it(tmp_path):
+    async with Harness(tmp_path, value=settings(bell())) as h:
+        await h.play_now("camera", 10)
+        assert h.playing == ("manual", "camera")
+        await h.ring()
+        assert h.playing == ("bell", "sky")
+        await h.clock.advance(31)
+        assert h.playing == ("manual", "camera")
+        assert h.status()["current"]["until"] == at(FRI, 12, 10)
+
+
+async def test_a_play_now_that_expired_during_the_pop_up_does_not_resume(tmp_path):
+    async with Harness(tmp_path, value=settings(bell(show_for_s=120), LUNCH)) as h:
+        await h.play_now("camera", 1)
+        await h.ring()
+        assert h.playing == ("bell", "sky")
+        await h.clock.advance(121)
+        assert h.playing == ("lunch", "camera")  # the rules decide, not the lapsed Play now
+
+
+async def test_a_pop_up_dropped_by_a_busy_receiver_is_not_retried(tmp_path):
+    async with Harness(tmp_path, sender=FakeSender([ReceiverBusy("busy")]), value=settings(bell())) as h:
+        await h.ring()
+        assert h.state == "idle" and h.sender.calls == 1
+        await h.clock.advance(10)
+        await h.ring(after="2026-12-15T10:06:00")  # a re-fire in the same window stays dropped
+        await h.clock.advance(60)
+        assert h.state == "idle" and h.sender.calls == 1
+        h.assert_no_resources()
+
+
+async def test_a_pop_up_stopped_by_the_user_stays_stopped_for_the_window(tmp_path):
+    async with Harness(tmp_path, value=settings(bell())) as h:
+        await h.ring()
+        await h.stop()
+        assert h.state == "idle"
+        await h.ring(after="2026-12-15T10:06:00")
+        assert h.state == "idle"
+
+
+async def test_a_restart_loses_an_open_window(tmp_path):
+    async with Harness(tmp_path, value=settings(bell())) as first:
+        await first.ring()
+        assert first.playing == ("bell", "sky")
+    async with Harness(tmp_path, value=settings(bell())) as second:
+        assert second.state == "idle"
+
+
+async def test_a_ring_of_another_entity_or_type_does_nothing(tmp_path):
+    async with Harness(tmp_path, value=settings(bell(event_types=["person"]))) as h:
+        await h.ring(event_type="vehicle")
+        await h.ring(entity_id="event.garage", event_type="person")
+        assert h.state == "idle"
