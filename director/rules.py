@@ -294,6 +294,17 @@ class HaEventTrigger(_Model):
     event_types: tuple[EventType, ...] | None = Field(default=None, min_length=1, max_length=MAX_EVENT_TYPES)
     show_for_s: Annotated[StrictInt, Field(ge=MIN_SHOW_FOR_S, le=MAX_SHOW_FOR_S)] = DEFAULT_SHOW_FOR_S
 
+    @field_validator("event_types")
+    @classmethod
+    def _trimmed_types(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        """Surrounding whitespace is dropped, so a whitespace-only type is as empty as "" and is rejected."""
+        if value is None:
+            return None
+        trimmed = tuple(t.strip() for t in value)
+        if any(not t for t in trimmed):
+            raise ValueError("an event type can't be blank")
+        return trimmed
+
     @model_validator(mode="after")
     def _domain_and_types(self) -> "HaEventTrigger":
         domain = self.entity_id.partition(".")[0]
@@ -304,12 +315,13 @@ class HaEventTrigger(_Model):
         return self
 
     def fires(self, before: "EntityData | None", after: "EntityData") -> bool:
-        """Whether the change `before` -> `after` is a fire. A snapshot (no `before`) and any move to or from an
-        unknown or unavailable state are not."""
-        if before is None or before.state in UNSETTLED_STATES or after.state in UNSETTLED_STATES:
+        """Whether the change `before` -> `after` is a fire. Not a fire: a snapshot (no `before`), a move to or from
+        `unavailable`, a move to `unknown`, or a binary_sensor leaving `unknown`. An event entity's first event after
+        `unknown` (just created, or reset by HA) is one."""
+        if before is None or before.state == "unavailable" or after.state in UNSETTLED_STATES:
             return False
         if self.entity_id.startswith("binary_sensor."):
-            return after.state == "on" and before.state != "on"
+            return after.state == "on" and before.state not in UNSETTLED_STATES and before.state != "on"
         if after.state == before.state:
             return False
         return self.event_types is None or after.attributes.get("event_type") in self.event_types

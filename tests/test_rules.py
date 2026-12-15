@@ -781,6 +781,7 @@ def test_show_for_bounds_are_accepted(show_for_s):
     {"event_types": [str(n) for n in range(17)]},
     {"event_types": ["x" * 41]},
     {"event_types": [""]},
+    {"event_types": ["  "]},
 ], ids=lambda c: str(c)[:40])
 def test_invalid_ha_event_triggers_are_rejected(changes):
     with pytest.raises(ValidationError):
@@ -826,3 +827,23 @@ def test_a_binary_sensor_fires_only_on_a_transition_to_on():
     assert t.fires(entity("off"), entity("on"))
     assert not t.fires(entity("on"), entity("off"))
     assert not t.fires(entity("on"), entity("on"))
+
+
+def test_an_event_entity_fires_on_its_first_event_after_unknown():
+    assert trigger(event_types=None).fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="ring"))
+
+
+def test_a_filtered_event_entity_respects_the_filter_when_leaving_unknown():
+    t = trigger(event_types=["person"])
+    assert t.fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="person"))
+    assert not t.fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="vehicle"))
+
+
+def test_an_event_entity_does_not_fire_leaving_unavailable_or_going_unknown():
+    t = trigger(event_types=None)
+    assert not t.fires(entity("unavailable"), entity("2026-12-15T10:05:00", event_type="ring"))
+    assert not t.fires(entity("2026-12-15T10:00:00"), entity("unknown"))
+
+
+def test_a_binary_sensor_does_not_fire_from_unknown_to_on():
+    assert not trigger(entity_id="binary_sensor.motion", event_types=None).fires(entity("unknown"), entity("on"))
