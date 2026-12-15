@@ -16,8 +16,8 @@ A new rule trigger type:
 {type: "ha_event", entity_id, event_types: [str] | null, show_for_s: int}
 ```
 
-- `entity_id` must be in the `event` or `binary_sensor` domain. Any other domain returns a 400 with the existing
-  validation error shape.
+- `entity_id` must be in the `event` or `binary_sensor` domain. Any other domain is rejected with the existing
+  validation error (422 with a `fields` map).
 - `event_types` applies only to `event.*` entities; on a `binary_sensor` it must be `null`. `null` or a missing value
   matches every event type. A list holds 1–16 non-empty strings of at most 40 characters each.
 - `show_for_s` is a strict integer from 10 to 600, default 30.
@@ -27,8 +27,11 @@ A new rule trigger type:
 - **`event.*`:** fires when the entity's state changes to a new timestamp while the director is running. With
   `event_types` set, it also requires the new state's `event_type` attribute to be in the list.
 - **`binary_sensor.*`:** fires on a transition from any state to `on`. Staying `on` does not extend the window.
-- **Not a fire:** the state seen at startup or on HA reconnect, and transitions to or from `unknown` or
-  `unavailable`. A stale timestamp or a reconnect must never pop up a camera.
+- **Not a fire:** the state seen at startup or on HA reconnect, any transition to or from `unavailable`, and any
+  transition to `unknown`. For `binary_sensor.*`, `unknown` → `on` is also not a fire. A stale timestamp or a
+  reconnect must never pop up a camera.
+- **Is a fire (amended 2026-12-15):** `event.*` going from `unknown` to a timestamp. An event entity that has never
+  fired, or that HA reset after a restart, sits at `unknown`, and that first event is a real ring.
 
 **How long it stays eligible**
 
