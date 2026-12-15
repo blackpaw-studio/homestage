@@ -16,6 +16,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
+from itertools import islice
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,6 +25,7 @@ import aiohttp
 
 from director.clock import Clock
 from director.redact import redact_urls
+from director.rules import MAX_EVENT_TYPE_LENGTH
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ REFRESH_TIMEOUT_S = 5.0
 HISTORY_TIMEOUT_S = 15.0
 SEARCH_LIMIT = 50
 MAX_ATTRIBUTE_NAMES = 64
+MAX_EVENT_TYPES_LISTED = 64
 ATTRIBUTE_NAME_RE = re.compile(r"[a-z0-9_]{1,64}")
 
 CONNECTED = "connected"
@@ -47,6 +50,8 @@ class Entity(NamedTuple):
     state: str
     # Names (never values) a card field can read, sorted; see rules.AttributeName.
     attributes: tuple[str, ...] = ()
+    # The `event_types` an event.* entity can fire (its attribute's values), for the pop-up rule's type picker.
+    event_types: tuple[str, ...] | None = None
 
 
 class EntityData(NamedTuple):
@@ -217,7 +222,17 @@ def _entity(raw: object) -> Entity | None:
     attrs = raw.get("attributes")
     attrs = attrs if isinstance(attrs, dict) else {}
     name = attrs.get("friendly_name")
-    return Entity(entity_id, name if isinstance(name, str) and name else entity_id, value, _attribute_names(attrs))
+    return Entity(entity_id, name if isinstance(name, str) and name else entity_id, value, _attribute_names(attrs),
+                  _event_types(entity_id, attrs))
+
+
+def _event_types(entity_id: str, attrs: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """An event entity's declared types: the strings a trigger could hold, at most MAX_EVENT_TYPES_LISTED of them."""
+    raw = attrs.get("event_types")
+    if not entity_id.startswith("event.") or not isinstance(raw, list):
+        return None
+    usable = (t for t in raw if isinstance(t, str) and 0 < len(t) <= MAX_EVENT_TYPE_LENGTH)
+    return tuple(islice(usable, MAX_EVENT_TYPES_LISTED))
 
 
 def _attribute_names(attrs: Mapping[str, Any]) -> tuple[str, ...]:

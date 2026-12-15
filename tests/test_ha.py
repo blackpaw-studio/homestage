@@ -485,3 +485,25 @@ async def test_a_failing_entity_change_callback_does_not_break_the_client(env):
     await until(lambda: env.client.states().get(NOISE) == "on")
     await env.fake.change(NOISE, "off")
     await until(lambda: env.client.states().get(NOISE) == "off")
+
+
+async def test_search_lists_an_event_entitys_event_types_and_only_that_entitys(env):
+    env.fake.states = [
+        state(BELL, "2026-12-15T10:00:00", "Doorbell", event_types=["ring", "x" * 41, 7, "motion"]),
+        state("sensor.doorbell_level", "1", "Doorbell level", event_types=["ring"]),
+        state("event.plain", "2026-12-15T10:00:00", "Plain"),
+    ]
+    env.start(entities=())
+    await env.connected()
+    found = {e.entity_id: e for e in await env.client.search("")}
+    assert found[BELL].event_types == ("ring", "motion")
+    assert found["sensor.doorbell_level"].event_types is None
+    assert found["event.plain"].event_types is None
+
+
+async def test_event_types_are_capped_at_sixty_four(env):
+    env.fake.states = [state(BELL, "t", "Doorbell", event_types=[f"t{n}" for n in range(100)])]
+    env.start(entities=())
+    await env.connected()
+    (hit,) = await env.client.search("doorbell")
+    assert hit.event_types == tuple(f"t{n}" for n in range(64))

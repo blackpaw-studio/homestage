@@ -940,6 +940,15 @@ async def test_entities_can_be_filtered_by_domain_on_the_server(client, env):
     assert env.ha.queries[-1] == ("", 50, "image")
 
 
+async def test_an_event_entitys_types_are_listed_and_other_entities_have_no_key(client, env):
+    env.ha.catalog = [Entity("event.bell", "Bell", "t1", ("event_type",), ("ring", "motion")),
+                      Entity("sensor.s", "S", "1")]
+    data = await (await client.get("/api/ha/entities?q=")).json()
+    assert data == [{"entity_id": "event.bell", "name": "Bell", "state": "t1", "attributes": ["event_type"],
+                     "event_types": ["ring", "motion"]},
+                    {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
+
+
 @pytest.mark.parametrize("domain", ["Image", "image.x", "../x", "", "a" * 65])
 async def test_a_bad_domain_is_400(client, env, domain):
     resp = await client.get("/api/ha/entities", params={"q": "x", "domain": domain})

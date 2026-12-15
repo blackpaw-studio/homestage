@@ -21,7 +21,7 @@ from director.card.service import CardKit
 from director.card.render_pool import RenderRefused
 from director.card.snapshots import CardSnapshots
 from director.config import Config, LocationConfig
-from director.ha import HaStates, HaUnavailable, NullHa
+from director.ha import Entity, HaStates, HaUnavailable, NullHa
 from director.location import LocationSource, effective_location
 from director.settings import (
     EffectiveSettings,
@@ -446,8 +446,7 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
             found = await (deps.ha.search(query) if domain is None else deps.ha.search(query, domain=domain))
         except HaUnavailable:
             return web.json_response({"error": "ha_unavailable", "ha": deps.ha.status}, status=503)
-        return web.json_response([{"entity_id": e.entity_id, "name": e.name, "state": e.state,
-                                   "attributes": list(e.attributes)} for e in found])
+        return web.json_response([_entity_json(e) for e in found])
 
     def status_body() -> dict[str, Any]:
         status = control.status()
@@ -478,6 +477,11 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
     app.router.add_get("/api/status", get_status)
     app.router.add_post("/resume", post_resume)
     app.router.add_get("/{tail:.*}", static_handler(deps.web_root))
+
+
+def _entity_json(e: Entity) -> dict[str, Any]:
+    data = {"entity_id": e.entity_id, "name": e.name, "state": e.state, "attributes": list(e.attributes)}
+    return data if e.event_types is None else {**data, "event_types": list(e.event_types)}
 
 
 def _read_only(deps: ApiV2, refusal: SettingsReadOnly | None = None) -> web.Response:
