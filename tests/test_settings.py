@@ -1017,3 +1017,9 @@ def test_a_weather_rule_saves_round_trips_and_needs_no_home_assistant_entity():
 ])
 def test_a_bad_weather_trigger_is_a_field_error_without_the_union_tag_in_the_path(trigger, field):
     assert field in errors(raw(rules=[rule(None, trigger=trigger)]))
+
+
+def test_ha_entities_include_an_ha_event_triggers_entity():
+    trigger = {"type": "ha_event", "entity_id": "event.doorbell", "event_types": None, "show_for_s": 30}
+    s = check(raw(sources=[source("camera", crop=dict(CROP))], rules=[rule(None, name="Bell", trigger=trigger)]))
+    assert "event.doorbell" in s.ha_entities()

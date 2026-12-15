@@ -42,7 +42,9 @@ class Env:
         def on_change():
             self.changes += 1
 
-        self.client = HaClient(self.url, TOKEN, connect, clock, on_change)
+        self.entity_changes: list[tuple] = []
+        self.client = HaClient(self.url, TOKEN, connect, clock, on_change,
+                               on_entity_change=lambda *args: self.entity_changes.append(args))
         self.task: asyncio.Task | None = None
 
     def start(self, entities=(NOISE,)):
@@ -421,3 +423,65 @@ async def test_null_ha_has_no_entities_home_or_events():
     null = NullHa()
     assert null.entity(COURIER) is None and null.home is None and null.home_time_zone is None
     null.add_listener(lambda: None)()
+
+
+# ---- per-entity change hook (pop-up triggers) ---------------------------------------------------------------
+
+BELL = "event.doorbell"
+
+
+async def test_a_live_state_change_reports_the_entity_before_and_after_with_attributes(env):
+    env.fake.states.append(state(BELL, "2026-12-15T10:00:00", event_type="ring"))
+    env.start([BELL])
+    await env.connected()
+    await env.fake.change(BELL, "2026-12-15T10:05:00", {"event_type": "person"})
+    await until(lambda: env.entity_changes)
+    [(entity_id, before, after)] = env.entity_changes
+    assert entity_id == BELL
+    assert (before.state, before.attributes["event_type"]) == ("2026-12-15T10:00:00", "ring")
+    assert (after.state, after.attributes["event_type"]) == ("2026-12-15T10:05:00", "person")
+
+
+async def test_the_connect_snapshot_and_a_resubscribe_report_no_change(env):
+    env.start([NOISE])
+    await env.connected()
+    env.client.set_entities([NOISE, TEMP])
+    await until(lambda: env.fake.sent("subscribe_entities")[-1]["entity_ids"] == [NOISE, TEMP])
+    await env.fake.change(TEMP, "22.0")  # a marker: once it lands, the snapshots before it have been handled
+    await until(lambda: env.client.states().get(TEMP) == "22.0")
+    assert [c[0] for c in env.entity_changes] == [TEMP]
+
+
+async def test_a_drop_and_reconnect_reports_no_change(env):
+    env.start([NOISE])
+    await env.connected()
+    await env.fake.drop()
+    await until(lambda: not env.client.connected)
+    await until(lambda: len(env.clock.sleeps) >= 1)
+    await env.clock.advance(env.clock.sleeps.pop(0))
+    await env.connected()
+    await env.fake.change(NOISE, "on")
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    assert [(c[0], c[1].state, c[2].state) for c in env.entity_changes] == [(NOISE, "off", "on")]
+
+
+async def test_an_attribute_only_change_reports_nothing(env):
+    env.start([NOISE])
+    await env.connected()
+    await env.fake.change(NOISE, None, {"level": 3})
+    await env.fake.change(NOISE, "on")
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    assert [(c[1].state, c[2].state) for c in env.entity_changes] == [("off", "on")]
+
+
+async def test_a_failing_entity_change_callback_does_not_break_the_client(env):
+    def boom(*_args):
+        raise RuntimeError("boom")
+
+    env.client._on_entity_change = boom
+    env.start([NOISE])
+    await env.connected()
+    await env.fake.change(NOISE, "on")
+    await until(lambda: env.client.states().get(NOISE) == "on")
+    await env.fake.change(NOISE, "off")
+    await until(lambda: env.client.states().get(NOISE) == "off")

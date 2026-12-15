@@ -108,6 +108,8 @@ def parse_history(raw: object) -> dict[str, tuple[HistoryRecord, ...]]:
 
 
 Listener = Callable[[], None]
+# (entity_id, state before the change or None if unseen, state after): only live changes, never snapshots.
+EntityChanged = Callable[[str, "EntityData | None", EntityData], None]
 Home = tuple[float, float]
 
 
@@ -255,12 +257,14 @@ class HaClient:
         clock: Clock,
         on_change: Callable[[], None],
         picker_refresh_s: float = PICKER_REFRESH_S,
+        on_entity_change: EntityChanged = lambda _entity_id, _before, _after: None,
     ) -> None:
         self._url = url
         self._token = token
         self._connect = connect
         self._clock = clock
         self._on_change = on_change
+        self._on_entity_change = on_entity_change
         self._picker_refresh_s = picker_refresh_s
         self._entities: frozenset[str] = frozenset()
         self._data: dict[str, EntityData] = {}
@@ -526,8 +530,24 @@ class HaClient:
                 self._on_change()
             if self._data != before:
                 self._notify()
+            self._notify_entity_changes(before, self._data, event.get("c"))
         else:
             _LOGGER.debug("ignoring Home Assistant message of type %r", kind if isinstance(kind, str) else None)
+
+    def _notify_entity_changes(self, before: Mapping[str, EntityData], after: Mapping[str, EntityData],
+                               changed: object) -> None:
+        """Report each live state change (a `c` diff that moved an entity's state). Snapshots (`a`, the connect
+        seed) and removals are not changes: a rule must never fire on what was already true."""
+        if not isinstance(changed, dict):
+            return
+        for entity_id in changed:
+            old, new = before.get(entity_id), after.get(entity_id)
+            if new is None or (old is not None and old.state == new.state):
+                continue
+            try:
+                self._on_entity_change(entity_id, old, new)
+            except Exception:
+                _LOGGER.exception("entity change callback failed for %s", entity_id)
 
     @staticmethod
     def _states_of(data: Mapping[str, EntityData]) -> dict[str, str]:

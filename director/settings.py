@@ -28,6 +28,7 @@ from director.rules import (
     CardSource,
     CardSourcePatch,
     CropPatch,
+    HaEventTrigger,
     HaStateTrigger,
     NowPlayingSource,
     NowPlayingSourcePatch,
@@ -109,7 +110,7 @@ class EffectiveSettings:
         Cards count whether or not they are playing, so the editor's preview has live data.
         Virtual entities (nws, weather.rain) are served in-process, so HA is never asked for them.
         """
-        rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, HaStateTrigger))
+        rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, (HaStateTrigger, HaEventTrigger)))
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
