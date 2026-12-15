@@ -32,6 +32,7 @@ from director.evaluator import (
     HELD,
     advance_held,
     held_matches,
+    sports_matches,
     desired,
     next_fire,
     next_local_midnight,
@@ -41,6 +42,7 @@ from director.evaluator import (
     rule_outlook,
     suppression_for,
 )
+from director.ha import EntityData
 from director.receiver_runtime import ReceiverNotReady
 from director.redact import redact_urls
 from director.now_playing_state import NpState
@@ -178,6 +180,7 @@ class Runner:
         configured: bool = True,
         now_playing: NowPlayingLike | None = None,
         weather: WeatherReaders = NO_WEATHER,
+        sports: Callable[[str], EntityData | None] = lambda _team: None,
     ) -> None:
         # The driver owns the one AirPlay session and the per-source pipelines behind it.
         self._driver = SeamlessDriver(sender, splicer, source_remuxers, settings, self._enqueue,
@@ -188,6 +191,7 @@ class Runner:
         self._ha = ha
         self._now_playing = _NoAppleTvs() if now_playing is None else now_playing
         self._weather = weather
+        self._sports = sports
         self._max_sleep_s = max_sleep_s
         self._store = store
         self._clock = clock
@@ -218,6 +222,10 @@ class Runner:
 
     def weather_changed(self) -> None:
         """A built-in weather source (NWS alerts, the rain nowcast) has new data: re-evaluate now."""
+        self._queue.put_nowait(_Queued(None))
+
+    def sports_changed(self) -> None:
+        """A wanted team's built-in score changed, went stale or stopped lingering: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
 
     # ---- control API ----------------------------------------------------------------
@@ -433,7 +441,8 @@ class Runner:
     def _refresh(self, now: datetime) -> None:
         rules = self._settings().rules
         matches = held_matches(self._ha.states(), self._ha.connected, self._now_playing.snapshot(),
-                               lambda trigger: weather_matches(trigger, self._weather, now))
+                               lambda trigger: weather_matches(trigger, self._weather, now),
+                               lambda trigger: sports_matches(trigger, self._sports(trigger.team)))
         self._ha_history = advance_held(self._ha_history, rules, matches, now)
         self._prune(now)
         # Stored at the same `now` desired() is evaluated with (see _apply_due), so the cursor is stable.

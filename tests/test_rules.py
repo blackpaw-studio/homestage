@@ -701,3 +701,37 @@ def test_invalid_weather_triggers_are_rejected_at_the_offending_field(trigger, f
 @pytest.mark.parametrize("within", [5, 60])
 def test_the_rain_window_bounds_are_inclusive(within):
     assert RulePatch.model_validate(rule({**RAIN_WITHIN, "within_min": within})).trigger.within_min == within
+
+
+# ---- sports trigger -----------------------------------------------------------------------------------
+
+SPORTS = {"type": "sports", "team": "sports.nba_18"}
+
+
+def test_a_sports_trigger_parses_and_round_trips():
+    from director.rules import SportsTrigger, trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(SPORTS)).trigger
+    assert isinstance(parsed, SportsTrigger)
+    assert trigger_to_dict(parsed) == SPORTS
+
+
+def test_a_sports_trigger_never_holds_after_the_game():
+    """Hold 0 and no cap: the held-trigger path ends the activation the moment the game stops being live."""
+    from director.rules import SportsTrigger
+
+    trigger = SportsTrigger(type="sports", team="sports.nba_18")
+    assert (trigger.hold_after_min, trigger.max_min) == (0, None)
+
+
+@pytest.mark.parametrize("team", ["sports.xfl_1", "sports.nba_", "sports.nba_0", "weather.rain", "nba_18", ""])
+def test_a_sports_trigger_needs_a_built_in_team_id(team):
+    with pytest.raises(ValidationError) as caught:
+        RulePatch.model_validate(rule({"type": "sports", "team": team}))
+    assert caught.value.errors()[0]["loc"] == ("trigger", "sports", "team")
+    assert "sports.<nba|nfl|mlb|nhl|wnba>_<ESPN team id>" in str(caught.value)
+
+
+def test_a_sports_trigger_rejects_extra_keys():
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule({**SPORTS, "hold_after_min": 5}))

@@ -163,8 +163,15 @@ def test_a_condition_on_a_built_in_team_needs_a_valid_id_too():
     assert errors(with_activities(bad))
 
 
-def test_a_rule_cannot_be_triggered_by_a_built_in_team_yet():
+def test_an_ha_state_rule_on_a_built_in_team_points_to_the_sports_trigger():
     from tests.test_settings import rule
 
     got = errors(raw(rules=[rule("golden-hour", trigger={**HA_TRIGGER, "entity_id": "sports.nba_18"})]))
-    assert any("built-in scores can't drive rules yet" in message for message in got.values()), got
+    assert any("Team game is live" in message for message in got.values()), got
+
+
+def test_a_sports_rule_trigger_with_a_bad_team_errors_at_its_path():
+    from tests.test_settings import rule
+
+    got = errors(raw(rules=[rule("golden-hour", trigger={"type": "sports", "team": "sports.xfl_1"})]))
+    assert "rules.0.trigger.team" in got, got

@@ -23,7 +23,7 @@ from director.rules import (
     _Model,
     trigger_to_dict,
 )
-from director.sports.ids import SPORTS_DOMAIN, parse_sports_id
+from director.sports.ids import SPORTS_DOMAIN, SPORTS_FORM, parse_sports_id
 
 DEFAULT_RAIN_ATTRIBUTE = "forecast"
 TEXT_SYMBOLS = ("bell", "garage", "cloud_rain")
@@ -35,7 +35,6 @@ ATTRIBUTE_PREFIX = "attribute:"
 NWS_ALERTS = "nws.alerts"
 # The built-in sports scores: one virtual entity per team, `sports.<league>_<ESPN team id>`.
 VIRTUAL_DOMAINS = frozenset({"nws", SPORTS_DOMAIN})
-SPORTS_FORM = "a built-in team is sports.<nba|nfl|mlb|nhl|wnba>_<ESPN team id>"
 # The built-in rain nowcast. Home Assistant has real `weather.*` entities, so it is reserved by exact id, not domain.
 WEATHER_RAIN = "weather.rain"
 VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})

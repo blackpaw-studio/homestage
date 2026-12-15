@@ -1,6 +1,7 @@
 // Rules in priority order. Reorder and the enable switch save at once; there is no save bar.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HaEntity, Rule, RulesSettingsResponse } from '../api';
+import { useTeamNames } from '../hooks';
 import { Icon, Notice } from '../components/ui';
 import { ListHead, RouteLine, Tile } from '../components/v3';
 import { MAX_RULES, isRotate } from '../ruleForm';
@@ -24,6 +25,7 @@ const nameOf = (r: Rule | undefined) => r?.name ?? 'This rule';
 export function RulesPage({ api, status, now, loaded, entities, onSaved }: RulesPageProps) {
   // What the list shows: the saved rules with every queued change applied on top, so controls
   // move at once. A change leaves `pending` when its save lands; a failure clears the rest.
+  const teamNames = useTeamNames(api, loaded.settings.rules);
   const [pending, setPending] = useState<readonly RulesChange[]>([]);
   const [banner, setBanner] = useState<Banner>(null);
   const [footer, setFooter] = useState<string | null>(null);
@@ -163,7 +165,8 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved }: Rules
             {rules.map((rule, i) => {
               const line = ruleStatusLine(rule, status, now, tz);
               const live = line.tone === 'live';
-              const entity = rule.trigger.type === 'ha_state' ? entities[rule.trigger.entity_id]?.name : undefined;
+              const entity = rule.trigger.type === 'ha_state' ? entities[rule.trigger.entity_id]?.name
+                : rule.trigger.type === 'sports' ? teamNames[rule.trigger.team] : undefined;
               const summary = `${triggerSummary(rule.trigger, entity)}${rule.active_hours ? `, ${hoursText(rule.active_hours)}` : ''}`;
               return (
                 <li

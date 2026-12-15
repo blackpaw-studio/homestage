@@ -1,8 +1,8 @@
 // Pure derivation of everything the v3 dashboard shows").
-import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, Status, TriggerType, WeatherTrigger } from './api';
+import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, SportsTrigger, Status, TriggerType, WeatherTrigger } from './api';
 import { dashboardLines } from './atvModel';
 import { dayOffset, fmtAtDay, fmtDay, fmtFromNow, fmtTime, fmtWhen } from './format';
-import { SEVERITY_NAME, appsText, clock12, inHours } from './ruleText';
+import { SEVERITY_NAME, appsText, clock12, inHours, possessive, sportsTeamLabel } from './ruleText';
 import {
   DISMISSALS, MANUAL, appNamesOf, appleTvOf, dismissedToday, findRule, playerName, sourceName, type DashContext,
 } from './dashContext';
@@ -78,6 +78,9 @@ const routeOfCurrent = (cur: CurrentShow, c: DashContext): RouteView => ({
 const entityOf = (rule: Rule | undefined, c: DashContext): string =>
   rule?.trigger.type === 'ha_state' ? c.entityNames[rule.trigger.entity_id] ?? rule.trigger.entity_id : 'the sensor';
 
+/** "New York Knicks’ game": the team's name once its list has loaded, else its league and id. */
+const gameOf = (t: SportsTrigger, c: DashContext): string => `${possessive(sportsTeamLabel(t, c.teamNames?.[t.team]))} game`;
+
 function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
   const rule = findRule(c.settings, cur.rule_id);
   if (cur.until_kind === 'sensor' && rule?.trigger.type === 'now_playing') {
@@ -87,6 +90,9 @@ function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
   if (cur.until_kind === 'sensor' && rule?.trigger.type === 'ha_state') {
     const cap = cur.max_until ? `· ${clockOrDay(cur.max_until, c)} at the latest` : null;
     return { text: `Until it’s quiet for ${rule.trigger.hold_after_min} min`, small: cap };
+  }
+  if (cur.until_kind === 'sensor' && rule?.trigger.type === 'sports') {
+    return { text: 'While the game is live', small: cur.max_until ? `· ${clockOrDay(cur.max_until, c)} at the latest` : null };
   }
   if (cur.until_kind === 'sensor' && rule?.trigger.type === 'weather') {
     const cap = cur.max_until ? ` · ${clockOrDay(cur.max_until, c)} at the latest` : '';
@@ -129,6 +135,7 @@ function canWait(r: Rule, s: Status, c: DashContext): boolean {
   if (r.trigger.type === 'weather') {
     return r.trigger.condition === 'alert' ? s.weather.alerts !== 'not_covered' : s.weather.rain === 'ok';
   }
+  if (r.trigger.type === 'sports') return true;
   return r.trigger.type === 'now_playing' && appleTvOf(c, r.trigger.device_id ?? '')?.status !== 'needs_repair';
 }
 
@@ -153,8 +160,9 @@ function weatherWhen(t: WeatherTrigger): string {
   return t.condition === 'raining' ? 'it starts raining' : `rain is due within ${t.within_min} min`;
 }
 
-function sensorWhen(rule: Rule): string {
+function sensorWhen(rule: Rule, c: DashContext): string {
   if (rule.trigger.type === 'weather') return weatherWhen(rule.trigger);
+  if (rule.trigger.type === 'sports') return `${gameOf(rule.trigger, c)} goes live`;
   if (rule.trigger.type !== 'ha_state') return '';
   const m = rule.trigger.match;
   if ('equals' in m) return m.equals === 'on' ? 'the sensor turns on' : `it’s ${m.equals}`;
@@ -217,10 +225,11 @@ function idleBody(s: Status, c: DashContext): Body {
       };
     }
     const weather = armed.trigger.type === 'weather';
+    const sports = armed.trigger.type === 'sports';
     return {
-      pill: PILL.idle, headline: text(`Waiting on ${weather ? 'the weather' : entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
-      meta: `Plays when ${sensorWhen(armed)}${until}.${timedPhrase ? ` After that, ${timedPhrase}.` : ''}`,
-      notice, heroSub: weather ? 'Waiting on the weather' : 'Waiting on sensor', heroSource: armed.source_id,
+      pill: PILL.idle, headline: text(sports ? 'Waiting for the game' : `Waiting on ${weather ? 'the weather' : entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
+      meta: `Plays when ${sensorWhen(armed, c)}${until}.${timedPhrase ? ` After that, ${timedPhrase}.` : ''}`,
+      notice, heroSub: sports ? 'Waiting for the game' : weather ? 'Waiting on the weather' : 'Waiting on sensor', heroSource: armed.source_id,
     };
   }
   if (timed?.at && timedRule) {
@@ -268,7 +277,8 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
       ? heldMeta(cur, rule, c)
       : `Started at ${fmtTime(started, c.tz)} · ${retries > 0 ? `after ${retries} ${retries === 1 ? 'retry' : 'retries'}` : 'no retries needed'}`;
   const heroSub = cur.until_kind === 'sensor'
-    ? `${cur.rule_name} · ${rule?.trigger.type === 'now_playing' ? 'while it plays' : rule?.trigger.type === 'weather' ? 'while the weather matches' : 'while the sensor is on'}`
+    ? `${cur.rule_name} · ${rule?.trigger.type === 'now_playing' ? 'while it plays' : rule?.trigger.type === 'weather' ? 'while the weather matches'
+      : rule?.trigger.type === 'sports' ? 'while the game is live' : 'while the sensor is on'}`
     : cur.until_kind === 'rotation' && cur.rotation
       ? `${cur.rule_name} · rotating, ${cur.rotation.index} of ${cur.rotation.count}`
     : `${cur.rule_name}${cur.until ? ` · until ${clockOrDay(cur.until, c)}` : ''}`;
@@ -304,6 +314,11 @@ function heldMeta(cur: CurrentShow, rule: Rule | undefined, c: DashContext): str
     return cur.until_kind === 'sensor'
       ? startedPlaying(rule.trigger, cur.start, c)
       : `${playerName(c, rule.trigger)} stopped playing. The show plays out its hold.`;
+  }
+  if (rule?.trigger.type === 'sports') {
+    return cur.until_kind === 'sensor'
+      ? `${capitalize(gameOf(rule.trigger, c))} went live at ${fmtTime(cur.start, c.tz)} and still is.`
+      : `${capitalize(gameOf(rule.trigger, c))} is over.`;
   }
   if (rule?.trigger.type === 'weather') {
     return cur.until_kind === 'sensor'

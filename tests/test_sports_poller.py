@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from director.ha import EntityData
+from director.rules import HaStateTrigger, SportsTrigger
 from director.sports.fetch import SportsFetchFailed
 from director.sports.poller import (
     IDLE_S, LINGER_S, LIVE_S, SOON_S, STALE_AFTER_POLLS, SportsScores, wanted_sports,
@@ -398,9 +399,15 @@ def activity(entity: str, enabled: bool = True, when: str | None = None) -> Simp
     return SimpleNamespace(enabled=enabled, entities=(entity, *(() if when is None else (when,))))
 
 
+def sports_rule(team: str, enabled: bool = True) -> SimpleNamespace:
+    """What `wanted_sports` reads of a Rule: whether it is enabled and its trigger."""
+    return SimpleNamespace(enabled=enabled, trigger=SportsTrigger(type="sports", team=team))
+
+
 class Settings:
-    def __init__(self, *activities: SimpleNamespace) -> None:
+    def __init__(self, *activities: SimpleNamespace, rules: tuple[SimpleNamespace, ...] = ()) -> None:
         self.activities = activities
+        self.rules = rules
 
 
 def test_only_enabled_activities_with_a_valid_sports_id_want_a_team() -> None:
@@ -412,3 +419,29 @@ def test_only_enabled_activities_with_a_valid_sports_id_want_a_team() -> None:
 def test_an_activity_gated_on_a_sports_entity_wants_that_team_too() -> None:
     settings = Settings(activity("sensor.game", when=HOU))
     assert wanted_sports(settings) == frozenset({HOU})
+
+
+def test_an_enabled_rule_with_a_sports_trigger_wants_its_team() -> None:
+    assert wanted_sports(Settings(rules=(sports_rule(HOU),))) == frozenset({HOU})
+
+
+def test_a_disabled_rule_does_not_want_its_team() -> None:
+    assert wanted_sports(Settings(rules=(sports_rule(HOU, enabled=False),))) == frozenset()
+
+
+def test_other_triggers_want_no_team() -> None:
+    ha = SimpleNamespace(enabled=True, trigger=HaStateTrigger(type="ha_state", entity_id="sensor.game",
+                                                              match={"equals": "on"}))
+    assert wanted_sports(Settings(rules=(ha,))) == frozenset()
+
+
+async def test_a_league_only_a_rule_wants_is_polled_and_a_team_both_want_costs_one_request(rig_for) -> None:
+    espn = Espn(nba=nba("in", START, period=2))
+    settings = Settings(activity(KNICKS), rules=(sports_rule(KNICKS), sports_rule(HOU)))
+    rig = await rig_for(espn, wanted=wanted_sports(settings))
+    assert rig.wanted == {KNICKS, HOU} and espn.count("nba") == 1
+    assert rig.entity(HOU).state == "IN"
+    rig.wanted = set(wanted_sports(Settings(rules=(sports_rule(HOU),))))  # the activity goes; the rule still wants nba
+    rig.scores.wake()
+    await rig.after(LIVE_S)
+    assert espn.count("nba") == 2

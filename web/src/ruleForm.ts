@@ -1,9 +1,10 @@
 // Pure rule-form logic: per-trigger defaults, switching trigger type, and validation mirrored
 // from director/rules.py (each boundary matches the server's 422 boundary).
 import type {
-  ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, TriggerType,
+  ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, TriggerType,
   WeatherCondition, WeatherTrigger,
 } from './api';
+import { parseSportsEntity } from './activitiesForm';
 import { isWholeIn, nameError, scopedErrors, type FieldErrors } from './formRules';
 import { haAppsError, validPlayerId } from './haPlayerModel';
 
@@ -31,6 +32,7 @@ const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
   ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   now_playing: { type: 'now_playing', device_id: '', apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   weather: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+  sports: { type: 'sports', team: '' },
 };
 
 /** The same trigger on another condition: the fields it doesn't use go, its own defaults come in, and hold and
@@ -149,12 +151,17 @@ function weatherErrors(t: WeatherTrigger): Errors {
   return errors;
 }
 
+function sportsErrors(t: SportsTrigger): Errors {
+  return parseSportsEntity(t.team)?.teamId == null ? { 'trigger.team': 'Pick a team' } : {};
+}
+
 const TRIGGER_ERRORS: { readonly [K in TriggerType]: (t: Extract<Trigger, { type: K }>) => Errors } = {
   sun: sunErrors,
   schedule: scheduleErrors,
   ha_state: haErrors,
   now_playing: nowPlayingErrors,
   weather: weatherErrors,
+  sports: sportsErrors,
 };
 
 const triggerErrors = <T extends Trigger>(t: T): Errors =>

@@ -54,12 +54,20 @@ function weatherWhen(rule: Rule, c: DashContext, skipped: boolean): When {
   return { when: 'Waiting', whenSub: 'On the weather', tone: 'wait', dim: false };
 }
 
+function sportsWhen(rule: Rule, c: DashContext, skipped: boolean): When {
+  if (skipped) return { when: 'Skipped today', whenSub: 'Back at midnight', tone: 'wait', dim: true };
+  const h = rule.active_hours;
+  if (h && !inHours(h, c.now.toISOString(), c.tz)) return { when: 'Waiting', whenSub: `From ${clock12(h.start)}`, tone: 'wait', dim: false };
+  return { when: 'Waiting', whenSub: 'For the game', tone: 'wait', dim: false };
+}
+
 function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When {
   const cur = s.current;
   if (s.state === 'halted') return { when: 'Won’t run', whenSub: c.receiverManaged ? 'Until redeployed' : 'Until re-paired', tone: 'wait', dim: true };
   if (s.state === 'unconfigured' || s.state === 'setup') return { when: 'Waiting for setup', whenSub: '', tone: 'wait', dim: true };
   if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
-    const since = rule.trigger.type === 'now_playing' ? 'Since' : rule.trigger.type === 'weather' ? 'Weather since' : 'Sensor on since';
+    const since = rule.trigger.type === 'now_playing' ? 'Since' : rule.trigger.type === 'weather' ? 'Weather since'
+      : rule.trigger.type === 'sports' ? 'Game on since' : 'Sensor on since';
     const whenSub = cur.until_kind === 'sensor' ? `${since} ${fmtTime(cur.start, c.tz)}`
       : cur.until ? `Until ${fmtTime(cur.until, c.tz)}` : '';
     return { when: 'Playing', whenSub, tone: 'live', dim: false };
@@ -70,6 +78,7 @@ function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When
   const skipped = s.state === 'backoff_today' || s.skip_until !== null;
   if (rule.trigger.type === 'ha_state') return sensorWhen(rule, s, c, skipped);
   if (rule.trigger.type === 'weather') return weatherWhen(rule, c, skipped);
+  if (rule.trigger.type === 'sports') return sportsWhen(rule, c, skipped);
   if (rule.trigger.type === 'now_playing') return nowPlayingWhen(rule, rule.trigger.device_id ?? '', c, skipped);
   if (!at) return { when: '—', whenSub: 'Nothing in the next few days', tone: 'wait', dim: skipped };
   const stopped = dismissedToday(s, c)?.rule_id === rule.id ? ' · stopped today' : '';
@@ -85,7 +94,8 @@ export function deriveUpNext(s: Status, c: DashContext): UpNextRow[] {
     const hours = rule.active_hours ? ` · ${hoursText(rule.active_hours)}` : '';
     const trig = rule.trigger;
     const subject = trig.type === 'ha_state' ? c.entityNames[trig.entity_id]
-      : trig.type === 'now_playing' ? playerName(c, trig) : undefined;
+      : trig.type === 'now_playing' ? playerName(c, trig)
+        : trig.type === 'sports' ? c.teamNames?.[trig.team] : undefined;
     const apps = trig.type === 'now_playing' ? appNamesOf(c, trig.device_id ?? '') : {};
     return [{
       ruleId: o.rule_id,

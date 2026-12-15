@@ -2,10 +2,12 @@
 // slice of the draft and reports a new one; errors are rule-relative paths ("trigger.days").
 import { useState } from 'preact/hooks';
 import type {
-  ActiveHours, Api, Day, HaEntity, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SunEvent, SunTrigger,
+  ActiveHours, Api, Day, HaEntity, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SportsTrigger, SunDay, SunEvent, SunTrigger,
   WeatherCondition, WeatherSeverity, WeatherTrigger,
 } from '../api';
+import { SPORTS_LEAGUES, parseSportsEntity, sportsEntity } from '../activitiesForm';
 import { EntityPicker } from '../components/EntityPicker';
+import { LeagueTeamPicker } from '../components/LeagueTeamPicker';
 import { Track } from '../components/Track';
 import type { FieldErrors } from '../formRules';
 import {
@@ -323,6 +325,25 @@ export function WeatherFields({ trigger, errors, onChange }: WeatherFieldsProps)
         holdLabel="Keep playing after" holdHint={trigger.condition === 'alert' ? 'once the alert clears' : 'once the rain stops'}
         capHint="even if it still matches" />
     </>
+  );
+}
+
+export interface SportsFieldsProps {
+  readonly api: Api;
+  readonly trigger: SportsTrigger;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: SportsTrigger) => void;
+  /** The chosen team's name once its league's list is loaded; undefined when none is chosen. */
+  readonly onTeamName?: (name: string | undefined) => void;
+}
+
+/** League and Team, like a score activity's. The trigger holds only the id, so the name is reported separately. */
+export function SportsFields({ api, trigger, errors, onChange, onTeamName }: SportsFieldsProps) {
+  const { league, teamId } = parseSportsEntity(trigger.team) ?? { league: SPORTS_LEAGUES[0].id, teamId: null };
+  return (
+    <LeagueTeamPicker api={api} idPrefix="sports" league={league} teamId={teamId} invalid={has(errors, 'trigger.team')}
+      onChange={(nextLeague, nextTeam) => onChange({ ...trigger, team: sportsEntity(nextLeague, nextTeam) })}
+      onTeamResolved={(team) => onTeamName?.(team?.name)} />
   );
 }
 

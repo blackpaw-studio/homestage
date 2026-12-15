@@ -185,3 +185,17 @@ describe('weather triggers in words', () => {
     expect(text({ ...within(15), max_min: 60 })).toBe('Plays Camera when rain is expected within 15 min, or it is raining. It keeps playing for 5 min after the rain stops, and never longer than 60 min at a time.');
   });
 });
+
+describe('sports triggers in words', () => {
+  const game = { type: 'sports', team: 'sports.nba_18' } as const;
+
+  it('names the team when the name is known, and the league and id when it is not', () => {
+    expect(triggerSummary(game, 'New York Knicks')).toBe('While New York Knicks’ game is live');
+    expect(triggerSummary(game)).toBe('While NBA team 18’s game is live');
+  });
+
+  it('reads back that it stops when the game ends', () => {
+    const text = readback({ ...RULE, trigger: game }, 'Camera', 'Knicks').map((p) => p.text).join('');
+    expect(text).toBe('Plays Camera while Knicks’ game is live. It stops when the game ends.');
+  });
+});

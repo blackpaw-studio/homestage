@@ -20,6 +20,7 @@ export const Icon = {
   calendar: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.7"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="2.5" /><path d="M2.25 6.75h11.5M5.5 1.75v3M10.5 1.75v3" /></svg>),
   sensor: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.7"><circle cx="8" cy="8" r="1.4" /><path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3 3a7.1 7.1 0 0 0 0 10M13 3a7.1 7.1 0 0 1 0 10" /></svg>),
   cloudRain: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.6"><path d="M4.6 9.5a3 3 0 0 1-.2-6 3.8 3.8 0 0 1 7.3 1A2.6 2.6 0 0 1 11.4 9.5z" /><path d="M5.5 11.5 5 13M8.5 11.5 8 13M11.5 11.5 11 13" /></svg>),
+  ball: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.6"><circle cx="8" cy="8" r="6" /><path d="M2.2 6.5c3 .4 5.200 2.600 5.800 5.700M13.800 6.500c-3 .4-5.200 2.600-5.800 5.700M8 2v12M2 8h12" /></svg>),
   hand: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.7"><path d="M4.5 2.9c0-.6.6-.9 1.1-.6l8 4.9c.5.3.5 1 0 1.3l-8 4.9c-.5.3-1.1 0-1.1-.6z" /></svg>),
   arrow: () => (<svg viewBox="0 0 16 16" {...svg} stroke-width="1.7"><path d="M2.5 8h10M9 4.5 12.5 8 9 11.5" /></svg>),
   grip: () => (<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.3" /><circle cx="10.5" cy="3.5" r="1.3" /><circle cx="5.5" cy="8" r="1.3" /><circle cx="10.5" cy="8" r="1.3" /><circle cx="5.5" cy="12.5" r="1.3" /><circle cx="10.5" cy="12.5" r="1.3" /></svg>),

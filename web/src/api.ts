@@ -87,7 +87,10 @@ export type WeatherTrigger = {
   | { readonly condition: 'rain_within'; readonly within_min: number; readonly min_severity?: undefined }
 );
 
-export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger;
+/** Active while the built-in team's game is live (not during the final linger); no hold or cap. */
+export interface SportsTrigger { readonly type: 'sports'; readonly team: string }
+
+export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger | SportsTrigger;
 export type TriggerType = Trigger['type'];
 
 export interface ActiveHours { readonly start: string; readonly end: string }
