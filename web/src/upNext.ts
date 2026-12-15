@@ -35,7 +35,7 @@ function sensorWhen(rule: Rule, s: Status, c: DashContext, skipped: boolean): Wh
   const h = rule.active_hours;
   const whenSub = !h ? 'Any time'
     : inHours(h, c.now.toISOString(), c.tz) ? `Until ${clock12(h.end)}` : `From ${clock12(h.start)}`;
-  return { when: 'Waiting on sensor', whenSub, tone: 'wait', dim: false };
+  return { when: rule.trigger.type === 'ha_event' ? 'Waiting on event' : 'Waiting on sensor', whenSub, tone: 'wait', dim: false };
 }
 
 function nowPlayingWhen(rule: Rule, deviceId: string, c: DashContext, skipped: boolean): When {
@@ -76,7 +76,7 @@ function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When
     return { when: 'Rules off', whenSub: at ? `${fmtTime(at, c.tz)} when on` : '', tone: 'wait', dim: true };
   }
   const skipped = s.state === 'backoff_today' || s.skip_until !== null;
-  if (rule.trigger.type === 'ha_state') return sensorWhen(rule, s, c, skipped);
+  if (rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event') return sensorWhen(rule, s, c, skipped);
   if (rule.trigger.type === 'weather') return weatherWhen(rule, c, skipped);
   if (rule.trigger.type === 'sports') return sportsWhen(rule, c, skipped);
   if (rule.trigger.type === 'now_playing') return nowPlayingWhen(rule, rule.trigger.device_id ?? '', c, skipped);
@@ -93,7 +93,7 @@ export function deriveUpNext(s: Status, c: DashContext): UpNextRow[] {
     const w = rowWhen(rule, o.at, s, c);
     const hours = rule.active_hours ? ` · ${hoursText(rule.active_hours)}` : '';
     const trig = rule.trigger;
-    const subject = trig.type === 'ha_state' ? c.entityNames[trig.entity_id]
+    const subject = trig.type === 'ha_state' || trig.type === 'ha_event' ? c.entityNames[trig.entity_id]
       : trig.type === 'now_playing' ? playerName(c, trig)
         : trig.type === 'sports' ? c.teamNames?.[trig.team] : undefined;
     const apps = trig.type === 'now_playing' ? appNamesOf(c, trig.device_id ?? '') : {};

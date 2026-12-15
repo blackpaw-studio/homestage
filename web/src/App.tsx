@@ -31,7 +31,7 @@ export function App() {
   const info = store.data?.info;
   const entityIds = useMemo(
     () => [
-      ...(store.data?.settings.rules ?? []).flatMap((r) => (r.trigger.type === 'ha_state' || r.trigger.type === 'now_playing'
+      ...(store.data?.settings.rules ?? []).flatMap((r) => (r.trigger.type === 'ha_state' || r.trigger.type === 'ha_event' || r.trigger.type === 'now_playing'
         ? (r.trigger.entity_id !== undefined ? [r.trigger.entity_id] : []) : [])),
       // HA media players named by Now Playing sources and rules, so the dashboard and lists show their names.
       ...(store.data?.settings.sources ?? []).flatMap((s) => (s.kind === 'now_playing' && s.now_playing.entity_id !== undefined

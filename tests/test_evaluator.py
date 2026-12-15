@@ -12,6 +12,8 @@ from director.evaluator import (
     Desired,
     Inputs,
     Manual,
+    Outlook,
+    PopUp,
     Suppression,
     Track,
     advance_ha,
@@ -19,10 +21,12 @@ from director.evaluator import (
     next_fire,
     next_local_midnight,
     next_wake,
+    record_fire,
     rule_outlook,
     suppression_for,
     trigger_window,
 )
+from director.ha import EntityData
 from director.rules import Rule, StreamSource
 from director.settings import EffectiveSettings
 from tests.fakes import FakeSun
@@ -666,3 +670,147 @@ def test_a_stale_board_is_inactive_and_a_live_game_re_arms_after_it():
 def test_without_a_scores_reader_a_sports_rule_never_matches():
     rule = mk("game", SPORTS)
     assert held_matches({}, True, {})(rule.trigger) is False
+
+
+# ---- ha_event pop-ups ---------------------------------------------------------------------------------
+
+BELL = "event.doorbell"
+BELL_TRIGGER = {"type": "ha_event", "entity_id": BELL, "event_types": None, "show_for_s": 30}
+
+
+def popup_rule(id="bell", source_id="sky", **kw) -> Rule:
+    return mk(id, {**BELL_TRIGGER, **kw.pop("trigger", {})}, source_id=source_id, **kw)
+
+
+def fire(popups, rules, now, entity_id=BELL, before="2026-12-15T10:00:00", after="2026-12-15T10:05:00", **attrs):
+    return record_fire(popups, rules, entity_id, EntityData(before, {}), EntityData(after, attrs), now)
+
+
+def popups_for(rule, start, last_fire=None):
+    return {rule.trigger: PopUp(start, start if last_fire is None else last_fire)}
+
+
+T0 = at(FRI, 12)
+
+
+def test_a_fire_makes_the_rule_eligible_for_show_for_seconds():
+    rule = popup_rule()
+    popups = fire({}, (rule,), T0)
+    i = inputs(rule, popups=popups)
+    assert desired(T0, i) == Desired("bell", "sky", T0, T0 + timedelta(seconds=30))
+    assert pick(i, T0 + timedelta(seconds=29)) == ("bell", "sky")
+    assert pick(i, T0 + timedelta(seconds=30)) is None
+
+
+def test_no_fire_means_no_pop_up():
+    assert pick(inputs(popup_rule()), T0) is None
+
+
+def test_a_refire_extends_the_window_and_keeps_the_activation_key():
+    rule = popup_rule()
+    first = desired(T0 + timedelta(seconds=10), inputs(rule, popups=fire({}, (rule,), T0)))
+    again = fire(fire({}, (rule,), T0), (rule,), T0 + timedelta(seconds=20))
+    extended = desired(T0 + timedelta(seconds=25), inputs(rule, popups=again))
+    assert extended.key == first.key
+    assert extended.until == T0 + timedelta(seconds=50)
+
+
+def test_a_fire_after_the_window_ended_opens_a_new_activation():
+    rule = popup_rule()
+    old = fire({}, (rule,), T0)
+    later = T0 + timedelta(seconds=45)
+    new = fire(old, (rule,), later)
+    assert new[rule.trigger] == PopUp(later, later)
+
+
+def test_record_fire_drops_closed_windows_and_removed_rules():
+    rule, other = popup_rule(), popup_rule("other", trigger={"entity_id": "event.other"})
+    popups = {**popups_for(rule, T0), **popups_for(other, T0)}
+    out = fire(popups, (rule,), T0 + timedelta(seconds=40), entity_id="event.elsewhere")
+    assert out == {}
+
+
+def test_record_fire_ignores_a_change_that_does_not_fire():
+    rule = popup_rule(trigger={"event_types": ["person"]})
+    assert fire({}, (rule,), T0, event_type="vehicle") == {}
+    assert fire({}, (rule,), T0, event_type="person") != {}
+
+
+def test_next_wake_is_the_end_of_the_window():
+    rule = popup_rule()
+    i = inputs(rule, popups=fire({}, (rule,), T0))
+    assert next_wake(T0, i) == T0 + timedelta(seconds=30)
+    assert next_wake(T0 + timedelta(seconds=30), i) is None
+
+
+def test_a_pop_up_outranks_a_live_play_now_and_a_takeover_rule_above_it():
+    takeover = mk("sched", schedule("11:00", "13:00"), source_id="harbor")
+    rule = popup_rule()
+    manual = Manual("harbor", T0 - timedelta(minutes=1), T0 + timedelta(minutes=10))
+    i = inputs(takeover, rule, manual=manual, popups=fire({}, (rule,), T0))
+    assert pick(i, T0) == ("bell", "sky")
+
+
+def test_two_eligible_pop_ups_resolve_in_list_order():
+    first, second = popup_rule("first", "harbor"), popup_rule("second", "sky", trigger={"entity_id": "event.other"})
+    popups = {**popups_for(first, T0), **popups_for(second, T0)}
+    assert pick(inputs(first, second, popups=popups), T0) == ("first", "harbor")
+    assert pick(inputs(second, first, popups=popups), T0) == ("second", "sky")
+
+
+def test_play_now_resumes_when_the_pop_up_expires_while_it_is_unexpired():
+    rule = popup_rule()
+    manual = Manual("harbor", T0 - timedelta(minutes=1), T0 + timedelta(minutes=10))
+    i = inputs(rule, manual=manual, popups=fire({}, (rule,), T0))
+    after = T0 + timedelta(seconds=31)
+    d = desired(after, i)
+    assert (d.rule_id, d.source_id) == (MANUAL, "harbor") and d.start == manual.start
+
+
+def test_play_now_that_expired_during_the_pop_up_does_not_resume():
+    rule = popup_rule()
+    manual = Manual("harbor", T0 - timedelta(minutes=1), T0 + timedelta(seconds=10))
+    i = inputs(rule, GOLDEN, manual=manual, popups=fire({}, (rule,), T0))
+    assert pick(i, T0 + timedelta(seconds=5)) == ("bell", "sky")
+    assert pick(i, T0 + timedelta(seconds=31)) is None
+
+
+@pytest.mark.parametrize("gate", [
+    {"enabled": False},
+    {"active_hours": {"start": "20:00", "end": "22:00"}},
+], ids=["disabled", "outside active hours"])
+def test_a_gated_rule_does_not_pop_up(gate):
+    rule = popup_rule(**gate)
+    assert pick(inputs(rule, popups=fire({}, (rule,), T0)), T0) is None
+
+
+def test_skip_today_blocks_a_pop_up():
+    rule = popup_rule()
+    i = inputs(rule, popups=fire({}, (rule,), T0), skip_until=at(SAT, 0))
+    assert pick(i, T0) is None
+
+
+def test_active_hours_end_clips_the_window():
+    rule = popup_rule(active_hours={"start": "11:00", "end": "12:00"})
+    i = inputs(rule, popups=fire({}, (rule,), at(FRI, 11, 59, 50)))
+    assert desired(at(FRI, 11, 59, 55), i).until == at(FRI, 12)
+
+
+def test_a_dismissed_pop_up_stays_dropped_on_a_refire_and_plays_in_the_next_window():
+    rule = popup_rule()
+    popups = fire({}, (rule,), T0)
+    i = inputs(rule, popups=popups)
+    d = desired(T0, i)
+    sup = suppression_for(d, i, T0)
+    assert sup == Suppression("bell", T0, next_local_midnight(T0, TZ))
+    refire = fire(popups, (rule,), T0 + timedelta(seconds=20))
+    assert pick(inputs(rule, popups=refire, suppressions=(sup,)), T0 + timedelta(seconds=25)) is None
+    next_window = fire(refire, (rule,), T0 + timedelta(seconds=120))
+    assert pick(inputs(rule, popups=next_window, suppressions=(sup,)), T0 + timedelta(seconds=121)) == ("bell", "sky")
+
+
+def test_a_pop_up_rule_is_waiting_on_its_sensor_in_the_outlook_and_next_fire():
+    rule = popup_rule()
+    assert rule_outlook(T0, inputs(rule)) == (Outlook("bell", None),)
+    nf = next_fire(T0, inputs(rule))
+    assert (nf.rule_id, nf.at, nf.window) == ("bell", None, None)

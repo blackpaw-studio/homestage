@@ -1,7 +1,7 @@
 // Pure rule-form logic: per-trigger defaults, switching trigger type, and validation mirrored
 // from director/rules.py (each boundary matches the server's 422 boundary).
 import type {
-  ActiveHours, AtvApp, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, TriggerType,
+  ActiveHours, AtvApp, HaEventTrigger, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, TriggerType,
   WeatherCondition, WeatherTrigger,
 } from './api';
 import { parseSportsEntity } from './activitiesForm';
@@ -19,6 +19,12 @@ export const MAX_WITHIN_MIN = 60;
 export const DEFAULT_WITHIN_MIN = 30;
 const MAX_STATE_LENGTH = 255;
 const MAX_ENTITY_LENGTH = 255;
+export const MIN_SHOW_FOR_S = 10;
+export const MAX_SHOW_FOR_S = 600;
+export const DEFAULT_SHOW_FOR_S = 30;
+export const MAX_EVENT_TYPES = 16;
+export const MAX_EVENT_TYPE_LENGTH = 40;
+export const HA_EVENT_DOMAINS: readonly string[] = ['event', 'binary_sensor'];
 
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
@@ -33,6 +39,7 @@ export const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
   now_playing: { type: 'now_playing', device_id: '', apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   weather: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   sports: { type: 'sports', team: '' },
+  ha_event: { type: 'ha_event', entity_id: '', event_types: null, show_for_s: DEFAULT_SHOW_FOR_S },
 };
 
 /** The same trigger on another condition: the fields it doesn't use go, its own defaults come in, and hold and
@@ -43,6 +50,22 @@ export function setWeatherCondition(t: WeatherTrigger, condition: WeatherConditi
   if (condition === 'alert') return { ...base, condition, min_severity: 'severe' };
   if (condition === 'rain_within') return { ...base, condition, within_min: DEFAULT_WITHIN_MIN };
   return { ...base, condition };
+}
+
+const domainOf = (entityId: string): string => entityId.split('.')[0] ?? '';
+
+/** The same pop-up on another entity. Event types only mean something on an event entity, so a binary_sensor drops them. */
+export const setHaEventEntity = (t: HaEventTrigger, entityId: string): HaEventTrigger =>
+  ({ ...t, entity_id: entityId, event_types: domainOf(entityId) === 'event' ? t.event_types : null });
+
+/** Chooses or unchooses one event type. None chosen means every type; at the cap, adding returns the trigger unchanged. */
+export function toggleEventType(t: HaEventTrigger, type: string): HaEventTrigger {
+  const chosen = t.event_types ?? [];
+  if (chosen.includes(type)) {
+    const left = chosen.filter((x) => x !== type);
+    return { ...t, event_types: left.length ? left : null };
+  }
+  return chosen.length >= MAX_EVENT_TYPES ? t : { ...t, event_types: [...chosen, type] };
 }
 
 export const emptyRule = (sourceId: string): Rule => ({
@@ -155,6 +178,26 @@ function sportsErrors(t: SportsTrigger): Errors {
   return parseSportsEntity(t.team)?.teamId == null ? { 'trigger.team': 'Pick a team' } : {};
 }
 
+function eventTypesError(t: HaEventTrigger): string | null {
+  const types = t.event_types;
+  if (types === null) return null;
+  if (domainOf(t.entity_id) !== 'event') return 'Event types only apply to an event entity.';
+  if (types.length < 1 || types.length > MAX_EVENT_TYPES) return `1 to ${MAX_EVENT_TYPES} event types, or every type.`;
+  return types.every((x) => x.length >= 1 && x.length <= MAX_EVENT_TYPE_LENGTH) ? null : `Each event type is 1 to ${MAX_EVENT_TYPE_LENGTH} characters.`;
+}
+
+export function haEventErrors(t: HaEventTrigger): Errors {
+  const errors: Errors = {};
+  const entity = t.entity_id.trim();
+  if (!ENTITY_ID.test(entity) || entity.length > MAX_ENTITY_LENGTH || !HA_EVENT_DOMAINS.includes(domainOf(entity))) {
+    errors['trigger.entity_id'] = 'Pick an event or binary sensor entity.';
+  }
+  const types = eventTypesError({ ...t, entity_id: entity });
+  if (types) errors['trigger.event_types'] = types;
+  if (!isWholeIn(t.show_for_s, MIN_SHOW_FOR_S, MAX_SHOW_FOR_S)) errors['trigger.show_for_s'] = `${MIN_SHOW_FOR_S} to ${MAX_SHOW_FOR_S} seconds.`;
+  return errors;
+}
+
 const TRIGGER_ERRORS: { readonly [K in TriggerType]: (t: Extract<Trigger, { type: K }>) => Errors } = {
   sun: sunErrors,
   schedule: scheduleErrors,
@@ -162,6 +205,7 @@ const TRIGGER_ERRORS: { readonly [K in TriggerType]: (t: Extract<Trigger, { type
   now_playing: nowPlayingErrors,
   weather: weatherErrors,
   sports: sportsErrors,
+  ha_event: haEventErrors,
 };
 
 const triggerErrors = <T extends Trigger>(t: T): Errors =>
@@ -186,7 +230,7 @@ export const ruleErrorsFromServer = (fields: FieldErrors, index: number): FieldE
 export const toRulePayload = (rule: Rule): Rule => ({
   ...rule,
   name: rule.name.trim(),
-  trigger: rule.trigger.type === 'ha_state' ? { ...rule.trigger, entity_id: rule.trigger.entity_id.trim() } : rule.trigger,
+  trigger: rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event' ? { ...rule.trigger, entity_id: rule.trigger.entity_id.trim() } : rule.trigger,
 });
 
 /** Chooses or unchooses one app; at the cap, adding returns the trigger unchanged. */

@@ -324,6 +324,15 @@ async def test_invalid_put_gets_422_with_a_field_map_and_changes_nothing(client,
     assert env.store.version == 0 and not env.path.exists()
 
 
+async def test_an_ha_event_rule_on_another_domain_is_rejected_in_the_invalid_shape(client, env):
+    trigger = {"type": "ha_event", "entity_id": "sensor.x", "event_types": None, "show_for_s": 30}
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Bell", trigger=trigger)]))
+    assert resp.status == 422
+    data = await resp.json()
+    assert data["error"] == "invalid" and any(k.startswith("rules.1.trigger") for k in data["fields"])
+    assert env.store.version == 0
+
+
 @pytest.mark.parametrize("payload", [
     {"settings": {}},
     {"settings_version": "0", "settings": {}},
@@ -929,6 +938,15 @@ async def test_entities_can_be_filtered_by_domain_on_the_server(client, env):
     assert data == [{"entity_id": "image.courier", "name": "Courier photo", "state": "t1",
                      "attributes": ["access_token"]}]
     assert env.ha.queries[-1] == ("", 50, "image")
+
+
+async def test_an_event_entitys_types_are_listed_and_other_entities_have_no_key(client, env):
+    env.ha.catalog = [Entity("event.bell", "Bell", "t1", ("event_type",), ("ring", "motion")),
+                      Entity("sensor.s", "S", "1")]
+    data = await (await client.get("/api/ha/entities?q=")).json()
+    assert data == [{"entity_id": "event.bell", "name": "Bell", "state": "t1", "attributes": ["event_type"],
+                     "event_types": ["ring", "motion"]},
+                    {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
 
 
 @pytest.mark.parametrize("domain", ["Image", "image.x", "../x", "", "a" * 65])

@@ -3,7 +3,9 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from director.ha import EntityData
 from director.rules import (
+    HaEventTrigger,
     HaStateTrigger,
     RulePatch,
     ScheduleTrigger,
@@ -735,3 +737,113 @@ def test_a_sports_trigger_needs_a_built_in_team_id(team):
 def test_a_sports_trigger_rejects_extra_keys():
     with pytest.raises(ValidationError):
         RulePatch.model_validate(rule({**SPORTS, "hold_after_min": 5}))
+
+
+# ---- ha_event trigger ---------------------------------------------------------------------------------
+
+HA_EVENT = {"type": "ha_event", "entity_id": "event.doorbell", "event_types": ["ring"], "show_for_s": 30}
+
+
+def ha_event(**changes) -> dict:
+    return {**HA_EVENT, **changes}
+
+
+def test_an_ha_event_trigger_parses_and_round_trips():
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(HA_EVENT)).trigger
+    assert isinstance(parsed, HaEventTrigger)
+    assert trigger_to_dict(parsed) == HA_EVENT
+
+
+def test_an_ha_event_trigger_defaults_to_every_type_and_thirty_seconds():
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule({"type": "ha_event", "entity_id": "binary_sensor.motion"})).trigger
+    assert parsed.event_types is None and parsed.show_for_s == 30
+    assert trigger_to_dict(parsed)["event_types"] is None
+
+
+@pytest.mark.parametrize("show_for_s", [10, 600])
+def test_show_for_bounds_are_accepted(show_for_s):
+    assert RulePatch.model_validate(rule(ha_event(show_for_s=show_for_s))).trigger.show_for_s == show_for_s
+
+
+@pytest.mark.parametrize("changes", [
+    {"show_for_s": 9},
+    {"show_for_s": 601},
+    {"show_for_s": 30.0},
+    {"show_for_s": True},
+    {"entity_id": "sensor.x"},
+    {"entity_id": "camera.door"},
+    {"entity_id": "binary_sensor.motion", "event_types": ["person"]},
+    {"event_types": []},
+    {"event_types": [str(n) for n in range(17)]},
+    {"event_types": ["x" * 41]},
+    {"event_types": [""]},
+    {"event_types": ["  "]},
+], ids=lambda c: str(c)[:40])
+def test_invalid_ha_event_triggers_are_rejected(changes):
+    with pytest.raises(ValidationError):
+        RulePatch.model_validate(rule(ha_event(**changes)))
+
+
+def test_sixteen_event_types_of_forty_characters_are_accepted():
+    types = [f"{n:02}" + "x" * 38 for n in range(16)]
+    assert len(RulePatch.model_validate(rule(ha_event(event_types=types))).trigger.event_types) == 16
+
+
+def entity(state: str, **attrs) -> EntityData:
+    return EntityData(state, attrs)
+
+
+def trigger(**changes) -> HaEventTrigger:
+    return RulePatch.model_validate(rule(ha_event(**changes))).trigger
+
+
+def test_an_event_entity_fires_on_a_new_timestamp():
+    t = trigger(event_types=None)
+    assert t.fires(entity("2026-12-15T10:00:00", event_type="ring"), entity("2026-12-15T10:05:00", event_type="ring"))
+
+
+def test_an_event_type_outside_the_filter_does_not_fire():
+    t = trigger(event_types=["person"])
+    assert not t.fires(entity("2026-12-15T10:00:00"), entity("2026-12-15T10:05:00", event_type="vehicle"))
+    assert t.fires(entity("2026-12-15T10:00:00"), entity("2026-12-15T10:05:00", event_type="person"))
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    (None, entity("on")),
+    (entity("unavailable"), entity("on")),
+    (entity("unknown"), entity("on")),
+    (entity("on"), entity("unavailable")),
+])
+def test_startup_and_unavailable_transitions_do_not_fire(before, after):
+    assert not trigger(entity_id="binary_sensor.motion", event_types=None).fires(before, after)
+
+
+def test_a_binary_sensor_fires_only_on_a_transition_to_on():
+    t = trigger(entity_id="binary_sensor.motion", event_types=None)
+    assert t.fires(entity("off"), entity("on"))
+    assert not t.fires(entity("on"), entity("off"))
+    assert not t.fires(entity("on"), entity("on"))
+
+
+def test_an_event_entity_fires_on_its_first_event_after_unknown():
+    assert trigger(event_types=None).fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="ring"))
+
+
+def test_a_filtered_event_entity_respects_the_filter_when_leaving_unknown():
+    t = trigger(event_types=["person"])
+    assert t.fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="person"))
+    assert not t.fires(entity("unknown"), entity("2026-12-15T10:05:00", event_type="vehicle"))
+
+
+def test_an_event_entity_does_not_fire_leaving_unavailable_or_going_unknown():
+    t = trigger(event_types=None)
+    assert not t.fires(entity("unavailable"), entity("2026-12-15T10:05:00", event_type="ring"))
+    assert not t.fires(entity("2026-12-15T10:00:00"), entity("unknown"))
+
+
+def test_a_binary_sensor_does_not_fire_from_unknown_to_on():
+    assert not trigger(entity_id="binary_sensor.motion", event_types=None).fires(entity("unknown"), entity("on"))

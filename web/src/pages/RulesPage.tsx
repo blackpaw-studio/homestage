@@ -136,7 +136,7 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved, openGal
     </div>
   );
   const sourceName = (id: string) => loaded.settings.sources.find((s) => s.id === id)?.name ?? id;
-  const haRules = rules.filter((r) => r.trigger.type === 'ha_state' && r.enabled);
+  const haRules = rules.filter((r) => (r.trigger.type === 'ha_state' || r.trigger.type === 'ha_event') && r.enabled);
 
   return (
     <>
@@ -172,7 +172,7 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved, openGal
             {rules.map((rule, i) => {
               const line = ruleStatusLine(rule, status, now, tz);
               const live = line.tone === 'live';
-              const entity = rule.trigger.type === 'ha_state' ? entities[rule.trigger.entity_id]?.name
+              const entity = rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event' ? entities[rule.trigger.entity_id]?.name
                 : rule.trigger.type === 'sports' ? teamNames[rule.trigger.team] : undefined;
               const summary = `${triggerSummary(rule.trigger, entity)}${rule.active_hours ? `, ${hoursText(rule.active_hours)}` : ''}`;
               return (

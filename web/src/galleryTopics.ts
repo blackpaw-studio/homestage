@@ -2,7 +2,7 @@
 // source for it. One Add builds every chosen part in a single result, so one save puts them in together or not at all.
 import type { RulesSettings } from './api';
 import {
-  blockedFor, recipeById, type BuildResult, type GalleryContext, type GalleryInputs, type InputKind, type Recipe,
+  blockedFor, recipeById, type BuildResult, type EntityInput, type GalleryContext, type GalleryInputs, type InputKind, type Recipe,
 } from './gallery';
 
 export interface TopicPart {
@@ -52,6 +52,16 @@ export const TOPICS: readonly Topic[] = [
     blurb: 'Play a source on weekday mornings, between two times.',
     parts: [{ recipe: 'weekday-mornings' }],
   },
+  {
+    id: 'doorbell', title: 'Doorbell', repeatable: true,
+    blurb: 'Show a camera for a few seconds when someone rings, then go back to what was playing.',
+    parts: [{ recipe: 'doorbell-popup' }],
+  },
+  {
+    id: 'someone-at-camera', title: 'Someone at the camera', repeatable: true,
+    blurb: 'Show a camera for a few seconds when it sees a person, then go back to what was playing.',
+    parts: [{ recipe: 'camera-person-popup' }],
+  },
 ];
 
 export interface TopicPlan {
@@ -63,9 +73,11 @@ export interface TopicPlan {
   readonly toggle: { readonly label: string; readonly on: boolean; readonly locked: boolean } | null;
   /** The pickers the page shows: those of the parts Add will create. */
   readonly inputs: readonly InputKind[];
+  /** The entity pickers the page shows: those of the parts Add will create. */
+  readonly entityInputs: readonly EntityInput[];
 }
 
-const INPUT_KINDS = ['team', 'player', 'source', 'window'] as const;
+const INPUT_KINDS = ['team', 'player', 'source', 'window', 'entity'] as const;
 
 const recipeOf = (part: TopicPart): Recipe => {
   const r = recipeById(part.recipe);
@@ -82,7 +94,8 @@ export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs,
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
   const kinds = new Set(parts.flatMap((r) => r.inputs));
-  return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)) };
+  const entityInputs = parts.flatMap((r) => r.entityInputs ?? []);
+  return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)), entityInputs };
 }
 
 const sum = (parts: readonly Recipe[], key: 'activities' | 'sources' | 'rules'): number => parts.reduce((n, r) => n + (r.adds[key] ?? 0), 0);

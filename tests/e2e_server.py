@@ -229,6 +229,10 @@ ENTITIES = (
     Entity("sensor.delivery_pin", "Delivery PIN", "4821"),
     Entity("image.delivery_courier_photo", "Delivery courier photo", "2026-12-06T19:20:00+00:00"),
     Entity("camera.workshop_printer", "Workshop printer camera", "idle"),
+    Entity("camera.front_door", "Front door camera", "idle"),
+    Entity("binary_sensor.front_door_ring", "Front door ring", "off"),
+    Entity("event.front_door_detection", "Front door smart detection", "2026-12-15T10:00:00.000+00:00",
+           ("event_type", "event_types"), ("motion", "person", "vehicle")),
     Entity("device_tracker.delivery_courier", "Delivery courier", "not_home",
            ("courier_name", "friendly_name", "latitude", "longitude")),
 )

@@ -1,7 +1,7 @@
 // Plain-language text for rules: summaries, hours, readback, and draft sun windows.
 // Pure; every sentence the UI shows about a rule is generated here, never typed.
 import type {
-  ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SportsTrigger, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
+  ActiveHours, Day, HaEventTrigger, Match, NowPlayingTrigger, Rule, SunDay, SportsTrigger, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
 } from './api';
 import { SPORTS_LEAGUES, parseSportsEntity } from './activitiesForm';
 import { playerKeyOf } from './haPlayerModel';
@@ -112,6 +112,15 @@ export function sportsTeamLabel(t: SportsTrigger, teamName?: string): string {
 
 export const possessive = (name: string): string => (name.endsWith('s') ? `${name}’` : `${name}’s`);
 
+/** "person, vehicle" for a filtered trigger; null when every type counts. */
+const eventTypesText = (t: HaEventTrigger): string | null => (t.event_types === null ? null : t.event_types.join(', '));
+
+/** "Navy Yard Smart detection: person, 30 s", or "Doorbell, 30 s" with no type filter. */
+function haEventSummary(t: HaEventTrigger, name: string): string {
+  const types = eventTypesText(t);
+  return types === null ? `${name}, ${t.show_for_s} s` : `${name}: ${types}, ${t.show_for_s} s`;
+}
+
 /** One line per trigger: "45 min before to 15 min after sunset", "Fri, Sat · 10:00 PM – 1:00 AM".
  * `subjectName` is the sensor's or the Apple TV's name, when known. */
 export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames = {}): string {
@@ -122,6 +131,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
     case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
     case 'weather': return weatherSummary(t);
     case 'sports': return `While ${possessive(sportsTeamLabel(t, subjectName))} game is live`;
+    case 'ha_event': return haEventSummary(t, subjectName ?? t.entity_id);
   }
 }
 
@@ -175,6 +185,12 @@ function weatherReadback(trigger: WeatherTrigger): TextPart[] {
     : [t(' when '), b(`rain is expected within ${trigger.within_min} min`), t(', or it is raining')];
 }
 
+function haEventWhen(trigger: HaEventTrigger): TextPart[] {
+  if (trigger.entity_id.startsWith('binary_sensor.')) return [t(' turns on')];
+  const types = eventTypesText(trigger);
+  return types === null ? [t(' fires')] : [t(' reports '), b(types)];
+}
+
 /** "Plays Camera from 45 min before sunset to 15 min after." as bold/plain parts. `subjectName`
  * is the sensor's or the Apple TV's name; `apps` names a Now Playing trigger's apps. */
 export function readback(rule: Rule, sourceName: string, subjectName?: string, unit = '',
@@ -210,6 +226,9 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
         t(`. It keeps playing for ${trig.hold_after_min} min after ${clears}${capText(trig.max_min)}.`),
       ];
     }
+    case 'ha_event':
+      return [...head, t(` for ${trig.show_for_s} s when `), b(subjectName ?? (trig.entity_id || 'the entity')), ...haEventWhen(trig), ...hours,
+        t(', then goes back to what was playing.')];
     case 'sports':
       return [...head, t(' while '), b(`${possessive(sportsTeamLabel(trig, subjectName))} game`), t(' is live'), ...hours,
         t('. It stops when the game ends.')];

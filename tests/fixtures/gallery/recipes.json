@@ -17,6 +17,192 @@
   ],
   "cases": [
     {
+      "name": "doorbell-popup",
+      "recipe": "doorbell-popup",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "camera-person-popup",
+      "recipe": "camera-person-popup",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door Smart detection",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_smart_detection",
+              "event_types": [
+                "person"
+              ],
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
       "name": "team-games",
       "recipe": "team-games",
       "base": {
@@ -49,7 +235,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -117,7 +317,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -185,7 +399,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -253,7 +481,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -332,7 +574,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -403,7 +659,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -473,7 +743,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -549,7 +833,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -625,7 +923,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -712,7 +1024,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -791,7 +1117,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -860,7 +1200,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -929,7 +1283,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -1011,7 +1379,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -1109,7 +1491,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -1202,7 +1598,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -1290,7 +1700,21 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00"
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
       },
       "settings": {
         "enabled": true,
@@ -1321,6 +1745,506 @@
               ],
               "start": "07:00",
               "end": "09:00"
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic doorbell",
+      "topic": "doorbell",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic doorbell, rule goes above existing rules",
+      "topic": "doorbell",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          },
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic doorbell, camera stream reused",
+      "topic": "doorbell",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "front-door",
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "front-door",
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic doorbell, binary sensor",
+      "topic": "doorbell",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "binary_sensor.front_door_ring",
+            "name": "Front door ring"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door ring",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "binary_sensor.front_door_ring",
+              "event_types": null,
+              "show_for_s": 30
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic someone-at-camera",
+      "topic": "someone-at-camera",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        }
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Front door",
+            "kind": "stream",
+            "camera_entity": "camera.front_door",
+            "crop": null,
+            "clock": true
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Front door Smart detection",
+            "enabled": true,
+            "source_id": "front-door",
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_smart_detection",
+              "event_types": [
+                "person"
+              ],
+              "show_for_s": 30
             },
             "active_hours": null,
             "mode": "takeover"

@@ -1,4 +1,4 @@
-// The setup gallery: a sheet that opens on a grid of six topics; a tile slides to that topic's page, where one Add saves
+// The setup gallery: a sheet that opens on a grid of topics; a tile slides to that topic's page, where one Add saves
 // the card and its optional rule together. Saving is the same whole-settings PUT as the editors use, so server
 // validation and version conflicts behave the same way.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -13,6 +13,7 @@ import { Icon, Notice } from './ui';
 type IconName = keyof typeof Icon;
 const TOPIC_ICON: Readonly<Record<string, IconName>> = {
   'my-team': 'ball', rain: 'cloudRain', alerts: 'alert', 'now-playing': 'nowPlaying', 'golden-hour': 'sun', mornings: 'calendar',
+  doorbell: 'doorbell', 'someone-at-camera': 'video',
 };
 const MEDIA_PLAYER_DOMAIN = 'media_player';
 const GRID_TITLE = 'Add from gallery';

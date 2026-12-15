@@ -27,9 +27,9 @@ const npRule = (device_id: string): Rule => ({
   trigger: { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null },
 });
 
-describe('the six topics', () => {
-  it('are My team, Rain, Weather alerts, Now Playing, Golden hour and Mornings, in that order', () => {
-    expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings']);
+describe('the eight topics', () => {
+  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell and Someone at the camera, in that order', () => {
+    expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings', 'Doorbell', 'Someone at the camera']);
   });
 });
 
@@ -86,6 +86,32 @@ describe('buildTopic', () => {
     const once = built('my-team');
     const saved = { ...once, activities: once.activities?.map((a) => ({ ...a, id: 'knicks' })) };
     expect('settings' in buildTopic(saved, topic('my-team'), { ...INPUTS, team: { league: 'nhl', id: '3', name: 'New York Rangers' } }, false, CTX)).toBe(true);
+  });
+});
+
+describe('camera pop-up topics', () => {
+  const HA: GalleryContext = { players: [], haConnected: true };
+
+  it.each([['doorbell'], ['someone-at-camera']])('%s is repeatable and asks for its entities', (id) => {
+    expect(topic(id).repeatable).toBe(true);
+    const plan = planTopic(BASE, topic(id), INPUTS, false, HA);
+    expect(plan.inputs).toEqual(['entity']);
+    expect(plan.entityInputs.map((e) => e.key)).toEqual(['camera', id === 'doorbell' ? 'doorbell' : 'detection']);
+    expect(plan.added).toBe(false);
+  });
+
+  it.each([['doorbell'], ['someone-at-camera']])('%s is blocked until Home Assistant is connected', (id) => {
+    const plan = planTopic(BASE, topic(id), INPUTS, false, CTX);
+    expect(topicBlocked(BASE, plan, CTX)).toBe('Home Assistant isn’t connected.');
+    expect(topicBlocked(BASE, plan, HA)).toBeNull();
+  });
+
+  it('builds the source and the rule in one result, and can be added again for another camera', () => {
+    const once = built('doorbell', BASE, false, INPUTS, HA);
+    expect(once.sources).toHaveLength(2);
+    expect(once.rules[0]?.trigger).toMatchObject({ type: 'ha_event', entity_id: 'event.front_door_doorbell' });
+    const saved = { ...once, sources: once.sources.map((x, i) => ({ ...x, id: x.id ?? `s${i}` })), rules: once.rules.map((r) => ({ ...r, id: 'bell' })) };
+    expect(planTopic(saved, topic('doorbell'), INPUTS, false, HA).added).toBe(false);
   });
 });
 

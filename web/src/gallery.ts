@@ -1,17 +1,29 @@
 // The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
-import type { Activity, PlayerKey, Rule, RulesSettings, Source, SunTrigger } from './api';
+import type { Activity, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
 import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
-import { DEFAULT_HOLD_MIN, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
+import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 
 /** Which pickers a recipe's card shows. */
-export type InputKind = 'team' | 'player' | 'source' | 'window';
+export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity';
 export type RecipeGroup = 'Cards' | 'Rules';
 
 export interface TeamPick { readonly league: SportsLeague; readonly id: string; readonly name: string }
+
+/** A picked Home Assistant entity: its id and the name the picker showed. */
+export interface EntityPick { readonly entity_id: string; readonly name: string }
+
+/** One entity a recipe asks for: filled under `key` in `GalleryInputs.entities`, from these domains. */
+export interface EntityInput {
+  readonly key: string;
+  readonly label: string;
+  /** What "Pick …" asks for: "a camera". */
+  readonly noun: string;
+  readonly domains: readonly string[];
+}
 
 export interface GalleryInputs {
   readonly team: TeamPick | null;
@@ -21,6 +33,8 @@ export interface GalleryInputs {
   /** 24-hour "HH:MM". */
   readonly start: string;
   readonly end: string;
+  /** The entities an `entity` recipe asks for, by `EntityInput.key`. */
+  readonly entities: Readonly<Record<string, EntityPick | null>>;
 }
 
 export type BuildResult = { readonly settings: RulesSettings } | { readonly blocked: string };
@@ -31,6 +45,8 @@ export interface Recipe {
   readonly blurb: string;
   readonly group: RecipeGroup;
   readonly inputs: readonly InputKind[];
+  /** The entity pickers of an `entity` recipe, in order. */
+  readonly entityInputs?: readonly EntityInput[];
   /** Can be added again (another team, another window); never shown as "Added". */
   readonly repeatable: boolean;
   /** How many of each list it appends to, for the capacity check. */
@@ -67,6 +83,7 @@ const LIST_ORDER: readonly ListName[] = ['activities', 'sources', 'rules'];
 
 const listOf = (s: RulesSettings, name: ListName): readonly unknown[] => s[name] ?? [];
 const NO_SOURCE = 'Add a source first: a rule needs something to play.';
+const NO_HA = 'Home Assistant isn’t connected.'; // api.ts ERROR_TEXT.ha_unavailable
 const NO_PLAYER = 'Pair an Apple TV in Settings or connect Home Assistant to use this.';
 
 /** The id the server will give a new item named `name` (director/rules.py slugify), for ASCII names. */
@@ -93,6 +110,7 @@ const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
 /** The first player without a Now Playing rule yet, else the first (all have one). */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
   team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
+  entities: {},
 });
 
 const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
@@ -109,11 +127,17 @@ export function blockedFor(s: RulesSettings, adds: Recipe['adds'], inputs: reado
   if (reason) return reason;
   if (inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
   if (inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
+  if (inputs.includes('entity') && !ctx.haConnected) return NO_HA;
   return null;
 }
 
 export const blockedReason = (s: RulesSettings, recipe: Recipe, ctx: GalleryContext): string | null =>
   blockedFor(s, recipe.adds, recipe.inputs, ctx);
+
+const domainOf = (entityId: string): string => entityId.split('.')[0] ?? '';
+
+const validEntity = (input: EntityInput, pick: EntityPick | null | undefined): boolean =>
+  pick != null && input.domains.includes(domainOf(pick.entity_id));
 
 /** What `build` can know without the player list: capacity, then each input the recipe asks for. */
 function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): string | null {
@@ -125,6 +149,8 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   if (recipe.inputs.includes('team') && inputs.team === null) return 'Pick a team.';
   if (recipe.inputs.includes('player') && inputs.player === null) return 'Pick a player.';
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
+  const wanted = (recipe.entityInputs ?? []).find((e) => !validEntity(e, inputs.entities[e.key]));
+  if (wanted) return `Pick ${wanted.noun}.`;
   if (recipe.inputs.includes('window')) {
     if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';
     if (inputs.start === inputs.end) return 'Start and end must differ.';
@@ -134,6 +160,9 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
 
 const append = <K extends 'activities' | 'sources' | 'rules'>(s: RulesSettings, key: K, items: readonly NonNullable<RulesSettings[K]>[number][]): RulesSettings =>
   ({ ...s, [key]: [...(s[key] ?? []), ...items] });
+
+/** New items go in front, so a pop-up outranks the rules that are already there (rule order is priority). */
+const prepend = (s: RulesSettings, key: 'rules', items: readonly Rule[]): RulesSettings => ({ ...s, [key]: [...items, ...s[key]] });
 
 const newActivity = (name: string, entity: string, template: Activity['template']): Activity =>
   ({ id: null, name, enabled: true, entity, template, active_when: null });
@@ -147,6 +176,26 @@ const GOLDEN_HOUR = DEFAULT_TRIGGERS.sun as SunTrigger;
 const isGoldenHour = (r: Rule): boolean =>
   r.trigger.type === 'sun' && r.trigger.event === GOLDEN_HOUR.event
   && r.trigger.start_offset_min === GOLDEN_HOUR.start_offset_min && r.trigger.end_offset_min === GOLDEN_HOUR.end_offset_min;
+
+/** The saved stream source that already shows this camera, if any. */
+const streamFor = (s: RulesSettings, cameraEntity: string): StreamSource | undefined =>
+  s.sources.find((src): src is StreamSource => src.kind === 'stream' && src.id !== null && src.camera_entity === cameraEntity);
+
+const entityOf = (i: GalleryInputs, key: string): EntityPick => i.entities[key] as EntityPick;
+
+/** A camera pop-up: the camera's stream source (the saved one, else a new one named after it) and, at the top of the
+ * rules, an `ha_event` rule on `trigger` that plays it. */
+function addPopUp(s: RulesSettings, camera: EntityPick, trigger: EntityPick, eventTypes: readonly string[] | null): RulesSettings {
+  const saved = streamFor(s, camera.entity_id);
+  const name = clip(camera.name, 0);
+  const sourceId = saved?.id ?? predictNewId(name, sourceIds(s));
+  const stream: Source = { id: null, name, kind: 'stream', camera_entity: camera.entity_id, crop: null, clock: true };
+  const rule = newRule(clip(trigger.name, 0), sourceId,
+    { type: 'ha_event', entity_id: trigger.entity_id, event_types: eventTypes, show_for_s: DEFAULT_SHOW_FOR_S });
+  return prepend(saved ? s : append(s, 'sources', [stream]), 'rules', [rule]);
+}
+
+const CAMERA_INPUT: EntityInput = { key: 'camera', label: 'Camera', noun: 'a camera', domains: ['camera'] };
 
 const samePlayer = (a: PlayerKey, b: PlayerKey): boolean =>
   a.device_id !== undefined ? a.device_id === b.device_id : a.entity_id === b.entity_id;
@@ -176,6 +225,20 @@ const sourceOf = (i: GalleryInputs): string => i.source as string;
 const sportsId = (t: TeamPick): string => sportsEntity(t.league, t.id);
 
 export const RECIPES: readonly Recipe[] = [
+  recipe({
+    id: 'doorbell-popup', title: 'Doorbell pop-up', group: 'Rules', inputs: ['entity'], repeatable: true, adds: { sources: 1, rules: 1 },
+    entityInputs: [CAMERA_INPUT, { key: 'doorbell', label: 'Doorbell', noun: 'a doorbell', domains: ['event', 'binary_sensor'] }],
+    blurb: 'Show a camera for 30 seconds when the doorbell rings, then go back.',
+    added: () => false,
+    make: (s, i) => addPopUp(s, entityOf(i, 'camera'), entityOf(i, 'doorbell'), null),
+  }),
+  recipe({
+    id: 'camera-person-popup', title: 'Someone at the camera', group: 'Rules', inputs: ['entity'], repeatable: true, adds: { sources: 1, rules: 1 },
+    entityInputs: [CAMERA_INPUT, { key: 'detection', label: 'Detection', noun: 'a detection entity', domains: ['event'] }],
+    blurb: 'Show a camera for 30 seconds when it sees a person, then go back.',
+    added: () => false,
+    make: (s, i) => addPopUp(s, entityOf(i, 'camera'), entityOf(i, 'detection'), ['person']),
+  }),
   recipe({
     id: 'team-games', title: 'Team games', group: 'Cards', inputs: ['team'], repeatable: true, adds: { activities: 1 },
     blurb: 'A live score beside the clock while your team plays, then the final.',

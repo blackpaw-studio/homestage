@@ -26,6 +26,7 @@ from director.rules import (
     DAYS,
     INSTANT_EVENTS,
     ActiveHours,
+    HaEventTrigger,
     HaStateTrigger,
     HeldTrigger,
     NowPlayingTrigger,
@@ -41,6 +42,7 @@ from director.sun import Sun
 
 MANUAL = MANUAL_RULE_ID
 HELD = (HaStateTrigger, NowPlayingTrigger, WeatherTrigger, SportsTrigger)  # isinstance form of HeldTrigger
+UNTIMED = (*HELD, HaEventTrigger)  # triggers with no calendar window: they wait on a sensor
 _SEARCH_DAYS = 9  # a weekly schedule's next window is at most 8 days out
 
 
@@ -127,7 +129,17 @@ class Rotation:
     slot_start: datetime | None = None
 
 
+@dataclass(frozen=True)
+class PopUp:
+    """An `ha_event` trigger's open window: `start` is its first fire (it keys the activation, so a re-fire only
+    extends what plays) and `last_fire` the latest, which sets the end."""
+
+    start: datetime
+    last_fire: datetime
+
+
 HaHistory = Mapping[HeldTrigger, Track]
+PopUps = Mapping[HaEventTrigger, PopUp]
 Matches = Callable[[HeldTrigger], bool]
 
 
@@ -141,10 +153,13 @@ class Inputs:
     skip_until: datetime | None = None
     manual: Manual | None = None
     rotation: Rotation | None = None
+    popups: PopUps = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
         if self.ha_history is None:
             object.__setattr__(self, "ha_history", {})
+        if self.popups is None:
+            object.__setattr__(self, "popups", {})
 
 
 @dataclass(frozen=True)
@@ -359,6 +374,37 @@ def _ha_activation(trigger: HeldTrigger, now: datetime, history: HaHistory) -> t
     return track.start, end
 
 
+# ---- pop-ups: fire times ------------------------------------------------------------------------------
+
+
+def _popup_end(trigger: HaEventTrigger, popup: PopUp) -> datetime:
+    return _utc(popup.last_fire) + timedelta(seconds=trigger.show_for_s)
+
+
+def record_fire(popups: PopUps, rules: Iterable[Rule], entity_id: str, before: EntityData | None,
+                after: EntityData, now: datetime) -> dict[HaEventTrigger, PopUp]:
+    """The pop-up windows after `entity_id` changed from `before` to `after` at `now`: a fire opens a window
+    or, inside an open one, moves its end (its start stays). Only windows of triggers still in `rules` and
+    still open are kept."""
+    now = _utc(now)
+    triggers = {r.trigger for r in rules if isinstance(r.trigger, HaEventTrigger)}
+    kept = {t: p for t, p in popups.items() if t in triggers and now < _popup_end(t, p)}
+    for trigger in triggers:
+        if trigger.entity_id != entity_id or not trigger.fires(before, after):
+            continue
+        current = kept.get(trigger)
+        kept[trigger] = PopUp(now, now) if current is None else replace(current, last_fire=now)
+    return kept
+
+
+def _popup_activation(trigger: HaEventTrigger, now: datetime, popups: PopUps) -> tuple[datetime, datetime] | None:
+    popup = popups.get(trigger)
+    if popup is None:
+        return None
+    end = _popup_end(trigger, popup)
+    return (_utc(popup.start), end) if now < end else None
+
+
 # ---- replay: moments from recorded history -------------------------------------------------------------
 
 MOMENT_LIMIT = 50
@@ -454,7 +500,9 @@ def card_moments(rules: Iterable[Rule], source_id: str, records: Mapping[str, Se
 def _activation(rule: Rule, now: datetime, i: Inputs) -> tuple[datetime, datetime | None] | None:
     """(start, until) of the rule's activation at `now`, before suppression."""
     trigger = rule.trigger
-    if isinstance(trigger, HELD):
+    if isinstance(trigger, HaEventTrigger):
+        found = _popup_activation(trigger, now, i.popups)
+    elif isinstance(trigger, HELD):
         found = _ha_activation(trigger, now, i.ha_history)
     else:
         window = _current_window(trigger, now, i.sun, i.tz)
@@ -503,6 +551,10 @@ def _eligible_rules(now: datetime, i: Inputs) -> list[Eligible]:
     return [(rule, *found) for rule in i.settings.rules if (found := _eligible(rule, now, i)) is not None]
 
 
+def _is_popup(rule: Rule) -> bool:
+    return isinstance(rule.trigger, HaEventTrigger)
+
+
 def _interval(i: Inputs) -> timedelta:
     return timedelta(seconds=i.settings.rotate_interval_s)
 
@@ -526,8 +578,8 @@ def rotation_cursor(now: datetime, i: Inputs) -> Rotation | None:
     now = _utc(now)
     cur = i.rotation
     eligible = _eligible_rules(now, i)
-    rotating = [rule for rule, _, _ in eligible if rule.mode == "rotate"]
-    holds_screen = _manual_live(now, i) or any(rule.mode == "takeover" for rule, _, _ in eligible)
+    rotating = [rule for rule, _, _ in eligible if rule.mode == "rotate" and not _is_popup(rule)]
+    holds_screen = _manual_live(now, i) or any(rule.mode == "takeover" or _is_popup(rule) for rule, _, _ in eligible)
     if holds_screen or not rotating:
         return None if cur is None else replace(cur, phase="paused", slot_start=None)
     if len(rotating) == 1:
@@ -559,10 +611,14 @@ def _rotated(now: datetime, i: Inputs, eligible: list[Eligible], rotating: list[
 
 def desired(now: datetime, i: Inputs) -> Desired | None:
     now = _utc(now)
+    eligible = _eligible_rules(now, i)
+    popup = next(((r, s, u) for r, s, u in eligible if _is_popup(r)), None)  # outranks Play now; mode is moot
+    if popup is not None:
+        rule, start, until = popup
+        return Desired(rule.id, rule.source_id, start, until)
     manual = i.manual
     if manual is not None and _manual_live(now, i):
         return Desired(MANUAL, manual.source_id, _utc(manual.start), _utc(manual.until))
-    eligible = _eligible_rules(now, i)
     takeover = next(((r, s, u) for r, s, u in eligible if r.mode == "takeover"), None)
     if takeover is not None:
         rule, start, until = takeover
@@ -579,7 +635,11 @@ def desired(now: datetime, i: Inputs) -> Desired | None:
 def _rule_edges(rule: Rule, now: datetime, i: Inputs) -> list[datetime]:
     trigger = rule.trigger
     edges: list[datetime] = []
-    if isinstance(trigger, HELD):
+    if isinstance(trigger, HaEventTrigger):
+        popup = i.popups.get(trigger)
+        if popup is not None:
+            edges.append(_popup_end(trigger, popup))
+    elif isinstance(trigger, HELD):
         track = i.ha_history.get(trigger)
         end = None if track is None else _ha_end(track, trigger)
         if end is not None:
@@ -617,6 +677,9 @@ def suppression_for(d: Desired, i: Inputs, now: datetime) -> Suppression | None:
         return None
     start = _utc(d.start)
     trigger = rule.trigger
+    if isinstance(trigger, HaEventTrigger):
+        # Only this window's start is dropped: a re-fire inside it stays dropped, the next window plays.
+        return Suppression(rule.id, start, next_local_midnight(_utc(now), i.tz))
     if isinstance(trigger, HELD):
         # Dismissed for the rest of the local day the user dismissed it on, not the day it began.
         ends = [next_local_midnight(_utc(now), i.tz)]
@@ -645,7 +708,7 @@ def rotation_suppressions(d: Desired, i: Inputs, now: datetime) -> tuple[Suppres
 
 def _timed_next(rule: Rule, now: datetime, floor: datetime, i: Inputs) -> tuple[datetime, Window] | None:
     trigger = rule.trigger
-    assert not isinstance(trigger, HELD)
+    assert not isinstance(trigger, UNTIMED)
     for window in _upcoming_windows(trigger, floor, i.sun, i.tz):
         clipped = Window(max(window.start, floor), window.end)
         first = _first_active(rule.active_hours, clipped, i.tz)
@@ -672,7 +735,7 @@ def rule_outlook(now: datetime, i: Inputs) -> tuple[Outlook, ...]:
     for rule in i.settings.rules:
         if not rule.enabled or i.settings.source(rule.source_id) is None:
             continue
-        if isinstance(rule.trigger, HELD):
+        if isinstance(rule.trigger, UNTIMED):
             out.append(Outlook(rule.id, None))
             continue
         found = _timed_next(rule, now, floor, i)
@@ -692,7 +755,7 @@ def next_fire(now: datetime, i: Inputs, playing_rule_id: str | None = None) -> N
     for rule in i.settings.rules:
         if not rule.enabled or i.settings.source(rule.source_id) is None:
             continue
-        if isinstance(rule.trigger, HELD):
+        if isinstance(rule.trigger, UNTIMED):
             if waiting is None and rule.id != playing_rule_id:
                 waiting = rule
             continue

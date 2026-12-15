@@ -1,5 +1,5 @@
 // The When group's footer for each trigger type. Pure text parts.
-import type { Day, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SportsTrigger, SunTrigger, WeatherStatus, WeatherTrigger } from './api';
+import type { Day, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SportsTrigger, SunTrigger, WeatherStatus, WeatherTrigger } from './api';
 import { fmtRange, fmtTime } from './format';
 import { MAX_OFFSET_MIN } from './ruleForm';
 import { SEVERITY_NAME, appParts, clock12, crossesMidnight, matchPhrase, possessive, sportsTeamLabel, sunWindow, type AppNames, type TextPart } from './ruleText';
@@ -87,6 +87,15 @@ export function nowPlayingFoot(trigger: NowPlayingTrigger, device: string, apps:
 /** "Starts when **NBA team 18**'s game goes live. Ends as soon as it is over." */
 export function sportsFoot(trigger: SportsTrigger, teamName?: string): TextPart[] {
   return [t('Starts when '), b(`${possessive(sportsTeamLabel(trigger, teamName))} game`), t(' goes live. Ends as soon as it is over, so the final score doesn’t keep it playing.')];
+}
+
+/** "Shows Navy Yard for 30 s each time Smart detection reports person, then goes back to what was playing." */
+export function haEventFoot(trigger: HaEventTrigger, name: string): TextPart[] {
+  const types = trigger.event_types?.join(', ');
+  const when = trigger.entity_id.startsWith('binary_sensor.') ? [b(name), t(' turns on')]
+    : types ? [b(name), t(' reports '), b(types)] : [b(name), t(' fires (any type)')];
+  return [t('Pops up for '), b(`${trigger.show_for_s} s`), t(' each time '), ...when,
+    t('. Another one inside that time starts it over. It outranks Play now and every other rule.')];
 }
 
 /** "Starts when an NWS alert of **Severe** or worse is active. Ends 5 min after the alert clears." */
