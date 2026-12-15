@@ -47,11 +47,15 @@ The dashboard shows the camera preview, the next show and the rules coming up:
 ![Web UI dashboard: camera preview, next show, and the rules up next](docs/images/ui-dashboard.png)
 
 <details>
-<summary>More of the web UI: rules, a card source and the setup wizard</summary>
+<summary>More of the web UI: rules, the setup gallery, a card source and the setup wizard</summary>
 
 Rules run in priority order:
 
 ![Rules list in priority order](docs/images/ui-rules.png)
+
+The setup gallery adds ready-made cards and rules in a tap or two, asking only for the one or two things each needs. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`:
+
+![Setup gallery sheet with the Team game is live recipe expanded](docs/images/ui-gallery.png)
 
 A card source previews the card exactly as the HomeView will show it, here a progress card for a washer:
 

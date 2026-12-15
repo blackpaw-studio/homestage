@@ -83,6 +83,18 @@ test('rules', async ({ page }) => {
   await shot(page, 'ui-rules', { width: 1280, height: 520 });
 });
 
+test('setup gallery with a recipe set up', async ({ page }) => {
+  await page.goto('/#/gallery');
+  const sheet = page.getByRole('dialog', { name: 'Add from gallery' });
+  await expect(sheet).toBeVisible();
+  const live = sheet.locator('li.recipe').filter({ has: page.getByRole('heading', { name: 'Team game is live' }) });
+  await live.getByRole('button', { name: 'Set up' }).click();
+  await live.getByLabel('Team', { exact: true }).selectOption({ label: 'New York Knicks' });
+  await sheet.getByRole('heading', { name: 'When to play' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await settled(page);
+  await shot(page, 'ui-gallery');
+});
+
 test('a progress card source with its preview', async ({ page }) => {
   await page.goto('/#/sources/new');
   await page.locator('#name').fill('Washer');
