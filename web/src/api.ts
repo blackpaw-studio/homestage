@@ -90,7 +90,16 @@ export type WeatherTrigger = {
 /** Active while the built-in team's game is live (not during the final linger); no hold or cap. */
 export interface SportsTrigger { readonly type: 'sports'; readonly team: string }
 
-export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger | SportsTrigger;
+/** A pop-up: an `event.*` entity firing (any type when `event_types` is null) or a `binary_sensor.*` turning on
+ * shows the rule's source for `show_for_s` seconds (10 to 600). `event_types` is null on a binary_sensor. */
+export interface HaEventTrigger {
+  readonly type: 'ha_event';
+  readonly entity_id: string;
+  readonly event_types: readonly string[] | null;
+  readonly show_for_s: number;
+}
+
+export type Trigger = SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger | SportsTrigger | HaEventTrigger;
 export type TriggerType = Trigger['type'];
 
 export interface ActiveHours { readonly start: string; readonly end: string }
@@ -405,6 +414,8 @@ export interface HaEntity {
   state: string;
   /** Attribute names a card field can show; absent for an ID typed by hand. */
   attributes?: readonly string[];
+  /** What an event.* entity can fire, when it says; absent for any other entity. */
+  event_types?: readonly string[];
 }
 
 export interface PausedState {

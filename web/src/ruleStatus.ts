@@ -44,10 +44,10 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     const w = weatherWaiting(rule.trigger, s.weather);
     return w.tone === 'error' ? w : { ...w, text: `${w.text}${hours}` };
   }
-  if (rule.trigger.type === 'ha_state') {
+  if (rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event') {
     if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
     if (s.ha === 'unconfigured') return { text: 'Can’t match until Home Assistant is configured', tone: 'error' };
-    return { text: `Waiting on sensor${hours}`, tone: '' };
+    return { text: `Waiting on ${rule.trigger.type === 'ha_event' ? 'event' : 'sensor'}${hours}`, tone: '' };
   }
   const at = s.rules.find((o) => o.rule_id === rule.id)?.at;
   return at ? { text: `Next ${fmtAtDay(at, now, tz)}`, tone: '' } : { text: 'Nothing in the next few days', tone: '' };

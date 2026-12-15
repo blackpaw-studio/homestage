@@ -2,17 +2,18 @@
 // slice of the draft and reports a new one; errors are rule-relative paths ("trigger.days").
 import { useState } from 'preact/hooks';
 import type {
-  ActiveHours, Api, Day, HaEntity, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SportsTrigger, SunDay, SunEvent, SunTrigger,
+  ActiveHours, Api, Day, HaEntity, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SportsTrigger, SunDay, SunEvent, SunTrigger,
   WeatherCondition, WeatherSeverity, WeatherTrigger,
 } from '../api';
 import { SPORTS_LEAGUES, parseSportsEntity, sportsEntity } from '../activitiesForm';
 import { EntityPicker } from '../components/EntityPicker';
+import { EventTypeChips } from '../components/EventTypeChips';
 import { LeagueTeamPicker } from '../components/LeagueTeamPicker';
 import { Track } from '../components/Track';
 import type { FieldErrors } from '../formRules';
 import {
-  DEFAULT_WITHIN_MIN, MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_WITHIN_MIN, MIN_WITHIN_MIN, matchKind, setMatch,
-  setWeatherCondition, type MatchKind,
+  DEFAULT_WITHIN_MIN, HA_EVENT_DOMAINS, MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_SHOW_FOR_S, MAX_WITHIN_MIN, MIN_SHOW_FOR_S,
+  MIN_WITHIN_MIN, matchKind, setHaEventEntity, setMatch, setWeatherCondition, toggleEventType, type MatchKind,
 } from '../ruleForm';
 import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
 import { NIGHT, nightWindows, onRail, sunTrack } from '../track';
@@ -222,6 +223,50 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
         <HeldRows trigger={trigger} errors={errors} onChange={onChange}
           holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
       ) : null}
+    </>
+  );
+}
+
+export interface HaEventFieldsProps {
+  readonly api: Api;
+  readonly trigger: HaEventTrigger;
+  readonly entity: HaEntity | null;
+  readonly errors: FieldErrors;
+  readonly onPick: (e: HaEntity) => void;
+  readonly onChange: (t: HaEventTrigger) => void;
+}
+
+/** A pop-up's entity, the event types it listens for (event entities only) and how long it stays up. */
+export function HaEventFields({ api, trigger, entity, errors, onPick, onChange }: HaEventFieldsProps) {
+  const isEvent = trigger.entity_id.startsWith('event.');
+  return (
+    <>
+      <li class="stack">
+        <span class="k" id="ev-ent-label">Event or binary sensor</span>
+        <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy="ev-ent-label"
+          domain={HA_EVENT_DOMAINS} placeholder="Pick a doorbell or detection"
+          onPick={(e) => {
+            onPick(e);
+            onChange(setHaEventEntity(trigger, e.entity_id));
+          }} />
+      </li>
+      {isEvent ? (
+        <li class="stack">
+          <span class="k" id="ev-types-label">Event types</span>
+          <EventTypeChips labelledBy="ev-types-label" chosen={trigger.event_types} known={entity?.event_types}
+            invalid={has(errors, 'trigger.event_types')} onToggle={(type) => onChange(toggleEventType(trigger, type))} />
+        </li>
+      ) : null}
+      <li>
+        <label class="k" for="show-for">Show for</label>
+        <span class="ctrl">
+          <span>
+            <input id="show-for" type="number" inputmode="numeric" min={MIN_SHOW_FOR_S} max={MAX_SHOW_FOR_S} value={shown(trigger.show_for_s)}
+              aria-invalid={has(errors, 'trigger.show_for_s') || undefined} onInput={(e) => onChange({ ...trigger, show_for_s: num(e.currentTarget.value) })} />
+            <span class="unit">s</span>
+          </span>
+        </span>
+      </li>
     </>
   );
 }

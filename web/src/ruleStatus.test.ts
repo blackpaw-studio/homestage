@@ -40,6 +40,16 @@ describe('ruleStatusLine', () => {
     expect(line(HA, { ha: 'unconfigured' })).toEqual({ text: 'Can’t match until Home Assistant is configured', tone: 'error' });
   });
 
+  it('pop-up rules: waiting on the event with their hours, red while HA is down, playing until the window ends', () => {
+    const bell: Rule = {
+      ...HA, id: 'bell', trigger: { type: 'ha_event', entity_id: 'event.doorbell', event_types: null, show_for_s: 30 },
+    };
+    expect(line(bell, {})).toEqual({ text: 'Waiting on event · from 7:00 PM', tone: '' });
+    expect(line(bell, { ha: 'disconnected' })).toEqual({ text: 'Can’t match while Home Assistant is disconnected', tone: 'error' });
+    const current = { rule_id: 'bell', until: '2026-12-05T21:12:30Z', until_kind: 'window' };
+    expect(line(bell, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing until 4:12 PM', tone: 'live' });
+  });
+
   it('timed rules: the next start from the outlook', () => {
     expect(line(SUN, { rules: [{ rule_id: 'golden-hour', at: '2026-12-06T20:43:00Z' }] }))
       .toEqual({ text: 'Next tomorrow at 3:43 PM', tone: '' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
+import type { AtvApp, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
 import {
   DEFAULT_HOLD_MIN,
   MAX_RULES,
@@ -12,6 +12,8 @@ import {
   isRotate,
   matchKind,
   ruleErrorsFromServer,
+  setHaEventEntity,
+  toggleEventType,
   setWeatherCondition,
   setMatch,
   setRotate,
@@ -339,5 +341,54 @@ describe('sports trigger', () => {
   it('maps the server’s trigger.team error onto its rule', () => {
     const fields = { 'rules.0.trigger.team': 'a built-in team is sports.<…>', 'rules.1.name': 'x' };
     expect(ruleErrorsFromServer(fields, 0)).toEqual({ 'trigger.team': 'a built-in team is sports.<…>' });
+  });
+});
+
+
+describe('ha_event', () => {
+  const BELL: HaEventTrigger = { type: 'ha_event', entity_id: 'event.doorbell', event_types: ['ring'], show_for_s: 30 };
+
+  it('starts with every event type and 30 seconds', () => {
+    expect(switchTrigger(RULE, 'ha_event').trigger).toEqual({ type: 'ha_event', entity_id: '', event_types: null, show_for_s: 30 });
+  });
+
+  it('accepts an event or binary_sensor entity and nothing else', () => {
+    expect(errors(withTrigger(BELL))).toEqual({});
+    expect(errors(withTrigger({ ...BELL, entity_id: 'binary_sensor.ring', event_types: null }))).toEqual({});
+    expect(errors(withTrigger({ ...BELL, entity_id: '' }))).toHaveProperty('trigger.entity_id');
+    expect(errors(withTrigger({ ...BELL, entity_id: 'sensor.door' }))).toHaveProperty('trigger.entity_id');
+  });
+
+  it('keeps show-for within 10 to 600 whole seconds', () => {
+    for (const ok of [10, 600]) expect(errors(withTrigger({ ...BELL, show_for_s: ok }))).toEqual({});
+    for (const bad of [9, 601, 30.5, Number.NaN]) {
+      expect(errors(withTrigger({ ...BELL, show_for_s: bad }))).toHaveProperty('trigger.show_for_s');
+    }
+  });
+
+  it('allows up to 16 non-empty event types of at most 40 characters, and none on a binary_sensor', () => {
+    expect(errors(withTrigger({ ...BELL, event_types: [] }))).toHaveProperty('trigger.event_types');
+    expect(errors(withTrigger({ ...BELL, event_types: Array.from({ length: 17 }, (_, i) => `t${i}`) }))).toHaveProperty('trigger.event_types');
+    expect(errors(withTrigger({ ...BELL, event_types: ['x'.repeat(41)] }))).toHaveProperty('trigger.event_types');
+    expect(errors(withTrigger({ ...BELL, event_types: [''] }))).toHaveProperty('trigger.event_types');
+    expect(errors(withTrigger({ ...BELL, entity_id: 'binary_sensor.ring' }))).toHaveProperty('trigger.event_types');
+  });
+
+  it('clears the event types when the entity changes to a binary_sensor, and keeps them for another event entity', () => {
+    expect(setHaEventEntity(BELL, 'binary_sensor.ring').event_types).toBeNull();
+    expect(setHaEventEntity(BELL, 'event.garage').event_types).toEqual(['ring']);
+  });
+
+  it('toggles an event type on and off; none left means every type, and the list stops at 16', () => {
+    const any: HaEventTrigger = { ...BELL, event_types: null };
+    expect(toggleEventType(any, 'person').event_types).toEqual(['person']);
+    expect(toggleEventType({ ...BELL, event_types: ['ring', 'person'] }, 'ring').event_types).toEqual(['person']);
+    expect(toggleEventType(BELL, 'ring').event_types).toBeNull();
+    const full = { ...BELL, event_types: Array.from({ length: 16 }, (_, i) => `t${i}`) };
+    expect(toggleEventType(full, 'extra')).toBe(full);
+  });
+
+  it('trims the entity id in the payload', () => {
+    expect(toRulePayload(withTrigger({ ...BELL, entity_id: ' event.doorbell ' })).trigger).toEqual(BELL);
   });
 });

@@ -75,8 +75,11 @@ const routeOfCurrent = (cur: CurrentShow, c: DashContext): RouteView => ({
   trigger: cur.rule_id === MANUAL ? 'manual' : findRule(c.settings, cur.rule_id)?.trigger.type ?? null,
 });
 
+/** A rule that waits on Home Assistant: a sensor state or a pop-up event. */
+const isHaRule = (rule: Rule | undefined): boolean => rule?.trigger.type === 'ha_state' || rule?.trigger.type === 'ha_event';
+
 const entityOf = (rule: Rule | undefined, c: DashContext): string =>
-  rule?.trigger.type === 'ha_state' ? c.entityNames[rule.trigger.entity_id] ?? rule.trigger.entity_id : 'the sensor';
+  rule?.trigger.type === 'ha_state' || rule?.trigger.type === 'ha_event' ? c.entityNames[rule.trigger.entity_id] ?? rule.trigger.entity_id : 'the sensor';
 
 /** "New York Knicks’ game": the team's name once its list has loaded, else its league and id. */
 const gameOf = (t: SportsTrigger, c: DashContext): string => `${possessive(sportsTeamLabel(t, c.teamNames?.[t.team]))} game`;
@@ -131,7 +134,7 @@ const HA_DETAIL: Readonly<Record<Status['ha'], DashboardView['details']['ha']>> 
 /** Whether a rule waits on something outside: an HA rule while HA is connected, or a Now Playing
  * rule whose Apple TV can still match. */
 function canWait(r: Rule, s: Status, c: DashContext): boolean {
-  if (r.trigger.type === 'ha_state') return s.ha === 'connected';
+  if (r.trigger.type === 'ha_state' || r.trigger.type === 'ha_event') return s.ha === 'connected';
   if (r.trigger.type === 'weather') {
     return r.trigger.condition === 'alert' ? s.weather.alerts !== 'not_covered' : s.weather.rain === 'ok';
   }
@@ -163,6 +166,10 @@ function weatherWhen(t: WeatherTrigger): string {
 function sensorWhen(rule: Rule, c: DashContext): string {
   if (rule.trigger.type === 'weather') return weatherWhen(rule.trigger);
   if (rule.trigger.type === 'sports') return `${gameOf(rule.trigger, c)} goes live`;
+  if (rule.trigger.type === 'ha_event') {
+    const types = rule.trigger.event_types?.join(', ');
+    return rule.trigger.entity_id.startsWith('binary_sensor.') ? 'the sensor turns on' : types ? `it reports ${types}` : 'the event fires';
+  }
   if (rule.trigger.type !== 'ha_state') return '';
   const m = rule.trigger.match;
   if ('equals' in m) return m.equals === 'on' ? 'the sensor turns on' : `it’s ${m.equals}`;
@@ -188,13 +195,13 @@ function idleBody(s: Status, c: DashContext): Body {
   const timedRule = findRule(c.settings, timed?.rule_id);
   const timedPhrase = timed?.at ? `${timed.rule_name} ${fmtAtDay(timed.at, c.now, c.tz)}` : null;
   const dismissed = dismissedToday(s, c);
-  const haDown = s.ha === 'disconnected' && s.rules.some((r) => findRule(c.settings, r.rule_id)?.trigger.type === 'ha_state');
+  const haDown = s.ha === 'disconnected' && s.rules.some((r) => isHaRule(findRule(c.settings, r.rule_id)));
   const rainRules = c.settings.rules.filter((r) => r.enabled && r.trigger.type === 'weather' && r.trigger.condition !== 'alert');
   const rainDown = s.weather.rain !== 'ok' && s.rules.some((r) => rainRules.some((x) => x.id === r.rule_id));
   const notice = haDown ? {
     tone: 'error' as const,
     title: 'Home Assistant is disconnected',
-    body: `${c.settings.rules.filter((r) => r.enabled && r.trigger.type === 'ha_state').map((r) => r.name).join(', ')} can’t start until it reconnects. The director retries on its own.`,
+    body: `${c.settings.rules.filter((r) => r.enabled && isHaRule(r)).map((r) => r.name).join(', ')} can’t start until it reconnects. The director retries on its own.`,
   } : rainDown ? {
     tone: 'error' as const,
     title: 'No rain data right now',

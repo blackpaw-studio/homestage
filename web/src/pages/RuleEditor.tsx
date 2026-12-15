@@ -11,13 +11,13 @@ import { BackLink, Thumb } from '../components/v3';
 import { Button, Icon, Notice } from '../components/ui';
 import { fmtAtDay, fmtRange, fmtTime } from '../format';
 import { NEW_ID } from '../navigation';
-import { nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
+import { haEventFoot, nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
-import { HoursFields, ScheduleFields, SensorFields, SportsFields, SunFields, WeatherFields } from './ruleFields';
+import { HaEventFields, HoursFields, ScheduleFields, SensorFields, SportsFields, SunFields, WeatherFields } from './ruleFields';
 
 export interface RuleEditorProps extends EditorProps {
   readonly id: string;
@@ -26,9 +26,9 @@ export interface RuleEditorProps extends EditorProps {
   readonly appleTvs: readonly AppleTv[] | null;
 }
 
-const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying' | 'cloudRain' | 'ball', string]> = [
+const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying' | 'cloudRain' | 'ball' | 'doorbell', string]> = [
   ['sun', 'sun', 'Sun'], ['schedule', 'calendar', 'Schedule'], ['ha_state', 'sensor', 'Sensor'], ['now_playing', 'nowPlaying', 'Now Playing'],
-  ['weather', 'cloudRain', 'Weather'], ['sports', 'ball', 'Team game'],
+  ['weather', 'cloudRain', 'Weather'], ['sports', 'ball', 'Team game'], ['ha_event', 'doorbell', 'HA event'],
 ];
 
 /** The visible tile label is short; screen readers and tests get the full name. */
@@ -88,7 +88,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const errors = { ...(tried ? validateRule(draft, sourceIds) : {}), ...ruleErrorsFromServer(save.fields, index) };
   const errorCount = Object.keys(errors).length;
   const trig = draft.trigger;
-  const entity = trig.type === 'ha_state' ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
+  const entity = trig.type === 'ha_state' || trig.type === 'ha_event' ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
   const unit = entity ? unitOf(entity.state) : '';
   const apps = appNames(atv, appList.apps);
   const haEntity = trig.type === 'now_playing' && trig.entity_id !== undefined
@@ -211,7 +211,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
 
           <section class="group" aria-labelledby="g-trigger">
             <h2 class="group__label" id="g-trigger">When</h2>
-            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'now_playing' || trig.type === 'weather' || trig.type === 'sports' ? { overflow: 'visible' } : undefined}>
+            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'ha_event' || trig.type === 'now_playing' || trig.type === 'weather' || trig.type === 'sports' ? { overflow: 'visible' } : undefined}>
               <li class="seg-row">
                 <div class="seg seg--4" role="radiogroup" aria-label="Trigger">
                   {TYPES.map(([v, icon, label]) => (
@@ -228,6 +228,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
                 <ScheduleFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'ha_state' ? (
                 <SensorFields api={api} trigger={trig} entity={entity} unit={unit} errors={errors} onPick={setPicked} onChange={(t) => set({ trigger: t })} />
+              ) : trig.type === 'ha_event' ? (
+                <HaEventFields api={api} trigger={trig} entity={entity} errors={errors} onPick={setPicked} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'weather' ? (
                 <WeatherFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'sports' ? (
@@ -243,11 +245,12 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               const parts = trig.type === 'sun' ? sunFoot(trig, status.sun.today, tz)
                 : trig.type === 'schedule' ? scheduleFoot(trig)
                   : trig.type === 'ha_state' ? sensorFoot(trig, unit)
+                    : trig.type === 'ha_event' ? haEventFoot(trig, subject ?? trig.entity_id)
                     : trig.type === 'weather' ? weatherFoot(trig)
                       : trig.type === 'sports' ? sportsFoot(trig, teamName) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
               return <GroupFoot><Parts parts={parts} /></GroupFoot>;
             })()}
-            {trig.type === 'ha_state' && status.ha === 'unconfigured' ? (
+            {(trig.type === 'ha_state' || trig.type === 'ha_event') && status.ha === 'unconfigured' ? (
               <div style={{ marginTop: 'var(--s-3)' }}>
                 <Notice tone="info" title="Home Assistant isn’t configured">This rule can be saved but won’t match until it is.</Notice>
               </div>
@@ -332,6 +335,7 @@ function facts(draft: Rule, original: Rule, changes: number, status: EditorProps
     };
     return [['Today', day(status.sun.today)], ['Tomorrow', day(status.sun.tomorrow)]];
   }
+  if (t.type === 'ha_event') return [['Entity now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
   if (t.type === 'ha_state') return [['Sensor now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
   if (t.type === 'weather') {
     const source = t.condition === 'alert' ? status.weather.alerts : status.weather.rain;

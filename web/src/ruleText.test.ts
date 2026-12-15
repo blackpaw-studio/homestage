@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunDay, SunTrigger, WeatherTrigger } from './api';
+import type { HaEventTrigger, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunDay, SunTrigger, WeatherTrigger } from './api';
 import {
   clock12,
   crossesMidnight,
@@ -197,5 +197,24 @@ describe('sports triggers in words', () => {
   it('reads back that it stops when the game ends', () => {
     const text = readback({ ...RULE, trigger: game }, 'Camera', 'Knicks').map((p) => p.text).join('');
     expect(text).toBe('Plays Camera while Knicks’ game is live. It stops when the game ends.');
+  });
+});
+
+
+describe('ha_event text', () => {
+  const BELL: HaEventTrigger = { type: 'ha_event', entity_id: 'event.nv_smart', event_types: ['person'], show_for_s: 30 };
+
+  it('summarises the entity, its types and the show time', () => {
+    expect(triggerSummary(BELL, 'Navy Yard Smart detection')).toBe('Navy Yard Smart detection: person, 30 s');
+    expect(triggerSummary({ ...BELL, event_types: ['person', 'vehicle'] }, 'Cam')).toBe('Cam: person, vehicle, 30 s');
+  });
+
+  it('leaves the types out when every type counts, and falls back to the entity id', () => {
+    expect(triggerSummary({ ...BELL, event_types: null, show_for_s: 45 })).toBe('event.nv_smart, 45 s');
+  });
+
+  it('reads back what pops up and for how long', () => {
+    const text = plain(readback({ ...RULE, trigger: BELL }, 'Navy Yard', 'Smart detection'));
+    expect(text).toBe('Plays Navy Yard for 30 s when Smart detection reports person, then goes back to what was playing.');
   });
 });
