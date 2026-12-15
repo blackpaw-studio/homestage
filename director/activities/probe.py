@@ -27,6 +27,8 @@ COARSE_STEP_MIN = 15  # the step of a feed that says `resolution_min: 15`
 MINUTE = timedelta(minutes=1)
 SCORE_REQUIRED = ("team_abbr", "opponent_abbr", "team_score", "opponent_score")
 SCORE_LIVE_STATE = "IN"
+SCORE_FINAL_STATE = "POST"
+SCORE_NO_GAME_STATE = "NOT_FOUND"  # the built-in source's answer for a team with no game on the board
 
 
 @dataclass(frozen=True)
@@ -155,10 +157,15 @@ def _rain_verdict(attributes: Mapping[str, Any], attribute: str, now: datetime) 
 
 
 def _score(_: ScoreTemplate, entity: EntityData, now: datetime) -> Verdict:
+    """Active while the game is live, or while a final is still being shown: only the built-in source sets
+    `show_final` (a real bool), so a Home Assistant entity's final is never active by default."""
+    if entity.state == SCORE_NO_GAME_STATE:
+        return Valid(False, drawable=False)
     missing = [name for name in SCORE_REQUIRED if entity.attributes.get(name) is None]
     if missing:
         return Invalid(f"score data missing: no {missing[0]!r} attribute")
-    return Valid(entity.state == SCORE_LIVE_STATE)
+    lingering_final = entity.state == SCORE_FINAL_STATE and entity.attributes.get("show_final") is True
+    return Valid(entity.state == SCORE_LIVE_STATE or lingering_final)
 
 
 def _alert(template: AlertTemplate, entity: EntityData, now: datetime) -> Verdict:
