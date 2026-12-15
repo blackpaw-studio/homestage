@@ -366,3 +366,24 @@ test('Replay shows a card as it looked during a recorded activation', async ({ p
   await page.getByRole('radio', { name: 'Live' }).check();
   await expect(page.getByRole('img', { name: /Preview of the saved card/ })).toBeVisible();
 });
+
+// ---- weather rules --------------------------------------------------------------------------
+
+test('a weather rule needs no Home Assistant: it says the rain data is missing, saves, and reads as a summary', async ({ page }) => {
+  await page.goto('/#/rules/new');
+  await page.locator('#name').fill('Rain soon');
+  await page.getByRole('radio', { name: 'Weather' }).check();
+  await page.locator('#weather-condition').selectOption({ label: 'Rain expected within…' });
+  await expect(page.locator('#weather-within')).toHaveValue('30');
+  await expect(page.getByText('No rain data yet.')).toBeVisible();
+  await expect(page.getByText('Home Assistant isn’t configured')).toHaveCount(0);
+  await expect(page.locator('.readback__text')).toContainText('when rain is expected within 30 min');
+  await page.getByRole('button', { name: 'Save rule' }).click();
+
+  await expect(page).toHaveURL(/#\/rules$/);
+  const row = page.locator('.rules li').filter({ hasText: 'Rain soon' });
+  await expect(row).toContainText('Rain within 30 min');
+  expect(saved().rules.find((r) => r.name === 'Rain soon')?.trigger).toEqual({
+    type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 5, max_min: null,
+  });
+});
