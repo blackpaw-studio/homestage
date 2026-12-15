@@ -17,6 +17,10 @@ export const ICONS_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-icons');
 export const HA_NP_PORT = 8801;
 export const HA_NP_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-ha-np');
 
+/** A sixth, with Living Room Apple TV paired, for the setup gallery spec (its own settings file, so it can run beside smoke). */
+export const GALLERY_PORT = 8803;
+export const GALLERY_DATA_DIR = path.join(import.meta.dirname, '.e2e-data-gallery');
+
 const backend = (port: number, dataDir: string, receiver: string, extra = '') => ({
   command: `uv run --frozen python -m tests.e2e_server --web-root web/dist --data-dir ${dataDir} --port ${port} --receiver ${receiver}${extra}`,
   cwd: REPO,
@@ -41,5 +45,6 @@ export default defineConfig({
     backend(NP_PORT, NP_DATA_DIR, 'configured'),
     backend(ICONS_PORT, ICONS_DATA_DIR, 'configured', ' --seed-apple-tv'),
     backend(HA_NP_PORT, HA_NP_DATA_DIR, 'configured', ' --seed-ha-player'),
+    backend(GALLERY_PORT, GALLERY_DATA_DIR, 'configured', ' --seed-apple-tv'),
   ],
 });

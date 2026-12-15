@@ -19,6 +19,14 @@ describe('navigationDecision', () => {
   });
 });
 
+describe('gallery route', () => {
+  it('opens the dashboard with the gallery sheet, and round-trips', () => {
+    expect(parseHash('#/gallery')).toEqual({ page: 'gallery' });
+    expect(hashFor({ page: 'gallery' })).toBe('#/gallery');
+    expect(parseHash('#/gallery/extra')).toEqual({ page: 'dashboard' });
+  });
+});
+
 describe('param routes (v3)', () => {
   it('parses the source and rule routes, including new', () => {
     expect(parseHash('#/sources')).toEqual({ page: 'sources' });

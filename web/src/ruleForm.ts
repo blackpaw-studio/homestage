@@ -26,7 +26,7 @@ const SLUG_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 const INSTANT_EVENTS: ReadonlySet<string> = new Set(['sunrise', 'sunset']);
 
-const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
+export const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
   sun: { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 },
   schedule: { type: 'schedule', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], start: '18:00', end: '19:00' },
   ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null },

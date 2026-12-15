@@ -12,18 +12,19 @@ import { ConditionFields, RainSource, ScoreSource, SportsTeamFields, TemplateFie
 import { OpenMeteoCredit } from '../components/WeatherGroup';
 import { EntityPicker } from '../components/EntityPicker';
 import { Icon } from '../components/ui';
-import { ListHead } from '../components/v3';
+import { GalleryButton, ListHead } from '../components/v3';
 import { fmtTime } from '../format';
 import { ConflictNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
 
 export interface ActivitiesPageProps extends EditorProps {
   readonly entities: Readonly<Record<string, HaEntity>>;
+  readonly openGallery: () => void;
 }
 
 const pick = (r: EditorProps['loaded']): readonly Activity[] => r.settings.activities ?? [];
 const TEMPLATE_TYPES = Object.keys(TEMPLATE_LABELS) as ActivityTemplateType[];
 
-export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }: ActivitiesPageProps) {
+export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, openGallery }: ActivitiesPageProps) {
   const [original, setOriginal] = useState(() => pick(loaded));
   // The draft is rows: each keeps its key through reorders, so a picker's state stays with its activity.
   const [rows, setRows] = useState(() => rowsOf(original));
@@ -72,8 +73,11 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
 
   const full = draft.length >= MAX_ACTIVITIES;
   const add = (
-    <button class="btn btn--primary" type="button" disabled={full} title={full ? `You’ve reached ${MAX_ACTIVITIES} activities.` : undefined}
-      onClick={() => setRows(addActivity(rows, newRow(emptyActivity())))}>{Icon.plus()}Add activity</button>
+    <div class="btn-row">
+      <GalleryButton onOpen={openGallery} />
+      <button class="btn btn--primary" type="button" disabled={full} title={full ? `You’ve reached ${MAX_ACTIVITIES} activities.` : undefined}
+        onClick={() => setRows(addActivity(rows, newRow(emptyActivity())))}>{Icon.plus()}Add activity</button>
+    </div>
   );
 
   return (
@@ -87,6 +91,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
           <div class="empty surface">
             <h2>No activities yet</h2>
             <p>An activity puts a Home Assistant value beside the clock: a garage door left open, rain on the way, a live score. Until you add one, the header is just the clock.</p>
+            <button class="btn btn--primary" type="button" onClick={openGallery}>{Icon.plus()}Add from gallery</button>
           </div>
         ) : null}
         {rows.map(({ key, activity }, i) => {

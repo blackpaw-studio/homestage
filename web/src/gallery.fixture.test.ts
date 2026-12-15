@@ -1,0 +1,65 @@
+// The Python side (tests/test_gallery_fixture.py) validates exactly these bytes against the real settings
+// validator. Regenerate with `UPDATE_GALLERY_FIXTURE=1 npx vitest run src/gallery.fixture.test.ts`; without it this
+// fails when gallery.ts changed and the committed file didn't, so a recipe can't drift from the server's rules.
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { Activity, RulesSettings } from './api';
+import { MAX_ACTIVITIES, SPORTS_LEAGUES } from './activitiesForm';
+import { RECIPES, type GalleryContext, type GalleryInputs } from './gallery';
+import { TOPICS, buildTopic } from './galleryTopics';
+import { BASE, INPUTS, KITCHEN_SPEAKER, NOW_PLAYING_SOURCE } from './galleryBase';
+import { MAX_RULES } from './ruleForm';
+import { MAX_SOURCES } from './sourceForm';
+
+const FIXTURE = new URL('../../tests/fixtures/gallery/recipes.json', import.meta.url);
+const APPLE_TV_IDS = ['living-room', 'bedroom'];
+const TAKEN: RulesSettings = { ...BASE, sources: [...BASE.sources, NOW_PLAYING_SOURCE] };
+
+const CTX: GalleryContext = { players: [{ device_id: 'living-room' }, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
+const RAIN_CARD: Activity = { id: 'rain', name: 'Rain', enabled: true, entity: 'weather.rain', template: { type: 'rain', attribute: 'forecast' }, active_when: null };
+
+interface Case { readonly name: string; readonly recipe: string; readonly base: RulesSettings; readonly inputs: GalleryInputs }
+/** A topic built in one go: the card and, with `camera`, its rule. */
+interface TopicCase { readonly name: string; readonly topic: string; readonly camera: boolean; readonly base: RulesSettings; readonly inputs: GalleryInputs }
+const topicCases: readonly TopicCase[] = [
+  { name: 'topic my-team', topic: 'my-team', camera: false, base: BASE, inputs: INPUTS },
+  { name: 'topic my-team, camera on', topic: 'my-team', camera: true, base: BASE, inputs: INPUTS },
+  { name: 'topic rain, camera on', topic: 'rain', camera: true, base: BASE, inputs: INPUTS },
+  { name: 'topic rain, card already there', topic: 'rain', camera: false, base: { ...BASE, activities: [RAIN_CARD] }, inputs: INPUTS },
+  { name: 'topic now-playing, second player', topic: 'now-playing', camera: false, base: TAKEN, inputs: { ...INPUTS, player: { device_id: 'bedroom' } } },
+  { name: 'topic mornings', topic: 'mornings', camera: false, base: BASE, inputs: INPUTS },
+];
+const cases: readonly Case[] = [
+  ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: BASE, inputs: INPUTS })),
+  { name: 'now-playing, slug taken', recipe: 'now-playing', base: TAKEN, inputs: INPUTS },
+  { name: 'now-playing, Home Assistant player', recipe: 'now-playing', base: BASE, inputs: { ...INPUTS, player: KITCHEN_SPEAKER } },
+  { name: 'team-live, second team', recipe: 'team-live', base: BASE, inputs: { ...INPUTS, team: { league: 'nhl', id: '3', name: 'New York Rangers' } } },
+];
+
+const generated = () => {
+  const out = cases.map(({ name, recipe, base, inputs }) => {
+    const built = RECIPES.find((r) => r.id === recipe)?.build(base, inputs);
+    if (!built || 'blocked' in built) throw new Error(`${name}: ${built && 'blocked' in built ? built.blocked : 'unknown recipe'}`);
+    return { name, recipe, base, inputs, settings: built.settings };
+  });
+  const topics = topicCases.map(({ name, topic, camera, base, inputs }) => {
+    const t = TOPICS.find((x) => x.id === topic);
+    const built = t && buildTopic(base, t, inputs, camera, CTX);
+    if (!built || 'blocked' in built) throw new Error(`${name}: ${built && 'blocked' in built ? built.blocked : 'unknown topic'}`);
+    return { name, topic, camera, base, inputs, settings: built.settings };
+  });
+  return {
+    limits: { activities: MAX_ACTIVITIES, rules: MAX_RULES, sources: MAX_SOURCES },
+    leagues: SPORTS_LEAGUES.map((l) => l.id),
+    apple_tv_ids: APPLE_TV_IDS,
+    cases: [...out, ...topics],
+  };
+};
+const text = () => JSON.stringify(generated(), null, 2) + '\n';
+
+describe('gallery fixture', () => {
+  it('matches what gallery.ts builds (regenerate with UPDATE_GALLERY_FIXTURE=1)', () => {
+    if (process.env.UPDATE_GALLERY_FIXTURE === '1') fs.writeFileSync(FIXTURE, text());
+    expect(fs.readFileSync(FIXTURE, 'utf8')).toBe(text());
+  });
+});

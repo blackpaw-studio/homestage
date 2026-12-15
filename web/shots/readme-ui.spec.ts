@@ -83,6 +83,17 @@ test('rules', async ({ page }) => {
   await shot(page, 'ui-rules', { width: 1280, height: 520 });
 });
 
+test('setup gallery, My team with the camera on', async ({ page }) => {
+  await page.goto('/#/gallery');
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: /^My team/ }).click();
+  await sheet.getByLabel('Team', { exact: true }).selectOption({ label: 'New York Knicks' });
+  await sheet.getByRole('switch', { name: /Also play the camera/ }).check();
+  await expect(sheet.getByLabel('Camera', { exact: true })).toBeVisible();
+  await settled(page);
+  await shot(page, 'ui-gallery');
+});
+
 test('a progress card source with its preview', async ({ page }) => {
   await page.goto('/#/sources/new');
   await page.locator('#name').fill('Washer');

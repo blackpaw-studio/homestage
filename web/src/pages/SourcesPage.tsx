@@ -19,6 +19,7 @@ export interface SourcesPageProps extends PageCommon {
   readonly appleTvs: readonly AppleTv[];
   /** Names an HA media player's Now Playing source. */
   readonly entities?: Readonly<Record<string, HaEntity>>;
+  readonly openGallery: () => void;
 }
 
 function SourceMeta({ source, appleTvs, entities = {} }: {
@@ -42,7 +43,7 @@ type RowNote = { readonly id: string; readonly kind: 'confirm' } | { readonly id
 
 const usedBy = (rules: readonly Rule[], id: string | null) => rules.filter((r) => r.source_id === id);
 
-export function SourcesPage({ api, frames, loaded, onSaved, appleTvs, entities = {} }: SourcesPageProps) {
+export function SourcesPage({ api, frames, loaded, onSaved, appleTvs, entities = {}, openGallery }: SourcesPageProps) {
   const [note, setNote] = useState<RowNote | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -90,6 +91,7 @@ export function SourcesPage({ api, frames, loaded, onSaved, appleTvs, entities =
           <h2>No sources yet</h2>
           <p>A source is what the HomeView shows: a camera stream (HLS over http or https, or rtsp and rtsps) or an info card drawn from Home Assistant. Add one, then point a rule at it.</p>
           <a class="btn btn--primary" href="#/sources/new">{Icon.plus()}Add source</a>
+          <button class="btn btn--small" type="button" onClick={openGallery}>or start from the gallery</button>
         </div>
       ) : (
         <section class="group" aria-label="Sources">

@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import type { Activity, Rule, RulesSettings } from './api';
+import { MAX_ACTIVITIES } from './activitiesForm';
+import type { GalleryContext, GalleryInputs } from './gallery';
+import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
+import { TOPICS, buildTopic, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
+
+const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
+const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
+const topic = (id: string): Topic => {
+  const t = TOPICS.find((x) => x.id === id);
+  if (!t) throw new Error(`no topic ${id}`);
+  return t;
+};
+const built = (id: string, s: RulesSettings = BASE, on = false, inputs: GalleryInputs = INPUTS, ctx = CTX): RulesSettings => {
+  const out = buildTopic(frozen(s), topic(id), frozen(inputs), on, ctx);
+  if ('blocked' in out) throw new Error(out.blocked);
+  return out.settings;
+};
+const rainCard: Activity = { id: 'rain', name: 'Rain', enabled: true, entity: 'weather.rain', template: { type: 'rain', attribute: 'forecast' }, active_when: null };
+const rainRule: Rule = {
+  id: 'rain-is-near', name: 'Rain is near', enabled: true, source_id: 'camera', active_hours: null,
+  trigger: { type: 'weather', condition: 'rain_within', within_min: 15, hold_after_min: 5, max_min: null },
+};
+const npRule = (device_id: string): Rule => ({
+  id: `np-${device_id}`, name: 'Now Playing', enabled: true, source_id: 'camera', active_hours: null,
+  trigger: { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null },
+});
+
+describe('the six topics', () => {
+  it('are My team, Rain, Weather alerts, Now Playing, Golden hour and Mornings, in that order', () => {
+    expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings']);
+  });
+});
+
+describe('buildTopic', () => {
+  it('My team adds only the score card with the camera toggle off', () => {
+    const out = built('my-team');
+    expect(out.activities?.map((a) => a.entity)).toEqual(['sports.nba_18']);
+    expect(out.rules).toEqual([]);
+  });
+
+  it('My team with the camera on adds the card and the game rule in one result', () => {
+    const out = built('my-team', BASE, true);
+    expect(out.activities?.map((a) => a.entity)).toEqual(['sports.nba_18']);
+    expect(out.rules.map((r) => [r.name, r.source_id, r.trigger])).toEqual([['New York Knicks game', 'camera', { type: 'sports', team: 'sports.nba_18' }]]);
+  });
+
+  it('Rain with the camera on adds the card and the rain rule', () => {
+    const out = built('rain', BASE, true);
+    expect(out.activities?.map((a) => a.entity)).toEqual(['weather.rain']);
+    expect(out.rules.map((r) => r.name)).toEqual(['Rain is near']);
+  });
+
+  it('Rain with its card already there offers only the camera rule, whatever the toggle says', () => {
+    const s = { ...BASE, activities: [rainCard] };
+    const out = built('rain', s, false);
+    expect(out.activities).toEqual([rainCard]);
+    expect(out.rules.map((r) => r.name)).toEqual(['Rain is near']);
+  });
+
+  it.each([['alerts'], ['golden-hour'], ['mornings'], ['now-playing']])('%s builds its recipe', (id) => {
+    expect('settings' in buildTopic(BASE, topic(id), INPUTS, false, CTX)).toBe(true);
+  });
+
+  it('never changes the settings it is given', () => {
+    for (const t of TOPICS) expect(() => buildTopic(frozen(BASE), t, frozen(INPUTS), true, CTX)).not.toThrow();
+  });
+
+  it('is blocked as a whole when either part is, and says why', () => {
+    const full: RulesSettings = { ...BASE, activities: Array.from({ length: MAX_ACTIVITIES }, (_, i) => ({ ...rainCard, id: `a${i}`, entity: `weather.x${i}` })) };
+    expect(buildTopic(full, topic('my-team'), INPUTS, true, CTX)).toEqual({ blocked: 'Activities are full (10). Remove one to add this.' });
+    const noSource = { ...BASE, sources: [] };
+    expect(buildTopic(noSource, topic('my-team'), INPUTS, true, CTX)).toEqual({ blocked: 'Add a source first: a rule needs something to play.' });
+    expect('settings' in buildTopic(noSource, topic('my-team'), INPUTS, false, CTX)).toBe(true);
+  });
+
+  it('refuses a one-off that is already added, as a conflict rebase would send it', () => {
+    const s = { ...BASE, activities: [rainCard], rules: [rainRule] };
+    expect(buildTopic(s, topic('rain'), INPUTS, true, CTX)).toEqual({ blocked: 'Rain is already added.' });
+    const alerts = { ...BASE, activities: [{ ...rainCard, entity: 'nws.alerts', template: { type: 'alert', min_severity: 'Moderate' } } as Activity] };
+    expect(buildTopic(alerts, topic('alerts'), INPUTS, false, CTX)).toEqual({ blocked: 'Weather alerts is already added.' });
+  });
+
+  it('lets a repeatable topic be added again', () => {
+    const once = built('my-team');
+    const saved = { ...once, activities: once.activities?.map((a) => ({ ...a, id: 'knicks' })) };
+    expect('settings' in buildTopic(saved, topic('my-team'), { ...INPUTS, team: { league: 'nhl', id: '3', name: 'New York Rangers' } }, false, CTX)).toBe(true);
+  });
+});
+
+describe('planTopic', () => {
+  it('shows the camera toggle off by default on My team, and asks for the source only when it is on', () => {
+    const off = planTopic(BASE, topic('my-team'), INPUTS, false, CTX);
+    expect(off.toggle).toMatchObject({ on: false, locked: false });
+    expect(off.inputs).toEqual(['team']);
+    expect(planTopic(BASE, topic('my-team'), INPUTS, true, CTX).inputs).toEqual(['team', 'source']);
+  });
+
+  it('locks the toggle on when the rule is all that is left', () => {
+    const plan = planTopic({ ...BASE, activities: [rainCard] }, topic('rain'), INPUTS, false, CTX);
+    expect(plan.toggle).toMatchObject({ on: true, locked: true });
+    expect(plan.inputs).toEqual(['source']);
+    expect(plan.added).toBe(false);
+  });
+
+  it('counts a topic as added once everything it can create exists', () => {
+    expect(planTopic({ ...BASE, activities: [rainCard], rules: [rainRule] }, topic('rain'), INPUTS, false, CTX).added).toBe(true);
+    expect(planTopic({ ...BASE, activities: [rainCard] }, topic('rain'), INPUTS, false, CTX).added).toBe(false);
+    expect(planTopic(BASE, topic('my-team'), INPUTS, false, CTX).added).toBe(false);
+    expect(planTopic(built('my-team'), topic('my-team'), INPUTS, false, CTX).added).toBe(false);
+  });
+
+  it('counts Now Playing as added only when every player has a rule', () => {
+    const ctx: GalleryContext = { players: [LIVING_ROOM, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
+    expect(planTopic({ ...BASE, rules: [npRule('living-room')] }, topic('now-playing'), INPUTS, false, ctx).added).toBe(false);
+    const all = { ...BASE, rules: [npRule('living-room'), npRule('bedroom'), { ...npRule('x'), trigger: { type: 'now_playing', entity_id: 'media_player.kitchen_speaker', apps: [], hold_after_min: 5, max_min: null } } as Rule] };
+    expect(planTopic(all, topic('now-playing'), INPUTS, false, ctx).added).toBe(true);
+    expect(planTopic(BASE, topic('now-playing'), INPUTS, false, { players: [], haConnected: false }).added).toBe(false);
+  });
+});
+
+describe('topicBlocked', () => {
+  it('says why before any input is chosen', () => {
+    expect(topicBlocked(BASE, planTopic(BASE, topic('now-playing'), INPUTS, false, { players: [], haConnected: false }), { players: [], haConnected: false }))
+      .toBe('Pair an Apple TV in Settings or connect Home Assistant to use this.');
+    const none = { ...BASE, sources: [CAMERA].slice(1) };
+    expect(topicBlocked(none, planTopic(none, topic('golden-hour'), INPUTS, false, CTX), CTX)).toBe('Add a source first: a rule needs something to play.');
+    expect(topicBlocked(BASE, planTopic(BASE, topic('rain'), INPUTS, true, CTX), CTX)).toBeNull();
+  });
+});
+
+describe('topicApply (what a save runs against the latest settings)', () => {
+  it('adds exactly the planned parts', () => {
+    expect(topicApply(topic('alerts'), ['alerts'], INPUTS, CTX)(BASE).activities?.map((a) => a.entity)).toEqual(['nws.alerts']);
+    const out = topicApply(topic('my-team'), ['team-games', 'team-live'], INPUTS, CTX)(BASE);
+    expect([out.activities?.length, out.rules.length]).toEqual([1, 1]);
+  });
+
+  it('throws the reason, never returns the settings unchanged, when a conflict rebase finds the topic blocked', () => {
+    const latest = { ...BASE, activities: [rainCard], rules: [rainRule] };
+    expect(() => topicApply(topic('rain'), ['rain', 'rain-near'], INPUTS, CTX)(latest)).toThrow('Rain is already added.');
+    const full = { ...BASE, rules: Array.from({ length: 20 }, (_, i) => ({ ...rainRule, id: `r${i}` })) };
+    expect(() => topicApply(topic('golden-hour'), ['golden-hour'], INPUTS, CTX)(full)).toThrow('Rules are full (20). Remove one to add this.');
+  });
+
+  it('never adds a camera rule the user did not choose: the card appeared elsewhere while the camera was off', () => {
+    const latest = { ...BASE, activities: [rainCard] };
+    expect(() => topicApply(topic('rain'), ['rain'], INPUTS, CTX)(latest)).toThrow('Rain is already added.');
+  });
+});

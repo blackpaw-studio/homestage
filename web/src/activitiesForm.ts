@@ -37,7 +37,7 @@ const ATTRIBUTE = /^[a-z0-9_]{1,64}$/;
 const SUBTITLE = /^(?:state|since_change|attribute:[a-z0-9_]{1,64})$/;
 const ATTRIBUTE_PREFIX = 'attribute:';
 
-const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTemplate>> = {
+export const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTemplate>> = {
   rain: { type: 'rain', attribute: DEFAULT_RAIN_ATTRIBUTE },
   text: { type: 'text', title: '', subtitle: 'state', symbol: 'bell' },
   score: { type: 'score', note_attribute: null },
