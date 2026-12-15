@@ -7,6 +7,9 @@ appears in a path. The total stays under `max_bytes` with least-recently-used ev
 carry the order across restarts); a small in-memory LRU holds decoded tiles. A failed
 tile is blank (None), is not written, and is not refetched for a minute. Log lines
 redact the key (director.redact.redact_tile_url).
+
+`cached` is also called from render threads, so the memory and disk LRU bookkeeping is behind one lock for every
+caller. File reads, decodes, writes, unlinks and mtime stamps run outside it. Fetching (`get`) stays on the loop.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -63,6 +67,7 @@ class TileCache:
         self._failed: dict[TileKey, float] = {}  # tile -> monotonic time of the failure
         self._inflight: dict[TileKey, asyncio.Future[Image.Image | None]] = {}
         self._fetches = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
+        self._lock = threading.Lock()  # guards _memory and _disk
         self._disk: OrderedDict[Path, int] = self._scan()  # oldest first
 
     # ---- reading --------------------------------------------------------------------------------
@@ -70,13 +75,17 @@ class TileCache:
     def cached(self, template: str, z: int, x: int, y: int, api_key: str | None) -> Image.Image | None:
         """The tile from memory or disk, without touching the network; None if not cached."""
         key = (cache_digest(template, api_key), z, x, y)
-        hit = self._memory.get(key)
-        if hit is not None:
-            self._memory.move_to_end(key)
-            self._touch(self._path(key))
-            return hit
         path = self._path(key)
-        if path not in self._disk:
+        with self._lock:
+            hit = self._memory.get(key)
+            if hit is not None:
+                self._memory.move_to_end(key)
+            on_disk = self._mark_used(path)
+        if hit is not None:
+            if on_disk:
+                self._stamp(path)
+            return hit
+        if not on_disk:
             return None
         image = decode_image(_read(path))
         if image is None:  # a corrupt file: drop it and fetch again later
@@ -148,44 +157,71 @@ class TileCache:
         except OSError as exc:
             _LOGGER.warning("could not cache a map tile: %s", type(exc).__name__)
             return
-        self._disk.pop(path, None)
-        self._disk[path] = len(body)
-        self._touch(path)
-        self._evict()
+        with self._lock:
+            self._disk.pop(path, None)
+            self._disk[path] = len(body)
+            victims = self._evict_locked()
+        self._stamp(path)
+        for victim in victims:
+            _unlink(victim)
 
     def _touch(self, path: Path) -> None:
+        with self._lock:
+            known = self._mark_used(path)
+        if known:
+            self._stamp(path)
+
+    def _mark_used(self, path: Path) -> bool:
+        """Under the lock: move a known file to the recent end of the disk LRU. False if it isn't on disk."""
         if path not in self._disk:
-            return
+            return False
         self._disk.move_to_end(path)
+        return True
+
+    def _stamp(self, path: Path) -> None:
         stamp = self._clock.now().timestamp()
         try:
             os.utime(path, (stamp, stamp))
         except OSError:
             pass
 
-    def _evict(self) -> None:
+    def _evict_locked(self) -> list[Path]:
+        """Under the lock: drop least-recently-used files from the books until the total fits. Returns them, for
+        the caller to unlink outside the lock."""
+        victims: list[Path] = []
         total = sum(self._disk.values())
         while total > self._max_bytes and len(self._disk) > 1:
             oldest = next(iter(self._disk))
             total -= self._disk[oldest]
-            self._remove(oldest)
+            self._forget_locked(oldest)
+            victims.append(oldest)
+        return victims
 
-    def _remove(self, path: Path) -> None:
+    def _forget_locked(self, path: Path) -> None:
         self._disk.pop(path, None)
         rel = path.relative_to(self._root).parts
         self._memory.pop((rel[0], int(rel[1]), int(rel[2]), int(Path(rel[3]).stem)), None)
-        try:
-            path.unlink()
-        except OSError:
-            pass
+
+    def _remove(self, path: Path) -> None:
+        with self._lock:
+            self._forget_locked(path)
+        _unlink(path)
 
     def _remember(self, key: TileKey, image: Image.Image) -> None:
         if self._memory_tiles <= 0:
             return
-        self._memory[key] = image
-        self._memory.move_to_end(key)
-        while len(self._memory) > self._memory_tiles:
-            self._memory.popitem(last=False)
+        with self._lock:
+            self._memory[key] = image
+            self._memory.move_to_end(key)
+            while len(self._memory) > self._memory_tiles:
+                self._memory.popitem(last=False)
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def _read(path: Path) -> bytes:

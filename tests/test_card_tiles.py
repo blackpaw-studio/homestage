@@ -369,3 +369,55 @@ def test_the_wanted_tiles_include_the_target_view_so_they_prefetch_while_easing(
     target_level = tile_level(close.zoom, None)
     assert {(t.z, t.x, t.y) for t in tiles_for_camera(close, target_level)} <= wanted
     assert {(t.z, t.x, t.y) for t in tiles_for_camera(far, level)} <= wanted
+
+
+WARM = [(x, y) for x in range(3) for y in range(2)]
+STRESS_OPS = 2000  # per reader thread: enough interleavings to hit the unlocked LRU races, still well under a second
+
+
+def tile_color(x: int, y: int) -> tuple[int, int, int]:
+    return 40 * x + 1, 40 * y + 2, 99
+
+
+class ColorFetch:
+    """Serves each tile in its own colour, decided by its x and y."""
+
+    async def __call__(self, url: str) -> bytes:
+        *_, x, y = url.removesuffix(".png").split("/")
+        return png(tile_color(int(x), int(y)), size=(8, 8))
+
+
+async def test_cached_from_threads_while_storing(tmp_path):
+    import sys
+    import threading
+
+    cache = TileCache(tmp_path / "tiles", ColorFetch(), FakeClock(T0), memory_tiles=2)
+    for x, y in WARM:
+        assert await cache.get(OTHER, 5, x, y, None) is not None
+    errors: list[BaseException] = []
+    wrong: list[tuple[int, int, tuple]] = []
+
+    def read() -> None:
+        try:
+            for i in range(STRESS_OPS):
+                x, y = WARM[i % len(WARM)]
+                hit = cache.cached(OTHER, 5, x, y, None)
+                if hit is not None and hit.getpixel((0, 0))[:3] != tile_color(x, y):
+                    wrong.append((x, y, hit.getpixel((0, 0))))
+        except BaseException as exc:  # noqa: BLE001 - the assertion below reports it
+            errors.append(exc)
+
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        readers = [threading.Thread(target=read) for _ in range(2)]
+        for t in readers:
+            t.start()
+        for n in range(STRESS_OPS // 10):
+            await cache.get(OTHER, 6, n, 0, None)
+            cache.cached(OTHER, 5, *WARM[n % len(WARM)], None)
+        for t in readers:
+            t.join()
+    finally:
+        sys.setswitchinterval(old)
+    assert errors == [] and wrong == []
