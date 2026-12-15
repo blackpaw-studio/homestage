@@ -13,7 +13,8 @@ const HA: Rule = {
   trigger: { type: 'ha_state', entity_id: 'binary_sensor.x', match: { equals: 'on' }, hold_after_min: 5, max_min: null },
 };
 const status = (over: Partial<Status>) => ({
-  enabled: true, ha: 'connected', state: 'idle', current: null, rules: [], skip_until: null, ...over,
+  enabled: true, ha: 'connected', state: 'idle', current: null, rules: [], skip_until: null,
+  weather: { alerts: 'ok', rain: 'ok' }, ...over,
 }) as unknown as Status;
 const line = (rule: Rule, s: Partial<Status>) => ruleStatusLine(rule, status(s), NOW, TZ);
 
@@ -66,5 +67,44 @@ describe('ruleStatusLine while rotating', () => {
 
   it('leaves the other rules on their usual line', () => {
     expect(line(HA, { state: 'playing', current } as Partial<Status>).tone).not.toBe('live');
+  });
+});
+
+
+describe('weather rules', () => {
+  const storm: Rule = {
+    ...HA, id: 'storm', active_hours: null,
+    trigger: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null },
+  };
+  const rain: Rule = { ...storm, trigger: { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null } };
+
+  const within: Rule = { ...storm, trigger: { type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 5, max_min: null } };
+  const extreme: Rule = { ...storm, trigger: { type: 'weather', condition: 'alert', min_severity: 'extreme', hold_after_min: 5, max_min: null } };
+
+  it('say which condition is unmet when the data is fine, with the rule’s hours', () => {
+    expect(line(storm, {})).toEqual({ text: 'No Severe-or-worse alerts', tone: '' });
+    expect(line(extreme, {}).text).toBe('No Extreme alerts');
+    expect(line(rain, {}).text).toBe('Waiting for rain');
+    expect(line(within, {}).text).toBe('Waiting for rain');
+    expect(line({ ...storm, active_hours: HA.active_hours }, { ha: 'disconnected' }))
+      .toEqual({ text: 'No Severe-or-worse alerts · from 7:00 PM', tone: '' });
+  });
+
+  it('say so when the source has no data, apart from an unmet condition', () => {
+    expect(line(storm, { weather: { alerts: 'not_covered', rain: 'ok' } }))
+      .toEqual({ text: 'NWS doesn’t cover this location', tone: 'error' });
+    expect(line(storm, { weather: { alerts: 'waiting', rain: 'ok' } }).text).toBe('No alert data yet');
+    expect(line(rain, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No rain data yet');
+    expect(line(within, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No rain data yet');
+  });
+
+  it('ignore the other source’s outage', () => {
+    expect(line(rain, { weather: { alerts: 'not_covered', rain: 'ok' } }).text).toBe('Waiting for rain');
+    expect(line(storm, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No Severe-or-worse alerts');
+  });
+
+  it('play while the weather matches', () => {
+    const current = { rule_id: 'storm', until: null, until_kind: 'sensor' };
+    expect(line(storm, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the weather matches', tone: 'live' });
   });
 });

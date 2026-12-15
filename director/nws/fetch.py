@@ -28,6 +28,16 @@ def points_url(lat: float, lon: float) -> str:
     return f"{API}/points/{point(lat, lon)}"
 
 
+COVERED = 200
+NOT_COVERED = 404  # the NWS answers a point outside its forecast area with this
+
+
+def coverage(status: int) -> bool | None:
+    """Whether the NWS covers a point, from the status of its `points` request; None when the status says nothing
+    (a failure to retry, not an answer)."""
+    return {COVERED: True, NOT_COVERED: False}.get(status)
+
+
 @dataclass(frozen=True)
 class NwsReply:
     status: int

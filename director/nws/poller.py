@@ -17,8 +17,9 @@ from types import MappingProxyType
 from director.activities.model import NWS_ALERTS
 from director.clock import Clock
 from director.ha import EntityData
+from director.config import LocationConfig
 from director.location import LocationSource
-from director.nws.fetch import NwsFetch, NwsFetchFailed, alerts_url
+from director.nws.fetch import NwsFetch, NwsFetchFailed, alerts_url, coverage, points_url
 from director.nws.parse import NwsParseError, parse_alerts
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,9 +46,16 @@ class NwsAlerts:
         self._snapshot: _Snapshot | None = None
         self._announced: tuple[dict, ...] | None = None  # the alerts listeners last heard; None for unavailable
         self._failing = False
+        self._covered: bool | None = None  # whether the NWS covers the home point; None until a check answers
         self._listeners: dict[int, Listener] = {}
         self._listener_ids = 0
         self._wake = asyncio.Event()
+
+    @property
+    def covered(self) -> bool | None:
+        """Whether the NWS covers the home point: None until asked (it is only asked while the alerts are wanted)
+        or when the last check failed."""
+        return self._covered
 
     def entity(self, entity_id: str) -> EntityData | None:
         """The alerts, or None before the first poll and once the data is older than STALE_S."""
@@ -73,6 +81,7 @@ class NwsAlerts:
         self._generation += 1
         self._snapshot = None
         self._failing = False
+        self._covered = None
         self._announce()
         self.wake()
 
@@ -95,9 +104,25 @@ class NwsAlerts:
             await asyncio.gather(woken, timer, return_exceptions=True)
         self._wake.clear()
 
+    async def _check_coverage(self, generation: int, where: LocationConfig) -> None:
+        """Ask once per location whether the NWS covers it. A failed check leaves it unknown, to ask again."""
+        try:
+            reply = await self._fetch(points_url(where.lat, where.lon))
+        except NwsFetchFailed as exc:
+            _LOGGER.debug("NWS coverage check failed: %s", exc)
+            return
+        if generation == self._generation:
+            self._covered = coverage(reply.status)
+
     async def _poll(self) -> None:
         generation = self._generation
         where = self._location()
+        if self._covered is None:
+            await self._check_coverage(generation, where)
+            if generation != self._generation:
+                return
+        if self._covered is False:
+            return  # outside the NWS's area: there is nothing to ask
         try:
             reply = await self._fetch(alerts_url(where.lat, where.lon))
             if reply.status != 200:

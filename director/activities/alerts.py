@@ -74,6 +74,13 @@ def qualifying(alerts: Sequence[Alert], floor: str, now: datetime) -> tuple[Aler
                  if SEVERITY_ORDER.index(a.severity) <= cutoff and (a.ends is None or a.ends > now))
 
 
+def has_qualifying(attributes: Mapping[str, Any], floor: str, now: datetime) -> bool | None:
+    """Whether the entity holds a current alert at or above `floor`; None when its `alerts` is missing or malformed.
+    The alert activity and a weather rule both ask this, so they never disagree."""
+    alerts = alert_list(attributes)
+    return None if alerts is None else bool(qualifying(alerts, floor, now))
+
+
 def top(alerts: Sequence[Alert]) -> Alert | None:
     """The most severe alert; the latest onset breaks a tie, and an alert with no onset loses it."""
     return min(alerts, key=lambda a: (SEVERITY_ORDER.index(a.severity), -(a.onset or _EPOCH).timestamp()),

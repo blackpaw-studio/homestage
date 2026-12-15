@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 
-from director.activities.alerts import alert_list, qualifying, top
+from director.activities.alerts import alert_list, has_qualifying, qualifying, top
 from director.activities.model import Activity
 from director.activities.probe import Invalid, Valid, probe
 from director.activities.select import Inactive, Selected, select
@@ -103,3 +103,25 @@ def test_an_alert_activity_with_nothing_qualifying_is_skipped_even_when_its_cond
     assert isinstance(got, Selected) and got.activity.id == "note"
     shown = select((gated, note), Ha(ent(wire(severity="Severe"))), NOW)
     assert shown.activity.id == "weather-alerts"
+
+
+def test_has_qualifying_ranks_severity_against_the_floor_and_drops_ended_alerts():
+    attrs = {"alerts": [wire(id="a", severity="Severe"), wire(id="b", severity="Minor"),
+                        wire(id="c", severity="Extreme", ends=NOW - timedelta(minutes=1)), wire(id="d", ends=None)]}
+    assert has_qualifying(attrs, "Moderate", NOW) is True
+    assert has_qualifying(attrs, "Extreme", NOW) is False  # the Extreme one has ended
+    assert has_qualifying({"alerts": [wire(severity="Minor")]}, "Moderate", NOW) is False
+    assert has_qualifying({"alerts": [wire(ends=None)]}, "Moderate", NOW + 9 * HOUR) is True  # no end stays
+
+
+def test_an_alert_of_unknown_severity_ranks_below_minor_so_no_rule_floor_reaches_it():
+    attrs = {"alerts": [wire(severity="Bogus")]}
+    assert alert_list(attrs)[0].severity == "Unknown"
+    assert all(has_qualifying(attrs, floor, NOW) is False for floor in ("Moderate", "Severe", "Extreme"))
+
+
+def test_has_qualifying_is_none_when_the_alerts_are_missing_or_malformed():
+    assert has_qualifying({}, "Moderate", NOW) is None
+    assert has_qualifying({"alerts": "nope"}, "Moderate", NOW) is None
+    assert has_qualifying({"alerts": [wire(), {"event": 3}]}, "Moderate", NOW) is None
+    assert has_qualifying({"alerts": []}, "Moderate", NOW) is False

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from director.activities.model import NWS_ALERTS, Activity
-from director.nws.fetch import NwsFetch, NwsFetchFailed
+from director.nws.fetch import NwsFetch, NwsFetchFailed, coverage
 from director.rules import slugify
 from director.settings import MAX_ACTIVITIES
 from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
@@ -20,8 +20,6 @@ from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersio
 _LOGGER = logging.getLogger(__name__)
 
 ACTIVITY_NAME = "Weather alerts"
-COVERED = 200
-NOT_COVERED = 404  # the NWS answers a point outside its forecast area with this
 
 
 def _new_activity(taken: frozenset[str]) -> Activity:
@@ -43,16 +41,17 @@ async def seed_weather_alerts(store: SettingsStore, fetch: NwsFetch, points_url:
     except NwsFetchFailed as exc:
         _LOGGER.warning("could not check NWS coverage, will retry at the next start: %s", exc)
         return
-    if reply.status not in (COVERED, NOT_COVERED):
+    covered = coverage(reply.status)
+    if covered is None:
         _LOGGER.warning("could not check NWS coverage (HTTP %s), will retry at the next start", reply.status)
         return
     current, version = store.current(), store.version  # no await from here to the save
     if current.weather_alerts_seeded:
         return
     activities = current.activities
-    if reply.status == COVERED and len(activities) >= MAX_ACTIVITIES:
+    if covered and len(activities) >= MAX_ACTIVITIES:
         _LOGGER.warning("not adding the Weather alerts activity: the activities list is full")
-    elif reply.status == COVERED:
+    elif covered:
         # First, because selection shows the first active activity: an appended one would sit behind the others.
         activities = (_new_activity(frozenset(a.id for a in activities)), *activities)
     try:

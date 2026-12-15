@@ -1,6 +1,8 @@
 // Plain-language text for rules: summaries, hours, readback, and draft sun windows.
 // Pure; every sentence the UI shows about a rule is generated here, never typed.
-import type { ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SunEvent, SunTrigger, Trigger, WindowSpan } from './api';
+import type {
+  ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
+} from './api';
 import { playerKeyOf } from './haPlayerModel';
 import { minutesOfDay } from './format';
 
@@ -92,6 +94,13 @@ function nowPlayingSummary(t: NowPlayingTrigger, device: string, apps: AppNames)
   return `While ${device} plays${which}`;
 }
 
+export const SEVERITY_NAME: Readonly<Record<WeatherSeverity, string>> = { moderate: 'Moderate', severe: 'Severe', extreme: 'Extreme' };
+
+function weatherSummary(t: WeatherTrigger): string {
+  if (t.condition === 'alert') return `Weather alert ≥ ${SEVERITY_NAME[t.min_severity]}`;
+  return t.condition === 'raining' ? 'Raining now' : `Rain within ${t.within_min} min`;
+}
+
 /** One line per trigger: "45 min before to 15 min after sunset", "Fri, Sat · 10:00 PM – 1:00 AM".
  * `subjectName` is the sensor's or the Apple TV's name, when known. */
 export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames = {}): string {
@@ -100,6 +109,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
     case 'schedule': return `${daysText(t.days)} · ${clock12(t.start)} – ${clock12(t.end)}`;
     case 'ha_state': return `While ${subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
     case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
+    case 'weather': return weatherSummary(t);
   }
 }
 
@@ -144,6 +154,15 @@ export function appParts(ids: readonly string[], apps: AppNames): TextPart[] {
   ]);
 }
 
+function weatherReadback(trigger: WeatherTrigger): TextPart[] {
+  if (trigger.condition === 'alert') {
+    const worse = trigger.min_severity === 'extreme' ? '' : ' or worse';
+    return [t(' while a weather alert is '), b(`${SEVERITY_NAME[trigger.min_severity]}${worse}`)];
+  }
+  return trigger.condition === 'raining' ? [t(' while '), b('it is raining')]
+    : [t(' when '), b(`rain is expected within ${trigger.within_min} min`), t(', or it is raining')];
+}
+
 /** "Plays Camera from 45 min before sunset to 15 min after." as bold/plain parts. `subjectName`
  * is the sensor's or the Apple TV's name; `apps` names a Now Playing trigger's apps. */
 export function readback(rule: Rule, sourceName: string, subjectName?: string, unit = '',
@@ -172,5 +191,12 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
         t(trig.apps.length ? '. Other apps don’t start it.' : '.'),
         t(` It keeps playing for ${trig.hold_after_min} min after it pauses, stops or switches app${capText(trig.max_min)}.`),
       ];
+    case 'weather': {
+      const clears = trig.condition === 'alert' ? 'the alert clears' : 'the rain stops';
+      return [
+        ...head, ...weatherReadback(trig), ...hours,
+        t(`. It keeps playing for ${trig.hold_after_min} min after ${clears}${capText(trig.max_min)}.`),
+      ];
+    }
   }
 }

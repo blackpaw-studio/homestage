@@ -9,7 +9,7 @@ import { CropImage, Icon } from './ui';
 
 type IconName = keyof typeof Icon;
 const TRIGGER_ICON: Readonly<Record<TriggerType | 'manual', IconName>> = {
-  sun: 'sun', schedule: 'calendar', ha_state: 'sensor', now_playing: 'nowPlaying', manual: 'hand',
+  sun: 'sun', schedule: 'calendar', ha_state: 'sensor', now_playing: 'nowPlaying', weather: 'cloudRain', manual: 'hand',
 };
 
 export function RouteLine({ route, quiet = false }: { readonly route: RouteView; readonly quiet?: boolean }) {

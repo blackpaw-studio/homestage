@@ -4,7 +4,7 @@ import logging
 from dataclasses import replace
 
 from director.activities.model import Activity
-from director.nws.fetch import NwsFetchFailed, NwsReply
+from director.nws.fetch import NwsFetchFailed, NwsReply, coverage
 from director.nws.seed import seed_weather_alerts
 from director.settings import MAX_ACTIVITIES, from_config
 from director.settings_store import SettingsStore
@@ -130,3 +130,8 @@ async def test_a_read_only_store_is_never_written_and_the_seed_skips_with_one_in
     await rig.seed()
     assert (tmp_path / "settings.json").read_text() == content and rig.saved == 0 and rig.fetch.calls == []
     assert len([r for r in caplog.records if r.name == "director.nws.seed"]) == 1
+
+
+def test_only_200_and_404_answer_whether_the_nws_covers_a_point():
+    assert (coverage(200), coverage(404)) == (True, False)
+    assert [coverage(status) for status in (301, 429, 500, 503)] == [None] * 4

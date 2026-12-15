@@ -6,7 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from types import MappingProxyType
+
 from director.config import RetryConfig
+from director.ha import EntityData
 from director.end_reason import EndReason
 from director.evaluator import Suppression
 from director.remuxer import CardParams, CompositeParams, HoldParams, RemuxStartFailed
@@ -14,6 +17,7 @@ from director.rules import Card, CardField, CardSource, NowPlaying, NowPlayingSo
 from director.runner import NoSource, Runner, UnknownSource
 from director.sender import CredentialsRejected, DeviceUnreachable, ReceiverBusy
 from director.settings import EffectiveSettings
+from director.weather_rules import WeatherReaders
 from director.state_store import Persisted, StateStore
 from tests.fakes import FakeClock, FakeRemuxerFactory, FakeSender, FakeSettings, FakeSplicer, FakeSun, settle
 
@@ -86,6 +90,26 @@ class FakeNowPlaying:
 
 
 
+class FakeWeather:
+    """The built-in weather sources' entities; `set_alerts` wakes the runner like a poller announce does."""
+
+    def __init__(self) -> None:
+        self.alerts = None
+        self.rain = None
+        self.covered = None
+        self.on_change = lambda: None
+
+    def readers(self) -> WeatherReaders:
+        return WeatherReaders(lambda: self.alerts, lambda: self.rain, lambda: self.covered)
+
+    def set_alerts(self, *severities: str, ends=None) -> None:
+        items = [{"id": f"a{i}", "event": "Flood Warning", "severity": severity, "headline": "h", "onset": None,
+                  "ends": None if ends is None else ends.isoformat(), "sent": None}
+                 for i, severity in enumerate(severities)]
+        self.alerts = EntityData(str(len(items)), MappingProxyType({"alerts": items}))
+        self.on_change()
+
+
 class Harness:
     """A runner on fakes. `outcomes` scripts the per-source remuxers in the order they are made:
     None starts at once, an exception fails the start, "hang" waits (see FakeSourceRemuxer)."""
@@ -99,11 +123,13 @@ class Harness:
         self.settings = FakeSettings(value or settings())
         self.ha = FakeHaStates()
         self.now_playing = FakeNowPlaying()
+        self.weather = FakeWeather()
         self.zone = NY  # tests reassign it (and sun.tz) to move the home
         self.sun = FakeSun(NY)
         self.runner = Runner(lambda: self.zone, self.sender, self.factory, self.splicer, self.store, self.clock,
                              self.settings, self.sun, self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
-                             now_playing=self.now_playing)
+                             now_playing=self.now_playing, weather=self.weather.readers())
+        self.weather.on_change = self.runner.weather_changed
         self.ha.on_change = self.runner.ha_changed
         self.now_playing.on_change = self.runner.now_playing_changed
         self.task: asyncio.Task | None = None
@@ -849,3 +875,59 @@ async def test_a_skip_saved_before_a_zone_change_keeps_its_instant_and_a_new_ski
         await h.runner.skip_today()
         assert h.status()["skip_until"] == datetime.combine(SAT, time(0), tzinfo=DEN)
 
+
+
+# ---- weather rules -------------------------------------------------------------------------------------
+
+STORM = rule("storm", {"type": "weather", "condition": "alert", "min_severity": "severe", "hold_after_min": 5,
+                       "max_min": None}, source_id="sky")
+
+
+async def test_a_weather_rule_plays_within_one_tick_of_an_alert_arriving_and_is_released_after_the_hold(tmp_path):
+    async with Harness(tmp_path, value=settings(STORM)) as h:
+        assert h.state == "idle"
+        h.weather.set_alerts("Severe")
+        await settle()
+        assert h.playing == ("storm", "sky")
+        assert h.status()["current"]["until_kind"] == "sensor"
+        h.weather.set_alerts()  # the alert clears
+        await h.clock.advance(1)
+        assert h.status()["current"]["until_kind"] == "hold"
+        await h.clock.advance(5 * 60 + 1)
+        assert h.state == "idle"
+
+
+async def test_a_weather_rule_ignores_an_alert_below_its_floor(tmp_path):
+    async with Harness(tmp_path, value=settings(STORM)) as h:
+        h.weather.set_alerts("Moderate", "Minor")
+        await settle()
+        assert h.state == "idle"
+
+
+async def test_the_cap_ends_a_weather_rule_even_while_the_alert_stays(tmp_path):
+    capped = rule("storm", {"type": "weather", "condition": "alert", "max_min": 30}, source_id="sky")
+    async with Harness(tmp_path, value=settings(capped)) as h:
+        h.weather.set_alerts("Extreme")
+        await settle()
+        assert h.playing == ("storm", "sky")
+        assert h.status()["current"]["max_until"] == at(FRI, 12, 30)
+        await h.clock.advance_to(at(FRI, 12, 30))
+        assert h.state == "idle"
+
+
+async def test_a_weather_rule_works_with_home_assistant_disconnected(tmp_path):
+    async with Harness(tmp_path, value=settings(STORM)) as h:
+        h.ha.connected = False
+        h.weather.set_alerts("Severe")
+        await settle()
+        assert h.playing == ("storm", "sky") and h.status()["ha"] == "disconnected"
+
+
+async def test_status_reports_whether_each_built_in_source_is_ready(tmp_path):
+    async with Harness(tmp_path, value=settings(STORM)) as h:
+        assert h.status()["weather"] == {"alerts": "waiting", "rain": "waiting"}
+        h.weather.covered = False
+        assert h.status()["weather"]["alerts"] == "not_covered"
+        h.weather.covered = True
+        h.weather.set_alerts()
+        assert h.status()["weather"]["alerts"] == "ok"

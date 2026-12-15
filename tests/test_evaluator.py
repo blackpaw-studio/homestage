@@ -552,3 +552,52 @@ def test_an_untitled_ha_player_does_not_match():
     titled = EntityData("playing", {**untitled.attributes, "media_title": "Tidewater"})
     state, _ = reduce(state, to_event(HA_PLAYER, titled, True, at(FRI, 20)), {})
     assert ha_matches(ha_np_trigger(("Spotify",)), state)
+
+
+# ---- weather (the shared held-trigger path) ------------------------------------------------------------
+
+
+def weather_trigger(hold=5, max_min=None):
+    return {"type": "weather", "condition": "alert", "min_severity": "severe",
+            "hold_after_min": hold, "max_min": max_min}
+
+
+def weather_feed(rules, steps, history=None):
+    """Run advance_held over [(now, matches)] with the weather callable answering `matches`."""
+    history = {} if history is None else history
+    for now, wet in steps:
+        history = advance_held(history, rules, held_matches({}, False, {}, lambda _trigger: wet), now)
+    return history
+
+
+def test_a_weather_trigger_is_decided_by_the_weather_callable_whether_or_not_home_assistant_is_connected():
+    rule = mk("storm", weather_trigger())
+    seen = []
+    matches = held_matches({}, False, {}, lambda trigger: seen.append(trigger) or True)
+    assert matches(rule.trigger) is True and seen == [rule.trigger]
+    assert held_matches({}, True, {})(rule.trigger) is False  # no weather source wired: never matches
+
+
+def test_a_weather_rule_holds_after_it_clears_then_ends():
+    rule = mk("storm", weather_trigger(hold=5), source_id="sky")
+    t0, clear = at(FRI, 20), at(FRI, 20, 10)
+    history = weather_feed([rule], [(t0, True), (clear, False)])
+    i = inputs(rule, ha_history=history)
+    held = desired(clear + timedelta(minutes=4), i)
+    assert held.start == t0 and held.until == clear + timedelta(minutes=5)
+    assert next_wake(clear, i) == clear + timedelta(minutes=5)
+    assert desired(clear + timedelta(minutes=5), i) is None
+
+
+def test_a_weather_rule_is_capped_by_max_min_and_waits_for_a_clear():
+    rule = mk("storm", weather_trigger(hold=5, max_min=30))
+    t0 = at(FRI, 20)
+    history = weather_feed([rule], [(t0, True)])
+    assert desired(t0 + timedelta(minutes=29), inputs(rule, ha_history=history)).until == t0 + timedelta(minutes=30)
+    history = weather_feed([rule], [(t0 + timedelta(minutes=30), True)], history)
+    assert desired(t0 + timedelta(minutes=30), inputs(rule, ha_history=history)) is None
+
+
+def test_a_weather_rule_waits_on_its_source_in_the_outlook():
+    rule = mk("storm", weather_trigger())
+    assert [(o.rule_id, o.at) for o in rule_outlook(at(FRI, 12), inputs(rule))] == [("storm", None)]

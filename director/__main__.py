@@ -80,6 +80,7 @@ from director.receiver_setup import ReceiverSetup
 from director import receiver_store
 from director.remuxer import Remuxer
 from director.runner import Runner
+from director.weather_rules import WeatherReaders, wants
 from director.sender import CLIENT_NAME_ENV, Sender, SenderConfigError, check_environment
 from director.settings_store import SettingsStore
 from director.snapshot import FrameGrabber, SnapshotCache
@@ -387,13 +388,12 @@ def build_services(
                                   on_app=lambda bundle_id: icons.prefetch([bundle_id]))
     hub = NowPlayingHub(now_playing, ha_now_playing)
     weather = nws_fetch or http_nws_fetch(http, version)
-    alerts = NwsAlerts(weather, clock, location,
-                       lambda: any(a.enabled and NWS_ALERTS in a.entities for a in settings.current().activities))
+    alerts = NwsAlerts(weather, clock, location, lambda: wants(settings.current(), NWS_ALERTS))
     weather_http = weather_get(http, version)
     pirate = pirate_fetch(weather_http)
     rain = RainNowcast(rain_fetch or open_meteo_fetch(weather_http), pirate, clock, location,
                        lambda: settings.current().weather,
-                       lambda: any(a.enabled and WEATHER_RAIN in a.entities for a in settings.current().activities))
+                       lambda: wants(settings.current(), WEATHER_RAIN))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain}, location=location)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
@@ -413,6 +413,8 @@ def build_services(
         ha=ha,
         configured=boot.runtime is not None,
         now_playing=hub,
+        weather=WeatherReaders(lambda: alerts.entity(NWS_ALERTS), lambda: rain.entity(WEATHER_RAIN),
+                               lambda: alerts.covered),
     )
     gate = PairingGate(clock)  # one pairing at a time: the receiver wizard or Add Apple TV
     setup = build_setup(cfg, boot, runner, slot, remuxer, clock, http, gate)
@@ -425,6 +427,8 @@ def build_services(
     install_ha_players(api_app, ha_now_playing)
     install_location(api_app, ha, geocode_fetch or http_geocode_fetch(http, version))
 
+    alerts.add_listener(lambda: runner.weather_changed())  # a new alert or rain forecast starts a rule at once
+    rain.add_listener(lambda: runner.weather_changed())
     location.add_listener(alerts.location_changed)
     location.add_listener(rain.location_changed)
 

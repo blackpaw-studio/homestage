@@ -14,6 +14,7 @@ from director.rules import (
     StreamSource,
     StreamSourcePatch,
     SunTrigger,
+    WeatherTrigger,
     slugify,
     source_to_dict,
 )
@@ -629,3 +630,74 @@ def test_a_default_clock_is_left_out_of_the_saved_shape(kind):
 def test_a_clock_that_is_not_a_boolean_is_rejected():
     with pytest.raises(ValidationError):
         SOURCE_PATCH.validate_python({**CARD_SOURCE, "clock": "no"})
+
+
+# ---- weather trigger ------------------------------------------------------------------------
+
+ALERT = {"type": "weather", "condition": "alert", "min_severity": "extreme", "hold_after_min": 10, "max_min": 90}
+RAIN_WITHIN = {"type": "weather", "condition": "rain_within", "within_min": 45, "hold_after_min": 0, "max_min": None}
+RAINING = {"type": "weather", "condition": "raining", "hold_after_min": 5, "max_min": None}
+
+
+@pytest.mark.parametrize("trigger", [ALERT, RAIN_WITHIN, RAINING])
+def test_a_weather_trigger_parses_and_round_trips_with_only_its_own_fields(trigger):
+    from director.rules import Rule, rule_to_dict
+
+    patch = RulePatch.model_validate(rule(trigger))
+    assert isinstance(patch.trigger, WeatherTrigger)
+    saved = Rule(id="r", **patch.model_dump(exclude={"id"}, round_trip=True))
+    assert rule_to_dict(saved)["trigger"] == trigger
+
+
+def test_each_condition_fills_in_only_the_default_it_uses():
+    alert = RulePatch.model_validate(rule({"type": "weather", "condition": "alert"})).trigger
+    within = RulePatch.model_validate(rule({"type": "weather", "condition": "rain_within"})).trigger
+    raining = RulePatch.model_validate(rule({"type": "weather", "condition": "raining"})).trigger
+    assert (alert.min_severity, alert.within_min) == ("severe", None)
+    assert (within.min_severity, within.within_min) == (None, 30)
+    assert (raining.min_severity, raining.within_min) == (None, None)
+    assert alert.hold_after_min == 5 and alert.max_min is None
+
+
+@pytest.mark.parametrize("omitted, explicit", [
+    ({"type": "weather", "condition": "alert"},
+     {"type": "weather", "condition": "alert", "min_severity": "severe", "hold_after_min": 5, "max_min": None}),
+    ({"type": "weather", "condition": "rain_within"},
+     {"type": "weather", "condition": "rain_within", "within_min": 30, "hold_after_min": 5}),
+])
+def test_the_omitted_and_the_explicit_form_are_the_same_trigger_so_they_share_a_history_key(omitted, explicit):
+    a = RulePatch.model_validate(rule(omitted)).trigger
+    b = RulePatch.model_validate(rule(explicit)).trigger
+    assert a == b and hash(a) == hash(b)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "field"),
+    [
+        ({**ALERT, "within_min": 30}, "within_min"),
+        ({**RAINING, "min_severity": "severe"}, "min_severity"),
+        ({**RAINING, "within_min": 30}, "within_min"),
+        ({**RAIN_WITHIN, "min_severity": "severe"}, "min_severity"),
+        ({**RAIN_WITHIN, "within_min": 4}, "within_min"),
+        ({**RAIN_WITHIN, "within_min": 61}, "within_min"),
+        ({**RAIN_WITHIN, "within_min": 30.0}, "within_min"),
+        ({**ALERT, "min_severity": "minor"}, "min_severity"),
+        ({**ALERT, "min_severity": "Severe"}, "min_severity"),
+        ({**ALERT, "hold_after_min": 121}, "hold_after_min"),
+        ({**ALERT, "hold_after_min": -1}, "hold_after_min"),
+        ({**ALERT, "max_min": 0}, "max_min"),
+        ({**ALERT, "max_min": 721}, "max_min"),
+        ({"type": "weather", "condition": "snowing"}, "condition"),
+        ({"type": "weather"}, "condition"),
+        ({**ALERT, "extra": 1}, "extra"),
+    ],
+)
+def test_invalid_weather_triggers_are_rejected_at_the_offending_field(trigger, field):
+    with pytest.raises(ValidationError) as exc:
+        RulePatch.model_validate(rule(trigger))
+    assert any(err["loc"][-1] == field for err in exc.value.errors()), exc.value.errors()
+
+
+@pytest.mark.parametrize("within", [5, 60])
+def test_the_rain_window_bounds_are_inclusive(within):
+    assert RulePatch.model_validate(rule({**RAIN_WITHIN, "within_min": within})).trigger.within_min == within

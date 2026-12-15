@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { HaStateTrigger, NowPlayingTrigger, SunDay } from './api';
-import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf } from './ruleFoot';
+import type { HaStateTrigger, NowPlayingTrigger, SunDay, WeatherTrigger } from './api';
+import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from './ruleFoot';
 import type { TextPart } from './ruleText';
 
 const plain = (parts: readonly TextPart[]) => parts.map((p) => (p.bold ? `**${p.text}**` : p.text)).join('');
@@ -92,5 +92,29 @@ describe('nowPlayingFoot', () => {
       'Starts whenever Den plays anything. Ends 5 min after it pauses or stops, or 90 min after it started, whichever is first. '
       + 'After a 90-min cutoff it waits for Den to stop playing before it can start again.',
     );
+  });
+});
+
+
+describe('weather rule footer and source note', () => {
+  const trigger = (over: object): WeatherTrigger =>
+    ({ type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null, ...over }) as WeatherTrigger;
+
+  it('weatherFoot says when it starts and ends', () => {
+    expect(plain(weatherFoot(trigger({})))).toBe('Starts when an NWS alert of **Severe** or worse is active. Ends 5 min after the alert clears.');
+    expect(plain(weatherFoot(trigger({ min_severity: 'extreme', hold_after_min: 0 })))).toContain('**Extreme** alert is active. Ends as soon as the alert clears.');
+    expect(plain(weatherFoot(trigger({ condition: 'raining', min_severity: undefined, max_min: 45 }))))
+      .toBe('Starts when it is raining. Ends 5 min after the rain stops, or 45 min after it started, whichever is first. After a 45-min cutoff it waits for the rain to stop before it can start again.');
+    expect(plain(weatherFoot(trigger({ condition: 'rain_within', min_severity: undefined, within_min: 30 }))))
+      .toBe('Starts when rain is expected within **30 min**, or it is already raining. Ends 5 min after the rain stops.');
+  });
+
+  it('the source note names what is missing, and is silent when the data is there', () => {
+    const ok = { alerts: 'ok', rain: 'ok' } as const;
+    expect(weatherSourceNote(trigger({}), ok)).toBeNull();
+    expect(weatherSourceNote(trigger({}), { ...ok, alerts: 'not_covered' })).toBe('The NWS doesn’t cover this location, so this rule won’t match.');
+    expect(weatherSourceNote(trigger({}), { ...ok, alerts: 'waiting' })).toBe('No alert data yet.');
+    expect(weatherSourceNote(trigger({ condition: 'raining' }), { ...ok, rain: 'waiting' })).toBe('No rain data yet.');
+    expect(weatherSourceNote(trigger({ condition: 'rain_within', within_min: 30 }), { alerts: 'not_covered', rain: 'ok' })).toBeNull();
   });
 });

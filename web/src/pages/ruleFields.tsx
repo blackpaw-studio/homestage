@@ -3,11 +3,15 @@
 import { useState } from 'preact/hooks';
 import type {
   ActiveHours, Api, Day, HaEntity, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SunDay, SunEvent, SunTrigger,
+  WeatherCondition, WeatherSeverity, WeatherTrigger,
 } from '../api';
 import { EntityPicker } from '../components/EntityPicker';
 import { Track } from '../components/Track';
 import type { FieldErrors } from '../formRules';
-import { MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, matchKind, setMatch, type MatchKind } from '../ruleForm';
+import {
+  DEFAULT_WITHIN_MIN, MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_WITHIN_MIN, MIN_WITHIN_MIN, matchKind, setMatch,
+  setWeatherCondition, type MatchKind,
+} from '../ruleForm';
 import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
 import { NIGHT, nightWindows, onRail, sunTrack } from '../track';
 
@@ -220,7 +224,7 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
   );
 }
 
-export interface HeldRowsProps<T extends HaStateTrigger | NowPlayingTrigger> {
+export interface HeldRowsProps<T extends HaStateTrigger | NowPlayingTrigger | WeatherTrigger> {
   readonly trigger: T;
   readonly errors: FieldErrors;
   readonly onChange: (t: T) => void;
@@ -230,7 +234,7 @@ export interface HeldRowsProps<T extends HaStateTrigger | NowPlayingTrigger> {
 }
 
 /** Hold and cap: shared by the triggers that keep playing after they stop matching. */
-export function HeldRows<T extends HaStateTrigger | NowPlayingTrigger>({ trigger, errors, onChange, holdLabel, holdHint, capHint }: HeldRowsProps<T>) {
+export function HeldRows<T extends HaStateTrigger | NowPlayingTrigger | WeatherTrigger>({ trigger, errors, onChange, holdLabel, holdHint, capHint }: HeldRowsProps<T>) {
   // A switched-off cap remembers its last value for when it comes back on.
   const [lastCap, setLastCap] = useState(trigger.max_min ?? DEFAULT_CAP_MIN);
   const capOn = trigger.max_min !== null;
@@ -264,6 +268,60 @@ export function HeldRows<T extends HaStateTrigger | NowPlayingTrigger>({ trigger
           </span>
         </span>
       </li>
+    </>
+  );
+}
+
+// ---- Weather -------------------------------------------------------------------------------
+
+const CONDITIONS: ReadonlyArray<readonly [WeatherCondition, string]> = [
+  ['alert', 'Weather alert active'], ['raining', 'Raining now'], ['rain_within', 'Rain expected within…'],
+];
+const SEVERITIES: ReadonlyArray<readonly [WeatherSeverity, string]> = [
+  ['moderate', 'Moderate or worse'], ['severe', 'Severe or worse'], ['extreme', 'Extreme only'],
+];
+
+export interface WeatherFieldsProps {
+  readonly trigger: WeatherTrigger;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: WeatherTrigger) => void;
+}
+
+export function WeatherFields({ trigger, errors, onChange }: WeatherFieldsProps) {
+  return (
+    <>
+      <li>
+        <label class="k" for="weather-condition">Starts when</label>
+        <select class="select" id="weather-condition" value={trigger.condition}
+          onChange={(e) => onChange(setWeatherCondition(trigger, e.currentTarget.value as WeatherCondition))}>
+          {CONDITIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </li>
+      {trigger.condition === 'alert' ? (
+        <li>
+          <label class="k" for="weather-severity">Severity</label>
+          <select class="select" id="weather-severity" value={trigger.min_severity}
+            onChange={(e) => onChange({ ...trigger, min_severity: e.currentTarget.value as WeatherSeverity })}>
+            {SEVERITIES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </li>
+      ) : null}
+      {trigger.condition === 'rain_within' ? (
+        <li>
+          <label class="k" for="weather-within">Within</label>
+          <span class="ctrl">
+            <span>
+              <input id="weather-within" type="number" inputmode="numeric" min={MIN_WITHIN_MIN} max={MAX_WITHIN_MIN}
+                value={shown(trigger.within_min ?? DEFAULT_WITHIN_MIN)} aria-invalid={has(errors, 'trigger.within_min') || undefined}
+                onInput={(e) => onChange({ ...trigger, within_min: num(e.currentTarget.value) })} />
+              <span class="unit">min</span>
+            </span>
+          </span>
+        </li>
+      ) : null}
+      <HeldRows trigger={trigger} errors={errors} onChange={onChange}
+        holdLabel="Keep playing after" holdHint={trigger.condition === 'alert' ? 'once the alert clears' : 'once the rain stops'}
+        capHint="even if it still matches" />
     </>
   );
 }

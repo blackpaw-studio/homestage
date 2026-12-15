@@ -52,7 +52,7 @@ MAX_ACTIVITIES = 10
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
 URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
-_TRIGGER_TAGS = frozenset({"sun", "schedule", "ha_state", "now_playing"})
+_TRIGGER_TAGS = frozenset({"sun", "schedule", "ha_state", "now_playing", "weather"})
 _SOURCE_TAGS = frozenset({"stream", "card", "now_playing"})
 UNKNOWN_APPLE_TV = "unknown Apple TV: add it in Settings first"
 

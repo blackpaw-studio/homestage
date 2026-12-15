@@ -132,6 +132,7 @@
   .atv-row .row-note { grid-column: 1 / -1; }
   .seg--4 { display: grid; grid-template-columns: 1fr 1fr; border-radius: 16px; }
   .seg--4 span { border-radius: 13px; }
+  .seg--4 label:last-child:nth-child(odd) { grid-column: 1 / -1; } /* an odd last choice (Weather) takes the whole row */
   .codes li { grid-template-columns: 28px minmax(0, 1fr); }
   .codes .codes__state { grid-column: 2; }
   .wz-actions:has(.skip-link) { flex-wrap: wrap; }

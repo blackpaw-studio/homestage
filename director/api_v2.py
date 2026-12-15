@@ -55,7 +55,7 @@ PICTURE_ENTITY_RE = re.compile(r"^(image|camera)\.[a-z0-9_]+$")
 STATUS_V2_FIELDS = (
     "enabled", "sunset_today", "sunset_tomorrow", "retry_at", "session_started_at",
     "last_show", "backoff_cause", "error_at", "current", "next", "ha", "skip_until",
-    "rules", "sun", "paused", "receiver",
+    "rules", "sun", "paused", "receiver", "weather",
 )
 
 

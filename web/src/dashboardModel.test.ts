@@ -39,7 +39,7 @@ const BASE: Status = {
   retry_at: null, session_started_at: null, last_show: null, backoff_cause: null, error_at: null,
   enabled: true, settings_version: 1, version: 'dev', current: null,
   next: { rule_id: 'golden-hour', rule_name: 'Golden hour', at: at('20:43') },
-  ha: 'connected', receiver: 'ready', skip_until: null, paused: { skip_until: null, suppressed: [] },
+  ha: 'connected', weather: { alerts: 'ok', rain: 'ok' }, receiver: 'ready', skip_until: null, paused: { skip_until: null, suppressed: [] },
   rules: [{ rule_id: 'golden-hour', at: at('20:43') }, { rule_id: 'nursery-noise', at: null }],
   sun: { today: sunDay('05'), tomorrow: sunDay('06') },
 };
@@ -341,5 +341,26 @@ describe('rotation', () => {
 
   it('a plain show keeps its own meta', () => {
     expect(view(GOLDEN_NOW, at('21:12')).meta).toBe('Started at 3:43 PM · no retries needed');
+  });
+});
+
+describe('a weather rule that plays', () => {
+  const STORM: Rule = {
+    id: 'storm', name: 'Storm', enabled: true, source_id: 'camera', active_hours: null,
+    trigger: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: 5, max_min: null },
+  };
+  const settings = { ...SETTINGS, rules: [STORM, ...SETTINGS.rules] };
+  const current = (until_kind: 'sensor' | 'hold'): CurrentShow => ({
+    rule_id: 'storm', rule_name: 'Storm', source_id: 'camera', source_name: 'Camera',
+    start: at('19:00'), until: null, until_kind, max_until: null,
+  });
+  const play = (until_kind: 'sensor' | 'hold') =>
+    derive({ state: 'playing', current: current(until_kind) }, at('19:40'), { settings });
+
+  it('never claims a sensor turned on', () => {
+    const matching = play('sensor');
+    expect(matching.hero.sub).toBe('Storm · while the weather matches');
+    expect(matching.meta).toBe('The weather matched at 2:00 PM and still does.');
+    expect(play('hold').meta).toBe('The weather stopped matching. The show plays out its hold.');
   });
 });
