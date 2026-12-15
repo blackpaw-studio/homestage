@@ -387,3 +387,24 @@ test('a weather rule needs no Home Assistant: it says the rain data is missing, 
     type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 5, max_min: null,
   });
 });
+
+// ---- sports rules ---------------------------------------------------------------------------
+
+test('a Team game is live rule needs a team, then saves it from the League and Team pickers', async ({ page }) => {
+  await page.goto('/#/rules/new');
+  await page.locator('#name').fill('Hawks game');
+  await page.getByRole('radio', { name: 'Team game is live' }).check();
+
+  await page.getByRole('button', { name: 'Save rule' }).click();
+  const team = page.getByLabel('Team', { exact: true });
+  await expect(team).toHaveAttribute('aria-invalid', 'true');
+  await expect(page).toHaveURL(/#\/rules\/new$/);
+
+  await page.getByLabel('League').selectOption('nba');
+  await team.selectOption({ label: 'Atlanta Hawks' });
+  await expect(page.locator('.readback__text')).toContainText('while Atlanta Hawks’ game is live');
+  await page.getByRole('button', { name: 'Save rule' }).click();
+
+  await expect(page).toHaveURL(/#\/rules$/);
+  expect(saved().rules.find((r) => r.name === 'Hawks game')?.trigger).toEqual({ type: 'sports', team: 'sports.nba_1' });
+});
