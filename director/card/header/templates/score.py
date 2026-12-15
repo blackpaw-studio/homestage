@@ -1,6 +1,6 @@
 """The score template: a Team Tracker sensor as a mirrored scorebug, `[crest] 3 · ● P2 / 12:41 · 2 [crest]`.
 
-Each end of the island takes a wash of its team's colour. The scores are the largest thing in it (76 px, 700,
+Each end of the island takes a wash of its team's colour. The scores are the largest thing in it (84 px, 700,
 tabular). With the clock on the island has no room for abbreviations, so the crests carry the teams; with the clock
 off `HAR` / `SUM` join them, the status sits on one line and the optional note shows below it in gold.
 """
@@ -22,7 +22,7 @@ from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import D, Logo, Prim, T
 from director.card.header.templates.forms import COMPACT_KEYLINE_ALPHA
 from director.card.header.tokens import (
-    C_GAP, C_LEAD, C_SCORE_PX, C_SYMBOL, EDGE, FOOTNOTE, HERO, LABEL, LINE_GAP, P_EDGE, RED, SECONDARY,
+    C_GAP, C_LEAD, C_SCORE_PX, C_SYMBOL, EDGE, FOOTNOTE, LABEL, LINE_GAP, P_EDGE, RED, SECONDARY,
 )
 from director.card.header.type import cap, ellipsize, measure, numeric, numeric_w
 from director.card.layout import GOLD
@@ -38,7 +38,9 @@ KEYLINE_ALPHA = 0.18
 NEUTRAL = "#8e8e93"
 MIN_LUMA = 0.12  # a team colour darker than this vanishes on the island's black
 MAX_SCORE = 999
-HERO_STEPS = (HERO, 64, 54)  # a three-digit score steps the numerals down until the row clears the status block
+# The score's own numeral steps (a tad above the shared HERO); a three-digit score steps down until the row clears
+# the status block.
+HERO_STEPS = (84, 70, 60)
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 

@@ -14,9 +14,9 @@ from director.activities.probe import Invalid, Valid, probe
 from director.card.header.paint import paint_header
 from director.card.header.shapes import D, Logo, P, T
 from director.card.header.source import ActivityHeader
-from director.card.header.templates.score import CREST_W
+from director.card.header.templates.score import CREST_W, HERO_STEPS, PAIR_HERO
 from director.card.header.templates import RENDERERS
-from director.card.header.tokens import EDGE, FOOTNOTE, FRAME, HERO, ISLAND_H, ISLAND_TOP, RESERVE
+from director.card.header.tokens import EDGE, FOOTNOTE, FRAME, ISLAND_H, ISLAND_TOP, RESERVE
 from director.card.layout import GOLD
 from director.ha import EntityData
 from tests.island_padding import insets
@@ -57,7 +57,7 @@ def test_the_scorebug_keeps_the_islands_padding_at_every_hour_with_the_clock_on_
 
 def test_a_score_of_one_and_a_score_of_eight_take_the_same_room() -> None:
     def digits(a, b) -> list[tuple[float, float]]:
-        return [(t.x, t.base) for t in texts(pose(team_score=a, opponent_score=b)) if t.px == HERO]
+        return [(t.x, t.base) for t in texts(pose(team_score=a, opponent_score=b)) if t.px == HERO_STEPS[0]]
 
     assert digits(1, 1) == digits(8, 8) == digits(1, 8) == digits(8, 1)
 
@@ -65,8 +65,8 @@ def test_a_score_of_one_and_a_score_of_eight_take_the_same_room() -> None:
 def test_scores_are_big_bold_and_tabular_so_a_digit_change_moves_nothing_else() -> None:
     one = pose(team_score=1, opponent_score=1)
     eight = pose(team_score=8, opponent_score=8)
-    assert [t.weight for t in texts(one) if t.px == HERO] == [700, 700]
-    rest = lambda p: [(t.s, t.x) for t in texts(p) if t.px != HERO]  # noqa: E731
+    assert [t.weight for t in texts(one) if t.px == HERO_STEPS[0]] == [700, 700]
+    rest = lambda p: [(t.s, t.x) for t in texts(p) if t.px != HERO_STEPS[0]]  # noqa: E731
     assert rest(one) == rest(eight)
 
 
@@ -278,7 +278,7 @@ def test_a_score_compact_is_crest_score_crest_then_the_score_alone_and_never_a_g
 
 def test_a_score_primary_needs_its_crests_scores_and_live_dot_and_shows_the_period_only_with_room() -> None:
     form = TEMPLATES["score"].pair(score_activity(), game(), AT, NY, NO_LOGOS)
-    side = CREST_W + 16 + numeric_w("3", 54, BOLD)
+    side = CREST_W + 16 + numeric_w("3", PAIR_HERO, BOLD)
     assert form.floor == form.need == 2 * (P_EDGE + side + SCORE_CLEAR) + LIVE_DOT
 
     def strings(w: float) -> list[str]:
