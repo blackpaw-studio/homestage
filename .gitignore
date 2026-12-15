@@ -4,3 +4,6 @@ secrets/
 __pycache__/
 .shots-data/
 .shots-data-setup/
+docs/specs/
+docs/plans/
+.impeccable/
