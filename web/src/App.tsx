@@ -1,5 +1,7 @@
+import { Fragment } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createApi } from './api';
+import { GallerySheet } from './components/GallerySheet';
 import { SetupBanner } from './components/ReceiverGroup';
 import { TopBar, sectionOf } from './components/TopBar';
 import { Button, Notice } from './components/ui';
@@ -51,6 +53,19 @@ export function App() {
   const committed = useRef(currentHash());
   const [loc, setLoc] = useState<AppLocation>(() => parseHash(committed.current));
   const [pending, setPending] = useState<string | null>(null);
+  // The setup gallery sheet: opened by a button (remembering whether the page behind has unsaved edits) or by #/gallery.
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryUnsaved, setGalleryUnsaved] = useState(false);
+  // Bumped after a gallery add so the page behind remounts and shows it.
+  const [refreshKey, setRefreshKey] = useState(0);
+  const openGallery = useCallback(() => {
+    setGalleryUnsaved(dirty.current);
+    setGalleryOpen(true);
+  }, []);
+  const closeGallery = useCallback(() => {
+    setGalleryOpen(false);
+    if (parseHash(currentHash()).page === 'gallery') location.replace('#/');
+  }, []);
   const onDirtyChange = useCallback((value: boolean) => {
     dirty.current = value;
   }, []);
@@ -105,14 +120,14 @@ export function App() {
     const common = { api, status, frames, now };
     const editor = { ...common, loaded: data, onSaved: store.replace, onDirtyChange, go };
     switch (loc.page) {
-      case 'rules': return <RulesPage {...common} loaded={data} entities={entities} onSaved={store.replace} reload={store.reload} />;
+      case 'rules': return <RulesPage {...common} openGallery={openGallery} loaded={data} entities={entities} onSaved={store.replace} reload={store.reload} />;
       case 'rule': return <RuleEditor key={loc.id} {...editor} id={loc.id} entities={entities} appleTvs={devices ?? null} />;
-      case 'activities': return <ActivitiesPage {...editor} entities={entities} />;
-      case 'sources': return <SourcesPage {...common} loaded={data} onSaved={store.replace} reload={store.reload} go={go} appleTvs={devices ?? []} entities={entities} />;
+      case 'activities': return <ActivitiesPage {...editor} openGallery={openGallery} entities={entities} />;
+      case 'sources': return <SourcesPage {...common} openGallery={openGallery} loaded={data} onSaved={store.replace} reload={store.reload} go={go} appleTvs={devices ?? []} entities={entities} />;
       case 'source': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={loc.appleTv ?? null} appleTvs={devices ?? null} />;
       case 'source-crop': return <SourceEditor key={loc.id} {...editor} id={loc.id} appleTv={null} appleTvs={devices ?? null} />;
       case 'settings': return <SettingsPage {...editor} receiver={receiver} appleTvs={appleTvs} />;
-      default: return <Dashboard {...common} settings={data} entities={entities} refresh={refresh} receiverManaged={receiver?.managed_by_config ?? true} appleTvs={devices ?? []} />;
+      default: return <Dashboard {...common} openGallery={openGallery} settings={data} entities={entities} refresh={refresh} receiverManaged={receiver?.managed_by_config ?? true} appleTvs={devices ?? []} />;
     }
   };
 
@@ -141,7 +156,7 @@ export function App() {
   return (
     <>
       <TopBar section={sectionOf(loc)} deviceName={unconfigured ? null : info?.device_name ?? 'HomeView'} deviceIp={info?.device_ip ?? null} />
-      <main class="page">
+      <main class="page" tabIndex={-1}>
         {unconfigured ? <SetupBanner /> : null}
         {pending ? (
           <Notice
@@ -157,8 +172,12 @@ export function App() {
             You have edits that haven’t been saved.
           </Notice>
         ) : null}
-        {page()}
+        <Fragment key={refreshKey}>{page()}</Fragment>
       </main>
+      {data ? (
+        <GallerySheet open={galleryOpen || loc.page === 'gallery'} api={api} loaded={data} appleTvs={devices ?? []}
+          onSaved={store.replace} onAdded={() => setRefreshKey((k) => k + 1)} onClose={closeGallery} unsaved={galleryUnsaved} />
+      ) : null}
     </>
   );
 }

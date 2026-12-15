@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { snapshotUrl, type AppleTv, type HaEntity, type RulesSettingsResponse, type Source } from '../api';
 import { NowLine } from '../components/AppleTv';
-import { RouteLine, Thumb, Tile } from '../components/v3';
+import { GalleryButton, RouteLine, Thumb, Tile } from '../components/v3';
 import { Button, CropImage, Icon, Notice, Pill } from '../components/ui';
 import { deriveDashboard, pausedLines, type DashboardView } from '../dashboardModel';
 import { fullHeight } from '../crop/math';
@@ -18,11 +18,12 @@ export interface DashboardProps extends PageCommon {
   readonly receiverManaged: boolean;
   /** GET /api/apple-tvs, polled with the status. */
   readonly appleTvs: readonly AppleTv[];
+  readonly openGallery: () => void;
 }
 
 type Action = 'play' | 'stop' | 'skip' | 'resume';
 
-export function Dashboard({ api, status, frames, now, settings, entities, refresh, receiverManaged, appleTvs }: DashboardProps) {
+export function Dashboard({ api, status, frames, now, settings, entities, refresh, receiverManaged, appleTvs, openGallery }: DashboardProps) {
   const [busy, setBusy] = useState<Action | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const entityNames = Object.fromEntries(Object.values(entities).map((e) => [e.entity_id, e.name]));
@@ -63,6 +64,7 @@ export function Dashboard({ api, status, frames, now, settings, entities, refres
       <Hero view={view} settings={settings} frames={frames} now={now} />
       <div class="dash__side">
         <StatusCard
+          openGallery={openGallery}
           view={view}
           settings={settings}
           frames={frames}
@@ -144,9 +146,10 @@ interface StatusCardProps {
   readonly onPlay: (sourceId: string) => void;
   readonly onStop: () => void;
   readonly onSkip: () => void;
+  readonly openGallery: () => void;
 }
 
-function StatusCard({ view, settings, frames, busy, error, playingSourceId, onPlay, onStop, onSkip }: StatusCardProps) {
+function StatusCard({ view, settings, frames, busy, error, playingSourceId, onPlay, onStop, onSkip, openGallery }: StatusCardProps) {
   const { controls } = view;
   const meta = view.metaLinksToSettings
     ? <>Rules won’t start until they’re back on in <a href="#/settings">Settings</a>. Play now still works.</>
@@ -187,6 +190,7 @@ function StatusCard({ view, settings, frames, busy, error, playingSourceId, onPl
         />
         {controls.stop ? <Button label="Stop" icon="stop" primary={controls.stopPrimary} disabled={busy !== null} busy={busy === 'stop'} onClick={onStop} /> : null}
         {controls.skip ? <Button label="Skip today" icon="skip" disabled={busy !== null} busy={busy === 'skip'} onClick={onSkip} /> : null}
+        <GalleryButton onOpen={openGallery} />
       </div>
     </section>
   );

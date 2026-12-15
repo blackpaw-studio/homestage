@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HaEntity, Rule, RulesSettingsResponse } from '../api';
 import { useTeamNames } from '../hooks';
 import { Icon, Notice } from '../components/ui';
-import { ListHead, RouteLine, Tile } from '../components/v3';
+import { GalleryButton, ListHead, RouteLine, Tile } from '../components/v3';
 import { MAX_RULES, isRotate } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { hoursText, triggerSummary } from '../ruleText';
@@ -15,6 +15,7 @@ export interface RulesPageProps extends PageCommon {
   readonly entities: Readonly<Record<string, HaEntity>>;
   readonly onSaved: (next: RulesSettingsResponse) => void;
   readonly reload: () => Promise<void>;
+  readonly openGallery: () => void;
 }
 
 type Banner = { readonly kind: 'conflict' } | { readonly kind: 'error'; readonly message: string } | null;
@@ -22,7 +23,7 @@ interface Drag { readonly from: number; readonly over: number | null }
 
 const nameOf = (r: Rule | undefined) => r?.name ?? 'This rule';
 
-export function RulesPage({ api, status, now, loaded, entities, onSaved }: RulesPageProps) {
+export function RulesPage({ api, status, now, loaded, entities, onSaved, openGallery }: RulesPageProps) {
   // What the list shows: the saved rules with every queued change applied on top, so controls
   // move at once. A change leaves `pending` when its save lands; a failure clears the rest.
   const teamNames = useTeamNames(api, loaded.settings.rules);
@@ -126,9 +127,14 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved }: Rules
   })();
 
   const full = rules.length >= MAX_RULES;
-  const add = full
-    ? <span class="btn btn--primary" aria-disabled="true" title={`You’ve reached ${MAX_RULES} rules.`}>{Icon.plus()}Add rule</span>
-    : <a class="btn btn--primary" href="#/rules/new">{Icon.plus()}Add rule</a>;
+  const add = (
+    <div class="btn-row">
+      <GalleryButton onOpen={openGallery} />
+      {full
+        ? <span class="btn btn--primary" aria-disabled="true" title={`You’ve reached ${MAX_RULES} rules.`}>{Icon.plus()}Add rule</span>
+        : <a class="btn btn--primary" href="#/rules/new">{Icon.plus()}Add rule</a>}
+    </div>
+  );
   const sourceName = (id: string) => loaded.settings.sources.find((s) => s.id === id)?.name ?? id;
   const haRules = rules.filter((r) => r.trigger.type === 'ha_state' && r.enabled);
 
@@ -156,6 +162,7 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved }: Rules
           <h2>No rules yet</h2>
           <p>A rule says when to play which source: around sunset, on a schedule, or while a Home Assistant sensor is on. Until you add one, the HomeView only shows what you start with Play now.</p>
           <a class="btn btn--primary" href="#/rules/new">{Icon.plus()}Add rule</a>
+          <button class="btn btn--small" type="button" onClick={openGallery}>or start from the gallery</button>
         </div>
       ) : (
         <section class="group" aria-labelledby="rules-label">
