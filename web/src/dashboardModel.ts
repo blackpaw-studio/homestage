@@ -92,7 +92,7 @@ function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
     const cap = cur.max_until ? ` · ${clockOrDay(cur.max_until, c)} at the latest` : '';
     return {
       text: rule.trigger.condition === 'alert' ? 'Until the alert ends' : 'Until the rain stops',
-      small: `· then ${rule.trigger.hold_after_min} min hold${cap}`,
+      small: rule.trigger.hold_after_min > 0 ? `· then ${rule.trigger.hold_after_min} min hold${cap}` : cap.trim() || null,
     };
   }
   return cur.until ? { text: `Until ${clockOrDay(cur.until, c)}`, small: null } : null;
@@ -126,7 +126,9 @@ const HA_DETAIL: Readonly<Record<Status['ha'], DashboardView['details']['ha']>> 
  * rule whose Apple TV can still match. */
 function canWait(r: Rule, s: Status, c: DashContext): boolean {
   if (r.trigger.type === 'ha_state') return s.ha === 'connected';
-  if (r.trigger.type === 'weather') return r.trigger.condition !== 'alert' || s.weather.alerts !== 'not_covered';
+  if (r.trigger.type === 'weather') {
+    return r.trigger.condition === 'alert' ? s.weather.alerts !== 'not_covered' : s.weather.rain === 'ok';
+  }
   return r.trigger.type === 'now_playing' && appleTvOf(c, r.trigger.device_id ?? '')?.status !== 'needs_repair';
 }
 
@@ -144,7 +146,10 @@ const appsIn = (t: NowPlayingTrigger, c: DashContext): string =>
 const nextTimed = (s: Status) => (s.next?.at ? s.next : null);
 
 function weatherWhen(t: WeatherTrigger): string {
-  if (t.condition === 'alert') return `a ${SEVERITY_NAME[t.min_severity].toLowerCase()} alert is issued`;
+  if (t.condition === 'alert') {
+    const name = SEVERITY_NAME[t.min_severity];
+    return t.min_severity === 'extreme' ? `an ${name} alert is issued` : `a ${name}-or-worse alert is issued`;
+  }
   return t.condition === 'raining' ? 'it starts raining' : `rain is due within ${t.within_min} min`;
 }
 
@@ -176,10 +181,16 @@ function idleBody(s: Status, c: DashContext): Body {
   const timedPhrase = timed?.at ? `${timed.rule_name} ${fmtAtDay(timed.at, c.now, c.tz)}` : null;
   const dismissed = dismissedToday(s, c);
   const haDown = s.ha === 'disconnected' && s.rules.some((r) => findRule(c.settings, r.rule_id)?.trigger.type === 'ha_state');
+  const rainRules = c.settings.rules.filter((r) => r.enabled && r.trigger.type === 'weather' && r.trigger.condition !== 'alert');
+  const rainDown = s.weather.rain !== 'ok' && s.rules.some((r) => rainRules.some((x) => x.id === r.rule_id));
   const notice = haDown ? {
     tone: 'error' as const,
     title: 'Home Assistant is disconnected',
     body: `${c.settings.rules.filter((r) => r.enabled && r.trigger.type === 'ha_state').map((r) => r.name).join(', ')} can’t start until it reconnects. The director retries on its own.`,
+  } : rainDown ? {
+    tone: 'error' as const,
+    title: 'No rain data right now',
+    body: `${rainRules.map((r) => r.name).join(', ')} can’t start until the rain forecast is back. The director retries on its own.`,
   } : null;
   if (dismissed) {
     const rule = findRule(c.settings, dismissed.rule_id);
