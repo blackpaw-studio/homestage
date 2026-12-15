@@ -17,13 +17,15 @@ export interface SheetProps {
   readonly busy?: boolean;
   /** Where focus goes on close when the opener has left the page (a page that remounts behind the sheet). */
   readonly returnTo?: string;
+  /** Shows a back arrow before the title (a sheet with pages): it returns to the page before. */
+  readonly onBack?: () => void;
 }
 
 const focusablesIn = (panel: HTMLElement): HTMLElement[] =>
   [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) =>
     !el.hasAttribute('disabled') && el.tabIndex >= 0 && el.getClientRects().length > 0);
 
-export function Sheet({ open, title, onClose, children, busy = false, returnTo }: SheetProps) {
+export function Sheet({ open, title, onClose, children, busy = false, returnTo, onBack }: SheetProps) {
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -41,7 +43,9 @@ export function Sheet({ open, title, onClose, children, busy = false, returnTo }
     const host = root.current;
     const dialog = panel.current;
     if (!open || !host || !dialog) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Nothing focused (a deep link opens it) leaves no opener: focus then goes to <main>, not back to <body>.
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active !== document.body ? active : null;
 
     const behind = [...(host.parentElement?.children ?? [])].filter((el): el is HTMLElement => el !== host && el instanceof HTMLElement);
     const wasInert = behind.map((el) => el.inert);
@@ -49,7 +53,9 @@ export function Sheet({ open, title, onClose, children, busy = false, returnTo }
     const scroll = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    (focusablesIn(dialog).find((el) => el !== closeButton.current) ?? closeButton.current)?.focus();
+    const body = dialog.querySelector<HTMLElement>('.sheet__body');
+    const first = body ? focusablesIn(body)[0] : undefined;
+    (first ?? closeButton.current)?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -69,9 +75,9 @@ export function Sheet({ open, title, onClose, children, busy = false, returnTo }
       document.removeEventListener('keydown', onKey, true);
       behind.forEach((el, i) => { el.inert = wasInert[i] ?? false; });
       document.body.style.overflow = scroll;
-      const back = opener?.isConnected ? opener
-        : (fallback.current ? document.querySelector<HTMLElement>(fallback.current) : null) ?? document.querySelector<HTMLElement>('main');
-      back?.focus();
+      const gone = opener !== null && !opener.isConnected;
+      const moved = gone && fallback.current ? document.querySelector<HTMLElement>(fallback.current) : null;
+      (opener?.isConnected ? opener : moved ?? document.querySelector<HTMLElement>('main'))?.focus();
     };
   }, [open]);
 
@@ -86,6 +92,7 @@ export function Sheet({ open, title, onClose, children, busy = false, returnTo }
       <div class="sheet-backdrop" ref={backdrop} />
       <div class="sheet" ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy || undefined} tabIndex={-1}>
         <header class="sheet__head">
+          {onBack ? <button class="icon-btn" type="button" aria-label="Back" onClick={onBack}>{Icon.back()}</button> : null}
           <h2 id={titleId}>{title}</h2>
           <button class="icon-btn" type="button" aria-label="Close" ref={closeButton} onClick={() => close.current()}>{Icon.x()}</button>
         </header>

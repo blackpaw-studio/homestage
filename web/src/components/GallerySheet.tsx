@@ -1,19 +1,21 @@
-// The setup gallery: a sheet of ready-made cards and rules. Each recipe is built by gallery.ts and saved through the
-// same whole-settings PUT as the editors, so server validation and version conflicts behave the same way.
-import { useEffect, useMemo, useState } from 'preact/hooks';
+// The setup gallery: a sheet that opens on a grid of six topics; a tile slides to that topic's page, where one Add saves
+// the card and its optional rule together. Saving is the same whole-settings PUT as the editors use, so server
+// validation and version conflicts behave the same way.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Api, AppleTv, HaEntity, RulesSettingsResponse } from '../api';
-import type { GalleryContext, GalleryInputs, Recipe, RecipeGroup } from '../gallery';
-import { RECIPES } from '../gallery';
+import { initialInputs, type GalleryContext, type GalleryInputs } from '../gallery';
+import { TOPICS, topicAdded, topicApply, type Topic } from '../galleryTopics';
 import { ConflictNotice, useEditorSave } from '../pages/common';
-import { RecipeCard, type PlayerOption } from './RecipeCard';
 import { Sheet } from './Sheet';
-import { Notice } from './ui';
+import { TopicPage, type PlayerOption } from './TopicPage';
+import { Icon, Notice } from './ui';
 
-const GROUPS: readonly { readonly group: RecipeGroup; readonly label: string }[] = [
-  { group: 'Cards', label: 'Cards and activities' },
-  { group: 'Rules', label: 'When to play' },
-];
+type IconName = keyof typeof Icon;
+const TOPIC_ICON: Readonly<Record<string, IconName>> = {
+  'my-team': 'ball', rain: 'cloudRain', alerts: 'alert', 'now-playing': 'nowPlaying', 'golden-hour': 'sun', mornings: 'calendar',
+};
 const MEDIA_PLAYER_DOMAIN = 'media_player';
+const GRID_TITLE = 'Add from gallery';
 
 export interface GallerySheetProps {
   readonly open: boolean;
@@ -21,7 +23,7 @@ export interface GallerySheetProps {
   readonly loaded: RulesSettingsResponse;
   readonly appleTvs: readonly AppleTv[];
   readonly onSaved: (next: RulesSettingsResponse) => void;
-  /** A recipe was added: the page behind should show it. */
+  /** Something was added: the page behind should show it. */
   readonly onAdded: () => void;
   readonly onClose: () => void;
   /** The page behind has unsaved edits; adding would reload it, so adding waits. */
@@ -44,17 +46,27 @@ function useHaPlayers(api: Api, connected: boolean): readonly HaEntity[] {
 }
 
 export function GallerySheet({ open, ...rest }: GallerySheetProps) {
+  // The sheet's header follows the page, so the body owns the view and hands its title and back arrow up.
+  const [header, setHeader] = useState<{ readonly title: string; readonly onBack: (() => void) | undefined }>({ title: GRID_TITLE, onBack: undefined });
   return (
-    <Sheet open={open} title="Add from gallery" onClose={rest.onClose} returnTo="[data-gallery-opener]">
-      <GalleryBody {...rest} />
+    <Sheet open={open} title={header.title} onBack={header.onBack} onClose={rest.onClose} returnTo="[data-gallery-opener]">
+      <GalleryBody {...rest} setHeader={setHeader} />
     </Sheet>
   );
 }
 
-function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved }: Omit<GallerySheetProps, 'open' | 'onClose'>) {
+interface Attempt { readonly topic: Topic; readonly inputs: GalleryInputs; readonly camera: boolean }
+
+function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved, setHeader }: Omit<GallerySheetProps, 'open' | 'onClose'> & {
+  readonly setHeader: (h: { readonly title: string; readonly onBack: (() => void) | undefined }) => void;
+}) {
   const save = useEditorSave(api, loaded, onSaved);
-  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
-  const [pending, setPending] = useState<{ readonly recipe: Recipe; readonly inputs: GalleryInputs } | null>(null);
+  const [view, setView] = useState<string | null>(null);
+  const [added, setAdded] = useState<readonly string[]>([]);
+  const [pending, setPending] = useState<Attempt | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const tiles = useRef<Record<string, HTMLButtonElement | null>>({});
+  const came = useRef<string | null>(null);
   const haConnected = loaded.info.ha === 'connected';
   const haPlayers = useHaPlayers(api, haConnected);
 
@@ -63,45 +75,83 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved }: Omit<
     ...haPlayers.map((e): PlayerOption => ({ key: { entity_id: e.entity_id }, label: e.name || e.entity_id, group: 'Home Assistant' })),
   ], [appleTvs, haPlayers]);
   const ctx: GalleryContext = { players: players.map((p) => p.key), haConnected };
+  const topic = TOPICS.find((t) => t.id === view) ?? null;
 
-  const run = async (recipe: Recipe, inputs: GalleryInputs): Promise<boolean> => {
-    setPending({ recipe, inputs });
-    const res = await save.save((base) => {
-      const out = recipe.build(base, inputs);
-      return 'settings' in out ? out.settings : base;
-    });
-    if (!res) return false;
+  const show = (id: string | null) => {
+    if (id !== null) came.current = id;
+    save.dismiss();
     setPending(null);
-    setAdded(new Set([...added, recipe.id]));
+    setNote(null);
+    setView(id);
+  };
+
+  // Back on the grid: focus goes to the tile you came from.
+  useEffect(() => {
+    if (view === null && came.current !== null) tiles.current[came.current]?.focus();
+  }, [view]);
+
+  useLayoutEffect(() => {
+    setHeader(topic ? { title: topic.title, onBack: () => show(null) } : { title: GRID_TITLE, onBack: undefined });
+    // `show` closes over nothing that changes between views.
+  }, [view]);
+
+  const run = async (attempt: Attempt): Promise<boolean> => {
+    setPending(attempt);
+    // Rebuilt against the latest settings, so a conflict rebase that finds the topic blocked stops and says why.
+    const res = await save.save(topicApply(attempt.topic, attempt.inputs, attempt.camera, ctx));
+    if (!res) return false;
+    setAdded([...added, attempt.topic.id]);
+    setPending(null);
     onAdded();
+    setNote(`Added ${attempt.topic.title}.`);
+    setView(null);
     return true;
   };
 
   const problem = save.problem ?? (Object.keys(save.fields).length ? Object.values(save.fields).join(' ') : null);
-  return (
+  const notices = (
     <>
-      <p class="sheet__lede">Ready-made cards and rules. Each one is added with sensible defaults, and you can change it afterwards in its editor.</p>
       {unsaved ? (
         <Notice tone="info" title="Save or discard your edits first">
           Adding from the gallery reloads the page behind it, which would drop what you’ve changed here.
         </Notice>
       ) : null}
       {save.conflict && pending ? (
-        <ConflictNotice busy={save.saving} onKeepMine={() => void run(pending.recipe, pending.inputs)} onDiscardMine={() => { save.dismiss(); setPending(null); }} />
+        <ConflictNotice busy={save.saving} onKeepMine={() => void run(pending)} onDiscardMine={() => { save.dismiss(); setPending(null); }} />
       ) : null}
       {problem ? <Notice tone="error" title="That didn’t work">{problem}</Notice> : null}
-      {GROUPS.map(({ group, label }) => (
-        <section class="group" key={group} aria-labelledby={`gallery-${group}`}>
-          <h3 class="group__label" id={`gallery-${group}`}>{label}</h3>
-          <ul class="list surface recipes">
-            {RECIPES.filter((r) => r.group === group).map((recipe) => (
-              <RecipeCard key={recipe.id} api={api} recipe={recipe} settings={loaded.settings} ctx={ctx} players={players}
-                justAdded={added.has(recipe.id)} locked={unsaved || save.saving} saving={save.saving && pending?.recipe.id === recipe.id}
-                onAdd={run} />
-            ))}
-          </ul>
-        </section>
-      ))}
     </>
+  );
+
+  if (topic) {
+    return (
+      <div class="gallery-page" key={topic.id}>
+        {notices}
+        <TopicPage api={api} topic={topic} settings={loaded.settings} ctx={ctx} players={players} locked={unsaved || save.saving} saving={save.saving}
+          onAdd={(t, inputs, camera) => run({ topic: t, inputs, camera })} />
+      </div>
+    );
+  }
+
+  const inputs = initialInputs(loaded.settings, ctx.players);
+  return (
+    <div class="gallery-grid" key="grid">
+      {note ? <p class="sheet__lede" role="status">{note}</p> : null}
+      {notices}
+      <ul class="topics">
+        {TOPICS.map((t) => {
+          const done = added.includes(t.id) || topicAdded(loaded.settings, t, inputs, ctx);
+          return (
+            <li key={t.id}>
+              <button class="topic-tile" type="button" ref={(el) => { tiles.current[t.id] = el; }} onClick={() => show(t.id)}>
+                <span class="tile">{Icon[TOPIC_ICON[t.id] ?? 'card']()}</span>
+                <span class="topic-tile__title">{t.title}</span>
+                {done ? <span class="topic-tile__check" role="img" aria-label="Added">{Icon.check()}</span> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

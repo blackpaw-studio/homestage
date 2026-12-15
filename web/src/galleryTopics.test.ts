@@ -3,7 +3,7 @@ import type { Activity, Rule, RulesSettings } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import type { GalleryContext, GalleryInputs } from './gallery';
 import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
-import { TOPICS, buildTopic, planTopic, topicBlocked, type Topic } from './galleryTopics';
+import { TOPICS, buildTopic, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
 
 const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
 const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
@@ -127,5 +127,18 @@ describe('topicBlocked', () => {
     const none = { ...BASE, sources: [CAMERA].slice(1) };
     expect(topicBlocked(none, planTopic(none, topic('golden-hour'), INPUTS, false, CTX), CTX)).toBe('Add a source first: a rule needs something to play.');
     expect(topicBlocked(BASE, planTopic(BASE, topic('rain'), INPUTS, true, CTX), CTX)).toBeNull();
+  });
+});
+
+describe('topicApply (what a save runs against the latest settings)', () => {
+  it('returns the settings with the topic added', () => {
+    expect(topicApply(topic('alerts'), INPUTS, false, CTX)(BASE).activities?.map((a) => a.entity)).toEqual(['nws.alerts']);
+  });
+
+  it('throws the reason, never returns the settings unchanged, when a conflict rebase finds the topic blocked', () => {
+    const latest = { ...BASE, activities: [rainCard], rules: [rainRule] };
+    expect(() => topicApply(topic('rain'), INPUTS, true, CTX)(latest)).toThrow('Rain is already added.');
+    const full = { ...BASE, rules: Array.from({ length: 20 }, (_, i) => ({ ...rainRule, id: `r${i}` })) };
+    expect(() => topicApply(topic('golden-hour'), INPUTS, false, CTX)(full)).toThrow('Rules are full (20). Remove one to add this.');
   });
 });

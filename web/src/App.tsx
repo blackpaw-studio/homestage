@@ -64,6 +64,7 @@ export function App() {
   }, []);
   const closeGallery = useCallback(() => {
     setGalleryOpen(false);
+    setGalleryUnsaved(false);
     if (parseHash(currentHash()).page === 'gallery') location.replace('#/');
   }, []);
   const onDirtyChange = useCallback((value: boolean) => {
@@ -176,7 +177,7 @@ export function App() {
       </main>
       {data ? (
         <GallerySheet open={galleryOpen || loc.page === 'gallery'} api={api} loaded={data} appleTvs={devices ?? []}
-          onSaved={store.replace} onAdded={() => setRefreshKey((k) => k + 1)} onClose={closeGallery} unsaved={galleryUnsaved} />
+          onSaved={store.replace} onAdded={() => setRefreshKey((k) => k + 1)} onClose={closeGallery} unsaved={galleryOpen && galleryUnsaved} />
       ) : null}
     </>
   );

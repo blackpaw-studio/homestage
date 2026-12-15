@@ -110,3 +110,12 @@ export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs
 /** The topic is done for the grid's check: everything it can create exists. */
 export const topicAdded = (s: RulesSettings, topic: Topic, inputs: GalleryInputs, ctx: GalleryContext): boolean =>
   planTopic(s, topic, inputs, false, ctx).added;
+
+/** The edit a save applies to the latest settings. A blocked topic throws its reason: a save must stop and say why,
+ * never report success for settings it left unchanged. */
+export const topicApply = (topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext) =>
+  (base: RulesSettings): RulesSettings => {
+    const out = buildTopic(base, topic, inputs, wantOptional, ctx);
+    if ('blocked' in out) throw new Error(out.blocked);
+    return out.settings;
+  };
