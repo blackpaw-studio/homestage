@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { snapshotUrl, type AppleTv, type HaEntity, type RulesSettingsResponse, type Source } from '../api';
 import { NowLine } from '../components/AppleTv';
+import { FrameFailed } from '../components/FrameFailed';
 import { GalleryButton, RouteLine, Thumb, Tile } from '../components/v3';
 import { Button, CropImage, Icon, Notice, Pill } from '../components/ui';
 import { deriveDashboard, pausedLines, type DashboardView } from '../dashboardModel';
@@ -105,23 +106,30 @@ function DrawnHero({ view, source, now }: { readonly view: DashboardView; readon
 function Hero({ view, settings, frames, now }: HeroProps) {
   const source = settings.settings.sources.find((s) => s.id === view.hero.sourceId);
   if (source?.kind === 'now_playing' && source.id) return <DrawnHero view={view} source={source} now={now} />;
-  return <FrameHero view={view} source={source} frames={frames} />;
+  return <FrameHero view={view} source={source} sources={settings.settings.sources} frames={frames} />;
 }
 
-function FrameHero({ view, source, frames }: { readonly view: DashboardView; readonly source: Source | undefined; readonly frames: Frames }) {
+function FrameHero({ view, source, sources, frames }: { readonly view: DashboardView; readonly source: Source | undefined; readonly sources: readonly Source[]; readonly frames: Frames }) {
   const id = source?.id ?? null;
   useEffect(() => {
     if (id) frames.ensure(id);
   }, [id, frames]);
   const frame = id ? frames.get(id) : null;
+  // No stream source and nothing playing: say so instead of a black square.
+  if (!sources.some((s) => s.kind === 'stream') && (!source || !view.hero.live)) return <NoCameraHero view={view} />;
+  const failed = source && frame?.phase === 'failed' ? frame : null;
   const label = source ? `${source.name} at its saved crop` : 'No source yet';
   return (
     <section class={`hero${view.hero.live ? '' : ' is-off'}`} aria-labelledby="hero-title">
       {source && frame?.phase === 'ready' ? (
         <CropImage class="hero__img" role="img" aria-label={label} url={frame.url} frame={frame.size} crop={(source.kind === 'stream' ? source.crop : null) ?? fullHeight(frame.size)} />
       ) : (
-        <div class={`hero__img${frame?.phase === 'loading' ? ' skeleton' : ''}`} role="img" aria-label={label} />
+        <div class={`hero__img${frame?.phase === 'loading' ? ' skeleton' : ''}`} role={failed ? undefined : 'img'} aria-label={failed ? undefined : label} />
       )}
+      {failed && source ? (
+        <FrameFailed frame={failed} failedHint="Check the stream URL, then try again."
+          sourceHref={source.kind === 'stream' ? `#/sources/${source.id}` : undefined} onRetry={() => void frames.grab(source.id ?? '')} />
+      ) : null}
       <div class="hero__top">
         <Pill overlay text={view.hero.pill.text} tone={view.hero.pill.tone} />
         {source?.kind === 'stream' ? <a class="pill pill--overlay pill--plain" href={`#/sources/${source.id}`}>Edit crop</a> : null}
@@ -132,6 +140,22 @@ function FrameHero({ view, source, frames }: { readonly view: DashboardView; rea
           <div class="hero__sub">{view.hero.sub}</div>
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Nothing to show yet: the install has no camera. The Gallery adds one. */
+function NoCameraHero({ view }: { readonly view: DashboardView }) {
+  return (
+    <section class={`hero${view.hero.live ? '' : ' is-off'}`} aria-labelledby="hero-empty-title">
+      <div class="hero__img" aria-hidden="true" />
+      <div class="frame-state" role="status">
+        {Icon.photoPlain()}
+        <h2 id="hero-empty-title">No camera: add one</h2>
+        <p>Add a camera from the Gallery and it shows here.</p>
+        <a class="btn btn--small btn--primary" href={hashFor({ page: 'gallery' })}>Open the Gallery</a>
+      </div>
+      <div class="hero__top"><Pill overlay text={view.hero.pill.text} tone={view.hero.pill.tone} /></div>
     </section>
   );
 }

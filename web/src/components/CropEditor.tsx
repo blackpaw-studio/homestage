@@ -7,6 +7,7 @@ import { clampSquare, dragMove, dragResize, fullHeight, growCentered, type Corne
 import { fmtTime } from '../format';
 import type { FrameState } from '../frames';
 import { SNAPSHOT_FRESH_MS } from '../hooks';
+import { FrameFailed } from './FrameFailed';
 import { Button, CropImage, Icon } from './ui';
 
 const STEP = 8;
@@ -130,15 +131,8 @@ export function CropEditor({ frame, size, crop, output, tz, now, canReset, inval
               <div class="frame-state" role="status"><p>Grabbing a frame from the source. This can take up to 15 seconds.</p></div>
             ) : null}
             {frame.phase === 'failed' ? (
-              <div class="frame-state" role="alert">
-                {Icon.photo()}
-                <h2>Couldn’t grab a frame</h2>
-                <p>
-                  {frame.timedOut ? 'The source didn’t answer within 15 seconds.' : frame.message} {failedHint}
-                  {size ? ` You can still type a crop; it’s checked against the last known frame size, ${size.w} × ${size.h}.` : ''}
-                </p>
-                <Button small primary icon="refresh" label="Try again" onClick={onGrab} />
-              </div>
+              <FrameFailed frame={frame} failedHint={failedHint} onRetry={onGrab}
+                detail={size ? `You can still type a crop; it’s checked against the last known frame size, ${size.w} × ${size.h}.` : undefined} />
             ) : null}
           </div>
         )}
