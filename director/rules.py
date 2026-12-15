@@ -29,6 +29,7 @@ from pydantic import (
 )
 
 from director.config import CropConfig
+from director.sports.ids import SPORTS_DOMAIN
 
 MAX_OFFSET_MIN = 240
 MAX_HOLD_MIN = 120
@@ -278,6 +279,13 @@ class _RuleFields(_Model):
     active_hours: ActiveHours | None = None
     # "takeover" owns the screen whenever it is eligible; "rotate" shares it with other rotate rules.
     mode: Literal["takeover", "rotate"] = "takeover"
+
+    @model_validator(mode="after")
+    def _no_built_in_scores(self) -> "_RuleFields":
+        """No rule reads a built-in team (only activities do), so a trigger naming one could never match."""
+        if isinstance(self.trigger, HaStateTrigger) and self.trigger.entity_id.partition(".")[0] == SPORTS_DOMAIN:
+            raise ValueError("built-in scores can't drive rules yet")
+        return self
 
 
 class RulePatch(_RuleFields):
