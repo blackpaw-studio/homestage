@@ -81,6 +81,14 @@ def test_from_config_migrates_the_yaml_into_one_source_and_one_sun_rule():
     assert r.trigger == SunTrigger(type="sun", event="sunset", start_offset_min=-45, end_offset_min=15)
 
 
+def test_from_config_without_a_camera_seeds_no_source_and_no_rule():
+    data = {k: v for k, v in copy.deepcopy(VALID).items() if k != "source_url"}
+    from director.settings import from_config
+
+    s = from_config(Config.model_validate(data))
+    assert s.sources == () and s.rules == ()
+
+
 @pytest.mark.parametrize(("crop", "expected"), [
     ({"x": 100, "y": 50, "w": 400, "h": 300}, CropConfig(x=150, y=50, w=300, h=300)),  # landscape: shorter side wins
     ({"x": 100, "y": 50, "w": 300, "h": 400}, CropConfig(x=100, y=100, w=300, h=300)),  # portrait

@@ -25,11 +25,13 @@ hls:
 api:
   bind_ip: 192.168.1.10               # unauthenticated: LAN or loopback only
   port: 8780
-# Replace with your own HLS or RTSP source.
-source_url: https://example.com/camera/index.m3u8
+# Optional. A camera is not needed to start: leave this out and add one later in the web UI
+# (Gallery). Set it to have first start seed a "Camera" source and a "Golden hour" rule.
+# source_url: https://example.com/camera/index.m3u8   # your HLS or RTSP stream
 location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sunset
 window: {before_min: 45, after_min: 15}   # minutes around the trigger
 retry: {count: 3, delays_s: [15, 60, 180]}
+# /data and /hls are the Docker volumes. For a run from source use ./data/state.json and hls.out_dir ./hls.
 state_path: /data/state.json
 # Web UI settings (settings.json) live next to state_path unless settings_path is set. They
 # overlay source_url, crop, window, retry.count; the values here are the fallback if it is lost.

@@ -48,6 +48,11 @@ def test_valid_config_loads_with_defaults(tmp_path):
     assert cfg.retry.count == 3 and cfg.retry.delays_s == (15, 60, 180)
 
 
+def test_config_without_a_camera_loads(tmp_path):
+    data = {k: v for k, v in VALID.items() if k != "source_url"}
+    assert load_config(write(tmp_path, data)).source_url is None
+
+
 def test_config_is_frozen(tmp_path):
     cfg = load_config(write(tmp_path, VALID))
     with pytest.raises(Exception):

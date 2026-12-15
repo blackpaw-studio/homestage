@@ -727,7 +727,12 @@ def _squared(crop: CropConfig | None) -> CropConfig | None:
 
 
 def from_config(cfg: Config) -> EffectiveSettings:
-    """The YAML's single source and sunset window, as one source and one 'Golden hour' rule."""
+    """The YAML's single source and sunset window, as one source and one 'Golden hour' rule.
+
+    Without a `source_url` there is no camera to seed: no source and no rule."""
+    if cfg.source_url is None:
+        return EffectiveSettings(enabled=True, retry=cfg.retry, sources=(), rules=(),
+                                 map_tiles=default_map_tiles(cfg))
     return EffectiveSettings(
         enabled=True,
         retry=cfg.retry,
