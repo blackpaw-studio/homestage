@@ -3,8 +3,9 @@
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { Api, PlayerKey, RulesSettings } from '../api';
 import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
-import { defaultSource, initialInputs, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
+import { defaultSource, initialInputs, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { buildTopic, planTopic, topicBlocked, type Topic } from '../galleryTopics';
+import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
 
@@ -51,6 +52,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
     source: sources.some((s) => s.id === choice.source) ? choice.source ?? null : defaultSource(settings),
   };
   const set = (patch: Partial<GalleryInputs>) => setChoice({ ...choice, ...patch });
+  const pickEntity = (key: string, pick: EntityPick) => set({ entities: { ...inputs.entities, [key]: pick } });
 
   const plan = planTopic(settings, topic, inputs, camera, ctx);
   const reason = plan.added ? null : topicBlocked(settings, plan, ctx);
@@ -94,7 +96,8 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   // The camera is the topic's own subject on a rule-only topic; it sits with the switch when the switch offers it.
   const sourceInMain = plan.inputs.includes('source') && plan.toggle === null;
   const sourceInSwitch = plan.inputs.includes('source') && plan.toggle !== null;
-  const mainRows = asksTeam || asksPlayer || asksWindow || sourceInMain;
+  const asksEntity = plan.entityInputs.length > 0;
+  const mainRows = asksTeam || asksPlayer || asksWindow || sourceInMain || asksEntity;
 
   return (
     <div class="topic" ref={page} tabIndex={-1}>
@@ -120,6 +123,18 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
               </span>
             </li>
           ) : null}
+          {plan.entityInputs.map((input) => {
+            const pick = inputs.entities[input.key] ?? null;
+            const labelId = `${uid}-${input.key}-label`;
+            return (
+              <li class="stack" key={input.key}>
+                <span class="k" id={labelId}>{input.label}</span>
+                <EntityPicker api={api} entity={pick && { ...pick, state: '' }} entityId={pick?.entity_id ?? ''} invalid={false} labelledBy={labelId}
+                  domain={input.domains} placeholder={`Pick ${input.noun}`} showState={false}
+                  onPick={(e) => pickEntity(input.key, { entity_id: e.entity_id, name: e.name })} />
+              </li>
+            );
+          })}
           {sourceInMain ? sourceRow : null}
           {asksWindow ? (
             <>

@@ -3,7 +3,7 @@
 // fails when gallery.ts changed and the committed file didn't, so a recipe can't drift from the server's rules.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { Activity, RulesSettings } from './api';
+import type { Activity, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES, SPORTS_LEAGUES } from './activitiesForm';
 import { RECIPES, type GalleryContext, type GalleryInputs } from './gallery';
 import { TOPICS, buildTopic } from './galleryTopics';
@@ -16,6 +16,11 @@ const APPLE_TV_IDS = ['living-room', 'bedroom'];
 const TAKEN: RulesSettings = { ...BASE, sources: [...BASE.sources, NOW_PLAYING_SOURCE] };
 
 const CTX: GalleryContext = { players: [{ device_id: 'living-room' }, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
+const FRONT_STREAM: Source = { id: 'front-door', name: 'Front door', kind: 'stream', camera_entity: 'camera.front_door', crop: null };
+const GOLDEN_RULE: Rule = {
+  id: 'golden-hour', name: 'Golden hour', enabled: true, source_id: 'camera', active_hours: null,
+  trigger: { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 },
+};
 const RAIN_CARD: Activity = { id: 'rain', name: 'Rain', enabled: true, entity: 'weather.rain', template: { type: 'rain', attribute: 'forecast' }, active_when: null };
 
 interface Case { readonly name: string; readonly recipe: string; readonly base: RulesSettings; readonly inputs: GalleryInputs }
@@ -28,6 +33,12 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic rain, card already there', topic: 'rain', camera: false, base: { ...BASE, activities: [RAIN_CARD] }, inputs: INPUTS },
   { name: 'topic now-playing, second player', topic: 'now-playing', camera: false, base: TAKEN, inputs: { ...INPUTS, player: { device_id: 'bedroom' } } },
   { name: 'topic mornings', topic: 'mornings', camera: false, base: BASE, inputs: INPUTS },
+  { name: 'topic doorbell', topic: 'doorbell', camera: false, base: BASE, inputs: INPUTS },
+  { name: 'topic doorbell, rule goes above existing rules', topic: 'doorbell', camera: false, base: { ...BASE, rules: [GOLDEN_RULE] }, inputs: INPUTS },
+  { name: 'topic doorbell, camera stream reused', topic: 'doorbell', camera: false, base: { ...BASE, sources: [...BASE.sources, FRONT_STREAM] }, inputs: INPUTS },
+  { name: 'topic doorbell, binary sensor', topic: 'doorbell', camera: false, base: BASE,
+    inputs: { ...INPUTS, entities: { ...INPUTS.entities, doorbell: { entity_id: 'binary_sensor.front_door_ring', name: 'Front door ring' } } } },
+  { name: 'topic someone-at-camera', topic: 'someone-at-camera', camera: false, base: BASE, inputs: INPUTS },
 ];
 const cases: readonly Case[] = [
   ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: BASE, inputs: INPUTS })),

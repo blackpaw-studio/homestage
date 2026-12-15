@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Activity, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import { RECIPES, blockedReason, defaultSource, initialInputs, predictNewId, recipeById, type GalleryInputs, type Recipe } from './gallery';
-import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, NOW_PLAYING_SOURCE, deepFreeze } from './galleryBase';
+import { BASE, CAMERA, FRONT_DOOR_BELL, FRONT_DOOR_CAMERA, FRONT_DOOR_DETECTION, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, NOW_PLAYING_SOURCE, deepFreeze } from './galleryBase';
 import { MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 
@@ -106,6 +106,85 @@ describe('recipe output', () => {
 
   it.each(RECIPES.map((r) => [r.id]))('%s never changes the settings it was given', (id) => {
     expect(() => recipe(id).build(frozen(BASE), frozen(INPUTS))).not.toThrow();
+  });
+});
+
+describe('camera pop-up recipes', () => {
+  const HA_CTX = { players: [], haConnected: true };
+  const FRONT_STREAM: Source = { id: null, name: 'Front door', kind: 'stream', camera_entity: 'camera.front_door', crop: null, clock: true };
+  const POPUP = { id: null, enabled: true, source_id: 'front-door', active_hours: null, mode: 'takeover' } as const;
+
+  it('Doorbell adds the camera as a stream source and a pop-up rule for every event type', () => {
+    const out = built('doorbell-popup');
+    expect(out.sources.slice(BASE.sources.length)).toEqual([FRONT_STREAM]);
+    expect(out.rules).toEqual([{
+      ...POPUP, name: 'Front door doorbell',
+      trigger: { type: 'ha_event', entity_id: 'event.front_door_doorbell', event_types: null, show_for_s: 30 },
+    }]);
+  });
+
+  it('Someone at the camera filters on person detections', () => {
+    expect(built('camera-person-popup').rules).toEqual([{
+      ...POPUP, name: 'Front door Smart detection',
+      trigger: { type: 'ha_event', entity_id: 'event.front_door_smart_detection', event_types: ['person'], show_for_s: 30 },
+    }]);
+  });
+
+  it('puts the rule at the top of the list, ahead of the rules already there', () => {
+    const existing = { ...BASE, rules: [rule('Golden hour', { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 })] };
+    expect(built('doorbell-popup', existing).rules.map((r) => r.name)).toEqual(['Front door doorbell', 'Golden hour']);
+  });
+
+  it('reuses a stream source that already shows the camera, and names the new one apart from existing ids', () => {
+    const saved: Source = { ...FRONT_STREAM, id: 'porch', name: 'Porch' };
+    const reused = built('doorbell-popup', { ...BASE, sources: [...BASE.sources, saved] });
+    expect(reused.sources).toEqual([...BASE.sources, saved]);
+    expect(reused.rules[0]?.source_id).toBe('porch');
+    const taken = built('doorbell-popup', { ...BASE, sources: [...BASE.sources, { ...CAMERA, id: 'front-door', name: 'Elsewhere' }] });
+    expect(taken.rules[0]?.source_id).toBe('front-door-2');
+  });
+
+  it('is repeatable: a second camera adds a second source and rule', () => {
+    const once = built('doorbell-popup');
+    const saved = { ...once, sources: once.sources.map((x, i) => ({ ...x, id: x.id ?? `s${i}` })), rules: once.rules.map((r) => ({ ...r, id: 'bell' })) };
+    const second = { ...INPUTS, entities: { ...INPUTS.entities, camera: { entity_id: 'camera.garage', name: 'Garage' }, doorbell: { entity_id: 'binary_sensor.garage_ring', name: 'Garage ring' } } };
+    const out = built('doorbell-popup', saved, second);
+    expect(out.rules.map((r) => r.name)).toEqual(['Garage ring', 'Front door doorbell']);
+    expect(out.sources.map((x) => x.name)).toEqual(['Camera', 'Front door', 'Garage']);
+  });
+
+  it('clips a long entity name to the name limit', () => {
+    const long = { ...INPUTS, entities: { ...INPUTS.entities, doorbell: { ...FRONT_DOOR_BELL, name: 'x'.repeat(80) } } };
+    expect(built('doorbell-popup', BASE, long).rules[0]?.name).toHaveLength(60);
+  });
+
+  it('needs Home Assistant to be connected', () => {
+    for (const id of ['doorbell-popup', 'camera-person-popup']) {
+      expect(blockedReason(BASE, recipe(id), ATV_CTX)).toBe('Home Assistant isn’t connected.');
+      expect(blockedReason(BASE, recipe(id), HA_CTX)).toBeNull();
+    }
+  });
+
+  it.each([
+    ['doorbell-popup', { camera: null }, 'Pick a camera.'],
+    ['doorbell-popup', { doorbell: null }, 'Pick a doorbell.'],
+    ['doorbell-popup', { camera: FRONT_DOOR_BELL }, 'Pick a camera.'],
+    ['camera-person-popup', { detection: null }, 'Pick a detection entity.'],
+    ['camera-person-popup', { detection: { entity_id: 'binary_sensor.motion', name: 'Motion' } }, 'Pick a detection entity.'],
+  ])('%s with a missing or wrong-domain entity is blocked', (id, patch, reason) => {
+    const entities = { ...INPUTS.entities, ...patch };
+    expect(recipe(id).build(BASE, { ...INPUTS, entities })).toEqual({ blocked: reason });
+  });
+
+  it('accepts a binary_sensor as the doorbell, with no event types', () => {
+    const entities = { ...INPUTS.entities, doorbell: { entity_id: 'binary_sensor.front_door_ring', name: 'Front door ring' } };
+    expect(built('doorbell-popup', BASE, { ...INPUTS, entities }).rules[0]?.trigger)
+      .toEqual({ type: 'ha_event', entity_id: 'binary_sensor.front_door_ring', event_types: null, show_for_s: 30 });
+  });
+
+  it('uses the camera and detection entities picked, whatever else the inputs hold', () => {
+    expect(INPUTS.entities.camera).toBe(FRONT_DOOR_CAMERA);
+    expect(INPUTS.entities.detection).toBe(FRONT_DOOR_DETECTION);
   });
 });
 
