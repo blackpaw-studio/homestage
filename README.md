@@ -53,9 +53,9 @@ Rules run in priority order:
 
 ![Rules list in priority order](docs/images/ui-rules.png)
 
-The setup gallery adds ready-made cards and rules in a tap or two, asking only for the one or two things each needs. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`:
+The setup gallery adds ready-made cards and rules in a few taps: pick a topic, answer the one or two things it asks, and Add. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`. Here, a team's live score plus the camera while their game is on:
 
-![Setup gallery sheet with the Team game is live recipe expanded](docs/images/ui-gallery.png)
+![Setup gallery topic page for My team, with the camera switch on](docs/images/ui-gallery.png)
 
 A card source previews the card exactly as the HomeView will show it, here a progress card for a washer:
 
