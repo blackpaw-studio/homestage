@@ -80,12 +80,13 @@ test('Team game is live adds a sports rule, and Now Playing adds its source and 
   await live.getByRole('button', { name: 'Set up' }).click();
   await live.getByLabel('Team', { exact: true }).selectOption({ index: 1 });
   await live.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(live.getByText('Added — add another')).toBeVisible();
+  await expect(live.getByRole('button', { name: 'Added — add another' })).toBeFocused();
 
   const playing = recipe(page, 'Now Playing');
   await playing.getByRole('button', { name: 'Set up' }).click();
   await playing.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(playing.getByText('Added', { exact: true })).toBeVisible();
+  await expect(playing.getByRole('status')).toHaveText('Added');
+  await expect(playing.getByRole('status')).toBeFocused();
 
   const s = saved();
   expect(s.rules.find((r) => r.trigger.type === 'sports')?.trigger.team).toMatch(/^sports\.nba_\d+$/);

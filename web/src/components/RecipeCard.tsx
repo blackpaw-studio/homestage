@@ -1,6 +1,6 @@
 // One gallery recipe: what it does, its one or two inline inputs behind a "Set up" toggle, and an Add button, or
 // the reason it can't be added. Styling and wiring, so a TDD exception; the logic is in gallery.ts.
-import { useId, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { Api, PlayerKey, RulesSettings } from '../api';
 import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
 import {
@@ -35,7 +35,8 @@ export interface RecipeCardProps {
   /** Nothing can be added now: a save is running, or the page behind has unsaved edits. */
   readonly locked: boolean;
   readonly saving: boolean;
-  readonly onAdd: (recipe: Recipe, inputs: GalleryInputs) => void;
+  /** Resolves true once it is saved. */
+  readonly onAdd: (recipe: Recipe, inputs: GalleryInputs) => Promise<boolean>;
 }
 
 export function RecipeCard({ api, recipe, settings, ctx, players, justAdded, locked, saving, onAdd }: RecipeCardProps) {
@@ -43,6 +44,15 @@ export function RecipeCard({ api, recipe, settings, ctx, players, justAdded, loc
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Partial<GalleryInputs>>({});
   const [league, setLeague] = useState<SportsLeague>(SPORTS_LEAGUES[0].id);
+  const [settled, setSettled] = useState(false);
+  const item = useRef<HTMLLIElement>(null);
+
+  // The control that was just used goes away (Add becomes "Added"): park focus on the status so Tab continues from here.
+  useEffect(() => {
+    if (!settled) return;
+    item.current?.querySelector<HTMLElement>('[data-after-add]')?.focus();
+    setSettled(false);
+  }, [settled]);
 
   const sources = settings.sources.flatMap((s) => (s.id === null ? [] : [{ id: s.id, name: s.name }]));
   const base = initialInputs(settings, players.map((p) => p.key));
@@ -64,7 +74,13 @@ export function RecipeCard({ api, recipe, settings, ctx, players, justAdded, loc
   const add = (
     <button class={`btn btn--primary btn--small${saving ? ' is-busy' : ''}`} type="button" disabled={disabled || problem !== null}
       aria-describedby={problem ? `${uid}-why` : undefined}
-      onClick={() => { onAdd(recipe, inputs); setOpen(false); }}>
+      onClick={() => {
+        void onAdd(recipe, inputs).then((ok) => {
+          if (!ok) return;
+          setOpen(false);
+          setSettled(true);
+        });
+      }}>
       {Icon.plus()}Add
     </button>
   );
@@ -73,10 +89,10 @@ export function RecipeCard({ api, recipe, settings, ctx, players, justAdded, loc
   if (blocked) {
     action = null;
   } else if (added && !recipe.repeatable) {
-    action = <span class="recipe__done">{Icon.check()}Added</span>;
+    action = <span class="recipe__done" role="status" tabIndex={-1} data-after-add>{Icon.check()}Added</span>;
   } else if (hasInputs) {
     action = (
-      <button class="btn btn--small" type="button" aria-expanded={open} aria-controls={panelId} disabled={disabled}
+      <button class="btn btn--small" type="button" aria-expanded={open} aria-controls={panelId} disabled={disabled} data-after-add
         onClick={() => setOpen(!open)}>
         {justAdded ? <>{Icon.check()}Added — add another</> : 'Set up'}
         <span class={`caret-turn${open ? ' is-open' : ''}`}>{Icon.caret()}</span>
@@ -93,7 +109,7 @@ export function RecipeCard({ api, recipe, settings, ctx, players, justAdded, loc
   };
 
   return (
-    <li class={`recipe${blocked ? ' is-blocked' : ''}`} data-recipe={recipe.id}>
+    <li class={`recipe${blocked ? ' is-blocked' : ''}`} data-recipe={recipe.id} ref={item}>
       <div class="recipe__row">
         <span class="tile">{Icon[RECIPE_ICON[recipe.id] ?? 'card']()}</span>
         <div class="recipe__text">

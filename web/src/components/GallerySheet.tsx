@@ -64,16 +64,17 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved }: Omit<
   ], [appleTvs, haPlayers]);
   const ctx: GalleryContext = { players: players.map((p) => p.key), haConnected };
 
-  const run = async (recipe: Recipe, inputs: GalleryInputs) => {
+  const run = async (recipe: Recipe, inputs: GalleryInputs): Promise<boolean> => {
     setPending({ recipe, inputs });
     const res = await save.save((base) => {
       const out = recipe.build(base, inputs);
       return 'settings' in out ? out.settings : base;
     });
-    if (!res) return;
+    if (!res) return false;
     setPending(null);
     setAdded(new Set([...added, recipe.id]));
     onAdded();
+    return true;
   };
 
   const problem = save.problem ?? (Object.keys(save.fields).length ? Object.values(save.fields).join(' ') : null);
@@ -96,7 +97,7 @@ function GalleryBody({ api, loaded, appleTvs, onSaved, onAdded, unsaved }: Omit<
             {RECIPES.filter((r) => r.group === group).map((recipe) => (
               <RecipeCard key={recipe.id} api={api} recipe={recipe} settings={loaded.settings} ctx={ctx} players={players}
                 justAdded={added.has(recipe.id)} locked={unsaved || save.saving} saving={save.saving && pending?.recipe.id === recipe.id}
-                onAdd={(r, i) => void run(r, i)} />
+                onAdd={run} />
             ))}
           </ul>
         </section>
