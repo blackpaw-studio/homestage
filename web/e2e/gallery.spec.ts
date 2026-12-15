@@ -9,8 +9,11 @@ test.use({ baseURL: ORIGIN });
 test.describe.configure({ mode: 'serial' });
 
 interface Settings {
-  sources: Array<{ id: string; kind?: string; now_playing?: { device_id: string } }>;
-  rules: Array<{ id: string; name: string; source_id: string; trigger: { type: string; team?: string; device_id?: string } }>;
+  sources: Array<{ id: string; kind?: string; camera_entity?: string; now_playing?: { device_id: string } }>;
+  rules: Array<{
+    id: string; name: string; source_id: string;
+    trigger: { type: string; team?: string; device_id?: string; entity_id?: string; event_types?: string[] | null; show_for_s?: number };
+  }>;
   activities?: Array<{ id: string; name: string; entity: string }>;
   [key: string]: unknown;
 }
@@ -136,4 +139,54 @@ test('a full list shows the reason and disables Add; closing a deep link sends f
   await expect(sheet(page)).toHaveCount(0);
   await expect(page).toHaveURL(/#\/$/);
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('MAIN');
+});
+
+/** Pick `name` in the entity picker labelled `label` on a gallery topic page. */
+async function pickEntity(page: Page, label: string, search: string, name: RegExp) {
+  await sheet(page).getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  await page.getByRole('combobox', { name: 'Search Home Assistant entities' }).fill(search);
+  await page.getByRole('option', { name }).click();
+}
+
+test('Doorbell adds the camera as a source and a pop-up rule at the top of the rules', async ({ page }) => {
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Add from gallery' }).click();
+  await tile(page, 'Doorbell').click();
+  await expect(add(page)).toBeDisabled();
+  await pickEntity(page, 'Camera', 'front door', /Front door camera/);
+  await pickEntity(page, 'Doorbell', 'ring', /Front door ring/);
+  await add(page).click();
+  await expect(sheet(page)).toHaveAccessibleName('Add from gallery');
+
+  const s = saved();
+  const stream = s.sources.find((x) => x.camera_entity === 'camera.front_door');
+  expect(stream).toBeTruthy();
+  expect(s.rules[0]).toMatchObject({
+    name: 'Front door ring', source_id: stream?.id,
+    trigger: { type: 'ha_event', entity_id: 'binary_sensor.front_door_ring', event_types: null, show_for_s: 30 },
+  });
+  // Repeatable: the tile never shows as added.
+  await expect(tile(page, 'Doorbell')).toHaveAccessibleName('Doorbell');
+});
+
+test('an HA event rule can be edited: pick its event types and change how long it shows', async ({ page, request }) => {
+  await change(request, (s) => ({
+    ...s,
+    rules: [{
+      id: null, name: 'Smart detection', enabled: true, source_id: s.sources[0]?.id ?? '', active_hours: null,
+      trigger: { type: 'ha_event', entity_id: 'event.front_door_detection', event_types: null, show_for_s: 30 },
+    } as unknown as Settings['rules'][number], ...s.rules],
+  }));
+  const id = saved().rules.find((r) => r.name === 'Smart detection')?.id ?? '';
+  await page.goto(`/#/rules/${id}`);
+  await expect(page.getByRole('radio', { name: 'HA event' })).toBeChecked();
+  await expect(page.getByText('Any type', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add person' }).click();
+  await page.getByLabel('Show for').fill('45');
+  await page.getByRole('button', { name: 'Save rule' }).click();
+  await expect(page.getByText(/Saved/)).toBeVisible();
+
+  expect(saved().rules.find((r) => r.id === id)?.trigger).toMatchObject({ event_types: ['person'], show_for_s: 45 });
+  await page.goto('/#/rules');
+  await expect(page.getByText('Front door smart detection: person, 45 s')).toBeVisible();
 });
