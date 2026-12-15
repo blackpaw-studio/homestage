@@ -1,6 +1,6 @@
 # Camera pop-up
 
-Status: draft, awaiting approval
+Status: approved 2026-12-15
 
 ## Goal
 
