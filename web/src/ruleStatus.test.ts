@@ -78,16 +78,29 @@ describe('weather rules', () => {
   };
   const rain: Rule = { ...storm, trigger: { type: 'weather', condition: 'raining', hold_after_min: 5, max_min: null } };
 
-  it('wait on the weather, with their hours, whether or not Home Assistant is up', () => {
-    expect(line(storm, {})).toEqual({ text: 'Waiting on the weather', tone: '' });
+  const within: Rule = { ...storm, trigger: { type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 5, max_min: null } };
+  const extreme: Rule = { ...storm, trigger: { type: 'weather', condition: 'alert', min_severity: 'extreme', hold_after_min: 5, max_min: null } };
+
+  it('say which condition is unmet when the data is fine, with the rule’s hours', () => {
+    expect(line(storm, {})).toEqual({ text: 'No Severe-or-worse alerts', tone: '' });
+    expect(line(extreme, {}).text).toBe('No Extreme alerts');
+    expect(line(rain, {}).text).toBe('Waiting for rain');
+    expect(line(within, {}).text).toBe('Waiting for rain');
     expect(line({ ...storm, active_hours: HA.active_hours }, { ha: 'disconnected' }))
-      .toEqual({ text: 'Waiting on the weather · from 7:00 PM', tone: '' });
+      .toEqual({ text: 'No Severe-or-worse alerts · from 7:00 PM', tone: '' });
   });
 
-  it('say so when the source can’t answer', () => {
+  it('say so when the source has no data, apart from an unmet condition', () => {
     expect(line(storm, { weather: { alerts: 'not_covered', rain: 'ok' } }))
       .toEqual({ text: 'NWS doesn’t cover this location', tone: 'error' });
-    expect(line(rain, { weather: { alerts: 'not_covered', rain: 'ok' } }).text).toBe('Waiting on the weather');
+    expect(line(storm, { weather: { alerts: 'waiting', rain: 'ok' } }).text).toBe('No alert data yet');
+    expect(line(rain, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No rain data yet');
+    expect(line(within, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No rain data yet');
+  });
+
+  it('ignore the other source’s outage', () => {
+    expect(line(rain, { weather: { alerts: 'not_covered', rain: 'ok' } }).text).toBe('Waiting for rain');
+    expect(line(storm, { weather: { alerts: 'ok', rain: 'waiting' } }).text).toBe('No Severe-or-worse alerts');
   });
 
   it('play while the weather matches', () => {

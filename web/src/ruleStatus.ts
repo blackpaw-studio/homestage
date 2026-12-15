@@ -1,11 +1,23 @@
 // The one-line status under each rule on the Rules page").
-import type { Rule, Status } from './api';
+import type { Rule, Status, WeatherStatus, WeatherTrigger } from './api';
+import { SEVERITY_NAME } from './ruleText';
 import { dayOffset, fmtAtDay, fmtTime } from './format';
 import { clock12, inHours } from './ruleText';
 
 export interface StatusLine {
   readonly text: string;
   readonly tone: '' | 'live' | 'error' | 'off';
+}
+
+/** Why a weather rule isn't playing: a source with no data reads differently from a condition that isn't met. */
+function weatherWaiting(trigger: WeatherTrigger, weather: WeatherStatus): StatusLine {
+  if (trigger.condition === 'alert') {
+    if (weather.alerts === 'not_covered') return { text: 'NWS doesn’t cover this location', tone: 'error' };
+    if (weather.alerts === 'waiting') return { text: 'No alert data yet', tone: '' };
+    const level = trigger.min_severity === 'extreme' ? 'Extreme' : `${SEVERITY_NAME[trigger.min_severity]}-or-worse`;
+    return { text: `No ${level} alerts`, tone: '' };
+  }
+  return { text: weather.rain === 'waiting' ? 'No rain data yet' : 'Waiting for rain', tone: '' };
 }
 
 export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): StatusLine {
@@ -27,10 +39,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
   const hours = !h ? '' : inHours(h, now.toISOString(), tz) ? ` · until ${clock12(h.end)}` : ` · from ${clock12(h.start)}`;
   if (rule.trigger.type === 'now_playing') return { text: `Waiting on the Apple TV${hours}`, tone: '' };
   if (rule.trigger.type === 'weather') {
-    if (rule.trigger.condition === 'alert' && s.weather.alerts === 'not_covered') {
-      return { text: 'NWS doesn’t cover this location', tone: 'error' };
-    }
-    return { text: `Waiting on the weather${hours}`, tone: '' };
+    const w = weatherWaiting(rule.trigger, s.weather);
+    return w.tone === 'error' ? w : { ...w, text: `${w.text}${hours}` };
   }
   if (rule.trigger.type === 'ha_state') {
     if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
