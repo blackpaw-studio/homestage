@@ -1,0 +1,830 @@
+{
+  "limits": {
+    "activities": 10,
+    "rules": 20,
+    "sources": 20
+  },
+  "leagues": [
+    "nba",
+    "nfl",
+    "mlb",
+    "nhl",
+    "wnba"
+  ],
+  "apple_tv_ids": [
+    "living-room",
+    "bedroom"
+  ],
+  "cases": [
+    {
+      "name": "team-games",
+      "recipe": "team-games",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "New York Knicks",
+            "enabled": true,
+            "entity": "sports.nba_18",
+            "template": {
+              "type": "score",
+              "note_attribute": null
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "rain",
+      "recipe": "rain",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Rain",
+            "enabled": true,
+            "entity": "weather.rain",
+            "template": {
+              "type": "rain",
+              "attribute": "forecast"
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "alerts",
+      "recipe": "alerts",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Weather alerts",
+            "enabled": true,
+            "entity": "nws.alerts",
+            "template": {
+              "type": "alert",
+              "min_severity": "Moderate"
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "now-playing",
+      "recipe": "now-playing",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "device_id": "living-room"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Now Playing",
+            "enabled": true,
+            "source_id": "now-playing",
+            "trigger": {
+              "type": "now_playing",
+              "device_id": "living-room",
+              "apps": [],
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "rain-near",
+      "recipe": "rain-near",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Rain is near",
+            "enabled": true,
+            "source_id": "camera",
+            "trigger": {
+              "type": "weather",
+              "condition": "rain_within",
+              "within_min": 15,
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "golden-hour",
+      "recipe": "golden-hour",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "weekday-mornings",
+      "recipe": "weekday-mornings",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Weekday mornings",
+            "enabled": true,
+            "source_id": "camera",
+            "trigger": {
+              "type": "schedule",
+              "days": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ],
+              "start": "07:00",
+              "end": "09:00"
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "team-live",
+      "recipe": "team-live",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "New York Knicks game",
+            "enabled": true,
+            "source_id": "camera",
+            "trigger": {
+              "type": "sports",
+              "team": "sports.nba_18"
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "now-playing, slug taken",
+      "recipe": "now-playing",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "now-playing",
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "device_id": "bedroom"
+            }
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "now-playing",
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "device_id": "bedroom"
+            }
+          },
+          {
+            "id": null,
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "device_id": "living-room"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Now Playing",
+            "enabled": true,
+            "source_id": "now-playing-2",
+            "trigger": {
+              "type": "now_playing",
+              "device_id": "living-room",
+              "apps": [],
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "now-playing, Home Assistant player",
+      "recipe": "now-playing",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "entity_id": "media_player.kitchen_speaker"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "entity_id": "media_player.kitchen_speaker"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Now Playing",
+            "enabled": true,
+            "source_id": "now-playing",
+            "trigger": {
+              "type": "now_playing",
+              "entity_id": "media_player.kitchen_speaker",
+              "apps": [],
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "team-live, second team",
+      "recipe": "team-live",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nhl",
+          "id": "3",
+          "name": "New York Rangers"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "New York Rangers game",
+            "enabled": true,
+            "source_id": "camera",
+            "trigger": {
+              "type": "sports",
+              "team": "sports.nhl_3"
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    }
+  ]
+}
