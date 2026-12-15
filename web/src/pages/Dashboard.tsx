@@ -115,8 +115,8 @@ function FrameHero({ view, source, sources, frames }: { readonly view: Dashboard
     if (id) frames.ensure(id);
   }, [id, frames]);
   const frame = id ? frames.get(id) : null;
-  // No stream source and nothing playing: say so instead of a black square.
-  if (!sources.some((s) => s.kind === 'stream') && (!source || !view.hero.live)) return <NoCameraHero view={view} />;
+  // No sources at all: say so instead of a black square.
+  if (sources.length === 0) return <NoCameraHero view={view} />;
   const failed = source && frame?.phase === 'failed' ? frame : null;
   const label = source ? `${source.name} at its saved crop` : 'No source yet';
   return (

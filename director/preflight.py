@@ -14,9 +14,14 @@ BIND_IP_HINT = "run `ipconfig getifaddr en0` (macOS) or `hostname -I` (Linux) to
 
 
 def _nearest_existing(path: Path) -> Path:
+    """The deepest ancestor that exists. One we can't look inside (no permission to traverse its
+    parent) counts as the parent, which is then reported as not writable."""
     for candidate in (path, *path.parents):
-        if candidate.exists():
-            return candidate
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            return candidate.parent
     return path
 
 

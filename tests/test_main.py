@@ -977,3 +977,17 @@ def test_startup_creates_the_state_directory(tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump({**VALID, "state_path": str(state)}))
     assert main(["--config", str(path)]) == 2  # still stops at the missing credentials
     assert state.parent.is_dir()
+
+
+@needs_non_root
+def test_check_config_reports_a_state_path_under_a_directory_it_cannot_enter(tmp_path, capsys):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        code, out = _check(tmp_path, capsys, {"state_path": str(locked / "app" / "state.json")})
+    finally:
+        locked.chmod(0o700)
+    assert code == 2
+    assert "state_path" in out.err and str(locked) in out.err and "use ./data for a source run" in out.err
+    assert "Traceback" not in out.err
