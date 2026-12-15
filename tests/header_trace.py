@@ -6,7 +6,7 @@ Assistant is a fake whose entities the script changes. A sampler does what the r
 (read from the painter, not from pixels) and a digest of the frame itself, so a frame that repeats is not counted as
 a new one.
 
-The invariants are the plan's (docs/plans/2026-12-10-live-activities.md, 4.3), and they hold for every scenario:
+The invariants are the plan's (the live-activities plan, 4.3), and they hold for every scenario:
 the clock's and each island's x move at most one eased step between frames, neither island blinks out and back,
 every transition shows at least MIN_FRAMES distinct frames, an island appears only as a faded circle and leaves only
 faded, and a move between two pairs keeps the islands exactly PAIR_GAP apart on every frame.
