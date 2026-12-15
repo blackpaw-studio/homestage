@@ -62,3 +62,12 @@ export function ListHead({ title, sub, action }: { readonly title: string; reado
     </div>
   );
 }
+
+/** Opens the setup gallery sheet. Marked so the sheet can return focus here after a page remounts behind it. */
+export function GalleryButton({ onOpen, primary = false }: { readonly onOpen: () => void; readonly primary?: boolean }) {
+  return (
+    <button class={`btn${primary ? ' btn--primary' : ''}`} type="button" data-gallery-opener onClick={onOpen}>
+      {Icon.plus()}Add from gallery
+    </button>
+  );
+}

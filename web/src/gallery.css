@@ -1,0 +1,64 @@
+/* ---------- Sheet: a bottom sheet on a narrow screen, a centred panel on a wide one ---------- */
+.sheet-root { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-backdrop { position: absolute; inset: 0; background: var(--scrim); animation: sheet-fade var(--dur) var(--ease); }
+.sheet {
+  position: relative; display: flex; flex-direction: column; width: 100%; max-height: min(92dvh, 100%);
+  background: var(--bar); border-radius: var(--r-hero) var(--r-hero) 0 0;
+  box-shadow: 0 -24px 60px -12px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.10);
+  animation: sheet-up 320ms var(--ease);
+}
+.sheet:focus { outline: none; }
+.sheet::before { /* the grab handle: a bottom sheet is dismissable */
+  content: ""; align-self: center; flex: none; width: 36px; height: 5px; margin-top: var(--s-2);
+  border-radius: var(--r-pill); background: var(--fill-2);
+}
+.sheet__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3) var(--s-5) var(--s-3) var(--s-6); }
+.sheet__head h2 { font-size: var(--t-title3); }
+.sheet__body {
+  display: grid; gap: var(--s-5); align-content: start; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--s-1) var(--s-4) calc(var(--s-6) + env(safe-area-inset-bottom));
+}
+.sheet__lede { padding: 0 var(--s-2); color: var(--text-2); font-size: var(--t-subhead); max-width: 56ch; }
+@keyframes sheet-up { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sheet-pop { from { transform: translateY(12px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sheet-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (min-width: 641px) {
+  .sheet-root { align-items: center; padding: var(--s-6); }
+  .sheet { width: min(640px, 100%); max-height: min(820px, 100%); border-radius: var(--r-hero); animation-name: sheet-pop; }
+  .sheet::before { display: none; }
+  .sheet__head { padding-top: var(--s-5); }
+  .sheet__body { padding: var(--s-1) var(--s-6) var(--s-6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet { animation-name: sheet-fade; }
+}
+
+/* ---------- Gallery recipes ---------- */
+.recipes > li.recipe { display: block; padding: 0; min-height: 0; }
+.recipe__row { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5); }
+.recipe__text { flex: 1; min-width: 0; }
+.recipe__text h3 { font-size: var(--t-subhead); font-weight: 600; letter-spacing: 0; }
+.recipe__text p { margin-top: 2px; color: var(--text-2); font-size: var(--t-footnote); }
+.recipe__action { flex: none; }
+.recipe__done { display: inline-flex; align-items: center; gap: 6px; color: var(--gold-ink); font-size: var(--t-footnote); font-weight: 600; }
+.recipe__done svg { width: 15px; height: 15px; }
+.recipe.is-blocked .tile { background: rgb(255 255 255 / 0.05); color: var(--text-3); }
+.recipe.is-blocked h3 { color: var(--text-2); }
+.recipe__blocked { display: flex; gap: 6px; align-items: flex-start; margin: calc(var(--s-1) * -1) var(--s-5) var(--s-4) calc(var(--s-5) + 36px + var(--s-3)); color: var(--text-2); font-size: var(--t-footnote); }
+.recipe__blocked svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+.caret-turn { display: inline-grid; transition: transform var(--dur) var(--ease); }
+.caret-turn.is-open { transform: rotate(180deg); }
+.btn .caret-turn svg { width: 13px; height: 13px; margin-left: 2px; opacity: 0.7; }
+.recipe__panel { display: grid; gap: var(--s-3); padding: 0 var(--s-4) var(--s-4); }
+.recipe__inputs.list { background: rgb(255 255 255 / 0.04); border-radius: var(--r-inner); }
+.recipe__inputs.list li { min-height: 46px; padding: var(--s-2) var(--s-4); }
+.recipe__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 0 var(--s-1); }
+.recipe__why { color: var(--text-2); font-size: var(--t-footnote); }
+
+@media (max-width: 640px) {
+  .recipe__row { padding: var(--s-4); align-items: flex-start; }
+  .recipe__row .recipe__action { align-self: center; }
+  .recipe__blocked { margin-left: calc(var(--s-4) + 36px + var(--s-3)); margin-right: var(--s-4); }
+  .recipe__inputs.list li { flex-wrap: wrap; }
+  .recipe__inputs.list .select, .recipe__inputs.list input[type="time"] { max-width: 100%; }
+}
