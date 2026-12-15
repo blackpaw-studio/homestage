@@ -461,7 +461,9 @@ async def test_the_wired_icon_api_accepts_uploads_only_for_reported_apps(aiohttp
     from tests.np_scenes import DEVICE, NOW, NP_SCENES
 
     state = replace(NP_SCENES["np-noart"].state, app_id="com.example.player")
-    frame = services.card_kit.now_playing.preview.render(state, NOW, artwork=None, device=DEVICE)
+    np_kit = services.card_kit.now_playing
+    assert np_kit.icons is not None  # the kit carries the resolver; frames read it on the loop (np_inputs)
+    frame = np_kit.preview.render(state, NOW, artwork=None, device=DEVICE, icon=np_kit.icons(state.app_id))
     k = frame.image.width / 1088
     icon = next(op for op in layout_now_playing(frame.content, *metrics(2 * k)).static if isinstance(op, Icon))
     middle = (round((icon.x + icon.side / 2) * k), round((icon.y + icon.side / 2) * k))
