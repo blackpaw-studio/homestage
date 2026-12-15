@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
-import { RECIPES, blockedReason, defaultSource, predictNewId, recipeById, type GalleryInputs, type Recipe } from './gallery';
+import { RECIPES, blockedReason, defaultSource, initialInputs, predictNewId, recipeById, type GalleryInputs, type Recipe } from './gallery';
 import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, NOW_PLAYING_SOURCE, deepFreeze } from './galleryBase';
 import { MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
@@ -135,7 +135,14 @@ describe('added', () => {
     expect(recipe('now-playing').added(s)).toBe(false);
   });
 
-  it.each(['team-games', 'rain-near', 'weekday-mornings', 'team-live'])('%s can always be added again', (id) => {
+  it('Camera when rain is near is added once any 15 minute rain rule exists', () => {
+    expect(recipe('rain-near').added(BASE)).toBe(false);
+    expect(recipe('rain-near').added(built('rain-near'))).toBe(true);
+    const other = { ...BASE, rules: [rule('Soon', { type: 'weather', condition: 'rain_within', within_min: 30, hold_after_min: 5, max_min: null })] };
+    expect(recipe('rain-near').added(other)).toBe(false);
+  });
+
+  it.each(['team-games', 'weekday-mornings', 'team-live'])('%s can always be added again', (id) => {
     expect(recipe(id).added(built(id), INPUTS)).toBe(false);
     expect(recipe(id).repeatable).toBe(true);
   });
@@ -173,6 +180,19 @@ describe('blocked', () => {
     expect(blockedReason(BASE, recipe('now-playing'), ATV_CTX)).toBeNull();
   });
 
+  it.each(['rain', 'alerts', 'golden-hour', 'rain-near'])('build refuses a second %s, as a conflict rebase would send it', (id) => {
+    const once = built(id);
+    const saved = { ...once, activities: once.activities?.map((a, i) => ({ ...a, id: `a${i}` })), rules: once.rules.map((r, i) => ({ ...r, id: `r${i}` })) };
+    expect(recipe(id).build(saved, INPUTS)).toEqual({ blocked: `${recipe(id).title} is already added.` });
+  });
+
+  it('build refuses Now Playing for a player that already has a rule, but not for another', () => {
+    const once = built('now-playing');
+    const saved = { ...once, sources: once.sources.map((x, i) => ({ ...x, id: x.id ?? `s${i}` })), rules: once.rules.map((r) => ({ ...r, id: 'np' })) };
+    expect(recipe('now-playing').build(saved, INPUTS)).toEqual({ blocked: 'Now Playing is already added.' });
+    expect('settings' in recipe('now-playing').build(saved, { ...INPUTS, player: { device_id: 'bedroom' } })).toBe(true);
+  });
+
   it('build refuses with the same reason when a list is full', () => {
     expect(recipe('team-games').build(withActivities(MAX_ACTIVITIES), INPUTS)).toEqual({ blocked: 'Activities are full (10). Remove one to add this.' });
   });
@@ -191,6 +211,15 @@ describe('blocked', () => {
 });
 
 describe('helpers', () => {
+  it('initialInputs defaults to the first player that has no Now Playing rule yet', () => {
+    const withRule = { ...BASE, rules: [rule('Now Playing', { type: 'now_playing', device_id: 'living-room', apps: [], hold_after_min: 5, max_min: null })] };
+    const players = [LIVING_ROOM, { device_id: 'bedroom' }];
+    expect(initialInputs(BASE, players).player).toEqual(LIVING_ROOM);
+    expect(initialInputs(withRule, players).player).toEqual({ device_id: 'bedroom' });
+    expect(initialInputs(withRule, [LIVING_ROOM]).player).toEqual(LIVING_ROOM);
+    expect(initialInputs(BASE, []).player).toBeNull();
+  });
+
   it('predictNewId mirrors the server slug, numbering a collision', () => {
     expect(predictNewId('Now Playing', ['camera'])).toBe('now-playing');
     expect(predictNewId('Now Playing', ['now-playing'])).toBe('now-playing-2');

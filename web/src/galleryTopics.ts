@@ -1,0 +1,112 @@
+// The gallery's six topics, each made of one or two recipes (gallery.ts): a card, and optionally a rule that plays a
+// source for it. One Add builds every chosen part in a single result, so one save puts them in together or not at all.
+import type { RulesSettings } from './api';
+import {
+  blockedFor, recipeById, type BuildResult, type GalleryContext, type GalleryInputs, type InputKind, type Recipe,
+} from './gallery';
+
+export interface TopicPart {
+  readonly recipe: string;
+  /** Present for a part the page offers behind a switch (off by default); its label. */
+  readonly toggle?: string;
+}
+
+export interface Topic {
+  readonly id: string;
+  readonly title: string;
+  /** The one sentence on the topic's page. */
+  readonly blurb: string;
+  /** Can be added again (another team, another window); never shown as added. */
+  readonly repeatable: boolean;
+  readonly parts: readonly TopicPart[];
+}
+
+export const TOPICS: readonly Topic[] = [
+  {
+    id: 'my-team', title: 'My team', repeatable: true,
+    blurb: 'Live scores for your team on the HomeView, whenever they play.',
+    parts: [{ recipe: 'team-games' }, { recipe: 'team-live', toggle: 'Also play the camera while the game is on' }],
+  },
+  {
+    id: 'rain', title: 'Rain', repeatable: false,
+    blurb: 'The chance of rain over the next hour, shown when it’s likely.',
+    parts: [{ recipe: 'rain' }, { recipe: 'rain-near', toggle: 'Also play the camera when rain is near' }],
+  },
+  {
+    id: 'alerts', title: 'Weather alerts', repeatable: false,
+    blurb: 'National Weather Service alerts for your home, shown while one is active. US only.',
+    parts: [{ recipe: 'alerts' }],
+  },
+  {
+    id: 'now-playing', title: 'Now Playing', repeatable: false,
+    blurb: 'Show what an Apple TV or Home Assistant player is playing, while it plays.',
+    parts: [{ recipe: 'now-playing' }],
+  },
+  {
+    id: 'golden-hour', title: 'Golden hour', repeatable: false,
+    blurb: 'Play a source from 45 minutes before sunset until 15 minutes after.',
+    parts: [{ recipe: 'golden-hour' }],
+  },
+  {
+    id: 'mornings', title: 'Mornings', repeatable: true,
+    blurb: 'Play a source on weekday mornings, between two times.',
+    parts: [{ recipe: 'weekday-mornings' }],
+  },
+];
+
+export interface TopicPlan {
+  /** Everything the topic can create is already there. */
+  readonly added: boolean;
+  /** What Add will create, in order. */
+  readonly parts: readonly Recipe[];
+  /** The switch the page shows. `locked`: the optional part is all that is left, so it is on and not a choice. */
+  readonly toggle: { readonly label: string; readonly on: boolean; readonly locked: boolean } | null;
+  /** The pickers the page shows: those of the parts Add will create. */
+  readonly inputs: readonly InputKind[];
+}
+
+const recipeOf = (part: TopicPart): Recipe => {
+  const r = recipeById(part.recipe);
+  if (!r) throw new Error(`topic part names no recipe: ${part.recipe}`);
+  return r;
+};
+
+/** What the topic's page offers against these settings. `wantOptional` is the switch's position. */
+export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): TopicPlan {
+  const remaining = topic.parts.filter((p) => !recipeOf(p).done(s, inputs, ctx));
+  const required = remaining.filter((p) => p.toggle === undefined);
+  const optional = remaining.filter((p) => p.toggle !== undefined);
+  const first = optional[0];
+  const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
+  const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
+  const kinds = new Set(parts.flatMap((r) => r.inputs));
+  return { added: remaining.length === 0, parts, toggle, inputs: (['team', 'player', 'source', 'window'] as const).filter((k) => kinds.has(k)) };
+}
+
+const sum = (parts: readonly Recipe[], key: 'activities' | 'sources' | 'rules'): number => parts.reduce((n, r) => n + (r.adds[key] ?? 0), 0);
+
+/** Why the plan can't be added to these settings at all, whatever the inputs' values; null when it can. */
+export function topicBlocked(s: RulesSettings, plan: TopicPlan, ctx: GalleryContext): string | null {
+  const adds = { activities: sum(plan.parts, 'activities'), sources: sum(plan.parts, 'sources'), rules: sum(plan.parts, 'rules') };
+  return blockedFor(s, adds, plan.inputs, ctx);
+}
+
+/** The settings with every part of the topic added, or why it can't be. Re-plans against `s`, so a conflict rebase onto
+ * newer settings never adds a one-off twice. */
+export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): BuildResult {
+  const plan = planTopic(s, topic, inputs, wantOptional, ctx);
+  if (plan.added) return { blocked: `${topic.title} is already added.` };
+  const blocked = topicBlocked(s, plan, ctx);
+  if (blocked) return { blocked };
+  let current = s;
+  for (const recipe of plan.parts) {
+    const out = recipe.build(current, inputs);
+    if ('blocked' in out) return out;
+    current = out.settings;
+  }
+  return { settings: current };
+}
+
+/** The topic is done for the grid's check: everything it can create exists. */
+export const topicAdded = (s: RulesSettings, topic: Topic, inputs: GalleryInputs, ctx: GalleryContext): boolean =>
+  planTopic(s, topic, inputs, false, ctx).added;

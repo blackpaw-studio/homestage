@@ -37,6 +37,8 @@ export interface Recipe {
   readonly adds: Readonly<{ activities?: number; sources?: number; rules?: number }>;
   /** Already in the settings (for Now Playing, for the selected player). */
   readonly added: (settings: RulesSettings, inputs?: GalleryInputs) => boolean;
+  /** Nothing is left for this recipe to create: a one-off that exists. Now Playing: every player has its rule. */
+  readonly done: (settings: RulesSettings, inputs: GalleryInputs, ctx: GalleryContext) => boolean;
   readonly build: (settings: RulesSettings, inputs: GalleryInputs) => BuildResult;
 }
 
@@ -47,6 +49,7 @@ export interface GalleryContext {
 }
 
 export const DEFAULT_WINDOW = { start: '07:00', end: '09:00' } as const;
+const RAIN_NEAR_MIN = 15;
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const;
 const NOW_PLAYING_NAME = 'Now Playing';
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -84,8 +87,12 @@ export function defaultSource(s: RulesSettings): string | null {
   return (saved.find((src) => src.kind === 'stream') ?? saved[0])?.id ?? null;
 }
 
+const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
+  s.rules.some((r) => r.trigger.type === 'now_playing' && samePlayer(r.trigger, player));
+
+/** The first player without a Now Playing rule yet, else the first (all have one). */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
-  team: null, player: players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
+  team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
 });
 
 const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
@@ -95,17 +102,23 @@ const full = (s: RulesSettings, adds: Recipe['adds']): string | null => {
   return name ? `${LIST_LIMITS[name].noun} are full (${LIST_LIMITS[name].max}). Remove one to add this.` : null;
 };
 
-/** Why a recipe can't be added to these settings at all, whatever the inputs; null when it can. */
-export function blockedReason(s: RulesSettings, recipe: Recipe, ctx: GalleryContext): string | null {
-  const reason = full(s, recipe.adds);
+/** Why something that appends `adds` and asks for `inputs` can't be added to these settings at all, whatever the
+ * inputs' values; null when it can. */
+export function blockedFor(s: RulesSettings, adds: Recipe['adds'], inputs: readonly InputKind[], ctx: GalleryContext): string | null {
+  const reason = full(s, adds);
   if (reason) return reason;
-  if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
-  if (recipe.inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
+  if (inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
+  if (inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
   return null;
 }
 
+export const blockedReason = (s: RulesSettings, recipe: Recipe, ctx: GalleryContext): string | null =>
+  blockedFor(s, recipe.adds, recipe.inputs, ctx);
+
 /** What `build` can know without the player list: capacity, then each input the recipe asks for. */
 function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): string | null {
+  // A one-off already there (a conflict rebase can find it was added elsewhere meanwhile) is never added twice.
+  if (!recipe.repeatable && recipe.added(s, inputs)) return `${recipe.title} is already added.`;
   const reason = full(s, recipe.adds);
   if (reason) return reason;
   if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
@@ -140,11 +153,15 @@ const samePlayer = (a: PlayerKey, b: PlayerKey): boolean =>
 
 /** Builds a recipe from a `build` that only runs once its inputs are known to be present. */
 const recipe = (
-  def: Omit<Recipe, 'build' | 'adds'> & { readonly adds: Recipe['adds']; readonly make: (s: RulesSettings, i: GalleryInputs) => RulesSettings },
+  def: Omit<Recipe, 'build' | 'done'> & {
+    readonly done?: Recipe['done'];
+    readonly make: (s: RulesSettings, i: GalleryInputs) => RulesSettings;
+  },
 ): Recipe => {
-  const { make, ...rest } = def;
+  const { make, done, ...rest } = def;
   const self: Recipe = {
     ...rest,
+    done: done ?? ((s, i) => !rest.repeatable && rest.added(s, i)),
     build: (s, inputs) => {
       const blocked = missingInput(s, self, inputs);
       return blocked ? { blocked } : { settings: make(s, inputs) };
@@ -180,7 +197,8 @@ export const RECIPES: readonly Recipe[] = [
   recipe({
     id: 'now-playing', title: 'Now Playing', group: 'Cards', inputs: ['player'], repeatable: false, adds: { sources: 1, rules: 1 },
     blurb: 'Show what an Apple TV or Home Assistant player is playing, while it plays.',
-    added: (s, i) => i?.player != null && s.rules.some((r) => r.trigger.type === 'now_playing' && samePlayer(r.trigger, i.player as PlayerKey)),
+    added: (s, i) => i?.player != null && hasNowPlayingRule(s, i.player),
+    done: (s, _i, ctx) => ctx.players.length > 0 && ctx.players.every((p) => hasNowPlayingRule(s, p)),
     make: (s, i) => {
       const player = i.player as PlayerKey;
       const key: PlayerKey = player.device_id !== undefined ? { device_id: player.device_id } : { entity_id: player.entity_id as string };
@@ -191,11 +209,11 @@ export const RECIPES: readonly Recipe[] = [
     },
   }),
   recipe({
-    id: 'rain-near', title: 'Camera when rain is near', group: 'Rules', inputs: ['source'], repeatable: true, adds: { rules: 1 },
+    id: 'rain-near', title: 'Camera when rain is near', group: 'Rules', inputs: ['source'], repeatable: false, adds: { rules: 1 },
     blurb: 'Show a source when rain is due within 15 minutes.',
-    added: () => false,
+    added: (s) => s.rules.some((r) => r.trigger.type === 'weather' && r.trigger.condition === 'rain_within' && r.trigger.within_min === RAIN_NEAR_MIN),
     make: (s, i) => append(s, 'rules', [newRule('Rain is near', sourceOf(i),
-      { type: 'weather', condition: 'rain_within', within_min: 15, hold_after_min: DEFAULT_HOLD_MIN, max_min: null })]),
+      { type: 'weather', condition: 'rain_within', within_min: RAIN_NEAR_MIN, hold_after_min: DEFAULT_HOLD_MIN, max_min: null })]),
   }),
   recipe({
     id: 'golden-hour', title: 'Golden hour', group: 'Rules', inputs: ['source'], repeatable: false, adds: { rules: 1 },
