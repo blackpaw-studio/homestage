@@ -6,6 +6,19 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A run from source starts without exporting any environment variable for MediaRemote
+  registration: the director turns it on itself.
+- `source_url` is optional. Without it, first start seeds no Camera source and no Golden hour rule
+  (the Gallery offers them), and the example config no longer ships a placeholder URL.
+- `--check-config` also fails, with the key, the path and the fix, when `state_path`'s directory or
+  `hls.out_dir` can't be written, or when a `bind_ip` isn't an address of this host. Startup creates
+  the state and HLS directories.
+- The dashboard camera tile says why it is black: the "Couldn't grab a frame" message with a link to
+  the source, or "No camera: add one" when there is none. A disabled Play now says "Set up your
+  HomeView first".
+
 ### Changed
 
 - Seamless switching is always on. `hls.seamless_switch` is deprecated and ignored: a config that

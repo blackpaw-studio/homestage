@@ -293,7 +293,8 @@ class Config(_Frozen):
     device: DeviceConfig | None = None
     hls: HlsConfig
     api: ApiConfig
-    source_url: str
+    # Optional: with none, first start seeds no Camera source or Golden hour rule (the Gallery adds them).
+    source_url: str | None = None
     location: LocationConfig
     window: WindowConfig = WindowConfig()
     retry: RetryConfig = RetryConfig()

@@ -401,6 +401,11 @@ class Session:
             await asyncio.wait(pending, timeout=self._stop_timeout_s)
 
 
+def ensure_mr_register(environ: MutableMapping[str, str] | None = None) -> None:
+    """Turn MediaRemote registration on unless the operator set it explicitly (an explicit 0 stays a hard error)."""
+    (os.environ if environ is None else environ).setdefault(MR_REGISTER_ENV, "1")
+
+
 def check_environment(environ: Mapping[str, str] | None = None) -> None:
     """Raise SenderConfigError unless MediaRemote registration is on (the patched pyatv needs it)."""
     environ = os.environ if environ is None else environ

@@ -1,10 +1,19 @@
 """Entrypoint argument handling."""
 
+import os
+
 import pytest
 import yaml
 
-from director.__main__ import main
+from director.__main__ import main as _main
 from tests.test_config import VALID
+
+
+HOST_IPS = ["192.168.1.10"]  # the test config's bind address: pretend this host owns it
+
+
+def main(argv, host_ips=lambda: HOST_IPS):
+    return _main(argv, host_ips=host_ips)
 
 
 def test_debug_flag_is_rejected(tmp_path, capsys):
@@ -885,3 +894,100 @@ async def test_a_weather_rule_reads_the_rain_the_poller_serves(aiohttp_client, t
     poller.cancel()
     await asyncio.gather(poller, return_exceptions=True)
     await services.close()
+
+
+# ---- MediaRemote registration is the director's own business -------------------
+
+def test_startup_turns_mediaremote_registration_on(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AIRPLAY_MR_REGISTER", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump(VALID))
+    assert main(["--config", str(path)]) == 2  # stops at the missing credentials, not at the MR check
+    err = capsys.readouterr().err
+    assert "credentials" in err and "AIRPLAY_MR_REGISTER" not in err
+    assert os.environ["AIRPLAY_MR_REGISTER"] == "1"
+
+
+def test_explicit_mediaremote_off_is_still_a_hard_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "0")
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump({k: v for k, v in VALID.items() if k != "device"}))  # wizard boot: no credentials needed
+    assert main(["--config", str(path)]) == 2
+    assert "AIRPLAY_MR_REGISTER=1 is required" in capsys.readouterr().err
+
+
+# ---- --check-config catches what fails at runtime -------------------------------
+
+needs_non_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+
+
+def _check(tmp_path, capsys, config_changes, host_ips=lambda: HOST_IPS):
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump({**VALID, **config_changes}))
+    code = main(["--config", str(path), "--check-config"], host_ips)
+    return code, capsys.readouterr()
+
+
+@needs_non_root
+def test_check_config_rejects_an_unwritable_state_directory(tmp_path, capsys):
+    code, out = _check(tmp_path, capsys, {"state_path": "/homeview-no-such-root/state.json"})
+    assert code == 2
+    assert "state_path" in out.err and "/homeview-no-such-root" in out.err and "use ./data for a source run" in out.err
+
+
+@needs_non_root
+def test_check_config_rejects_an_unwritable_hls_out_dir(tmp_path, capsys):
+    code, out = _check(tmp_path, capsys, {"hls": {**VALID["hls"], "out_dir": "/homeview-no-such-root/hls"}})
+    assert code == 2
+    assert "hls.out_dir" in out.err and "/homeview-no-such-root/hls" in out.err and "use ./hls for a source run" in out.err
+
+
+@pytest.mark.parametrize("section", ["hls", "api"])
+def test_check_config_rejects_a_bind_ip_this_host_does_not_have(tmp_path, capsys, section):
+    code, out = _check(tmp_path, capsys, {section: {**VALID[section], "bind_ip": "10.255.255.254"}},
+                       host_ips=lambda: ["192.168.7.20", "10.1.2.3"])
+    assert code == 2
+    assert f"{section}.bind_ip" in out.err and "10.255.255.254" in out.err
+    assert "192.168.7.20" in out.err and "10.1.2.3" in out.err
+    assert "ipconfig getifaddr en0" in out.err and "hostname -I" in out.err
+
+
+def test_check_config_accepts_a_loopback_bind_ip_on_any_host(tmp_path, capsys):
+    code, out = _check(tmp_path, capsys, {"api": {**VALID["api"], "bind_ip": "127.0.0.1"}, "hls": {**VALID["hls"], "bind_ip": "127.0.0.1"}},
+                       host_ips=lambda: [])
+    assert code == 0 and "ok:" in out.out
+
+
+def test_check_config_accepts_creatable_paths_and_a_host_address(tmp_path, capsys):
+    changes = {"state_path": str(tmp_path / "new" / "data" / "state.json"),
+               "hls": {**VALID["hls"], "out_dir": str(tmp_path / "new" / "hls")}}
+    code, out = _check(tmp_path, capsys, changes)
+    assert code == 0 and "ok:" in out.out
+    assert not (tmp_path / "new").exists()  # checking creates nothing
+
+
+def test_startup_creates_the_state_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    monkeypatch.delenv("HOMEVIEW_CREDS", raising=False)
+    monkeypatch.delenv("HOMEVIEW_CREDS_FILE", raising=False)
+    state = tmp_path / "data" / "state.json"
+    path = tmp_path / "director.yaml"
+    path.write_text(yaml.safe_dump({**VALID, "state_path": str(state)}))
+    assert main(["--config", str(path)]) == 2  # still stops at the missing credentials
+    assert state.parent.is_dir()
+
+
+@needs_non_root
+def test_check_config_reports_a_state_path_under_a_directory_it_cannot_enter(tmp_path, capsys):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        code, out = _check(tmp_path, capsys, {"state_path": str(locked / "app" / "state.json")})
+    finally:
+        locked.chmod(0o700)
+    assert code == 2
+    assert "state_path" in out.err and str(locked) in out.err and "use ./data for a source run" in out.err
+    assert "Traceback" not in out.err

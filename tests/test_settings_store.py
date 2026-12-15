@@ -7,10 +7,12 @@ from datetime import date, timedelta
 
 import pytest
 
+from director.config import Config
 from director.rules import SunTrigger
 from director.scheduler import Scheduler
 from director.settings import from_config, to_dict, to_file_dict
 from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
+from tests.test_config import VALID
 from tests.test_settings import CROP, CAM_URL, make_cfg, raw, rule, source
 
 CFG = make_cfg()
@@ -38,6 +40,14 @@ def test_missing_file_gives_the_migrated_yaml_at_version_zero(tmp_path):
     assert store.current() == DEFAULTS
     assert store.version == 0
     assert [s.id for s in store.current().sources] == ["camera"]
+
+
+def test_missing_file_without_a_camera_is_empty_and_quiet(tmp_path, caplog):
+    cfg = Config.model_validate({k: v for k, v in VALID.items() if k != "source_url"})
+    with caplog.at_level(logging.WARNING):
+        store = SettingsStore(tmp_path / "settings.json", cfg)
+    assert store.current().sources == () and store.current().rules == ()
+    assert caplog.text == ""
 
 
 def test_v1_file_loads_as_v2_and_the_file_is_untouched(tmp_path):

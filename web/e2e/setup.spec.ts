@@ -38,6 +38,13 @@ test('first run: the dashboard opens the wizard, which pairs, tests and commits 
   // Test: the card plays; "I see it" commits.
   await expect(page.getByText('On your HomeView now')).toBeVisible();
   await expect(page.getByText('Streaming from')).toBeVisible();
+  // The dashboard, opened beside the running test, has Play now off and says why.
+  const dashboard = await page.context().newPage();
+  await dashboard.goto('/#/');
+  const play = dashboard.getByRole('button', { name: 'Play now' });
+  await expect(play).toBeDisabled();
+  await expect(play).toHaveAccessibleDescription('Set up your HomeView first');
+  await dashboard.close();
   await page.getByRole('button', { name: 'I see it' }).click();
   await expect(page.getByRole('heading', { name: 'You’re all set' })).toBeVisible();
 

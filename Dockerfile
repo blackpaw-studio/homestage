@@ -18,8 +18,7 @@ RUN apt-get update \
 ENV UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
-    PYTHONUNBUFFERED=1 \
-    AIRPLAY_MR_REGISTER=1
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

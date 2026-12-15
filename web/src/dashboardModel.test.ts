@@ -62,7 +62,7 @@ describe('idle', () => {
     expect(v.headline).toEqual({ kind: 'text', text: 'Next show today at 3:43 PM' });
     expect(routeText(v.line)).toBe('Golden hour → Camera');
     expect(v.meta).toBe('45 minutes before sunset, about an hour from now.');
-    expect(v.controls).toEqual({ play: true, playPrimary: true, stop: false, stopPrimary: false, skip: true });
+    expect(v.controls).toEqual({ play: true, playBlockedReason: null, playPrimary: true, stop: false, stopPrimary: false, skip: true });
     expect(v.hero).toMatchObject({ sourceId: 'camera', live: false, sub: 'Next: Golden hour today at 3:43 PM' });
   });
 
@@ -102,7 +102,7 @@ describe('playing', () => {
     expect(v.headline).toEqual({ kind: 'route', route: { lead: 'Golden hour', source: 'Camera', trigger: 'sun' } });
     expect(v.until).toEqual({ text: 'Until 4:43 PM', small: null });
     expect(v.meta).toBe('Started at 3:43 PM · no retries needed');
-    expect(v.controls).toEqual({ play: false, playPrimary: false, stop: true, stopPrimary: true, skip: false });
+    expect(v.controls).toEqual({ play: false, playBlockedReason: null, playPrimary: false, stop: true, stopPrimary: true, skip: false });
     expect(v.hero).toMatchObject({ sourceId: 'camera', live: true, sub: 'Golden hour · until 4:43 PM' });
     expect(v.upNext[0]).toMatchObject({ when: 'Playing', whenSub: 'Until 4:43 PM', tone: 'live', tile: 'live' });
   });
@@ -187,6 +187,21 @@ describe('playing', () => {
     expect(v.until?.text).toBe('Until 5:52 PM');
     expect(v.meta).toBe('Started from here at 4:52 PM. It plays above every rule for 60 minutes, or until you stop it.');
     expect(v.controls).toMatchObject({ play: true, playPrimary: false, stop: true, stopPrimary: true });
+  });
+});
+
+describe('Play now while the receiver is not set up', () => {
+  it.each(['unconfigured', 'setup'] as const)('%s: Play now is off and says why', (state) => {
+    const v = derive({ state, receiver: state });
+    expect(v.controls).toMatchObject({ play: false, playBlockedReason: 'Set up your HomeView first' });
+  });
+
+  it('a ready receiver gives no reason', () => {
+    expect(derive({}).controls.playBlockedReason).toBeNull();
+  });
+
+  it('halted has its own notice, so no set-up hint', () => {
+    expect(derive({ state: 'halted', receiver: 'halted', error: 'x', error_at: at('20:43') }).controls.playBlockedReason).toBeNull();
   });
 });
 

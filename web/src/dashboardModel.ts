@@ -29,6 +29,8 @@ export interface DashboardView {
   readonly notice: { readonly tone: 'error'; readonly title: string; readonly body: string; readonly repair?: boolean } | null;
   readonly controls: {
     readonly play: boolean; readonly playPrimary: boolean;
+    /** Why Play now is off when the cause is setup (shown beside it); null otherwise. */
+    readonly playBlockedReason: string | null;
     readonly stop: boolean; readonly stopPrimary: boolean; readonly skip: boolean;
   };
   readonly upNext: readonly UpNextRow[];
@@ -389,6 +391,9 @@ export const RESTORE_FAILED = 'receiver_restore_failed';
 /** States where nothing can play: the receiver is missing, being set up, or refused us. */
 const WAITING: ReadonlySet<Status['state']> = new Set(['halted', 'unconfigured', 'setup']);
 
+/** Shown beside a disabled Play now while there is no receiver to play on. */
+const PLAY_NEEDS_SETUP = 'Set up your HomeView first';
+
 /** One line per active pause, for the Resume banner; empty when nothing is paused. */
 export function pausedLines(s: Status, c: DashContext): string[] {
   const { skip_until: skip, suppressed } = s.paused;
@@ -424,6 +429,7 @@ export function deriveDashboard(s: Status, c: DashContext): DashboardView {
     notice: b.notice ?? null,
     controls: {
       play: !waiting && !busyPlaying,
+      playBlockedReason: s.state === 'unconfigured' || s.state === 'setup' ? PLAY_NEEDS_SETUP : null,
       playPrimary: !(s.state === 'starting' || s.state === 'playing'),
       stop: active,
       stopPrimary: s.state === 'starting' || s.state === 'playing',
