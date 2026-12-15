@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from director.card.header.renderer import HeaderedRenderer, LiveRenderer
@@ -79,12 +80,18 @@ class HeaderWatch:
         if wake is not None and wake is not asyncio.current_task():
             wake.cancel()
 
-    def repaint(self) -> RenderResult | None:
-        """The last inner frame under the header as it is now; None when there is nothing to repaint."""
+    def repaint_job(self) -> Callable[[], RenderResult | None] | None:
+        """Note the header as it is now (on the loop) and return the repaint for a render thread to run: the last
+        inner frame under the header as it is now. None when there is no header to repaint."""
         if self._renderer is None:
             return None
         self.sync()
-        return self._renderer.repaint(self._clock.now())
+        return partial(self._renderer.repaint, self._clock.now())
+
+    def repaint(self) -> RenderResult | None:
+        """`repaint_job`, run here."""
+        job = self.repaint_job()
+        return None if job is None else job()
 
     def animating(self) -> bool:
         """Whether the header is mid-transition now."""

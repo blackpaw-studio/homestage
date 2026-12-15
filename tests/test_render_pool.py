@@ -124,9 +124,12 @@ async def test_records_kind_and_wall_time() -> None:
     assert recorded == [("delivery", 0.25)]
 
 
-async def test_a_worker_error_reaches_the_caller() -> None:
+async def test_a_worker_error_reaches_the_caller_and_is_timed() -> None:
     def boom() -> None:
         raise ValueError("bad frame")
 
+    recorded: list[str] = []
+    pool = RenderPool(inline_pool().executor, record=lambda kind, secs: recorded.append(kind))
     with pytest.raises(ValueError, match="bad frame"):
-        await inline_pool().run("card", boom)
+        await pool.run("card", boom)
+    assert recorded == ["card"]

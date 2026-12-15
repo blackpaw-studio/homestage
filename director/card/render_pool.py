@@ -1,8 +1,8 @@
 """Card rendering off the event loop.
 
 A full card render takes tens to hundreds of milliseconds of Pillow work. `RenderPool` runs that work on a dedicated
-thread pool (separate from the default executor, which keeps image decodes) and times each job; the timing is
-recorded back on the loop, so whoever records it stays single-threaded.
+thread pool (separate from the default executor, which keeps image decodes) and times each job, failed ones too; the
+timing is recorded back on the loop, so whoever records it stays single-threaded.
 
 `RenderLane` is one feed's serial lane: at most one job in flight, so a feed's renders and repaints never overlap.
 A feed's own loop task is what serializes its work; the lane asserts that and owns the shutdown: `close` waits for
@@ -18,6 +18,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 T = TypeVar("T")
@@ -27,6 +28,11 @@ Record = Callable[[str, float], None]
 
 class RenderRefused(Exception):
     """The pool or the lane is shutting down: the job was not run, or its result was discarded."""
+
+
+@dataclass(frozen=True)
+class _Failed:
+    error: Exception
 
 
 def _no_record(kind: str, secs: float) -> None:
@@ -69,14 +75,20 @@ class RenderPool:
             job = loop.run_in_executor(self.executor, self._timed, fn, args)
         except RuntimeError as exc:  # the executor has shut down
             raise RenderRefused(str(exc)) from None
-        result, secs = await job
+        outcome, secs = await job
         self._record(kind, secs)
-        return result
+        if isinstance(outcome, _Failed):
+            raise outcome.error
+        return outcome
 
-    def _timed(self, fn: Callable[..., T], args: tuple[Any, ...]) -> tuple[T, float]:
+    def _timed(self, fn: Callable[..., T], args: tuple[Any, ...]) -> tuple[T | _Failed, float]:
+        """`fn(*args)` and its wall time. A job that raises is timed too: its error comes back as a _Failed."""
         start = self._perf()
-        result = fn(*args)
-        return result, self._perf() - start
+        try:
+            outcome: T | _Failed = fn(*args)
+        except Exception as exc:  # noqa: BLE001 - re-raised on the loop, after the timing is recorded
+            outcome = _Failed(exc)
+        return outcome, self._perf() - start
 
 
 def inline_pool() -> RenderPool:
