@@ -227,7 +227,7 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
       ];
     }
     case 'ha_event':
-      return [...head, t(` for ${trig.show_for_s} s when `), b(subjectName ?? trig.entity_id), ...haEventWhen(trig), ...hours,
+      return [...head, t(` for ${trig.show_for_s} s when `), b(subjectName ?? (trig.entity_id || 'the entity')), ...haEventWhen(trig), ...hours,
         t(', then goes back to what was playing.')];
     case 'sports':
       return [...head, t(' while '), b(`${possessive(sportsTeamLabel(trig, subjectName))} game`), t(' is live'), ...hours,

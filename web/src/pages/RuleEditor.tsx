@@ -245,7 +245,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               const parts = trig.type === 'sun' ? sunFoot(trig, status.sun.today, tz)
                 : trig.type === 'schedule' ? scheduleFoot(trig)
                   : trig.type === 'ha_state' ? sensorFoot(trig, unit)
-                    : trig.type === 'ha_event' ? haEventFoot(trig, subject ?? trig.entity_id)
+                    : trig.type === 'ha_event' ? haEventFoot(trig, subject ?? (trig.entity_id || 'the entity'))
                     : trig.type === 'weather' ? weatherFoot(trig)
                       : trig.type === 'sports' ? sportsFoot(trig, teamName) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
               return <GroupFoot><Parts parts={parts} /></GroupFoot>;
