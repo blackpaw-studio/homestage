@@ -19,9 +19,12 @@ STATES = {"pre": "PRE", "in": "IN", "post": "POST"}
 NOT_FOUND = "NOT_FOUND"
 
 
-def _chosen(games: list[Event], lingering: Collection[str]) -> Event:
-    """The game the team shows: the live one, else a final still lingering, else the next to start, else the latest
-    final. One scoreboard can hold a doubleheader."""
+def chosen_event(events: Collection[Event], team_id: str, lingering: Collection[str]) -> Event | None:
+    """The game a team shows: the live one, else a final still lingering, else the next to start, else the latest
+    final; None when the team has no game on the board. One scoreboard can hold a doubleheader."""
+    games = [e for e in events if e.competitor(team_id) is not None]
+    if not games:
+        return None
     for wanted in (lambda e: e.state == "in", lambda e: e.state == "post" and e.id in lingering):
         found = [e for e in games if wanted(e)]
         if found:
@@ -40,10 +43,9 @@ def team_tracker_entity(league: str, events: Collection[Event], team_id: str,
                         lingering: Collection[str]) -> EntityData:
     """The entity for `team_id` among `events` (one league's scoreboard). `lingering` holds the ids of finals still
     inside their 30 minutes. A team with no game on the board is NOT_FOUND: not an error, just nothing to show."""
-    games = [e for e in events if e.competitor(team_id) is not None]
-    if not games:
+    event = chosen_event(events, team_id, lingering)
+    if event is None:
         return EntityData(NOT_FOUND, MappingProxyType({"league": league, "team_id": team_id, "show_final": False}))
-    event = _chosen(games, lingering)
     mine = event.competitor(team_id)
     other = next(c for c in event.competitors if c is not mine)
     attributes = {"league": league, **_side("team", mine), **_side("opponent", other), "quarter": event.period,
