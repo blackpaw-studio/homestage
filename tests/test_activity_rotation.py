@@ -135,3 +135,29 @@ def test_the_set_shrinking_to_one_and_growing_again_restarts_the_timer() -> None
     state = run(state, ("b",), 9.0)
     state = run(state, ("b", "d"), 30.0)
     assert state.compact == "b" and due(state, ("b", "d"), 30.0, EVERY) == EVERY
+
+
+def test_pick_is_atomic_across_threads() -> None:
+    import threading
+
+    from tests.fakes import SignallingLock, race
+
+    a_inside, release_a, progress = threading.Event(), threading.Event(), threading.Event()
+    times = {"MainThread": 0.0, "A": 5.0, "B": 15.0}
+
+    def monotonic() -> float:
+        name = threading.current_thread().name
+        if name == "A":
+            a_inside.set()
+            release_a.wait(5.0)
+        return times[name]
+
+    rotation = CompactRotation(monotonic, lambda: EVERY, lock=SignallingLock(progress))
+    candidates = ("b", "c")
+    rotation.pick(candidates, ORDER, WALL)  # b from 0, rotating
+    race(lambda: rotation.pick(candidates, ORDER, WALL), lambda: rotation.pick(candidates, ORDER, WALL),
+         a_inside, release_a, progress)
+    times["MainThread"] = 15.0
+    # B, at 15, moved the compact on to c from 10, so it next rotates at 20. A's stale write would put it back to
+    # b from 0, due already.
+    assert rotation.due(candidates, WALL) == 5.0

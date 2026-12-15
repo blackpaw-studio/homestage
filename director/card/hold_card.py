@@ -12,6 +12,7 @@ from datetime import tzinfo
 from types import MappingProxyType
 
 from director.card.feed import CardFeed, FeedDeps, Renderer
+from director.card.render_pool import RenderPool, inline_pool
 from director.clock import Clock
 from director.ha import EntityData
 from director.map_tiles import MapTiles
@@ -42,10 +43,11 @@ class _View:
         return lambda: None
 
 
-def hold_card_feed(renderer: Renderer, clock: Clock, tz: Callable[[], tzinfo], label: str) -> CardFeed:
+def hold_card_feed(renderer: Renderer, clock: Clock, tz: Callable[[], tzinfo], label: str,
+                   pool: RenderPool | None = None) -> CardFeed:
     """A feed of the hold card for the source named `label`. `tz` is accepted for symmetry with
     the test card; the card shows no time."""
     source = CardSource(id="hold-card", name="Hold card", kind="card", card=_card(label))
     deps = FeedDeps(renderer=renderer, ha=_View(), images=None, tiles=None, clock=clock,
-                    map_tiles=MapTiles(), api_key=None)
+                    map_tiles=MapTiles(), api_key=None, pool=inline_pool() if pool is None else pool)
     return CardFeed(source, deps)

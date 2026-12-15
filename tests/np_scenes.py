@@ -106,6 +106,5 @@ def render_np_scene(scene: NpScene, size: int = SIZE):
     """A fresh renderer's frame, so no cached layer carries over."""
     from director.card.np_render import NowPlayingRenderer
 
-    icon = scene.icon_image()
-    icons = None if icon is None else (lambda _bundle_id: icon)
-    return NowPlayingRenderer(size, TZ, icons).render(scene.state, NOW, artwork=scene.artwork(), device=scene.device)
+    return NowPlayingRenderer(size, TZ).render(scene.state, NOW, artwork=scene.artwork(), device=scene.device,
+                                               icon=scene.icon_image())

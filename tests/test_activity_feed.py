@@ -186,7 +186,7 @@ class SpyNp:
         self.calls = 0
         self.fail = False
 
-    def render(self, state, now, *, artwork, device):
+    def render(self, state, now, *, artwork, device, icon=None):
         if self.fail:
             raise RuntimeError("render failed")
         self.calls += 1

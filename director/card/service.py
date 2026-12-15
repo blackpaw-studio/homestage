@@ -3,6 +3,10 @@
 The remuxer asks it for a feed per activation (`feed`), and the snapshot endpoint for a
 single frame (`frame`). The tile key is resolved here: the stored key, else the env var
 the YAML names (`map_tiles.key_env`). Nothing else ever sees the environment.
+
+Previews, replays and JPEG encodes run on the render pool (kind `preview`). The preview renderers are shared, so
+`preview_lock` lets one preview render at a time; it is held only while a render runs, never across a fetch.
+Every feed the kit builds runs on the same pool.
 """
 
 from __future__ import annotations
@@ -12,7 +16,8 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, tzinfo
-from typing import Any
+from functools import partial
+from typing import Any, TypeVar
 
 from PIL import Image
 
@@ -23,8 +28,11 @@ from director.card.header_feed import HeaderFeed
 from director.card.header.renderer import HeaderedRenderer, InnerRenderer, LiveRenderer
 from director.card.header.source import ActivityHeader, ClockHeader
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
-from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, render_now_playing
+from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, draw_np, np_inputs
+from director.card.np_render import IconSource
 from director.card.render import HaView, RenderResult
+from director.card.render_pool import RenderPool, inline_pool
+from director.card.snapshots import encode_jpeg
 from director.card.test_card import TEST_CARD_ID
 from director.clock import Clock
 from director.map_tiles import resolve_key
@@ -34,6 +42,7 @@ from director.settings import EffectiveSettings
 _LOGGER = logging.getLogger(__name__)
 # A preview waits this long for missing tiles and the picture, then renders what it has.
 PREVIEW_FETCH_TIMEOUT_S = 3.0
+T = TypeVar("T")
 
 
 def clocked(renderer: Any, on: bool) -> Any:
@@ -61,6 +70,7 @@ class NowPlayingKit:
     live: NowPlayingLive
     renderer: Callable[[], NpRenderer]
     preview: NpRenderer
+    icons: IconSource | None = None  # the apps' icons; loop-only, read while gathering a frame's inputs
 
 
 @dataclass(frozen=True)
@@ -93,6 +103,10 @@ class CardKit:
     hold_card: Callable[[str], CardFeed] | None = None
     # What the header's islands read; `edited()` after settings are saved reaches every running feed.
     board: ActivityBoard | None = None
+    # Where every render, repaint, preview and JPEG encode runs. The default runs them inline (tests).
+    pool: RenderPool = field(default_factory=inline_pool, compare=False, repr=False)
+    # One preview render at a time: the preview renderers keep per-frame state.
+    preview_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False, repr=False)
 
     def hold_feed(self, label: str) -> CardFeed:
         if self.hold_card is None:
@@ -118,7 +132,7 @@ class CardKit:
         tiles = current.map_tiles
         return FeedDeps(renderer=self.renderer, ha=self.ha, images=self.images, tiles=self.tiles,
                         clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ),
-                        camera=self.camera)
+                        camera=self.camera, pool=self.pool)
 
     def _feed_renderer(self) -> Renderer:
         return self.renderer if self.new_renderer is None else self.new_renderer()
@@ -142,7 +156,8 @@ class CardKit:
         playing = self._now_playing(source_id)
         if playing is not None:
             source, np = playing
-            return NowPlayingFeed(source.now_playing.key, NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock))
+            deps = NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock, self.pool, np.icons)
+            return NowPlayingFeed(source.now_playing.key, deps)
         source, current = self._card(source_id)
         return CardFeed(source, replace(self._deps(current), renderer=clocked(self._feed_renderer(), source.clock)))
 
@@ -157,7 +172,8 @@ class CardKit:
         if source.overlay is None:
             if self.new_header_renderer is None:
                 raise LookupError("stream headers are not wired")
-            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock)
+            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock, self.pool,
+                              source_id=source.id)
         if self.panel_renderer is None:
             raise LookupError("stream overlays are not wired")
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})
@@ -167,17 +183,41 @@ class CardKit:
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
               now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:
-        """One frame of a saved card from the current HA state and cached tiles (no fetching).
+        """One frame of a saved card from the current HA state and cached tiles (no fetching), drawn here.
 
         `view` and `now` replace the live HA state and the clock, for replaying a past moment.
         `image_at` is when a camera still was taken."""
+        return self._frame_job(source_id, image, view=view, now=now, image_at=image_at)()
+
+    def _frame_job(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
+                   now: datetime | None = None, image_at: datetime | None = None) -> Callable[[], RenderResult]:
+        """`frame`'s render as a job for the pool; settings, deps and the tile lookup are resolved here."""
         source, current = self._card(source_id)
         deps = self._deps(current)
         template, key, tiles = deps.map_tiles.url_template, deps.api_key, self.tiles
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
-        return clocked(self.renderer, source.clock).render(source.card, self.ha if view is None else view,
-                                    self.clock.now() if now is None else now, image=image, tile=lookup,
-                                    map_tiles=deps.map_tiles, api_key=key, image_at=image_at)
+        return partial(clocked(self.renderer, source.clock).render, source.card, self.ha if view is None else view,
+                       self.clock.now() if now is None else now, image=image, tile=lookup,
+                       map_tiles=deps.map_tiles, api_key=key, image_at=image_at)
+
+    async def _preview_render(self, job: Callable[[], T]) -> T:
+        """`job` on the pool, one preview at a time. A cancelled caller still holds the lock until the job is done,
+        so the next preview never shares the renderers with it."""
+        async with self.preview_lock:
+            running = asyncio.ensure_future(self.pool.run("preview", job))
+            try:
+                return await asyncio.shield(running)
+            except asyncio.CancelledError:
+                await asyncio.wait({running})
+                raise
+
+    async def jpeg(self, image: Image.Image) -> bytes:
+        """`image` as a JPEG, encoded on the pool."""
+        return await self.pool.run("preview", encode_jpeg, image)
+
+    async def run_preview(self, fn: Callable[..., T], *args: Any) -> T:
+        """Other preview Pillow work (a replay's tag) on the pool."""
+        return await self.pool.run("preview", fn, *args)
 
     async def preview(self, source_id: str, *, view: HaView | None = None, now: datetime | None = None,
                       picture: Image.Image | None = None, skip_picture_fetch: bool = False) -> Image.Image:
@@ -192,10 +232,11 @@ class CardKit:
             if view is not None or now is not None:
                 raise LookupError("Now Playing has no history to replay")
             source, np = playing
-            deps = NpFeedDeps(clocked(np.preview, source.clock), np.live, self.clock)
-            return render_now_playing(deps, source.now_playing.key).image
+            renderer = clocked(np.preview, source.clock)
+            inputs = np_inputs(NpFeedDeps(renderer, np.live, self.clock, icons=np.icons), source.now_playing.key)
+            return (await self._preview_render(partial(draw_np, renderer, inputs))).image
         source, current = self._card(source_id)
-        first = self.frame(source_id, picture, view=view, now=now)
+        first = await self._preview_render(self._frame_job(source_id, picture, view=view, now=now))
         fetches = [*self._tile_fetches(current, first.missing_tiles)]
         fetch = None if skip_picture_fetch else self._picture_fetch(source)
         if fetch is not None:
@@ -204,8 +245,9 @@ class CardKit:
             return first.image
         fetched = await self._gather_until_timeout(fetches, fetch)
         taken = self.clock.now() if fetched is not None and is_camera_entity(source.card.image_entity) else None
-        return self.frame(source_id, fetched if fetched is not None else picture, view=view, now=now,
-                          image_at=taken).image
+        job = self._frame_job(source_id, fetched if fetched is not None else picture, view=view, now=now,
+                              image_at=taken)
+        return (await self._preview_render(job)).image
 
     def _tile_fetches(self, current: EffectiveSettings, missing) -> list[Awaitable[object]]:
         tiles = self.tiles

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from PIL import Image
 
-from director.card.feed import MINUTE_MARGIN_S as MARGIN
+from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S as MARGIN
 from director.card.np_feed import NpFeedDeps, NowPlayingFeed
 from director.card.render import RenderResult
 from director.now_playing_state import NpState
-from tests.fakes import FakeClock
+from tests.fakes import DEADLOCK_GUARD_S, FakeClock, settle
+from tests.render_fakes import CountingPool
 
 T0 = datetime(2026, 12, 7, 2, 14, 45, tzinfo=timezone.utc)
 SIZE = 8
@@ -54,7 +58,8 @@ class FakeRenderer:
         self.calls: list[tuple[NpState, datetime, Image.Image | None, str]] = []
         self.fail = False
 
-    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str) -> RenderResult:
+    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str,
+               icon: Image.Image | None = None) -> RenderResult:
         if self.fail:
             raise ValueError("boom")
         self.calls.append((state, now, artwork, device))
@@ -188,3 +193,82 @@ def test_the_first_tick_lands_on_the_next_whole_second_of_the_position() -> None
     assert to_next_second(state, T0) == pytest.approx(0.75 + MARGIN)
     assert to_next_second(state, T0 + timedelta(seconds=0.5)) == pytest.approx(0.25 + MARGIN)
     assert to_next_second(replace(PLAYING, position=None), T0) == pytest.approx(1 + MARGIN)
+
+
+# ---- off the loop: the render pool -----------------------------------------------------------------------------
+
+
+class GatedNpRenderer(FakeRenderer):
+    """While `gate` is clear, blocks inside render on its render thread and tells the loop it has entered."""
+
+    def __init__(self, loop) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+        self.gate.set()
+        self.entered: asyncio.Queue[str] = asyncio.Queue()
+        self.threads: list[str] = []
+        self._loop = loop
+
+    def render(self, state, now, *, artwork, device, icon=None):
+        self.threads.append(threading.current_thread().name)
+        self._loop.call_soon_threadsafe(self.entered.put_nowait, "np")
+        assert self.gate.wait(DEADLOCK_GUARD_S)
+        return super().render(state, now, artwork=artwork, device=device)
+
+
+@pytest.fixture
+async def pooled():
+    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="render")
+    clock, live = FakeClock(T0), FakeLive()
+    live.states = {"den": replace(PLAYING, play_state="paused")}  # paused: no per-second ticks in the way
+    renderer, pool = GatedNpRenderer(asyncio.get_running_loop()), CountingPool(executor)
+    feed = NowPlayingFeed("den", NpFeedDeps(renderer=renderer, live=live, clock=clock, pool=pool))
+    await feed.start()
+    assert await pool.finished.get() == "np"
+    yield clock, live, renderer, feed, pool
+    renderer.gate.set()
+    await feed.stop()
+    executor.shutdown(wait=True, cancel_futures=True)
+
+
+async def block_next(clock, live, renderer) -> None:
+    renderer.gate.clear()
+    live.notify("den")
+    await clock.advance(MIN_RENDER_INTERVAL_S)
+    assert await renderer.entered.get() == "np"
+
+
+async def test_np_render_off_loop(pooled) -> None:
+    clock, live, renderer, feed, pool = pooled
+    await block_next(clock, live, renderer)
+    assert await asyncio.create_task(asyncio.sleep(0, result="free")) == "free"
+    renderer.gate.set()
+    assert await pool.finished.get() == "np"
+    assert all(name.startswith("render") for name in renderer.threads)
+
+
+async def test_np_stop_discards(pooled) -> None:
+    clock, live, renderer, feed, pool = pooled
+    before = feed.frame_bytes()
+    await block_next(clock, live, renderer)
+    stopping = asyncio.create_task(feed.stop())
+    await settle()
+    assert not stopping.done()
+    renderer.gate.set()
+    await stopping
+    await settle()
+    assert feed.frame_bytes() == before and len(renderer.calls) == 2
+
+
+async def test_np_ticks_coalesce(pooled) -> None:
+    clock, live, renderer, feed, pool = pooled
+    await block_next(clock, live, renderer)
+    for _ in range(5):
+        live.notify("den")
+    await settle()
+    renderer.gate.set()
+    assert await pool.finished.get() == "np"
+    await clock.advance(MIN_RENDER_INTERVAL_S)
+    assert await pool.finished.get() == "np"
+    await clock.advance(10 * MIN_RENDER_INTERVAL_S)
+    assert pool.submitted == ["np", "np", "np"]  # the first frame, the blocked one, one follow-up

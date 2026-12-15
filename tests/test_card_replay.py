@@ -25,6 +25,7 @@ from director.rules import CardSource, Rule, StreamSource
 from director.settings import EffectiveSettings
 from tests.card_scenes import DELIVERY, HOME, TZ, FakeHaView, fake_tile
 from tests.fakes import FakeClock
+from tests.render_fakes import inline_counting_pool
 
 T = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)  # 7:30 PM in New York
 NOW = T + timedelta(days=3)
@@ -98,7 +99,8 @@ class Ha(FakeHaView):
 
 
 class Env:
-    def __init__(self, ha=None, records=None, rules=(RULE,), card=CARD, renderer=None, zone=TZ) -> None:
+    def __init__(self, ha=None, records=None, rules=(RULE,), card=CARD, renderer=None, zone=TZ,
+                 pool=None) -> None:
         self.zone = zone  # tests reassign it to move the home
         self.clock = FakeClock(NOW)
         self.history = FakeHistory(records)
@@ -109,8 +111,9 @@ class Env:
         self.ha = ha if ha is not None else live
         settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(CAM, card), rules=tuple(rules),
                                      map_tiles=TILES)
+        self.pool = pool if pool is not None else inline_counting_pool()
         kit = CardKit(renderer=self.renderer, ha=self.ha, images=self.images, tiles=self.tiles, clock=self.clock,
-                      settings=lambda: settings, key_env=None, environ={})
+                      settings=lambda: settings, key_env=None, environ={}, pool=self.pool)
         self.replay = CardReplay(kit, HistoryCache(self.history, self.clock), self.clock, lambda: self.zone)
 
     @property
@@ -191,6 +194,11 @@ async def test_the_replay_tag_follows_a_zone_change():
     reference = await Env(zone=ZoneInfo("America/Denver")).replay.frame("delivery", T)
     assert after.tobytes() != before.tobytes()
     assert after.tobytes() == reference.tobytes()
+
+
+async def test_replay_tag_on_pool(env):
+    await env.replay.frame("delivery", T)
+    assert env.pool.submitted == ["preview", "preview"]  # the frame, then its tag
 
 
 def test_the_replay_tag_paints_a_copy_and_leaves_the_frame_alone():

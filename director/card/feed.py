@@ -8,6 +8,10 @@ just after each minute turns so the header clock is never a minute behind. While
 delivery card's camera eases or its phase crossfades (the render says `animating`), it
 renders every frame, passing the last `motion` back, and stops once everything settles.
 A render failure is kept and raised to the consumer from `frame_bytes()`.
+
+The Pillow work runs on the render pool, through this feed's lane. Everything else (the header's bookkeeping, the
+tile lookup's inputs, the camera still, publishing the frame and what follows a render) stays on the loop. The feed's
+one loop task is its serial lane: a change that arrives while a render is in flight folds into the next frame.
 """
 
 from __future__ import annotations
@@ -15,8 +19,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any, Protocol
 
 from PIL import Image
@@ -25,6 +30,7 @@ from director.card import CARD_FPS
 from director.card.camera_poll import CAMERA_REFRESH_S, CameraPoll
 from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
 from director.card.render import HaView, RenderResult
+from director.card.render_pool import RenderLane, RenderPool, RenderRefused, inline_pool
 from director.clock import Clock
 from director.map_tiles import MapTiles
 from director.rules import CardSource, is_camera_entity
@@ -37,7 +43,7 @@ REFRESH_S = 30.0
 # timer that fires a hair early (monotonic vs wall time) from rendering the old minute again.
 MINUTE_MARGIN_S = 0.05
 # At most one render per encoded frame: a chatty sensor coalesces instead of spending
-# 60–170 ms of synchronous Pillow work on the event loop for every update.
+# 60–170 ms of Pillow work for every update.
 MIN_RENDER_INTERVAL_S = 1.0 / CARD_FPS
 
 
@@ -76,12 +82,15 @@ class FeedDeps:
     map_tiles: MapTiles
     api_key: str | None
     camera: Camera | None = None
+    pool: RenderPool = field(default_factory=inline_pool, compare=False)
 
 
 class CardFeed:
     def __init__(self, source: CardSource, deps: FeedDeps) -> None:
         self._card = source.card
+        self._source_id = source.id
         self._deps = deps
+        self._lane = RenderLane(deps.pool)
         self._entities = card_entities(source.card)
         self._dirty = asyncio.Event()
         self._frame: bytes | None = None
@@ -116,7 +125,7 @@ class CardFeed:
     async def start(self) -> None:
         """Render the first frame now (raising if that fails), then keep it current."""
         self._seen = self._snapshot()
-        self._render()
+        await self._render()
         if self._error is not None:
             raise self._error
         self._remove_listener = self._deps.ha.add_listener(self._on_ha)
@@ -136,6 +145,7 @@ class CardFeed:
         await asyncio.gather(*tasks, return_exceptions=True)
         self._loop_task = None
         self._tasks.clear()
+        await self._lane.close()  # the job in flight finishes; its frame is never published
 
     # ---- triggers -------------------------------------------------------------------------------
 
@@ -161,6 +171,12 @@ class CardFeed:
         self._dirty.set()
 
     async def _loop(self) -> None:
+        try:
+            await self._run()
+        except RenderRefused:  # shutting down: keep the last frame
+            pass
+
+    async def _run(self) -> None:
         clock = self._deps.clock
         while True:
             await self._wait_dirty(min(REFRESH_S, to_next_minute(clock.now())))
@@ -172,11 +188,11 @@ class CardFeed:
             self._dirty.clear()
             self._header_dirty = self._header_urgent = False
             if header_only:
-                self._repaint()  # a full render still pending stays pending
+                await self._repaint()  # a full render still pending stays pending
                 if self._full:
                     self._dirty.set()
             else:
-                self._render()
+                await self._render()
 
     def _plan(self, mono: float, timed: bool) -> tuple[bool, float]:
         """(whether the next frame is a header-only repaint, how long to hold off for it). A render keeps the frame
@@ -199,18 +215,21 @@ class CardFeed:
             self._header_dirty = True
             self._dirty.set()
 
-    def _repaint(self) -> None:
+    async def _repaint(self) -> None:
         if self._error is not None:  # the last render failed: repainting would serve an old frame over it
-            self._render()
+            await self._render()
             return
         deps = self._deps
+        job = self._header.repaint_job()
         try:
-            result = self._header.repaint()
+            result = None if job is None else await self._lane.run("header_repaint", job)
+        except RenderRefused:
+            raise
         except Exception as exc:  # fall back to a full render, which keeps and reports its own failure
-            _LOGGER.warning("header repaint failed: %s", type(exc).__name__)
+            _LOGGER.warning("header repaint failed: feed=card card=%s: %s", self._source_id, type(exc).__name__)
             result = None
         if result is None:
-            self._render()
+            await self._render()
             return
         self._header_at = deps.clock.monotonic()
         self._frame = result.image.tobytes()
@@ -238,7 +257,8 @@ class CardFeed:
 
     # ---- rendering ------------------------------------------------------------------------------
 
-    def _render(self) -> None:
+    async def _render(self) -> None:
+        """One full frame: inputs gathered here on the loop, drawn on the render pool, published back here."""
         self._full = False  # whatever made the frame stale is about to be drawn
         deps = self._deps
         self._rendered_at = self._header_at = deps.clock.monotonic()
@@ -248,13 +268,16 @@ class CardFeed:
         key = deps.api_key
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
         snap = None if self._poll is None else self._poll.current
+        job = partial(deps.renderer.render, self._card, deps.ha, deps.clock.now(),
+                      image=self._image if snap is None else snap.image, tile=lookup,
+                      map_tiles=deps.map_tiles, api_key=deps.api_key, motion=self._motion,
+                      image_at=None if snap is None else snap.at)
         try:
-            result = deps.renderer.render(self._card, deps.ha, deps.clock.now(),
-                                          image=self._image if snap is None else snap.image, tile=lookup,
-                                          map_tiles=deps.map_tiles, api_key=deps.api_key, motion=self._motion,
-                                          image_at=None if snap is None else snap.at)
+            result = await self._lane.run("delivery" if self._card.layout == "delivery" else "card", job)
+        except RenderRefused:
+            raise
         except Exception as exc:  # the feeder turns this into the session's failure
-            _LOGGER.error("card render failed: %s", type(exc).__name__)
+            _LOGGER.error("card render failed: feed=card card=%s: %s", self._source_id, type(exc).__name__)
             self._error = exc
             return
         self._frame = result.image.tobytes()

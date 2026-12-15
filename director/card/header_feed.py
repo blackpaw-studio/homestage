@@ -2,13 +2,15 @@
 
 Every stream is composited so the header (the clock, later activities) can be drawn over it; this is the frame
 that composite reads when the source has no progress panel. The inner frame never changes, so each minute only
-the header is repainted.
+the header is repainted. The paints run on the render pool through this feed's lane; the header's bookkeeping stays
+on the loop.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Any, Protocol
 
 from PIL import Image
@@ -17,6 +19,7 @@ from director.card.feed import to_next_minute
 from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
 from director.card.panel_render import OVERLAY_SIZE
 from director.card.render import RenderResult
+from director.card.render_pool import RenderLane, RenderPool, RenderRefused, inline_pool
 from director.clock import Clock
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,9 +43,12 @@ class TransparentOverlay:
 
 
 class HeaderFeed:
-    def __init__(self, renderer: HeaderRenderer, clock: Clock) -> None:
+    def __init__(self, renderer: HeaderRenderer, clock: Clock, pool: RenderPool | None = None, *,
+                 source_id: str = "-") -> None:
         self._renderer = renderer
+        self._source_id = source_id  # the stream this overlay is for, in failure logs
         self._clock = clock
+        self._lane = RenderLane(inline_pool() if pool is None else pool)
         self._frame: bytes | None = None
         self._task: asyncio.Task | None = None
         self._last_error: tuple[type, str] | None = None
@@ -59,7 +65,8 @@ class HeaderFeed:
         return self._frame
 
     async def start(self) -> None:
-        self._frame = self._renderer.render(self._clock.now()).image.tobytes()
+        first = await self._lane.run("header_repaint", partial(self._renderer.render, self._clock.now()))
+        self._frame = first.image.tobytes()
         self._painted_at = self._clock.monotonic()
         self._watch.start()
         self._task = asyncio.create_task(self._loop())
@@ -70,6 +77,7 @@ class HeaderFeed:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        await self._lane.close()  # the paint in flight finishes; its frame is never published
 
     def _heard(self, urgent: bool) -> None:
         self._urgent = self._urgent or urgent
@@ -79,7 +87,13 @@ class HeaderFeed:
         """Repaint as each minute turns, and when an activity changes (at most once a second, but a transition
         starts at once and is repainted at the burst rate until it settles). A failure is
         logged (once per distinct error), kept from killing the loop, and retried after RETRY_S, so the clock
-        never freezes on a stale frame."""
+        never freezes on a stale frame. The pool refusing work (shutdown) ends the loop and keeps the last frame."""
+        try:
+            await self._run()
+        except RenderRefused:
+            pass
+
+    async def _run(self) -> None:
         retry = False
         while True:
             await self._pause(RETRY_S if retry else to_next_minute(self._clock.now()))
@@ -92,11 +106,13 @@ class HeaderFeed:
             self._urgent = False
             try:
                 self._watch.sync()
-                repainted = self._renderer.repaint(self._clock.now())
+                repainted = await self._lane.run("header_repaint", partial(self._renderer.repaint, self._clock.now()))
                 self._painted_at = self._clock.monotonic()
                 if repainted is not None:
                     self._frame = repainted.image.tobytes()
                 self._keep_moving()
+            except RenderRefused:
+                raise
             except Exception as exc:
                 self._report(exc)
                 retry = True
@@ -137,4 +153,5 @@ class HeaderFeed:
         error = (type(exc), str(exc))
         if error != self._last_error:
             self._last_error = error
-            _LOGGER.error("header repaint failed: %s: %s", type(exc).__name__, exc)
+            _LOGGER.error("header repaint failed: feed=header card=%s: %s: %s", self._source_id,
+                          type(exc).__name__, exc)

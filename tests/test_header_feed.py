@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import pytest
@@ -16,7 +19,8 @@ from director.config import RetryConfig
 from director.rules import StreamOverlay, StreamSource
 from director.settings import EffectiveSettings
 from tests.card_scenes import PANEL_CARD, TZ
-from tests.fakes import FakeClock, settle
+from tests.fakes import DEADLOCK_GUARD_S, FakeClock, settle
+from tests.render_fakes import CountingPool
 
 T0 = datetime(2026, 12, 6, 0, 30, 10, tzinfo=timezone.utc)
 W, H = OVERLAY_SIZE
@@ -100,6 +104,34 @@ async def test_a_repaint_that_fails_once_does_not_freeze_the_clock(caplog):
         await clock.advance(60)  # and the loop is still alive for the next minute
         assert feed.frame_bytes() != Image.new("RGBA", OVERLAY_SIZE).tobytes()
         assert "repaint broke" in caplog.text
+    finally:
+        await feed.stop()
+
+
+async def test_a_repaint_failure_logs_the_feed_and_its_source(caplog):
+    clock = FakeClock(T0)
+    feed = HeaderFeed(FlakyRepaint(failures=1), clock, source_id="porch-cam")
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)  # the minute turns and the repaint raises
+        assert "header repaint failed: feed=header card=porch-cam: RuntimeError: repaint broke" in caplog.text
+    finally:
+        await feed.stop()
+
+
+async def test_the_overlay_feed_of_a_plain_stream_carries_its_source_id(caplog):
+    k = CardKit(renderer=TransparentOverlay(), ha=None, images=None, tiles=None, clock=FakeClock(T0),
+                settings=lambda: EffectiveSettings(enabled=True, retry=RetryConfig(),
+                                                   sources=(StreamSource(id="porch-cam", name="Porch",
+                                                                         url="https://cam.example/p.m3u8"),),
+                                                   rules=()),
+                key_env=None, environ={}, new_header_renderer=lambda: FlakyRepaint(failures=1))
+    clock = k.clock
+    feed = k.overlay_feed("porch-cam")
+    await feed.start()
+    try:
+        await clock.advance(50 + MINUTE_MARGIN_S + 0.01)
+        assert "feed=header card=porch-cam" in caplog.text
     finally:
         await feed.stop()
 
@@ -189,3 +221,76 @@ def test_an_unknown_source_has_no_overlay_feed(source_id):
 def test_a_plain_stream_has_no_feed_when_headers_are_not_wired():
     with pytest.raises(LookupError):
         kit(PLAIN, header=False).overlay_feed("cam")
+
+
+# ---- off the loop: the render pool -----------------------------------------------------------------------------
+
+
+class GatedHeader:
+    """The real header renderer, whose paints block on `gate` (while clear) on their render thread."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._inner = renderer()
+        self._loop = loop
+        self.gate = threading.Event()
+        self.gate.set()
+        self.entered: asyncio.Queue[str] = asyncio.Queue()
+        self.threads: list[str] = []
+
+    def _enter(self) -> None:
+        self.threads.append(threading.current_thread().name)
+        self._loop.call_soon_threadsafe(self.entered.put_nowait, "paint")
+        assert self.gate.wait(DEADLOCK_GUARD_S)
+
+    def render(self, *args, **kwargs):
+        self._enter()
+        return self._inner.render(*args, **kwargs)
+
+    def repaint(self, now):
+        self._enter()
+        return self._inner.repaint(now)
+
+
+@pytest.fixture
+async def pooled_header():
+    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="render")
+    clock, painter, pool = FakeClock(T0), GatedHeader(asyncio.get_running_loop()), CountingPool(executor)
+    feed = HeaderFeed(painter, clock, pool=pool)
+    await feed.start()
+    assert await pool.finished.get() == "header_repaint"
+    assert await painter.entered.get() == "paint"
+    yield clock, painter, feed, pool
+    painter.gate.set()
+    await feed.stop()
+    executor.shutdown(wait=True, cancel_futures=True)
+
+
+async def block_at_the_minute(clock: FakeClock, painter: GatedHeader) -> None:
+    painter.gate.clear()
+    await clock.advance(50 + MINUTE_MARGIN_S + 0.01)
+    assert await painter.entered.get() == "paint"
+
+
+async def test_repaint_off_loop(pooled_header) -> None:
+    clock, painter, feed, pool = pooled_header
+    before = feed.frame_bytes()
+    await block_at_the_minute(clock, painter)
+    assert await asyncio.create_task(asyncio.sleep(0, result="free")) == "free"
+    painter.gate.set()
+    assert await pool.finished.get() == "header_repaint"
+    await settle()
+    assert feed.frame_bytes() != before
+    assert all(name.startswith("render") for name in painter.threads)
+
+
+async def test_stop_discards_inflight_repaint(pooled_header) -> None:
+    clock, painter, feed, pool = pooled_header
+    before = feed.frame_bytes()
+    await block_at_the_minute(clock, painter)
+    stopping = asyncio.create_task(feed.stop())
+    await settle()
+    assert not stopping.done()
+    painter.gate.set()
+    await stopping
+    await settle()
+    assert feed.frame_bytes() == before

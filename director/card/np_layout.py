@@ -220,6 +220,11 @@ def idle_line(state: NpState, device: str) -> str:
     return f"Nothing playing on {device}"
 
 
+def shows_media(state: NpState) -> bool:
+    """Whether `state` puts an item on screen (NpMedia) rather than the idle face."""
+    return state.status == "connected" and state.play_state in SHOWN
+
+
 def content_for(state: NpState, now: datetime, clock: str, device: str, art: ArtInfo | None,
                 icon: IconInfo | None = None) -> NpContent:
     """What the card shows for one Apple TV at `now`. Seeking and loading keep the item on screen."""

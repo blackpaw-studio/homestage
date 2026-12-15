@@ -23,6 +23,10 @@ class CardFrames(Protocol):
         """Render one frame of a saved card. Raises LookupError for anything else."""
         ...
 
+    async def jpeg(self, image: Image.Image) -> bytes:
+        """`image` encoded as a JPEG (off the loop)."""
+        ...
+
 
 @dataclass(frozen=True)
 class CardSnapshot:
@@ -71,7 +75,7 @@ class CardSnapshots:
 
     async def _make(self, source_id: str, generation: int) -> CardSnapshot:
         image = await self._frames.preview(source_id)
-        snap = CardSnapshot(encode_jpeg(image), image.size, self._clock.monotonic())
+        snap = CardSnapshot(await self._frames.jpeg(image), image.size, self._clock.monotonic())
         if generation == self._generation:  # a render begun before clear() is served but not kept
             self._cache = {**self._cache, source_id: snap}
         return snap

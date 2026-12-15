@@ -17,6 +17,7 @@ from types import MappingProxyType
 from PIL import Image, ImageDraw
 
 from director.card.feed import CardFeed, FeedDeps, Renderer
+from director.card.render_pool import RenderPool, inline_pool
 from director.clock import Clock
 from director.ha import EntityData
 from director.map_tiles import MapTiles
@@ -92,10 +93,10 @@ class _BadgeImages:
 
 
 def test_card_feed(renderer: Renderer, clock: Clock, tz: Callable[[], tzinfo],
-                   info: Callable[[], TestCardInfo | None]) -> CardFeed:
+                   info: Callable[[], TestCardInfo | None], pool: RenderPool | None = None) -> CardFeed:
     """A feed of the test card; `info` is read at every render (the receiver under test)."""
     deps = FeedDeps(renderer=renderer, ha=_View(clock, tz, info), images=_BadgeImages(), tiles=None, clock=clock,
-                    map_tiles=MapTiles(), api_key=None)
+                    map_tiles=MapTiles(), api_key=None, pool=inline_pool() if pool is None else pool)
     return CardFeed(SOURCE, deps)
 
 

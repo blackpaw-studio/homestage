@@ -19,3 +19,15 @@ def test_bundled_font_renders_digits(weight: int) -> None:
 def test_licence_ships_with_the_fonts() -> None:
     licence = resources.files("director.card.fonts").joinpath("OFL.txt").read_text()
     assert "SIL OPEN FONT LICENSE" in licence.upper()
+
+
+def test_font_objects_are_not_shared_across_threads() -> None:
+    import threading
+
+    here = load_font(500, 20)
+    assert load_font(500, 20) is here
+    there: list[ImageFont.FreeTypeFont] = []
+    worker = threading.Thread(target=lambda: there.append(load_font(500, 20)))
+    worker.start()
+    worker.join()
+    assert there[0] is not here

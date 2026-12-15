@@ -6,6 +6,8 @@ import asyncio
 import heapq
 import itertools
 import os
+import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -708,3 +710,44 @@ class FakeSplicer:
     @property
     def cuts(self) -> list[int]:
         return [e[1] for e in self.events if e[0] == "cut"]
+
+
+DEADLOCK_GUARD_S = 5.0  # only bounds a broken test; a passing run never waits this long
+
+
+class SignallingLock:
+    """A threading.Lock that sets `contended` when a caller finds it held and has to wait. Lets a test release a
+    blocked holder once a second thread has either finished (no locking) or queued on the lock (locking)."""
+
+    def __init__(self, contended: threading.Event) -> None:
+        self._lock = threading.Lock()
+        self._contended = contended
+
+    def __enter__(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            self._contended.set()
+            self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
+def race(first: Callable[[], object], second: Callable[[], object], first_inside: threading.Event,
+         release_first: threading.Event, progress: threading.Event) -> None:
+    """Run `first` on a thread until it blocks inside (it sets `first_inside`, then waits on `release_first`), run
+    `second` on another thread until it finishes or queues on the lock (`progress`), then release `first`."""
+
+    def run_second() -> None:
+        second()
+        progress.set()
+
+    a = threading.Thread(target=first, name="A")
+    a.start()
+    assert first_inside.wait(DEADLOCK_GUARD_S)
+    b = threading.Thread(target=run_second, name="B")
+    b.start()
+    assert progress.wait(DEADLOCK_GUARD_S)
+    release_first.set()
+    a.join(DEADLOCK_GUARD_S)
+    b.join(DEADLOCK_GUARD_S)
+    assert not a.is_alive() and not b.is_alive()

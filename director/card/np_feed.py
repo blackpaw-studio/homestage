@@ -6,6 +6,9 @@ the service says that device's card changed (a new item, a pause, artwork arrivi
 each displayed second while something plays (the bar and times move), and just after each minute
 turns in every state (the clock). Changes coalesce to at most one render per encoded frame.
 A render failure is kept and raised to the consumer from `frame_bytes()`, as CardFeed does.
+
+As in CardFeed, the drawing runs on the render pool through this feed's lane; the service's state, artwork and
+device name are read on the loop (`np_inputs`), because the service's artwork cache is not thread-safe.
 """
 
 from __future__ import annotations
@@ -14,16 +17,19 @@ import asyncio
 import logging
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Protocol
 
 from PIL import Image
 
 from director.card.feed import MIN_RENDER_INTERVAL_S, MINUTE_MARGIN_S, to_next_minute, wait_dirty
 from director.card.header.watch import BURST_INTERVAL_S, HEADER_INTERVAL_S, HeaderWatch
-from director.card.np_layout import APP_FALLBACK
+from director.card.np_layout import APP_FALLBACK, shows_media
+from director.card.np_render import IconSource, icon_image
 from director.card.render import RenderResult
+from director.card.render_pool import RenderLane, RenderPool, RenderRefused, inline_pool
 from director.clock import Clock
 from director.now_playing_state import NpState
 
@@ -32,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 
 class NpRenderer(Protocol):
     def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None,
-               device: str) -> RenderResult: ...
+               device: str, icon: Image.Image | None = None) -> RenderResult: ...
 
 
 class NowPlayingLive(Protocol):
@@ -52,6 +58,8 @@ class NpFeedDeps:
     renderer: NpRenderer
     live: NowPlayingLive
     clock: Clock
+    pool: RenderPool = field(default_factory=inline_pool, compare=False)
+    icons: IconSource | None = None  # loop-only: read in np_inputs, never on a render thread
 
 
 def to_next_second(state: NpState, now: datetime) -> float:
@@ -62,18 +70,37 @@ def to_next_second(state: NpState, now: datetime) -> float:
     return math.floor(position) + 1 - position + MINUTE_MARGIN_S
 
 
-def render_now_playing(deps: NpFeedDeps, device_id: str) -> RenderResult:
-    """One frame for `device_id` from the service's current state; a missing device waits."""
-    live, clock = deps.live, deps.clock
+@dataclass(frozen=True)
+class NpInputs:
+    """What one Now Playing frame draws, read from the service on the loop."""
+
+    state: NpState
+    now: datetime
+    artwork: Image.Image | None
+    device: str
+    icon: Image.Image | None = None
+
+
+def np_inputs(deps: NpFeedDeps, device_id: str) -> NpInputs:
+    """The service's current state for `device_id`; a missing device waits. Runs on the loop: the artwork cache
+    and the icon resolver (which may queue a fetch) are loop-only. The icon is looked up only while an item is
+    on screen, as the renderer draws it."""
+    live = deps.live
     state = live.state(device_id) or NpState()
-    return deps.renderer.render(state, clock.now(), artwork=live.artwork(device_id),
-                                device=live.name(device_id) or APP_FALLBACK)
+    icon = icon_image(deps.icons, state.app_id) if shows_media(state) else None
+    return NpInputs(state, deps.clock.now(), live.artwork(device_id), live.name(device_id) or APP_FALLBACK, icon)
+
+
+def draw_np(renderer: NpRenderer, inputs: NpInputs) -> RenderResult:
+    """One frame from `inputs`. Safe on a render thread."""
+    return renderer.render(inputs.state, inputs.now, artwork=inputs.artwork, device=inputs.device, icon=inputs.icon)
 
 
 class NowPlayingFeed:
     def __init__(self, device_id: str, deps: NpFeedDeps) -> None:
         self._device_id = device_id
         self._deps = deps
+        self._lane = RenderLane(deps.pool)
         self._dirty = asyncio.Event()
         self._frame: bytes | None = None
         self._error: BaseException | None = None
@@ -98,7 +125,7 @@ class NowPlayingFeed:
 
     async def start(self) -> None:
         """Render the first frame now (raising if that fails), then keep it current."""
-        self._render()
+        await self._render()
         if self._error is not None:
             raise self._error
         self._remove_listener = self._deps.live.add_listener(self._on_change)
@@ -114,6 +141,7 @@ class NowPlayingFeed:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        await self._lane.close()  # the job in flight finishes; its frame is never published
 
     def _on_change(self, device_id: str) -> None:
         if device_id == self._device_id:
@@ -127,6 +155,12 @@ class NowPlayingFeed:
         self._dirty.set()
 
     async def _loop(self) -> None:
+        try:
+            await self._run()
+        except RenderRefused:  # shutting down: keep the last frame
+            pass
+
+    async def _run(self) -> None:
         clock = self._deps.clock
         while True:
             await wait_dirty(self._dirty, clock, self._next_tick())
@@ -138,11 +172,11 @@ class NowPlayingFeed:
             self._dirty.clear()
             self._header_dirty = self._header_urgent = False
             if header_only:
-                self._repaint()  # a full render still pending stays pending
+                await self._repaint()  # a full render still pending stays pending
                 if self._full:
                     self._dirty.set()
             else:
-                self._render()
+                await self._render()
 
     def _plan(self, mono: float, timed: bool) -> tuple[bool, float]:
         """(whether the next frame is a header-only repaint, how long to hold off for it). A render keeps the frame
@@ -165,17 +199,21 @@ class NowPlayingFeed:
             self._header_dirty = True
             self._dirty.set()
 
-    def _repaint(self) -> None:
+    async def _repaint(self) -> None:
         if self._error is not None:  # the last render failed: repainting would serve an old frame over it
-            self._render()
+            await self._render()
             return
+        job = self._header.repaint_job()
         try:
-            result = self._header.repaint()
+            result = None if job is None else await self._lane.run("header_repaint", job)
+        except RenderRefused:
+            raise
         except Exception as exc:  # fall back to a full render, which keeps and reports its own failure
-            _LOGGER.warning("now playing header repaint failed: %s", type(exc).__name__)
+            _LOGGER.warning("now playing header repaint failed: feed=np card=%s: %s", self._device_id,
+                            type(exc).__name__)
             result = None
         if result is None:
-            self._render()
+            await self._render()
             return
         self._header_at = self._deps.clock.monotonic()
         self._frame = result.image.tobytes()
@@ -190,14 +228,17 @@ class NowPlayingFeed:
         state = self._deps.live.state(self._device_id) or NpState()
         return min(minute, to_next_second(state, now))
 
-    def _render(self) -> None:
+    async def _render(self) -> None:
         self._full = False  # whatever made the frame stale is about to be drawn
         self._rendered_at = self._header_at = self._deps.clock.monotonic()
         self._header.sync()
+        job = partial(draw_np, self._deps.renderer, np_inputs(self._deps, self._device_id))
         try:
-            result = render_now_playing(self._deps, self._device_id)
+            result = await self._lane.run("np", job)
+        except RenderRefused:
+            raise
         except Exception as exc:  # the feeder turns this into the session's failure
-            _LOGGER.error("now playing render failed: %s", type(exc).__name__)
+            _LOGGER.error("now playing render failed: feed=np card=%s: %s", self._device_id, type(exc).__name__)
             self._error = exc
             return
         self._frame = result.image.tobytes()

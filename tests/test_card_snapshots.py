@@ -10,7 +10,7 @@ from PIL import Image
 
 from director.card.render import RenderResult
 from director.card.service import PREVIEW_FETCH_TIMEOUT_S, CardKit
-from director.card.snapshots import JPEG_QUALITY, SNAPSHOT_TTL_S, CardSnapshots
+from director.card.snapshots import JPEG_QUALITY, SNAPSHOT_TTL_S, CardSnapshots, encode_jpeg
 from director.config import RetryConfig
 from director.ha import EntityData
 from director.map_tiles import MapTiles
@@ -24,7 +24,12 @@ T0 = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)
 class FakeFrames:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.encoded: list[tuple[int, int]] = []
         self.gate: asyncio.Event | None = None
+
+    async def jpeg(self, image: Image.Image) -> bytes:
+        self.encoded.append(image.size)
+        return encode_jpeg(image)
 
     async def preview(self, source_id: str) -> Image.Image:
         self.calls.append(source_id)
@@ -47,6 +52,12 @@ async def test_a_snapshot_is_a_jpeg_of_the_rendered_frame(snaps):
     image = Image.open(io.BytesIO(snap.jpeg))
     assert image.format == "JPEG" and image.size == (32, 32) and snap.size == (32, 32)
     assert frames.calls == ["delivery"]
+
+
+async def test_encode_runs_on_pool(snaps):
+    snapshots, frames, _ = snaps
+    await snapshots.get("delivery")
+    assert frames.encoded == [(32, 32)]  # through the kit's jpeg, which runs on the render pool
 
 
 async def test_concurrent_requests_share_one_render(snaps):

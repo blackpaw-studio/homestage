@@ -53,7 +53,9 @@ TINT_LIGHTNESS, TINT_SATURATION = 0.14, 0.45
 BAND_TOP = 936  # frame px: every moving op (the bar at 956, the times at 1032) lies below this
 BAND_MARGIN = 8  # output rows repainted above the band and dropped: LANCZOS at 2:1 reaches 3
 
-IconSource = Callable[[str | None], Image.Image | None]  # bundle id -> its icon, from memory or disk only
+# bundle id -> its icon, from memory or disk only. The resolver is loop-only (it queues fetches), so it is called
+# while a frame's inputs are gathered (np_feed.np_inputs), never by the renderer.
+IconSource = Callable[[str | None], Image.Image | None]
 
 
 def icon_image(icons: IconSource | None, app_id: str | None) -> Image.Image | None:
@@ -163,10 +165,9 @@ class _Layer:
 
 
 class NowPlayingRenderer:
-    def __init__(self, size: int, tz: tzinfo, icons: IconSource | None = None) -> None:
+    def __init__(self, size: int, tz: tzinfo) -> None:
         self._size = size
         self._tz = tz
-        self._icons = icons
         self._glow: tuple[Image.Image, str] | None = None
         self._k = SS * size / FRAME
         self._measure, self._cap = metrics(self._k)
@@ -175,15 +176,16 @@ class NowPlayingRenderer:
         self._tint: tuple[Image.Image, str] | None = None
         self._layer: _Layer | None = None
 
-    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str) -> RenderResult:
-        """One frame for one Apple TV. `artwork` is the current item's (None: the no-artwork layout)."""
+    def render(self, state: NpState, now: datetime, *, artwork: Image.Image | None, device: str,
+               icon: Image.Image | None = None) -> RenderResult:
+        """One frame for one Apple TV. `artwork` is the current item's (None: the no-artwork layout); `icon` is
+        the app's (None: no icon), drawn only while an item is on screen."""
         art = None if artwork is None else ArtInfo(artwork.width, artwork.height, self._tint_of(artwork))
         content = content_for(state, now, wall_clock(now, self._tz), device, art)
-        icon = None
-        if isinstance(content, NpMedia):
-            icon = icon_image(self._icons, state.app_id)
-            if icon is not None:
-                content = replace(content, icon=IconInfo(self._glow_of(icon)))
+        if not isinstance(content, NpMedia):
+            icon = None
+        elif icon is not None:
+            content = replace(content, icon=IconInfo(self._glow_of(icon)))
         ops = layout_now_playing(content, self._measure, self._cap)
         layer = self._static(ops.static, artwork, icon)
         image = self._with_moving(layer, ops.moving) if ops.moving else layer.small.copy()
