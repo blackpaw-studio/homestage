@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
+import type { AtvApp, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
 import {
   DEFAULT_HOLD_MIN,
   MAX_RULES,
@@ -313,5 +313,31 @@ describe('weather trigger', () => {
   it('a payload carries only the fields of its condition, so it round-trips with the server', () => {
     const payload = toRulePayload(withTrigger(setWeatherCondition(ALERT, 'raining')));
     expect(Object.keys(payload.trigger).sort()).toEqual(['condition', 'hold_after_min', 'max_min', 'type']);
+  });
+});
+
+describe('sports trigger', () => {
+  const GAME: SportsTrigger = { type: 'sports', team: 'sports.nba_18' };
+
+  it('switches in with no team picked yet, and asks for one', () => {
+    const rule = switchTrigger(RULE, 'sports');
+    expect(rule.trigger).toEqual({ type: 'sports', team: '' });
+    expect(errors({ ...rule, name: 'x' })).toEqual({ 'trigger.team': 'Pick a team' });
+  });
+
+  it('a league with no team yet, or a bad id, is not a team', () => {
+    for (const team of ['sports.nba_', 'sports.xfl_1', 'sensor.nba_18', 'sports.nba_0', 'sports.nba_abc']) {
+      expect(errors(withTrigger({ type: 'sports', team }))).toHaveProperty('trigger.team');
+    }
+  });
+
+  it('a valid team passes and the payload is exactly the trigger', () => {
+    expect(errors(withTrigger(GAME))).toEqual({});
+    expect(toRulePayload(withTrigger(GAME)).trigger).toEqual(GAME);
+  });
+
+  it('maps the server’s trigger.team error onto its rule', () => {
+    const fields = { 'rules.0.trigger.team': 'a built-in team is sports.<…>', 'rules.1.name': 'x' };
+    expect(ruleErrorsFromServer(fields, 0)).toEqual({ 'trigger.team': 'a built-in team is sports.<…>' });
   });
 });

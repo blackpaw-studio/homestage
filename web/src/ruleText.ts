@@ -1,8 +1,9 @@
 // Plain-language text for rules: summaries, hours, readback, and draft sun windows.
 // Pure; every sentence the UI shows about a rule is generated here, never typed.
 import type {
-  ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
+  ActiveHours, Day, Match, NowPlayingTrigger, Rule, SunDay, SportsTrigger, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
 } from './api';
+import { SPORTS_LEAGUES, parseSportsEntity } from './activitiesForm';
 import { playerKeyOf } from './haPlayerModel';
 import { minutesOfDay } from './format';
 
@@ -101,6 +102,14 @@ function weatherSummary(t: WeatherTrigger): string {
   return t.condition === 'raining' ? 'Raining now' : `Rain within ${t.within_min} min`;
 }
 
+/** "NBA team 18": the trigger only holds the id, so a caller that knows the team's name passes it instead. */
+export function sportsTeamLabel(t: SportsTrigger, teamName?: string): string {
+  const parsed = parseSportsEntity(t.team);
+  if (teamName) return teamName;
+  if (parsed === null || parsed.teamId === null) return 'a team';
+  return `${SPORTS_LEAGUES.find((l) => l.id === parsed.league)?.label ?? parsed.league} team ${parsed.teamId}`;
+}
+
 /** One line per trigger: "45 min before to 15 min after sunset", "Fri, Sat · 10:00 PM – 1:00 AM".
  * `subjectName` is the sensor's or the Apple TV's name, when known. */
 export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames = {}): string {
@@ -110,6 +119,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
     case 'ha_state': return `While ${subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
     case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
     case 'weather': return weatherSummary(t);
+    case 'sports': return `While ${sportsTeamLabel(t, subjectName)}’s game is live`;
   }
 }
 
@@ -198,5 +208,8 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
         t(`. It keeps playing for ${trig.hold_after_min} min after ${clears}${capText(trig.max_min)}.`),
       ];
     }
+    case 'sports':
+      return [...head, t(' while '), b(`${sportsTeamLabel(trig, subjectName)}’s game`), t(' is live'), ...hours,
+        t('. It stops when the game ends.')];
   }
 }

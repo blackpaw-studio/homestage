@@ -1,13 +1,13 @@
 // One activity's template options and its "Active when" condition, as rows of a settings list.
 // Each part takes its slice of the draft and reports a new one; errors are activity-relative paths ("template.title").
-import { useEffect, useState } from 'preact/hooks';
-import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, Api, HaEntity, HaStateTrigger, SportsTeam } from '../api';
+import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
 import {
   ALERT_SEVERITIES, SPORTS_LEAGUES, TEXT_SYMBOLS, emptyCondition, isBuiltInRain, isBuiltInScore, parseSportsEntity, setRainSource,
-  setScoreSource, sportsEntity, subtitleAttribute, type SportsLeague,
+  setScoreSource, sportsEntity, subtitleAttribute,
 } from '../activitiesForm';
 import type { FieldErrors } from '../formRules';
 import { SensorFields } from '../pages/ruleFields';
+import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { unitOf } from '../ruleFoot';
 
 const SYMBOL_LABELS: Readonly<Record<ActivitySymbol, string>> = { bell: 'Bell', garage: 'Garage', cloud_rain: 'Rain cloud' };
@@ -63,8 +63,6 @@ export function ScoreSource({ id, activity, onChange }: ScoreSourceProps) {
   );
 }
 
-type Teams = { readonly kind: 'busy' } | { readonly kind: 'ready'; readonly teams: readonly SportsTeam[] } | { readonly kind: 'failed' };
-
 export interface SportsTeamFieldsProps {
   readonly api: Api;
   readonly id: string;
@@ -73,55 +71,12 @@ export interface SportsTeamFieldsProps {
   readonly onChange: (activity: Activity) => void;
 }
 
-/** The League and Team dropdowns of a built-in score: the league's teams come from the director (ESPN's list, cached).
- * The saved team stays an option when the list can't be had, so an unrelated edit never drops it. */
+/** The League and Team dropdowns of a built-in score activity (see LeagueTeamPicker). */
 export function SportsTeamFields({ api, id, activity, errors, onChange }: SportsTeamFieldsProps) {
   const { league, teamId } = parseSportsEntity(activity.entity) ?? { league: SPORTS_LEAGUES[0].id, teamId: null };
-  const [teams, setTeams] = useState<Teams>({ kind: 'busy' });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setTeams({ kind: 'busy' });
-    api.sportsTeams(league, abort.signal).then(
-      (list) => { if (!abort.signal.aborted) setTeams({ kind: 'ready', teams: list }); },
-      () => { if (!abort.signal.aborted) setTeams({ kind: 'failed' }); },
-    );
-    return () => abort.abort();
-  }, [api, league, attempt]);
-
-  const listed = teams.kind === 'ready' ? teams.teams : [];
-  const saved = teamId !== null && !listed.some((t) => t.id === teamId);
   return (
-    <>
-      <li>
-        <label class="k" for={`${id}-league`}>League</label>
-        <span>
-          <select class="select" id={`${id}-league`} value={league}
-            onChange={(e) => onChange({ ...activity, entity: sportsEntity(e.currentTarget.value as SportsLeague, null) })}>
-            {SPORTS_LEAGUES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-          </select>
-        </span>
-      </li>
-      <li>
-        <label class="k" for={`${id}-team`}>Team</label>
-        <span>
-          <select class="select" id={`${id}-team`} value={teamId ?? ''} disabled={teams.kind === 'busy' && teamId === null}
-            aria-invalid={'entity' in errors ? 'true' : undefined}
-            onChange={(e) => onChange({ ...activity, entity: sportsEntity(league, e.currentTarget.value || null) })}>
-            <option value="" disabled>{teams.kind === 'busy' ? 'Loading teams…' : 'Pick a team'}</option>
-            {saved ? <option value={teamId}>{`Team ${teamId}`}</option> : null}
-            {listed.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-          {teams.kind === 'failed' ? (
-            <span class="hint" role="alert">
-              {' '}Couldn’t load the team list.{' '}
-              <button class="link-btn" type="button" onClick={() => setAttempt(attempt + 1)}>Retry</button>
-            </span>
-          ) : null}
-        </span>
-      </li>
-    </>
+    <LeagueTeamPicker api={api} idPrefix={id} league={league} teamId={teamId} invalid={'entity' in errors}
+      onChange={(nextLeague, nextTeam) => onChange({ ...activity, entity: sportsEntity(nextLeague, nextTeam) })} />
   );
 }
 

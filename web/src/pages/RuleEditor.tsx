@@ -11,13 +11,13 @@ import { BackLink, Thumb } from '../components/v3';
 import { Button, Icon, Notice } from '../components/ui';
 import { fmtAtDay, fmtRange, fmtTime } from '../format';
 import { NEW_ID } from '../navigation';
-import { nowPlayingFoot, scheduleFoot, sensorFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
+import { nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
-import { HoursFields, ScheduleFields, SensorFields, SunFields, WeatherFields } from './ruleFields';
+import { HoursFields, ScheduleFields, SensorFields, SportsFields, SunFields, WeatherFields } from './ruleFields';
 
 export interface RuleEditorProps extends EditorProps {
   readonly id: string;
@@ -26,10 +26,13 @@ export interface RuleEditorProps extends EditorProps {
   readonly appleTvs: readonly AppleTv[] | null;
 }
 
-const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying' | 'cloudRain', string]> = [
+const TYPES: ReadonlyArray<readonly [TriggerType, 'sun' | 'calendar' | 'sensor' | 'nowPlaying' | 'cloudRain' | 'ball', string]> = [
   ['sun', 'sun', 'Sun'], ['schedule', 'calendar', 'Schedule'], ['ha_state', 'sensor', 'Sensor'], ['now_playing', 'nowPlaying', 'Now Playing'],
-  ['weather', 'cloudRain', 'Weather'],
+  ['weather', 'cloudRain', 'Weather'], ['sports', 'ball', 'Team game'],
 ];
+
+/** The visible tile label is short; screen readers and tests get the full name. */
+const FULL_LABEL: Partial<Record<TriggerType, string>> = { sports: 'Team game is live' };
 
 /** Names for a trigger's apps: what it has played, then its installed list. */
 const appNames = (atv: AppleTv | null, installed: readonly AtvApp[] | null): AppNames =>
@@ -54,6 +57,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const [draft, setDraft] = useState<Rule | null>(original);
   const [stash, setStash] = useState<Partial<Record<TriggerType, Trigger>>>({});
   const [picked, setPicked] = useState<HaEntity | null>(null);
+  const [teamName, setTeamName] = useState<string | undefined>(undefined);
   const [tried, setTried] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -206,12 +210,12 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
 
           <section class="group" aria-labelledby="g-trigger">
             <h2 class="group__label" id="g-trigger">When</h2>
-            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'now_playing' || trig.type === 'weather' ? { overflow: 'visible' } : undefined}>
+            <ul class="list surface" style={trig.type === 'ha_state' || trig.type === 'now_playing' || trig.type === 'weather' || trig.type === 'sports' ? { overflow: 'visible' } : undefined}>
               <li class="seg-row">
                 <div class="seg seg--4" role="radiogroup" aria-label="Trigger">
                   {TYPES.map(([v, icon, label]) => (
                     <label key={v}>
-                      <input type="radio" name="trigger" value={v} checked={trig.type === v} onChange={() => switchType(v)} />
+                      <input type="radio" name="trigger" value={v} aria-label={FULL_LABEL[v]} checked={trig.type === v} onChange={() => switchType(v)} />
                       <span>{Icon[icon]()}{label}</span>
                     </label>
                   ))}
@@ -225,6 +229,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
                 <SensorFields api={api} trigger={trig} entity={entity} unit={unit} errors={errors} onPick={setPicked} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'weather' ? (
                 <WeatherFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
+              ) : trig.type === 'sports' ? (
+                <SportsFields api={api} trigger={trig} errors={errors} onChange={(t, name) => { setTeamName(name); set({ trigger: t }); }} />
               ) : (
                 <NowPlayingFields api={api} trigger={trig} haPlayer={haPlayer} haEntity={haEntity} onPickEntity={setPicked}
                   list={appList} devices={appleTvs} errors={errors} onChange={(t) => set({ trigger: t })} />
@@ -236,7 +242,8 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               const parts = trig.type === 'sun' ? sunFoot(trig, status.sun.today, tz)
                 : trig.type === 'schedule' ? scheduleFoot(trig)
                   : trig.type === 'ha_state' ? sensorFoot(trig, unit)
-                    : trig.type === 'weather' ? weatherFoot(trig) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
+                    : trig.type === 'weather' ? weatherFoot(trig)
+                      : trig.type === 'sports' ? sportsFoot(trig, teamName) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
               return <GroupFoot><Parts parts={parts} /></GroupFoot>;
             })()}
             {trig.type === 'ha_state' && status.ha === 'unconfigured' ? (
