@@ -14,28 +14,10 @@ from director.card.feed import MIN_RENDER_INTERVAL_S, CardFeed, FeedDeps
 from director.card.header.paint import HeaderPose
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.watch import BURST_INTERVAL_S
-from director.card.render_pool import RenderPool
 from director.map_tiles import MapTiles
 from tests.fakes import DEADLOCK_GUARD_S, FakeClock, settle
+from tests.render_fakes import Concurrency, CountingPool
 from tests.test_card_feed import SOURCE, T0, TEMPLATE, FakeHa, FakeRenderer, ent
-
-
-class Concurrency:
-    """How many render jobs run at once, at most."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._active = 0
-        self.most = 0
-
-    def __enter__(self) -> None:
-        with self._lock:
-            self._active += 1
-            self.most = max(self.most, self._active)
-
-    def __exit__(self, *exc: object) -> None:
-        with self._lock:
-            self._active -= 1
 
 
 class GatedRenderer(FakeRenderer):
@@ -56,19 +38,6 @@ class GatedRenderer(FakeRenderer):
             self._loop.call_soon_threadsafe(self.entered.put_nowait, "render")
             assert self.gate.wait(DEADLOCK_GUARD_S)
             return super().render(*args, **kwargs)
-
-
-class CountingPool(RenderPool):
-    """Notes each job as it is submitted (on the loop) and as it finishes (back on the loop)."""
-
-    def __init__(self, executor: ThreadPoolExecutor) -> None:
-        super().__init__(executor, record=lambda kind, secs: self.finished.put_nowait(kind))
-        self.submitted: list[str] = []
-        self.finished: asyncio.Queue[str] = asyncio.Queue()
-
-    async def run(self, kind: str, fn: Any, *args: Any) -> Any:
-        self.submitted.append(kind)
-        return await super().run(kind, fn, *args)
 
 
 class Env:
