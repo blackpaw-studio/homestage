@@ -140,6 +140,36 @@ describe('playing', () => {
       expect(v.upNext[0]).toMatchObject({ when: 'Playing', whenSub: 'Game on since 9:42 PM', tone: 'live' });
     });
 
+    it('hero, idle: waits for the game ahead of the next timed show, never on a sensor', () => {
+      const idle = { ...withGame, settings: { ...SETTINGS, rules: [GAME, GOLDEN] } };
+      const v = derive({ rules: [{ rule_id: 'knicks', at: null }, { rule_id: 'golden-hour', at: at('20:43') }] }, at('19:40'),
+        { ...idle, teamNames: { 'sports.nba_18': 'New York Knicks' } });
+      expect(v.headline).toEqual({ kind: 'text', text: 'Waiting for the game' });
+      expect(v.meta).toBe('Plays when New York Knicks’ game goes live. After that, Golden hour today at 3:43 PM.');
+      expect(v.hero.sub).toBe('Waiting for the game');
+      expect(routeText(v.line)).toBe('Knicks game → Camera');
+      expect(derive({ rules: [{ rule_id: 'knicks', at: null }], next: null }, at('19:40'), withGame).meta)
+        .toBe('Plays when NBA team 18’s game goes live.');
+    });
+
+    describe('while the game is live', () => {
+      const current: CurrentShow = {
+        rule_id: 'knicks', rule_name: 'Knicks game', source_id: 'camera', source_name: 'Camera',
+        start: at('02:42', '06'), until: null, until_kind: 'sensor', max_until: null,
+      };
+      const live = derive({ ...status, state: 'playing', current }, at('02:50', '06'),
+        { ...withGame, teamNames: { 'sports.nba_18': 'New York Knicks' } });
+
+      it('says so in the hero and the until line, with no hold to promise', () => {
+        expect(live.hero.sub).toBe('Knicks game · while the game is live');
+        expect(live.until).toEqual({ text: 'While the game is live', small: null });
+      });
+
+      it('meta names the team and when it went live', () => {
+        expect(live.meta).toBe('New York Knicks’ game went live at 9:42 PM and still is.');
+      });
+    });
+
     it('names the team from the loaded team list, and falls back to the league and id until then', () => {
       const names = { 'sports.nba_18': 'New York Knicks' };
       expect(derive(status, at('19:40'), { ...withGame, teamNames: names }).upNext[0]?.sub).toBe('While New York Knicks’ game is live');
