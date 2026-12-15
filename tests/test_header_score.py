@@ -331,3 +331,15 @@ def test_a_final_reads_final_with_no_live_dot_and_no_clock_line_for_any_entity()
     p = header(activity, ha=ha).pose(TIMES["9:14"], None)
     assert [text for text, _ in rows(p)] == ["FINAL"]
     assert not any(isinstance(x, D) for x in p.island.content.prims)
+
+
+@pytest.mark.parametrize("attrs, want", [
+    (dict(league="nba", quarter=2, clock="5:00 - 2nd"), ["Q2", "5:00"]),  # the suffix is gone, not cut to `5:00 - 2`
+    (dict(league="nhl", quarter=2, clock="12:41 - 2nd"), ["P2", "12:41"]),
+    (dict(league="nba", quarter=2, clock="Halftime"), ["HALF"]),
+    (dict(league="mlb", quarter=5, clock="Top 5th"), ["▲5"]),  # baseball has no clock line
+])
+def test_a_live_game_reads_its_sports_period_over_the_bare_game_clock(attrs, want) -> None:
+    ha = Ha(sensor__game=game(**attrs))  # `clock` is the entity's attribute here, not the header's clock switch
+    p = header(score_activity(), ha=ha, clock=True).pose(TIMES["9:14"], None)
+    assert [text for text, _ in rows(p)] == want
