@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { Api, AppleTv, AppleTvList, HaEntity, HaLink, ReceiverInfo, Rule, RulesSettingsResponse, Status } from './api';
+import { loadTeamNames, sportsTeamEntities, type TeamNames } from './sportsNames';
 import { entitiesOf, mergeNewest, type EntityCache } from './entityCache';
 
 export const STATUS_POLL_MS = 5_000;
@@ -214,6 +215,20 @@ function devicesNeedingNames(rules: readonly Rule[], devices: readonly AppleTv[]
     return atv?.paired.companion && t.apps.some((id) => !seen.has(id)) ? [atv.id] : [];
   });
   return [...new Set(ids)].sort().join(' ');
+}
+
+/** Names of the teams the rules' sports triggers follow; empty until the lists load, and for a league whose list fails. */
+export function useTeamNames(api: Api, rules: readonly Rule[]): TeamNames {
+  const wanted = sportsTeamEntities(rules).join(' ');
+  const [names, setNames] = useState<TeamNames>({});
+  useEffect(() => {
+    const abort = new AbortController();
+    loadTeamNames(api, wanted === '' ? [] : wanted.split(' '), abort.signal).then((n) => {
+      if (!abort.signal.aborted) setNames(n);
+    });
+    return () => abort.abort();
+  }, [api, wanted]);
+  return names;
 }
 
 /** Installed app names for the Dashboard's Now Playing lines, loaded once per Apple TV that needs

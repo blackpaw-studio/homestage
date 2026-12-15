@@ -108,3 +108,17 @@ describe('weather rules', () => {
     expect(line(storm, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the weather matches', tone: 'live' });
   });
 });
+
+describe('sports rules', () => {
+  const game: Rule = { ...HA, id: 'game', trigger: { type: 'sports', team: 'sports.nba_18' }, active_hours: null };
+
+  it('wait for the game, with the rule’s hours, and never claim a sensor or a schedule', () => {
+    expect(line(game, {})).toEqual({ text: 'Waiting for the game', tone: '' });
+    expect(line({ ...game, active_hours: HA.active_hours }, {})).toEqual({ text: 'Waiting for the game · from 7:00 PM', tone: '' });
+  });
+
+  it('play while the game is live', () => {
+    const current = { rule_id: 'game', until: null, until_kind: 'sensor' };
+    expect(line(game, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the game is live', tone: 'live' });
+  });
+});

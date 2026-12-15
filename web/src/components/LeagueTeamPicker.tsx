@@ -1,5 +1,5 @@
 // The League and Team dropdowns of a built-in team: shared by the activity editor and the rule editor.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Api, SportsTeam } from '../api';
 import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
 
@@ -14,11 +14,14 @@ export interface LeagueTeamPickerProps {
   readonly invalid?: boolean;
   /** `team` is the listed team just picked (its name, for callers that title things after it); absent otherwise. */
   readonly onChange: (league: SportsLeague, teamId: string | null, team?: SportsTeam) => void;
+  /** The chosen team once the league's list has loaded (also for a saved choice, not only after a change). Not called
+   * while the list loads or if it failed, so the caller keeps what it had; undefined when no listed team is chosen. */
+  readonly onTeamResolved?: (team: SportsTeam | undefined) => void;
 }
 
 /** The league's teams come from the director (ESPN's list, cached). The saved team stays an option when the list
  * can't be had, so an unrelated edit never drops it. */
-export function LeagueTeamPicker({ api, idPrefix, league, teamId, invalid = false, onChange }: LeagueTeamPickerProps) {
+export function LeagueTeamPicker({ api, idPrefix, league, teamId, invalid = false, onChange, onTeamResolved }: LeagueTeamPickerProps) {
   const [teams, setTeams] = useState<Teams>({ kind: 'busy' });
   const [attempt, setAttempt] = useState(0);
 
@@ -33,6 +36,12 @@ export function LeagueTeamPicker({ api, idPrefix, league, teamId, invalid = fals
   }, [api, league, attempt]);
 
   const listed = teams.kind === 'ready' ? teams.teams : [];
+  const resolved = useRef(onTeamResolved);
+  resolved.current = onTeamResolved;
+  useEffect(() => {
+    if (teamId === null) resolved.current?.(undefined);
+    else if (teams.kind === 'ready') resolved.current?.(teams.teams.find((t) => t.id === teamId));
+  }, [teams, teamId]);
   const saved = teamId !== null && !listed.some((t) => t.id === teamId);
   return (
     <>

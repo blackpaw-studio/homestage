@@ -332,15 +332,18 @@ export interface SportsFieldsProps {
   readonly api: Api;
   readonly trigger: SportsTrigger;
   readonly errors: FieldErrors;
-  readonly onChange: (t: SportsTrigger, teamName?: string) => void;
+  readonly onChange: (t: SportsTrigger) => void;
+  /** The chosen team's name once its league's list is loaded; undefined when none is chosen. */
+  readonly onTeamName?: (name: string | undefined) => void;
 }
 
-/** League and Team, like a score activity's. The trigger holds only the id; `onChange` also reports the picked name. */
-export function SportsFields({ api, trigger, errors, onChange }: SportsFieldsProps) {
+/** League and Team, like a score activity's. The trigger holds only the id, so the name is reported separately. */
+export function SportsFields({ api, trigger, errors, onChange, onTeamName }: SportsFieldsProps) {
   const { league, teamId } = parseSportsEntity(trigger.team) ?? { league: SPORTS_LEAGUES[0].id, teamId: null };
   return (
     <LeagueTeamPicker api={api} idPrefix="sports" league={league} teamId={teamId} invalid={has(errors, 'trigger.team')}
-      onChange={(nextLeague, nextTeam, team) => onChange({ ...trigger, team: sportsEntity(nextLeague, nextTeam) }, team?.name)} />
+      onChange={(nextLeague, nextTeam) => onChange({ ...trigger, team: sportsEntity(nextLeague, nextTeam) })}
+      onTeamResolved={(team) => onTeamName?.(team?.name)} />
   );
 }
 

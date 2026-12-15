@@ -231,7 +231,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
               ) : trig.type === 'weather' ? (
                 <WeatherFields trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} />
               ) : trig.type === 'sports' ? (
-                <SportsFields api={api} trigger={trig} errors={errors} onChange={(t, name) => { setTeamName(name); set({ trigger: t }); }} />
+                <SportsFields api={api} trigger={trig} errors={errors} onChange={(t) => set({ trigger: t })} onTeamName={setTeamName} />
               ) : (
                 <NowPlayingFields api={api} trigger={trig} haPlayer={haPlayer} haEntity={haEntity} onPickEntity={setPicked}
                   list={appList} devices={appleTvs} errors={errors} onChange={(t) => set({ trigger: t })} />

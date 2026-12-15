@@ -27,7 +27,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
       return { text: `Rotating · ${cur.rotation.index} of ${cur.rotation.count}`, tone: 'live' };
     }
     const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays'
-      : rule.trigger.type === 'weather' ? ' while the weather matches' : ' while the sensor matches';
+      : rule.trigger.type === 'weather' ? ' while the weather matches'
+        : rule.trigger.type === 'sports' ? ' while the game is live' : ' while the sensor matches';
     const until = cur.until_kind === 'sensor' ? held
       : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';
     return { text: `Playing${until}`, tone: 'live' };
@@ -38,6 +39,7 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
   const h = rule.active_hours;
   const hours = !h ? '' : inHours(h, now.toISOString(), tz) ? ` · until ${clock12(h.end)}` : ` · from ${clock12(h.start)}`;
   if (rule.trigger.type === 'now_playing') return { text: `Waiting on the Apple TV${hours}`, tone: '' };
+  if (rule.trigger.type === 'sports') return { text: `Waiting for the game${hours}`, tone: '' };
   if (rule.trigger.type === 'weather') {
     const w = weatherWaiting(rule.trigger, s.weather);
     return w.tone === 'error' ? w : { ...w, text: `${w.text}${hours}` };

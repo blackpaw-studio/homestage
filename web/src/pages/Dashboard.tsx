@@ -6,7 +6,7 @@ import { Button, CropImage, Icon, Notice, Pill } from '../components/ui';
 import { deriveDashboard, pausedLines, type DashboardView } from '../dashboardModel';
 import { fullHeight } from '../crop/math';
 import type { Frames } from '../frames';
-import { STATUS_POLL_MS, useInstalledAppNames } from '../hooks';
+import { STATUS_POLL_MS, useInstalledAppNames, useTeamNames } from '../hooks';
 import { hashFor } from '../navigation';
 import type { PageCommon } from './common';
 
@@ -27,9 +27,10 @@ export function Dashboard({ api, status, frames, now, settings, entities, refres
   const [actionError, setActionError] = useState<string | null>(null);
   const entityNames = Object.fromEntries(Object.values(entities).map((e) => [e.entity_id, e.name]));
   const installedApps = useInstalledAppNames(api, settings.settings.rules, appleTvs);
+  const teamNames = useTeamNames(api, settings.settings.rules);
   const ctx = {
     tz: settings.info.location.tz, now, deviceName: settings.info.device_name ?? 'your HomeView', settings: settings.settings,
-    entityNames, receiverManaged, appleTvs, installedApps,
+    entityNames, receiverManaged, appleTvs, installedApps, teamNames,
   };
   const view = deriveDashboard(status, ctx);
   const paused = pausedLines(status, ctx);

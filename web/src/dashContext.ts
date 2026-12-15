@@ -9,6 +9,8 @@ export interface DashContext {
   readonly settings: RulesSettings;
   /** Friendly names of HA entities, when known. */
   readonly entityNames: Readonly<Record<string, string>>;
+  /** Names of the built-in teams that sports rules follow, by entity id; absent until the lists load. */
+  readonly teamNames?: Readonly<Record<string, string>>;
   /** The config file owns the receiver, so fixing it means a redeploy rather than the wizard. */
   readonly receiverManaged?: boolean;
   /** GET /api/apple-tvs, polled at the status cadence (plan N8); absent until it loads. */
