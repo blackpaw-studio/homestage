@@ -11,6 +11,7 @@ SPORTS_DOMAIN = "sports"
 # ESPN's path under /apis/site/v2/sports/ for each league.
 LEAGUE_PATHS = {"nba": "basketball/nba", "wnba": "basketball/wnba", "nfl": "football/nfl",
                 "mlb": "baseball/mlb", "nhl": "hockey/nhl"}
+SPORTS_FORM = "a built-in team is sports.<nba|nfl|mlb|nhl|wnba>_<ESPN team id>"
 _ID = re.compile(rf"^{SPORTS_DOMAIN}\.({'|'.join(LEAGUES)})_([1-9][0-9]{{0,5}})\Z")
 
 

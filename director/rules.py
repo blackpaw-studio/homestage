@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import time
-from typing import Annotated, Literal, Union
+from typing import Annotated, ClassVar, Literal, Union
 
 from pydantic import (
     BaseModel,
@@ -29,7 +29,7 @@ from pydantic import (
 )
 
 from director.config import CropConfig
-from director.sports.ids import SPORTS_DOMAIN
+from director.sports.ids import SPORTS_DOMAIN, SPORTS_FORM, parse_sports_id
 
 MAX_OFFSET_MIN = 240
 MAX_HOLD_MIN = 120
@@ -253,10 +253,28 @@ class WeatherTrigger(_Model):
         return value
 
 
-# The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
-HeldTrigger = HaStateTrigger | NowPlayingTrigger | WeatherTrigger
+class SportsTrigger(_Model):
+    """A built-in team's game: active while its state is `IN` (live), not during the final linger. It shares the held
+    path with a fixed zero hold and no cap, so the activation ends the tick the game stops being live."""
 
-Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger, WeatherTrigger],
+    type: Literal["sports"]
+    team: StrictStr
+    hold_after_min: ClassVar[int] = 0
+    max_min: ClassVar[int | None] = None
+
+    @field_validator("team")
+    @classmethod
+    def _built_in_team(cls, value: str) -> str:
+        if parse_sports_id(value) is None:
+            raise ValueError(SPORTS_FORM)
+        return value
+
+
+# The triggers the shared evaluator path holds after they stop matching (hold, cap, re-arm).
+HeldTrigger = HaStateTrigger | NowPlayingTrigger | WeatherTrigger | SportsTrigger
+
+Trigger = Annotated[Union[SunTrigger, ScheduleTrigger, HaStateTrigger, NowPlayingTrigger, WeatherTrigger,
+                          SportsTrigger],
                     Field(discriminator="type")]
 
 
@@ -282,9 +300,9 @@ class _RuleFields(_Model):
 
     @model_validator(mode="after")
     def _no_built_in_scores(self) -> "_RuleFields":
-        """No rule reads a built-in team (only activities do), so a trigger naming one could never match."""
+        """HA has no `sports.*` entities, so an `ha_state` trigger naming one could never match."""
         if isinstance(self.trigger, HaStateTrigger) and self.trigger.entity_id.partition(".")[0] == SPORTS_DOMAIN:
-            raise ValueError("built-in scores can't drive rules yet")
+            raise ValueError("a built-in team can't be an HA state: use the Team game is live trigger")
         return self
 
 
@@ -506,7 +524,9 @@ Source = Annotated[
 
 
 def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | NowPlayingTrigger | WeatherTrigger
-                    ) -> dict:
+                    | SportsTrigger) -> dict:
+    if isinstance(trigger, SportsTrigger):
+        return {"type": trigger.type, "team": trigger.team}
     if isinstance(trigger, WeatherTrigger):
         own = {"min_severity": trigger.min_severity} if trigger.condition == "alert" else {}
         own = {"within_min": trigger.within_min} if trigger.condition == "rain_within" else own
