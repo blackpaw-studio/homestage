@@ -8,7 +8,13 @@ import {
   NWS_ALERTS,
   WEATHER_RAIN,
   isBuiltInRain,
+  isBuiltInScore,
   setRainSource,
+  setScoreSource,
+  parseSportsEntity,
+  sportsEntity,
+  SPORTS_LEAGUES,
+  emptyCondition,
   compactRotateOf,
   validateCompactRotate,
   TEMPLATE_LABELS,
@@ -202,5 +208,67 @@ describe('the rain source', () => {
 
   it('a built-in rain activity is valid without picking an entity', () => {
     expect(validateActivity({ ...setRainSource(RAIN, 'builtin'), name: 'Rain' })).toEqual({});
+  });
+});
+
+describe('the built-in score source', () => {
+  const SCORE: Activity = { ...GARAGE, id: 'game', name: 'Game', entity: 'sensor.team_tracker', template: { type: 'score', note_attribute: null }, active_when: null };
+
+  it('has the five leagues in a fixed order', () => {
+    expect(SPORTS_LEAGUES.map((l) => l.id)).toEqual(['nba', 'nfl', 'mlb', 'nhl', 'wnba']);
+  });
+
+  it('reads and writes the entity id as league and ESPN team id', () => {
+    expect(parseSportsEntity('sports.nba_18')).toEqual({ league: 'nba', teamId: '18' });
+    expect(parseSportsEntity('sports.wnba_5')).toEqual({ league: 'wnba', teamId: '5' });
+    expect(parseSportsEntity('sports.nhl_')).toEqual({ league: 'nhl', teamId: null }); // a league with no team yet
+    expect(parseSportsEntity('sports.soccer_18')).toBeNull();
+    expect(parseSportsEntity('sensor.nba_18')).toBeNull();
+    expect(parseSportsEntity('sports.nba_abc')).toBeNull();
+    expect(sportsEntity('nba', '18')).toBe('sports.nba_18');
+    expect(sportsEntity('mlb', null)).toBe('sports.mlb_');
+  });
+
+  it('a score activity is built-in exactly when its entity is a sports id', () => {
+    expect(isBuiltInScore({ ...SCORE, entity: 'sports.nba_18' })).toBe(true);
+    expect(isBuiltInScore({ ...SCORE, entity: 'sports.nba_' })).toBe(true);
+    expect(isBuiltInScore(SCORE)).toBe(false);
+    expect(isBuiltInScore({ ...GARAGE, entity: 'sports.nba_18' })).toBe(false);
+  });
+
+  it('switching to built-in starts at the NBA with no team, and back drops the id', () => {
+    const builtin = setScoreSource(SCORE, 'builtin');
+    expect(builtin.entity).toBe('sports.nba_');
+    expect(setScoreSource(builtin, 'builtin')).toBe(builtin);
+    expect(setScoreSource(builtin, 'ha').entity).toBe('');
+    expect(setScoreSource(SCORE, 'ha')).toBe(SCORE);
+    expect(setScoreSource(GARAGE, 'builtin')).toBe(GARAGE); // only the score template has the choice
+  });
+
+  it('leaving a built-in score for another type does not carry the sports id into it', () => {
+    const team = { ...SCORE, entity: 'sports.nba_18' };
+    expect(setTemplateType(team, 'text').entity).toBe('');
+    expect(setTemplateType(team, 'rain').entity).toBe('');
+    expect(setTemplateType(team, 'alert').entity).toBe(NWS_ALERTS);
+    expect(setTemplateType(SCORE, 'text').entity).toBe('sensor.team_tracker'); // a Home Assistant one is kept
+  });
+
+  it('a built-in team is valid with a league and a team, and asks for the team otherwise', () => {
+    expect(validateActivity({ ...SCORE, entity: 'sports.nba_18' })).toEqual({});
+    expect(validateActivity({ ...SCORE, entity: 'sports.nba_' })).toEqual({ entity: 'Pick a team.' });
+  });
+
+  it('the Home Assistant entity check applies only to the Home Assistant source', () => {
+    expect(validateActivity({ ...SCORE, entity: '' })).toHaveProperty('entity', 'Pick a Home Assistant entity.');
+    expect(validateActivity({ ...SCORE, entity: 'sports.nba_18' })).not.toHaveProperty('entity');
+  });
+
+  it('a custom condition on a built-in score starts empty, not on the sports id', () => {
+    expect(emptyCondition('sports.nba_18').entity_id).toBe('');
+    expect(emptyCondition('sensor.x').entity_id).toBe('sensor.x');
+  });
+
+  it('the payload carries the sports id as it is', () => {
+    expect(toActivityPayload({ ...SCORE, entity: ' sports.nba_18 ' }).entity).toBe('sports.nba_18');
   });
 });

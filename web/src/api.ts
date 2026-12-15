@@ -271,6 +271,14 @@ export interface GeocodePlace extends Location {
   readonly country: string | null;
 }
 
+/** One team of a league's list, as the director's ESPN cache gives it (sorted by name). */
+export interface SportsTeam {
+  readonly id: string;
+  readonly abbr: string;
+  readonly name: string;
+  readonly logo: string | null;
+}
+
 /** Home Assistant's configured home; `tz` is null when it has no zone we can use. */
 export interface HaHome {
   readonly lat: number;
@@ -724,6 +732,8 @@ export interface Api {
   geocode(q: string, signal?: AbortSignal): Promise<readonly GeocodePlace[]>;
   /** Home Assistant's home; null when it isn't connected or has none. */
   haHome(): Promise<HaHome | null>;
+  /** The teams of a league the built-in scores cover, sorted by name. Rejects when the director can't get them. */
+  sportsTeams(league: string, signal?: AbortSignal): Promise<readonly SportsTeam[]>;
 
   /** Every app an Apple TV has reported, and every app with an upload. */
   appIcons(): Promise<readonly AppIcon[]>;
@@ -869,6 +879,8 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
       (await postJson<{ apps: AtvApp[] }>(`/api/apple-tvs/${encodeURIComponent(id)}/apps/refresh`, {})).apps,
     geocode: async (q, signal) =>
       (await readJson<{ results: GeocodePlace[] }>(await fetchFn(`/api/geocode?q=${encodeURIComponent(q)}`, { signal, cache: 'no-store' }))).results,
+    sportsTeams: async (league, signal) =>
+      readJson<SportsTeam[]>(await fetchFn('/api/sports/teams?league=' + encodeURIComponent(league), { signal, cache: 'no-store' })),
     haHome: async () => {
       const res = await fetchFn('/api/ha-home', { cache: 'no-store' });
       return res.status === 404 ? null : readJson<HaHome>(res);

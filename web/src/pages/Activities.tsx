@@ -4,11 +4,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Activity, ActivityTemplateType, HaEntity } from '../api';
 import {
-  isBuiltInRain, MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
+  isBuiltInRain, isBuiltInScore, MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
   rowsOf, setTemplateType, toActivityPayload, validateAll,
 } from '../activitiesForm';
 import { countChanges } from '../changes';
-import { ConditionFields, RainSource, TemplateFields } from '../components/ActivityFields';
+import { ConditionFields, RainSource, ScoreSource, SportsTeamFields, TemplateFields } from '../components/ActivityFields';
 import { OpenMeteoCredit } from '../components/WeatherGroup';
 import { EntityPicker } from '../components/EntityPicker';
 import { Icon } from '../components/ui';
@@ -94,7 +94,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
           const own = activityErrorsFromServer(errors, i);
           const entity = known(activity.entity);
           const builtInRain = isBuiltInRain(activity); // the built-in weather source, not Home Assistant
-          const fixedEntity = activity.template.type === 'alert' || builtInRain; // alerts read the National Weather Service
+          const builtInScore = isBuiltInScore(activity); // a team on ESPN's scoreboard, not a Home Assistant entity
+          const fixedEntity = activity.template.type === 'alert' || builtInRain || builtInScore; // alerts read the National Weather Service
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
             <section class="group" key={key} aria-labelledby={`${id}-title`}>
@@ -127,6 +128,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
                   </span>
                 </li>
                 {activity.template.type === 'rain' ? <RainSource id={id} activity={activity} onChange={(next) => replace(i, next)} /> : null}
+                {activity.template.type === 'score' ? <ScoreSource id={id} activity={activity} onChange={(next) => replace(i, next)} /> : null}
+                {builtInScore ? <SportsTeamFields api={api} id={id} activity={activity} errors={own} onChange={(next) => replace(i, next)} /> : null}
                 <TemplateFields id={id} template={activity.template} builtIn={builtInRain} errors={own} onChange={(template) => replace(i, { ...activity, template })} />
                 <ConditionFields api={api} id={id} activity={activity} watched={watched} errors={own}
                   onChange={(active_when) => replace(i, { ...activity, active_when })}
@@ -153,6 +156,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities }
               </ul>
               <GroupFoot error={own.form ?? own.id ?? own.entity ?? null}>
                 {builtInRain ? 'Reads the forecast for your home location from Open-Meteo, or Pirate Weather if you add a key under Settings.'
+                  : builtInScore ? 'Reads live scores from ESPN. The score shows while the game is on, then the final for 30 minutes.'
                   : fixedEntity ? 'Reads National Weather Service alerts for your home location.'
                   : entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
               </GroupFoot>
