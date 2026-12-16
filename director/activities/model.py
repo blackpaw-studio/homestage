@@ -23,7 +23,9 @@ from director.rules import (
     _Model,
     trigger_to_dict,
 )
-from director.now_playing_ids import NOW_PLAYING_DOMAIN, NOW_PLAYING_FORM, parse_now_playing_id
+from director.now_playing_ids import (
+    HA_PLAYER_DOMAIN, NOW_PLAYING_DOMAIN, NOW_PLAYING_FORM, parse_now_playing_id,
+)
 from director.sports.ids import SPORTS_DOMAIN, SPORTS_FORM, parse_sports_id
 
 DEFAULT_RAIN_ATTRIBUTE = "forecast"
@@ -157,6 +159,12 @@ class Activity(_ActivityFields):
 def is_virtual(entity_id: str) -> bool:
     """True when the director serves this entity itself and Home Assistant is never asked for it."""
     return entity_id.partition(".")[0] in VIRTUAL_DOMAINS or entity_id in VIRTUAL_ENTITIES
+
+
+def activity_player(entity_id: str) -> str | None:
+    """The HA media player a `now_playing.ha_<player>` entity stands for; None for anything else."""
+    parsed = parse_now_playing_id(entity_id)
+    return None if parsed is None or parsed[0] != "ha" else f"{HA_PLAYER_DOMAIN}.{parsed[1]}"
 
 
 def subtitle_attribute(subtitle: str) -> str | None:

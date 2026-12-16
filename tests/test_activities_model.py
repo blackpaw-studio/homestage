@@ -214,3 +214,11 @@ def test_an_ha_state_condition_on_a_now_playing_player_may_name_a_built_in_playe
     assert check(with_activities(ok)).activities[0].active_when.entity_id == "now_playing.atv_living_room"
     bad = {**NP_ACTIVITY, "active_when": {**HA_TRIGGER, "entity_id": "now_playing.nope"}}
     assert errors(with_activities(bad))
+
+
+def test_a_now_playing_activity_on_an_ha_player_makes_the_director_track_that_player():
+    ha_player = {**NP_ACTIVITY, "entity": "now_playing.ha_kitchen_sonos"}
+    s = check(with_activities(ha_player))
+    assert "media_player.kitchen_sonos" in s.ha_players()
+    assert "media_player.kitchen_sonos" in s.ha_entities()  # so HA's own state for the player is subscribed too
+    assert check(with_activities(NP_ACTIVITY)).ha_players() == frozenset()  # an Apple TV is no HA player

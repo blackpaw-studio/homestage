@@ -51,6 +51,7 @@ from director.api_v2 import ApiV2, install_v2
 from director.clock import Clock, SystemClock
 from director.render_monitor import RenderMonitor
 from director.api_apple_tv import install_apple_tvs
+from director.activities.now_playing_entities import NowPlayingEntities
 from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
 from director.card.hold_card import hold_card_feed
@@ -75,6 +76,7 @@ from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
+from director.now_playing_ids import NOW_PLAYING_DOMAIN
 from director.sports.ids import SPORTS_DOMAIN
 from director.sports.fetch import (
     SCOREBOARD_MAX_BYTES, TEAMS_MAX_BYTES, ScoreboardFetch, TeamsFetch, scoreboard_fetch, sports_get, teams_fetch as espn_teams,
@@ -417,7 +419,8 @@ def build_services(
     sports = SportsScores(sports_fetch or scoreboard_fetch(sports_get(http, version, SCOREBOARD_MAX_BYTES)), clock,
                           lambda: wanted_sports(settings.current()))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports},
+                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports,
+                                  NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
                          location=location, pool=pool)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
