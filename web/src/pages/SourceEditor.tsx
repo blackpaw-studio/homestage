@@ -21,7 +21,7 @@ import { fmtTime } from '../format';
 import type { FrameState } from '../frames';
 import { useLiveEntities } from '../hooks';
 import { NEW_ID } from '../navigation';
-import { emptySource, setKind, sourceErrorsFromServer, streamKind, toDraft, toSourcePayload, validateSource, type SourceDraft, type StreamVideo } from '../sourceForm';
+import { emptySource, setKind, sourceErrorsFromServer, streamKind, toDraft, toSourcePayload, validateSource, type HeaderPosition, type SourceDraft, type StreamVideo } from '../sourceForm';
 import { mapKeyMissing, tilesDraft } from '../tilesForm';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -38,6 +38,7 @@ const FALLBACK_CROP: Square = { x: 0, y: 0, size: 1080 };
 const IDLE: FrameState = { phase: 'idle' };
 const URL_HINT = 'http, https, rtsp or rtsps. RTSP streams are pulled over TCP.';
 const CAMERA_HINT = 'Any Home Assistant camera, pulled through Home Assistant. A camera that only gives snapshots plays at a few frames a second.';
+const HEADER_POSITIONS: readonly [HeaderPosition, string][] = [['top', 'Top'], ['bottom', 'Bottom']];
 const VIDEOS: readonly [StreamVideo, string][] = [['url', 'Stream URL'], ['camera', 'Camera entity']];
 
 /** What a stream's frame is grabbed from: its URL or its camera entity. */
@@ -349,6 +350,29 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
                 {camera
                   ? <GroupFoot id="camera-msg" error={errors.camera_entity ?? null}>{CAMERA_HINT}</GroupFoot>
                   : <GroupFoot id="url-msg" error={errors.url ?? null}>{URL_HINT}</GroupFoot>}
+              </section>
+
+              <section class="group" aria-labelledby="g-header">
+                <h2 class="group__label" id="g-header">Header</h2>
+                <ul class="list surface">
+                  <li class="kind-row">
+                    <div class="seg" role="radiogroup" aria-label="Header position">
+                      {HEADER_POSITIONS.map(([value, label]) => (
+                        <label key={value}>
+                          <input type="radio" name="header-position" value={value} disabled={value === 'bottom' && draft.overlayOn}
+                            checked={(draft.overlayOn ? 'top' : draft.headerPosition) === value}
+                            onChange={() => set({ headerPosition: value })} />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </li>
+                </ul>
+                <p class="group__foot">
+                  {draft.overlayOn
+                    ? 'The progress panel takes the bottom of the frame, so the header stays at the top.'
+                    : 'Which edge of the video the clock and live activities sit on.'}
+                </p>
               </section>
 
               <section class="group" aria-labelledby="g-picture">

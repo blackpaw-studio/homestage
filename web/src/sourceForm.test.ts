@@ -247,3 +247,31 @@ describe('the header clock setting', () => {
     expect(validateSource(off)).toEqual({});
   });
 });
+
+describe('the header position setting', () => {
+  it('reads an absent position as top for a stream source and a new draft', () => {
+    expect(toDraft(STREAM).headerPosition).toBe('top');
+    expect(emptySource().headerPosition).toBe('top');
+  });
+
+  it('leaves the field out of a top stream payload, so its shape is unchanged', () => {
+    expect(toSourcePayload(toDraft(STREAM))).not.toHaveProperty('header_position');
+  });
+
+  it('keeps a bottom header through a stream source’s draft and payload', () => {
+    const draft = toDraft({ ...STREAM, header_position: 'bottom' });
+    expect(draft.headerPosition).toBe('bottom');
+    expect(toSourcePayload(draft)).toHaveProperty('header_position', 'bottom');
+  });
+
+  it('sends nothing for a card or Now Playing source, even after switching kind from a bottom stream', () => {
+    const bottom = toDraft({ ...STREAM, header_position: 'bottom' });
+    expect(toSourcePayload({ ...bottom, kind: 'card', card: CARD.card })).not.toHaveProperty('header_position');
+    expect(toSourcePayload({ ...bottom, kind: 'now_playing', deviceId: 'den' })).not.toHaveProperty('header_position');
+  });
+
+  it('never sends bottom while an overlay is on, as the server rejects the pair', () => {
+    const draft = { ...toDraft({ ...STREAM, header_position: 'bottom' }), overlayOn: true };
+    expect(toSourcePayload(draft)).not.toHaveProperty('header_position');
+  });
+});

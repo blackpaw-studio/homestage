@@ -122,6 +122,8 @@ export interface StreamSource {
   readonly overlay?: StreamOverlay | null;
   /** The shared header's clock; the server omits it when on, and off leaves the header empty. */
   readonly clock?: boolean;
+  /** Which edge of the video the header sits on; the server omits it at top. Not with an overlay. */
+  readonly header_position?: 'top' | 'bottom';
 }
 
 export interface StreamOverlay { readonly card: Card }
