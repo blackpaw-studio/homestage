@@ -483,6 +483,9 @@ def is_camera_entity(entity_id: str | None) -> bool:
     return entity_id is not None and entity_id.split(".", 1)[0] == CAMERA_DOMAIN
 
 
+HeaderPosition = Literal["top", "bottom"]
+
+
 class StreamOverlay(_Model):
     """A progress card drawn as a frosted panel (and the clock) over a stream's video.
 
@@ -505,11 +508,18 @@ class _StreamVideo(_Model):
     camera_entity: CameraEntityId | None = None
     overlay: StreamOverlay | None = None
     clock: StrictBool = True  # the shared header's clock; off leaves the header empty (until activities show)
+    header_position: HeaderPosition = "top"  # which edge of the video the shared header sits on
 
     @model_validator(mode="after")
     def _exactly_one_video(self) -> "_StreamVideo":
         if (self.url is None) == (self.camera_entity is None):
             raise ValueError("needs exactly one of url or camera_entity")
+        return self
+
+    @model_validator(mode="after")
+    def _bottom_header_leaves_the_panel_alone(self) -> "_StreamVideo":
+        if self.header_position == "bottom" and self.overlay is not None:
+            raise ValueError("a bottom header can't be combined with an overlay: both want the bottom of the frame")
         return self
 
     @property
@@ -654,6 +664,7 @@ def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict
     crop = source.crop
     video = {"url": source.url} if source.url is not None else {"camera_entity": source.camera_entity}
     overlay = {} if source.overlay is None else {"overlay": {"card": card_to_dict(source.overlay.card)}}
+    position = {} if source.header_position == "top" else {"header_position": source.header_position}
     return {
         "id": source.id,
         "name": source.name,
@@ -661,6 +672,7 @@ def source_to_dict(source: StreamSource | CardSource | NowPlayingSource) -> dict
         **video,
         "crop": None if crop is None else {"x": crop.x, "y": crop.y, "size": crop.w},
         **overlay,
+        **position,
         **clock,
     }
 

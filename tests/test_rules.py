@@ -635,6 +635,48 @@ def test_a_clock_that_is_not_a_boolean_is_rejected():
         SOURCE_PATCH.validate_python({**CARD_SOURCE, "clock": "no"})
 
 
+# ---- per-source header position -----------------------------------------------------------------
+
+def test_an_absent_header_position_reads_as_top():
+    assert SOURCE.validate_python(STREAM_SOURCE).header_position == "top"
+    assert SOURCE_PATCH.validate_python({k: v for k, v in STREAM_SOURCE.items() if k != "id"}).header_position == "top"
+
+
+def test_a_bottom_header_position_survives_a_patch_a_saved_source_and_a_reload():
+    raw = {**STREAM_SOURCE, "header_position": "bottom"}
+    patch = SOURCE_PATCH.validate_python(raw)
+    assert patch.header_position == "bottom"
+    saved = SOURCE.validate_python({**patch.model_dump(exclude_none=True, round_trip=True), "id": raw["id"]})
+    assert saved.header_position == "bottom"
+    assert source_to_dict(saved)["header_position"] == "bottom"
+    assert SOURCE.validate_python(source_to_dict(saved)).header_position == "bottom"
+
+
+def test_a_top_header_position_is_left_out_of_the_saved_shape():
+    assert "header_position" not in source_to_dict(SOURCE.validate_python(STREAM_SOURCE))
+    assert "header_position" not in source_to_dict(SOURCE.validate_python({**STREAM_SOURCE, "header_position": "top"}))
+
+
+@pytest.mark.parametrize("value", ["left", "", None, 1])
+def test_a_bad_header_position_is_rejected(value):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({**STREAM_SOURCE, "header_position": value})
+
+
+@pytest.mark.parametrize("kind", ["card", "now_playing"])
+def test_only_stream_sources_take_a_header_position(kind):
+    with pytest.raises(ValidationError):
+        SOURCE.validate_python({**SOURCES_BY_KIND[kind], "header_position": "bottom"})
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python({k: v for k, v in SOURCES_BY_KIND[kind].items() if k != "id"} | {"header_position": "bottom"})
+
+
+def test_a_bottom_header_cannot_share_a_stream_with_an_overlay():
+    overlay = {"card": {**card_source()["card"], "layout": "progress"}}
+    with pytest.raises(ValidationError, match="overlay"):
+        SOURCE.validate_python({**STREAM_SOURCE, "header_position": "bottom", "overlay": overlay})
+
+
 # ---- weather trigger ------------------------------------------------------------------------
 
 ALERT = {"type": "weather", "condition": "alert", "min_severity": "extreme", "hold_after_min": 10, "max_min": 90}
