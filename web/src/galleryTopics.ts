@@ -1,4 +1,4 @@
-// The gallery's six topics, each made of one or two recipes (gallery.ts): a card, and optionally a rule that plays a
+// The gallery's topics, each made of one or two recipes (gallery.ts): a card, and optionally a rule that plays a
 // source for it. One Add builds every chosen part in a single result, so one save puts them in together or not at all.
 import type { RulesSettings } from './api';
 import {
@@ -61,6 +61,16 @@ export const TOPICS: readonly Topic[] = [
     id: 'someone-at-camera', title: 'Someone at the camera', repeatable: true,
     blurb: 'Show a camera for a few seconds when it sees a person, then go back to what was playing.',
     parts: [{ recipe: 'camera-person-popup' }],
+  },
+  {
+    id: 'delivery', title: 'Delivery', repeatable: true,
+    blurb: 'Track a food order on the HomeView while it’s on its way.',
+    parts: [{ recipe: 'delivery-card' }],
+  },
+  {
+    id: 'progress', title: 'Progress', repeatable: true,
+    blurb: 'Show a 3D print or an appliance’s progress while it runs.',
+    parts: [{ recipe: 'progress-card' }],
   },
 ];
 

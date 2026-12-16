@@ -1,11 +1,12 @@
 // The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
-import type { Activity, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
+import type { Activity, Card, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
 import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
 import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
+import { DELIVERY_ROLES, DELIVERY_STATES, PROGRESS_ROLES, PROGRESS_STATES, cardName, deliveryCard, progressCard, withinOptions } from './galleryCards';
 
 /** Which pickers a recipe's card shows. */
 export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity';
@@ -42,6 +43,8 @@ export interface GalleryInputs {
   readonly end: string;
   /** The entities an `entity` recipe asks for, by `EntityInput.key`. */
   readonly entities: Readonly<Record<string, EntityPick | null>>;
+  /** The states a card recipe's rule plays in; null: its preset, narrowed to the anchor's options. */
+  readonly states: readonly string[] | null;
 }
 
 export type BuildResult = { readonly settings: RulesSettings } | { readonly blocked: string };
@@ -54,6 +57,8 @@ export interface Recipe {
   readonly inputs: readonly InputKind[];
   /** The entity pickers of an `entity` recipe, in order. */
   readonly entityInputs?: readonly EntityInput[];
+  /** A rule on the anchor entity's state: the page shows its states as an editable list under `label`. */
+  readonly stateInput?: { readonly label: string; readonly preset: readonly string[] };
   /** Can be added again (another team, another window); never shown as "Added". */
   readonly repeatable: boolean;
   /** How many of each list it appends to, for the capacity check. */
@@ -117,7 +122,7 @@ const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
 /** The first player without a Now Playing rule yet, else the first (all have one). */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
   team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
-  entities: {},
+  entities: {}, states: null,
 });
 
 const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
@@ -162,6 +167,7 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
   const wanted = missingEntity(recipe.entityInputs ?? [], inputs.entities);
   if (wanted) return `Pick ${wanted.noun}.`;
+  if (recipe.stateInput && recipeStates(recipe, inputs).length === 0) return 'Pick at least one state.';
   if (recipe.inputs.includes('window')) {
     if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';
     if (inputs.start === inputs.end) return 'Start and end must differ.';
@@ -178,8 +184,26 @@ const prepend = (s: RulesSettings, key: 'rules', items: readonly Rule[]): RulesS
 const newActivity = (name: string, entity: string, template: Activity['template']): Activity =>
   ({ id: null, name, enabled: true, entity, template, active_when: null });
 
-const newRule = (name: string, source_id: string, trigger: Rule['trigger']): Rule =>
-  ({ id: null, name, enabled: true, source_id, trigger, active_hours: null, mode: 'takeover' });
+const newRule = (name: string, source_id: string, trigger: Rule['trigger'], mode: Rule['mode'] = 'takeover'): Rule =>
+  ({ id: null, name, enabled: true, source_id, trigger, active_hours: null, mode });
+
+/** Goes right after the leading camera pop-ups, so a pop-up still outranks it and it outranks everything else. */
+function insertAfterPopUps(s: RulesSettings, rule: Rule): RulesSettings {
+  const at = s.rules.findIndex((r) => r.trigger.type !== 'ha_event');
+  const i = at < 0 ? s.rules.length : at;
+  return { ...s, rules: [...s.rules.slice(0, i), rule, ...s.rules.slice(i)] };
+}
+
+const anchorOf = (recipe: Recipe, i: GalleryInputs): EntityPick | null => {
+  const key = recipe.entityInputs?.find((e) => e.anchor)?.key;
+  return key === undefined ? null : i.entities[key] ?? null;
+};
+
+/** The states a card recipe's rule plays in: the user's list, else the preset the anchor entity can take. */
+export function recipeStates(recipe: Recipe, i: GalleryInputs): readonly string[] {
+  if (!recipe.stateInput) return [];
+  return i.states ?? withinOptions(recipe.stateInput.preset, anchorOf(recipe, i)?.options);
+}
 
 const hasActivity = (entity: string) => (s: RulesSettings): boolean => (s.activities ?? []).some((a) => a.entity === entity);
 
@@ -227,6 +251,41 @@ const recipe = (
       return blocked ? { blocked } : { settings: make(s, inputs) };
     },
   };
+  return self;
+};
+
+interface CardRecipeDef {
+  readonly id: string;
+  readonly title: string;
+  readonly blurb: string;
+  readonly roles: readonly EntityInput[];
+  readonly preset: readonly string[];
+  /** The card's name when the anchor's name gives none. */
+  readonly fallback: string;
+  readonly card: (title: string, i: GalleryInputs) => Card;
+  readonly mode: NonNullable<Rule['mode']>;
+  /** Where the rule goes in the list. */
+  readonly place: (s: RulesSettings, rule: Rule) => RulesSettings;
+}
+
+/** A card source named after the anchor entity, and an ha_state rule that plays it while the anchor is in one of the
+ * recipe's states. The anchor and the other required roles are checked by `missingInput` before `make` runs. */
+const cardRecipe = (def: CardRecipeDef): Recipe => {
+  const self: Recipe = recipe({
+    id: def.id, title: def.title, blurb: def.blurb, group: 'Cards', inputs: ['entity'], repeatable: true, adds: { sources: 1, rules: 1 },
+    entityInputs: def.roles, stateInput: { label: 'Plays while it’s', preset: def.preset },
+    added: () => false,
+    make: (s, i) => {
+      const anchor = anchorOf(self, i) as EntityPick;
+      const name = clip(cardName(anchor, def.fallback), 0);
+      const sourceId = predictNewId(name, sourceIds(s));
+      const source: Source = { id: null, name, kind: 'card', card: def.card(name, i) };
+      const trigger: Rule['trigger'] = {
+        type: 'ha_state', entity_id: anchor.entity_id, match: { any_of: recipeStates(self, i) }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null,
+      };
+      return def.place(append(s, 'sources', [source]), newRule(name, sourceId, trigger, def.mode));
+    },
+  });
   return self;
 };
 
@@ -306,6 +365,15 @@ export const RECIPES: readonly Recipe[] = [
     blurb: 'Show a source while your team’s game is on.',
     added: () => false,
     make: (s, i) => append(s, 'rules', [newRule(`${clip(teamOf(i).name, 5)} game`, sourceOf(i), { type: 'sports', team: sportsId(teamOf(i)) })]),
+  }),
+  cardRecipe({
+    id: 'delivery-card', title: 'Delivery card', blurb: 'Track a food order on the HomeView while it’s on its way.',
+    roles: DELIVERY_ROLES, preset: DELIVERY_STATES, fallback: 'Delivery', card: deliveryCard, mode: 'takeover', place: insertAfterPopUps,
+  }),
+  cardRecipe({
+    id: 'progress-card', title: 'Progress card', blurb: 'Show a 3D print or an appliance’s progress while it runs.',
+    roles: PROGRESS_ROLES, preset: PROGRESS_STATES, fallback: 'Progress', card: progressCard, mode: 'rotate',
+    place: (s, rule) => append(s, 'rules', [rule]),
   }),
 ];
 

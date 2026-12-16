@@ -3,12 +3,18 @@
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { Api, HaEntity, PlayerKey, RulesSettings } from '../api';
 import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
-import { defaultSource, initialInputs, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
+import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { applyPrefill, prefixOf, searchPlan, withoutPrefill } from '../galleryPrefill';
+import { ValueList } from './ValueList';
 import { buildTopic, planTopic, topicBlocked, type Topic } from '../galleryTopics';
 import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
+
+/** Where a topic's items are edited, for the "already added" note; Activities otherwise. */
+const DONE_PAGE: Readonly<Record<string, string>> = {
+  'golden-hour': 'Rules', mornings: 'Rules', 'now-playing': 'Rules', delivery: 'Sources', progress: 'Sources',
+};
 
 export interface PlayerOption {
   readonly key: PlayerKey;
@@ -106,7 +112,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
       <div class="topic" ref={page} tabIndex={-1}>
         <p class="sheet__lede" role="status">
           <span class="topic__done">{Icon.check()}</span>
-          {topic.title} is already added. You can change it on the {topic.id === 'golden-hour' || topic.id === 'mornings' || topic.id === 'now-playing' ? 'Rules' : 'Activities'} page.
+          {topic.title} is already added. You can change it on the {DONE_PAGE[topic.id] ?? 'Activities'} page.
         </p>
       </div>
     );
@@ -129,6 +135,8 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   const sourceInMain = plan.inputs.includes('source') && plan.toggle === null;
   const sourceInSwitch = plan.inputs.includes('source') && plan.toggle !== null;
   const asksEntity = plan.entityInputs.length > 0;
+  const statePart = plan.parts.find((r) => r.stateInput);
+  const states = statePart ? recipeStates(statePart, inputs) : [];
   const requiredEntities = plan.entityInputs.filter((e) => !e.optional);
   const optionalEntities = plan.entityInputs.filter((e) => e.optional);
   const entityRow = (input: EntityInput) => {
@@ -173,6 +181,12 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
             </li>
           ) : null}
           {requiredEntities.map(entityRow)}
+          {statePart?.stateInput ? (
+            <li class="stack">
+              <span class="k" id={`${uid}-states-label`}>{statePart.stateInput.label}</span>
+              <ValueList label="States" values={states} invalid={states.length === 0} onChange={(values) => set({ states: values })} />
+            </li>
+          ) : null}
           {sourceInMain ? sourceRow : null}
           {asksWindow ? (
             <>

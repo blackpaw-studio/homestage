@@ -7,7 +7,7 @@ import type { Activity, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES, SPORTS_LEAGUES } from './activitiesForm';
 import { RECIPES, type GalleryContext, type GalleryInputs } from './gallery';
 import { TOPICS, buildTopic } from './galleryTopics';
-import { BASE, INPUTS, KITCHEN_SPEAKER, NOW_PLAYING_SOURCE } from './galleryBase';
+import { BASE, DELIVERY_INPUTS, FOOD_ORDER_WITH_OPTIONS, INPUTS, KITCHEN_SPEAKER, NOW_PLAYING_SOURCE, PROGRESS_INPUTS } from './galleryBase';
 import { MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 
@@ -21,6 +21,14 @@ const GOLDEN_RULE: Rule = {
   id: 'golden-hour', name: 'Golden hour', enabled: true, source_id: 'camera', active_hours: null,
   trigger: { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 },
 };
+const BELL_RULE: Rule = {
+  id: 'front-door-doorbell', name: 'Front door doorbell', enabled: true, source_id: 'camera', active_hours: null,
+  trigger: { type: 'ha_event', entity_id: 'event.front_door_doorbell', event_types: null, show_for_s: 30 },
+};
+/** The recipe's full inputs, else the shared ones. */
+const FULL_INPUTS: Readonly<Record<string, GalleryInputs>> = { 'delivery-card': DELIVERY_INPUTS, 'progress-card': PROGRESS_INPUTS };
+const only = (inputs: GalleryInputs, ...keys: string[]): GalleryInputs =>
+  ({ ...inputs, entities: Object.fromEntries(keys.map((k) => [k, inputs.entities[k] ?? null])) });
 const RAIN_CARD: Activity = { id: 'rain', name: 'Rain', enabled: true, entity: 'weather.rain', template: { type: 'rain', attribute: 'forecast' }, active_when: null };
 
 interface Case { readonly name: string; readonly recipe: string; readonly base: RulesSettings; readonly inputs: GalleryInputs }
@@ -39,9 +47,17 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic doorbell, binary sensor', topic: 'doorbell', camera: false, base: BASE,
     inputs: { ...INPUTS, entities: { ...INPUTS.entities, doorbell: { entity_id: 'binary_sensor.front_door_ring', name: 'Front door ring' } } } },
   { name: 'topic someone-at-camera', topic: 'someone-at-camera', camera: false, base: BASE, inputs: INPUTS },
+  { name: 'topic delivery', topic: 'delivery', camera: false, base: BASE, inputs: DELIVERY_INPUTS },
+  { name: 'topic progress', topic: 'progress', camera: false, base: BASE, inputs: PROGRESS_INPUTS },
 ];
 const cases: readonly Case[] = [
-  ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: BASE, inputs: INPUTS })),
+  ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: BASE, inputs: FULL_INPUTS[r.id] ?? INPUTS })),
+  { name: 'delivery-card, minimal', recipe: 'delivery-card', base: BASE, inputs: only(DELIVERY_INPUTS, 'status', 'eta') },
+  { name: 'delivery-card, options and chosen states', recipe: 'delivery-card', base: BASE,
+    inputs: { ...only(DELIVERY_INPUTS, 'status', 'eta'), entities: { ...only(DELIVERY_INPUTS, 'eta').entities, status: FOOD_ORDER_WITH_OPTIONS },
+      states: ['out_for_delivery'] } },
+  { name: 'delivery-card, after a pop-up', recipe: 'delivery-card', base: { ...BASE, rules: [BELL_RULE, GOLDEN_RULE] }, inputs: DELIVERY_INPUTS },
+  { name: 'progress-card, minimal', recipe: 'progress-card', base: BASE, inputs: only(PROGRESS_INPUTS, 'status', 'end') },
   { name: 'now-playing, slug taken', recipe: 'now-playing', base: TAKEN, inputs: INPUTS },
   { name: 'now-playing, Home Assistant player', recipe: 'now-playing', base: BASE, inputs: { ...INPUTS, player: KITCHEN_SPEAKER } },
   { name: 'team-live, second team', recipe: 'team-live', base: BASE, inputs: { ...INPUTS, team: { league: 'nhl', id: '3', name: 'New York Rangers' } } },

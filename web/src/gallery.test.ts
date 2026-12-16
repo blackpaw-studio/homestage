@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Activity, Rule, RulesSettings, Source } from './api';
+import type { Activity, Card, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import { RECIPES, blockedReason, defaultSource, initialInputs, missingEntity, predictNewId, recipeById, type EntityInput, type GalleryInputs, type Recipe } from './gallery';
-import { BASE, CAMERA, FRONT_DOOR_BELL, FRONT_DOOR_CAMERA, FRONT_DOOR_DETECTION, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, NOW_PLAYING_SOURCE, deepFreeze } from './galleryBase';
+import {
+  BASE, CAMERA, DELIVERY_INPUTS, FOOD_ORDER_WITH_OPTIONS, FRONT_DOOR_BELL, FRONT_DOOR_CAMERA, FRONT_DOOR_DETECTION, INPUTS, KITCHEN_SPEAKER,
+  LIVING_ROOM, NOW_PLAYING_SOURCE, PROGRESS_INPUTS, deepFreeze,
+} from './galleryBase';
 import { MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 
@@ -185,6 +188,129 @@ describe('camera pop-up recipes', () => {
   it('uses the camera and detection entities picked, whatever else the inputs hold', () => {
     expect(INPUTS.entities.camera).toBe(FRONT_DOOR_CAMERA);
     expect(INPUTS.entities.detection).toBe(FRONT_DOOR_DETECTION);
+  });
+});
+
+describe('card recipes', () => {
+  const field = (label: string, entity_id: string) => ({ label, entity_id, attribute: null });
+  const pick = (entity_id: string, name: string) => ({ entity_id, name });
+  const bell = rule('Bell', { type: 'ha_event', entity_id: 'event.bell', event_types: null, show_for_s: 30 });
+  const person = rule('Person', { type: 'ha_event', entity_id: 'event.person', event_types: ['person'], show_for_s: 30 });
+  const golden = rule('Golden hour', { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 });
+  const withEntities = (base: GalleryInputs, entities: GalleryInputs['entities'], states: readonly string[] | null = null): GalleryInputs =>
+    ({ ...base, entities, states });
+  const deliveryMinimal = withEntities(DELIVERY_INPUTS, { status: DELIVERY_INPUTS.entities.status ?? null, eta: DELIVERY_INPUTS.entities.eta ?? null });
+
+  it('Delivery adds a delivery card and a takeover rule that plays it while the order is on its way', () => {
+    const out = built('delivery-card', BASE, DELIVERY_INPUTS);
+    expect(out.sources[1]).toEqual({
+      id: null, name: 'Food', kind: 'card',
+      card: {
+        title: 'Food',
+        fields: [field('Status', 'sensor.food_order_status'), field('Arrives', 'sensor.food_eta'), field('From', 'sensor.food_restaurant'),
+          field('PIN', 'sensor.food_dropoff_pin')],
+        highlight_field: null, image_entity: 'image.food_courier_photo', map: { tracker_entity: 'device_tracker.food_courier' },
+        layout: 'delivery',
+        delivery: {
+          roles: { status: 0, eta: 1, origin: 2, pin: 3 },
+          status_phases: {
+            in_the_works: 'preparing', confirmed: 'preparing', heading_to_store: 'preparing', picking_up_order: 'preparing',
+            out_for_delivery: 'on_the_way', arriving_soon: 'nearby', dropoff_arrived: 'at_door',
+          },
+        },
+      },
+    });
+    expect(out.rules).toEqual([{
+      ...NEW_RULE, name: 'Food', source_id: 'food',
+      trigger: { type: 'ha_state', entity_id: 'sensor.food_order_status',
+        match: { any_of: ['picking_up_order', 'out_for_delivery', 'arriving_soon', 'dropoff_arrived'] }, hold_after_min: 5, max_min: null },
+    }]);
+  });
+
+  it('Delivery leaves out the optional roles not picked', () => {
+    const card = (built('delivery-card', BASE, deliveryMinimal).sources[1] as { card: Card }).card;
+    expect(card.fields).toEqual([field('Status', 'sensor.food_order_status'), field('Arrives', 'sensor.food_eta')]);
+    expect(card.delivery?.roles).toEqual({ status: 0, eta: 1, origin: null, pin: null });
+    expect([card.image_entity, card.map]).toEqual([null, null]);
+  });
+
+  it('Delivery keeps only the phases and states the status entity can take', () => {
+    const out = built('delivery-card', BASE, withEntities(deliveryMinimal, { ...deliveryMinimal.entities, status: FOOD_ORDER_WITH_OPTIONS }));
+    expect((out.sources[1] as { card: Card }).card.delivery?.status_phases).toEqual(
+      { in_the_works: 'preparing', picking_up_order: 'preparing', out_for_delivery: 'on_the_way' });
+    expect(out.rules[0]?.trigger).toMatchObject({ match: { any_of: ['picking_up_order', 'out_for_delivery'] } });
+  });
+
+  it('Delivery plays while the state is one the user chose, and needs at least one', () => {
+    const out = built('delivery-card', BASE, withEntities(deliveryMinimal, deliveryMinimal.entities, ['out_for_delivery']));
+    expect(out.rules[0]?.trigger).toMatchObject({ match: { any_of: ['out_for_delivery'] } });
+    expect(recipe('delivery-card').build(BASE, withEntities(deliveryMinimal, deliveryMinimal.entities, []))).toEqual({ blocked: 'Pick at least one state.' });
+    const noneLeft = withEntities(deliveryMinimal, { ...deliveryMinimal.entities, status: { ...FOOD_ORDER_WITH_OPTIONS, options: ['a', 'b'] } });
+    expect(recipe('delivery-card').build(BASE, noneLeft)).toEqual({ blocked: 'Pick at least one state.' });
+  });
+
+  it('Delivery needs a status and an arrival time', () => {
+    expect(recipe('delivery-card').build(BASE, withEntities(DELIVERY_INPUTS, { status: DELIVERY_INPUTS.entities.status ?? null })))
+      .toEqual({ blocked: 'Pick an arrival time sensor.' });
+  });
+
+  it('Delivery goes after the camera pop-ups and ahead of every other rule', () => {
+    const out = built('delivery-card', { ...BASE, rules: [bell, person, golden] }, deliveryMinimal);
+    expect(out.rules.map((r) => r.name)).toEqual(['Bell', 'Person', 'Food', 'Golden hour']);
+    expect(built('delivery-card', { ...BASE, rules: [bell] }, deliveryMinimal).rules.map((r) => r.name)).toEqual(['Bell', 'Food']);
+  });
+
+  it('names the card after the status entity, or the topic when its name has no status suffix', () => {
+    const named = (name: string) => built('delivery-card', BASE, withEntities(deliveryMinimal,
+      { ...deliveryMinimal.entities, status: pick('sensor.food_order_status', name) })).sources[1]?.name;
+    expect(named('Burger Order Status')).toBe('Burger');
+    expect(named('Takeout')).toBe('Delivery');
+    expect(named('Order status')).toBe('Delivery');
+  });
+
+  it('Progress adds a progress card and a rotating rule appended after the rest', () => {
+    const out = built('progress-card', { ...BASE, rules: [golden] }, PROGRESS_INPUTS);
+    expect(out.sources[1]).toEqual({
+      id: null, name: 'Printer', kind: 'card',
+      card: {
+        title: 'Printer',
+        fields: [field('Ends', 'sensor.printer_end_time'), field('Started', 'sensor.printer_start_time'),
+          field('Progress', 'sensor.printer_print_progress'), field('Printer task name', 'sensor.printer_task_name'),
+          field('Printer current stage', 'sensor.printer_current_stage')],
+        highlight_field: null, image_entity: 'camera.printer_camera', map: null, layout: 'progress',
+        progress: { end: 0, start: 1, percent: 2, details: [3, 4] },
+      },
+    });
+    expect(out.rules).toEqual([golden, {
+      ...NEW_RULE, name: 'Printer', source_id: 'printer', mode: 'rotate',
+      trigger: { type: 'ha_state', entity_id: 'sensor.printer_print_status',
+        match: { any_of: ['prepare', 'running', 'pause', 'printing', 'run'] }, hold_after_min: 5, max_min: null },
+    }]);
+  });
+
+  it('Progress leaves out the optional roles not picked and keeps details in slot order', () => {
+    const { status, end } = PROGRESS_INPUTS.entities;
+    const out = built('progress-card', BASE, withEntities(PROGRESS_INPUTS,
+      { status: status ?? null, end: end ?? null, detail3: pick('sensor.printer_nozzle', 'Nozzle'), detail1: pick('sensor.printer_task_name', 'Task') }));
+    const card = (out.sources[1] as { card: Card }).card;
+    expect(card.fields).toEqual([field('Ends', 'sensor.printer_end_time'), field('Task', 'sensor.printer_task_name'), field('Nozzle', 'sensor.printer_nozzle')]);
+    expect(card.progress).toEqual({ end: 0, start: null, percent: null, details: [1, 2] });
+    expect(card.image_entity).toBeNull();
+  });
+
+  it('Progress keeps only the running states the status entity can take', () => {
+    const status = { ...pick('sensor.printer_print_status', 'Printer print status'), options: ['idle', 'running', 'pause', 'finish'] };
+    const out = built('progress-card', BASE, withEntities(PROGRESS_INPUTS, { ...PROGRESS_INPUTS.entities, status }));
+    expect(out.rules[0]?.trigger).toMatchObject({ match: { any_of: ['running', 'pause'] } });
+  });
+
+  it('a long picked name is clipped to the label and title limits', () => {
+    const long = 'x'.repeat(80);
+    const out = built('progress-card', BASE, withEntities(PROGRESS_INPUTS,
+      { ...PROGRESS_INPUTS.entities, status: pick('sensor.printer_print_status', `${long} print status`), detail1: pick('sensor.a', long) }));
+    const card = (out.sources[1] as { card: Card }).card;
+    expect(card.title).toHaveLength(60);
+    expect(card.fields.find((f) => f.entity_id === 'sensor.a')?.label).toHaveLength(30);
   });
 });
 
