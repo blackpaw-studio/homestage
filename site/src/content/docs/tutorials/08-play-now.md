@@ -13,7 +13,7 @@ a `rest_command`.
 
 - HomeStage running and paired with your HomeView ([First run](/homestage/tutorials/01-first-run/)).
 - Home Assistant on the same network. It doesn't need to be connected to HomeStage for this, so `ha.url` can be unset.
-- HomeStage's address and port: `api.bind_ip` and `api.port` (`8780` by default). The examples use `192.0.2.10:8780`.
+- HomeStage's address and port: `api.bind_ip` and `api.port` (`8780` by default). The examples use `198.51.100.10:8780`.
 - The id of a source to play. Open **Sources**, then the source: the id is the end of the address, as in `#/sources/camera`.
 
 ## Steps
@@ -27,7 +27,7 @@ a `rest_command`.
 2. **Call the API from a shell.** Use your own `api.bind_ip`, and a source id from the step above:
 
    ```sh
-   curl -X POST http://192.0.2.10:8780/play-now \
+   curl -X POST http://198.51.100.10:8780/play-now \
      -H 'Content-Type: application/json' \
      -d '{"source_id": "camera", "duration_min": 2}'
    # {"ok": true, "status": {...}}
@@ -47,7 +47,7 @@ a `rest_command`.
    ```yaml
    rest_command:
      homestage_play_now:
-       url: http://192.0.2.10:8780/play-now
+       url: http://198.51.100.10:8780/play-now
        method: post
        content_type: application/json
        payload: '{"source_id": "{{ source_id }}", "duration_min": {{ duration_min | int(60) }}}'
@@ -112,9 +112,15 @@ A failed call returns `{"error": "<code>"}`.
 ## Host and access
 
 HomeStage has no login, and its API answers only to the Host headers in `allowed_hosts`. By default that is `api.bind_ip:port`, plus
-`localhost` and `127.0.0.1` on the same port. If Home Assistant reaches HomeStage by a hostname or through a reverse proxy, add that
-`host:port` to `allowed_hosts` in `config/director.yaml`, or you get `forbidden_host`. Keep the port on a trusted LAN: anyone who can reach
-it can start a scene. See [Security](/homestage/concepts/security/) and the
+`localhost` and `127.0.0.1` on the same port. If Home Assistant reaches HomeStage by a hostname or through a reverse proxy, that name
+must be in the list, or you get `forbidden_host`. Setting `allowed_hosts` **replaces** the defaults, so keep them in it, or the web UI and
+your other calls are refused too:
+
+```yaml
+allowed_hosts: [198.51.100.10:8780, localhost:8780, 127.0.0.1:8780, homestage.example:8780]
+```
+
+Keep the port on a trusted LAN: anyone who can reach it can start a scene. See [Security](/homestage/concepts/security/) and the
 [configuration reference](/homestage/reference/configuration/).
 
 ## What you should see

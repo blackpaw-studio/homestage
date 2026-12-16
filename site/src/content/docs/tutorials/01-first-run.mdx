@@ -45,7 +45,7 @@ screen.
 
    ```yaml
    api:
-     bind_ip: 192.0.2.10
+     bind_ip: 198.51.100.10
    ```
 
    Set `location` too if you want rules that follow the sun. To seed a camera, set `source_url` to an HLS or RTSP
@@ -61,7 +61,7 @@ screen.
    The compose file uses host networking, so HomeStage can find your HomeView on the network and the HomeView
    can fetch video from this machine.
 
-3. **Open the web UI.** Go to `http://192.0.2.10:8780/`, with your own `api.bind_ip`. Nothing is paired yet, so the
+3. **Open the web UI.** Go to `http://198.51.100.10:8780/`, with your own `api.bind_ip`. Nothing is paired yet, so the
    setup wizard opens at `#/setup`. Its four steps are **Find**, **Pair**, **Network** and **Test**.
 
 4. **Find your HomeView.** The page is titled **Find your HomeView**. HomeStage scans for AirPlay devices, and
