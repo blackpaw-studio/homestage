@@ -478,6 +478,15 @@ describe('helpers', () => {
     expect(initialInputs(BASE, []).player).toBeNull();
   });
 
+  it('initialInputs, when every player has its rule, defaults to the first player with no Now Playing pill yet', () => {
+    const npRule = (device_id: string): Rule => rule(`NP ${device_id}`, { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null });
+    const players = [LIVING_ROOM, { device_id: 'bedroom' }];
+    const s = { ...BASE, rules: [npRule('living-room'), npRule('bedroom')], activities: [activity('now_playing.atv_living_room', { type: 'now_playing' })] };
+    expect(initialInputs(s, players).player).toEqual({ device_id: 'bedroom' });
+    const both = { ...s, activities: [...(s.activities ?? []), activity('now_playing.atv_bedroom', { type: 'now_playing' })] };
+    expect(initialInputs(both, players).player).toEqual(LIVING_ROOM);
+  });
+
   it('predictNewId mirrors the server slug, numbering a collision', () => {
     expect(predictNewId('Now Playing', ['camera'])).toBe('now-playing');
     expect(predictNewId('Now Playing', ['now-playing'])).toBe('now-playing-2');

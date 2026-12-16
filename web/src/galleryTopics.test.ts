@@ -3,7 +3,7 @@ import type { Activity, Rule, RulesSettings } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import type { GalleryContext, GalleryInputs } from './gallery';
 import { BASE, CAMERA, DELIVERY_INPUTS, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
-import { TOPICS, buildTopic, orderEntityInputs, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
+import { TOPICS, buildTopic, orderEntityInputs, planTopic, topicApply, topicBlocked, topicLede, type Topic } from './galleryTopics';
 
 const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
 const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
@@ -235,5 +235,43 @@ describe('the Now Playing topic offers the live activity behind a switch', () =>
     expect(plan.toggle).toMatchObject({ on: true, locked: true });
     expect(plan.parts.map((r) => r.id)).toEqual(['now-playing-activity']);
     expect(plan.added).toBe(false);
+  });
+});
+
+describe('the Now Playing topic when only some players are set up', () => {
+  const pill = (entity: string): Activity => ({ id: null, name: 'Now playing', enabled: true, entity, template: { type: 'now_playing' }, active_when: null });
+  const TWO: GalleryContext = { players: [LIVING_ROOM, { device_id: 'bedroom' }], haConnected: false };
+
+  it('plans only the activity for a player that already has its rule, though another player has none', () => {
+    const s = { ...BASE, rules: [npRule('living-room')] };
+    const plan = planTopic(s, topic('now-playing'), INPUTS, false, TWO);
+    expect(plan.parts.map((r) => r.id)).toEqual(['now-playing-activity']);
+    expect(plan.toggle).toMatchObject({ on: true, locked: true });
+    const out = built('now-playing', s, false, INPUTS, TWO);
+    expect(out.rules).toEqual(s.rules);
+    expect(out.sources).toEqual(s.sources);
+    expect(out.activities?.map((a) => a.entity)).toEqual(['now_playing.atv_living_room']);
+  });
+
+  it('says so, instead of saving nothing, when the picked player has both', () => {
+    const s = { ...BASE, rules: [npRule('living-room')], activities: [pill('now_playing.atv_living_room')] };
+    expect(buildTopic(s, topic('now-playing'), INPUTS, false, TWO)).toEqual({ blocked: 'This player is already set up. Pick another.' });
+    expect('settings' in buildTopic(s, topic('now-playing'), { ...INPUTS, player: { device_id: 'bedroom' } }, false, TWO)).toBe(true);
+  });
+});
+
+describe('the lede', () => {
+  it('reads as the blurb until only a part behind the switch is left', () => {
+    expect(topicLede(topic('now-playing'), planTopic(BASE, topic('now-playing'), INPUTS, false, CTX))).toBe(topic('now-playing').blurb);
+  });
+
+  it('says the rule exists and offers the pill when the Now Playing activity is all that is left', () => {
+    const plan = planTopic({ ...BASE, rules: [npRule('living-room')] }, topic('now-playing'), INPUTS, false, CTX);
+    expect(topicLede(topic('now-playing'), plan)).toBe('You already have a Now Playing rule. Add a pill that shows what’s playing over other scenes.');
+  });
+
+  it('keeps the camera wording for the other topics whose rule is left', () => {
+    const plan = planTopic({ ...BASE, activities: [rainCard] }, topic('rain'), INPUTS, false, CTX);
+    expect(topicLede(topic('rain'), plan)).toBe('Rain is already on the header. Add a rule to play the camera when it’s needed.');
   });
 });

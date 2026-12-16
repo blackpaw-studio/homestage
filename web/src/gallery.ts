@@ -119,9 +119,11 @@ export function defaultSource(s: RulesSettings): string | null {
 const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
   s.rules.some((r) => r.trigger.type === 'now_playing' && samePlayer(r.trigger, player));
 
-/** The first player without a Now Playing rule yet, else the first (all have one). */
+const hasNowPlayingActivity = (s: RulesSettings, player: PlayerKey): boolean => hasActivity(npEntity(player))(s);
+
+/** The first player without a Now Playing rule yet, else the first without its pill, else the first. */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
-  team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
+  team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players.find((p) => !hasNowPlayingActivity(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
   entities: {}, states: null,
 });
 
