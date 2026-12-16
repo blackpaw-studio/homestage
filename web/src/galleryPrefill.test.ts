@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HaEntity } from './api';
 import type { EntityInput, EntityPick } from './gallery';
 import { deepFreeze } from './galleryBase';
-import { applyPrefill, candidatesFor, prefixOf, searchPlan, withoutPrefill } from './galleryPrefill';
+import { applyPrefill, candidatesFor, findSiblings, prefixOf, searchPlan, withoutPrefill } from './galleryPrefill';
 
 const STATUS: EntityInput = { key: 'status', label: 'Status', noun: 'a status', domains: ['sensor'], anchor: true, prefill: ['order_status', 'status'] };
 const ETA: EntityInput = { key: 'eta', label: 'Arrives', noun: 'an ETA', domains: ['sensor'], prefill: ['eta', 'eta_window_end'] };
@@ -38,10 +38,31 @@ describe('candidatesFor', () => {
 });
 
 describe('searchPlan', () => {
-  it('searches each domain a non-anchor role could be filled from, once, by the prefix', () => {
-    expect(searchPlan([STATUS, ETA, PIN, COURIER, BACKDROP], 'food_')).toEqual([
-      { domain: 'sensor', q: 'food_' }, { domain: 'device_tracker', q: 'food_' }, { domain: 'camera', q: 'food_' }, { domain: 'image', q: 'food_' },
+  it('searches each candidate by its full object id in its domain, once', () => {
+    const repeat: EntityInput = { ...PIN, key: 'pin2', prefill: ['pin'] };
+    expect(searchPlan([STATUS, ETA, COURIER, BACKDROP, PIN, repeat], 'food_')).toEqual([
+      { domain: 'sensor', q: 'food_eta' }, { domain: 'sensor', q: 'food_eta_window_end' },
+      { domain: 'device_tracker', q: 'food_courier' },
+      { domain: 'camera', q: 'food_camera' }, { domain: 'image', q: 'food_cover_image' },
+      { domain: 'sensor', q: 'food_dropoff_pin' }, { domain: 'sensor', q: 'food_pin' },
     ]);
+  });
+});
+
+describe('findSiblings', () => {
+  const SEARCH_CAP = 50; // the server's /api/ha/entities limit
+  const TASK: EntityInput = { key: 'task', label: 'Detail', noun: 'a detail', domains: ['sensor'], optional: true, prefill: ['task_name'] };
+  const decoys = Array.from({ length: 60 }, (_, n) => ent(`sensor.printer_a${String(n).padStart(2, '0')}`));
+  const catalog = [...decoys, ent('sensor.printer_task_name', { name: 'Task' })];
+  /** Like the server: substring match on the id, in its domain, sorted by id, capped. */
+  const search = async (q: string, domain: string) => catalog
+    .filter((e) => e.entity_id.startsWith(`${domain}.`) && e.entity_id.includes(q))
+    .sort((a, b) => a.entity_id.localeCompare(b.entity_id))
+    .slice(0, SEARCH_CAP);
+
+  it('finds a sibling behind more than a search page of other entities under the prefix', async () => {
+    const found = await findSiblings(search, [TASK], 'printer_');
+    expect(applyPrefill({}, [TASK], 'printer_', found, none).task?.entity_id).toBe('sensor.printer_task_name');
   });
 });
 

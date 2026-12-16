@@ -110,6 +110,14 @@ export function switchMatch(m: Match, kind: MatchKind): Match {
   return setMatch(kind, 'equals' in m && kind !== 'equals' ? '' : text);
 }
 
+/** Which chip takes focus after the one at `removed` goes, as an index into the shorter list: the next chip, else the
+ * previous one; null: none is left, so the input. */
+export function focusAfterRemove(count: number, removed: number): number | null {
+  const left = count - 1;
+  if (left <= 0) return null;
+  return removed < left ? removed : left - 1;
+}
+
 /** Adds typed values (comma-separated) to a list: trimmed, blanks and repeats dropped, stopping at the cap. */
 export function addAnyOfValues(values: readonly string[], typed: string): readonly string[] {
   const fresh = typed.split(',').map((v) => v.trim()).filter((v) => v !== '');

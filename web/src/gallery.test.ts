@@ -209,7 +209,7 @@ describe('card recipes', () => {
         title: 'Food',
         fields: [field('Status', 'sensor.food_order_status'), field('Arrives', 'sensor.food_eta'), field('From', 'sensor.food_restaurant'),
           field('PIN', 'sensor.food_dropoff_pin')],
-        highlight_field: null, image_entity: 'image.food_courier_photo', map: { tracker_entity: 'device_tracker.food_courier' },
+        highlight_field: null, image_entity: null, map: { tracker_entity: 'device_tracker.food_courier' },
         layout: 'delivery',
         delivery: {
           roles: { status: 0, eta: 1, origin: 2, pin: 3 },

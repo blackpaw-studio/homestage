@@ -244,7 +244,6 @@ ENTITIES = (
     Entity("sensor.food_restaurant", "Food restaurant", "Corner Noodle Bar"),
     Entity("sensor.food_dropoff_pin", "Food dropoff PIN", "3906"),
     Entity("device_tracker.food_courier", "Food courier", "not_home", ("latitude", "longitude")),
-    Entity("image.food_courier_photo", "Food courier photo", "2026-12-06T11:50:00+00:00"),
     Entity("sensor.printer_print_status", "Printer print status", "running"),
     Entity("sensor.printer_end_time", "Printer end time", "2026-12-06T13:10:00-05:00"),
     Entity("sensor.printer_start_time", "Printer start time", "2026-12-06T10:40:00-05:00"),

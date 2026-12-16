@@ -1,10 +1,10 @@
 // One gallery topic's page: its sentence, only the pickers it needs with defaults filled in, and one Add. Styling and
 // wiring, so a TDD exception; the logic is in gallery.ts and galleryTopics.ts.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import type { Api, HaEntity, PlayerKey, RulesSettings } from '../api';
+import type { Api, PlayerKey, RulesSettings } from '../api';
 import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
 import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
-import { applyPrefill, prefixOf, searchPlan, withoutPrefill } from '../galleryPrefill';
+import { applyPrefill, findSiblings, prefixOf, withoutPrefill } from '../galleryPrefill';
 import { ValueList } from './ValueList';
 import { buildTopic, planTopic, topicBlocked, type Topic } from '../galleryTopics';
 import { EntityPicker } from './EntityPicker';
@@ -86,10 +86,10 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
     if (prefix === null) return undefined;
     const wanted = entityInputs.current;
     const ctl = new AbortController();
-    Promise.all(searchPlan(wanted, prefix).map((s) => api.haEntities(s.q, ctl.signal, s.domain))).then(
-      (lists: HaEntity[][]) => {
+    findSiblings((q, domain) => api.haEntities(q, ctl.signal, domain), wanted, prefix).then(
+      (found) => {
         if (ctl.signal.aborted) return;
-        setChoice((c) => ({ ...c, entities: applyPrefill(c.entities ?? {}, wanted, prefix, lists.flat(), touched.current) }));
+        setChoice((c) => ({ ...c, entities: applyPrefill(c.entities ?? {}, wanted, prefix, found, touched.current) }));
       },
       () => undefined,
     );
@@ -188,7 +188,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
           {statePart?.stateInput ? (
             <li class="stack">
               <span class="k" id={`${uid}-states-label`}>{statePart.stateInput.label}</span>
-              <ValueList label="States" values={states} invalid={states.length === 0} onChange={(values) => set({ states: values })} />
+              <ValueList labelledBy={`${uid}-states-label`} values={states} invalid={states.length === 0} onChange={(values) => set({ states: values })} />
             </li>
           ) : null}
           {sourceInMain ? sourceRow : null}

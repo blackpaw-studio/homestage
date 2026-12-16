@@ -5,6 +5,7 @@ import {
   MAX_ANY_OF,
   MAX_RULES,
   addAnyOfValues,
+  focusAfterRemove,
   MAX_TRIGGER_APPS,
   appChips,
   appOptions,
@@ -182,6 +183,13 @@ describe('any_of matches', () => {
     expect(addAnyOfValues([], '   ')).toEqual([]);
     const full = Array.from({ length: MAX_ANY_OF }, (_, i) => `s${i}`);
     expect(addAnyOfValues(full, 'extra')).toEqual(full);
+  });
+
+  it('after a chip is removed, focus goes to the next chip, else the previous one, else the input', () => {
+    expect(focusAfterRemove(3, 0)).toBe(0);
+    expect(focusAfterRemove(3, 1)).toBe(1);
+    expect(focusAfterRemove(3, 2)).toBe(1);
+    expect(focusAfterRemove(1, 0)).toBeNull();
   });
 
   it('a saved any_of rule loads, edits and goes back out as a list', () => {

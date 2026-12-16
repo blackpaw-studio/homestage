@@ -946,10 +946,6 @@
           "courier": {
             "entity_id": "device_tracker.food_courier",
             "name": "Food courier"
-          },
-          "photo": {
-            "entity_id": "image.food_courier_photo",
-            "name": "Food courier photo"
           }
         },
         "states": null
@@ -994,7 +990,7 @@
                   "attribute": null
                 }
               ],
-              "image_entity": "image.food_courier_photo",
+              "image_entity": null,
               "map": {
                 "tracker_entity": "device_tracker.food_courier"
               },
@@ -1550,10 +1546,6 @@
           "courier": {
             "entity_id": "device_tracker.food_courier",
             "name": "Food courier"
-          },
-          "photo": {
-            "entity_id": "image.food_courier_photo",
-            "name": "Food courier photo"
           }
         },
         "states": null
@@ -1598,7 +1590,7 @@
                   "attribute": null
                 }
               ],
-              "image_entity": "image.food_courier_photo",
+              "image_entity": null,
               "map": {
                 "tracker_entity": "device_tracker.food_courier"
               },
@@ -3239,10 +3231,6 @@
           "courier": {
             "entity_id": "device_tracker.food_courier",
             "name": "Food courier"
-          },
-          "photo": {
-            "entity_id": "image.food_courier_photo",
-            "name": "Food courier photo"
           }
         },
         "states": null
@@ -3287,7 +3275,7 @@
                   "attribute": null
                 }
               ],
-              "image_entity": "image.food_courier_photo",
+              "image_entity": null,
               "map": {
                 "tracker_entity": "device_tracker.food_courier"
               },

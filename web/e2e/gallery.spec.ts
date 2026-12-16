@@ -207,9 +207,8 @@ test('Delivery prefills its roles from the status entity, keeps a hand pick, and
   await expect(picker(page, 'From')).toHaveAccessibleName(/Food restaurant/);
   await expect(picker(page, 'PIN')).toHaveAccessibleName(/Food dropoff PIN/);
   await expect(picker(page, 'Courier location')).toHaveAccessibleName(/Food courier/);
-  await expect(picker(page, 'Courier photo')).toHaveAccessibleName(/Food courier photo/);
   await expect(sheet(page).getByRole('heading', { name: 'Optional' })).toBeVisible();
-  const states = sheet(page).getByRole('group', { name: 'States' });
+  const states = sheet(page).getByRole('group', { name: 'Plays while it’s' });
   await expect(states.getByRole('button', { name: /^Remove / })).toHaveCount(4);
 
   // A hand pick survives a new status entity; what the old one prefilled gives way to the new one's siblings.
@@ -227,7 +226,7 @@ test('Delivery prefills its roles from the status entity, keeps a hand pick, and
   const s = saved();
   const source = s.sources.find((x) => x.kind === 'card' && x.name === 'Food');
   expect(source?.card).toMatchObject({
-    title: 'Food', layout: 'delivery', image_entity: 'image.food_courier_photo', map: { tracker_entity: 'device_tracker.food_courier' },
+    title: 'Food', layout: 'delivery', image_entity: null, map: { tracker_entity: 'device_tracker.food_courier' },
     delivery: { roles: { status: 0, eta: 1, origin: 2, pin: 3 } },
   });
   expect((source?.card?.fields as Array<{ entity_id: string }>).map((f) => f.entity_id))
@@ -274,9 +273,15 @@ test('the rule editor shows the delivery rule’s states as chips and saves an e
   expect(rule).toBeTruthy();
   await page.goto(`/#/rules/${rule?.id ?? ''}`);
   await expect(page.getByRole('radio', { name: 'One of' })).toBeChecked();
-  const states = page.getByRole('group', { name: 'States' });
+  const states = page.getByRole('group', { name: 'Matches when it’s' });
   await expect(states.getByRole('button', { name: /^Remove / })).toHaveCount(4);
+  // Removing a chip hands focus to the next one, and the last one's to the one before it.
   await states.getByRole('button', { name: 'Remove picking_up_order' }).click();
+  await expect(states.getByRole('button', { name: 'Remove out_for_delivery' })).toBeFocused();
+  await states.getByRole('button', { name: 'Remove dropoff_arrived' }).click();
+  await expect(states.getByRole('button', { name: 'Remove arriving_soon' })).toBeFocused();
+  await states.getByRole('textbox', { name: 'Add a state' }).fill('dropoff_arrived');
+  await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Save rule' }).click();
   await expect(page.getByText(/Saved/)).toBeVisible();
   expect(saved().rules.find((r) => r.id === rule?.id)?.trigger.match)

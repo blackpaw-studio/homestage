@@ -225,7 +225,7 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
           </span>}
         </span>
         {'any_of' in m ? (
-          <ValueList label="States" values={m.any_of} invalid={has(errors, 'trigger.match')}
+          <ValueList labelledBy={condId} values={m.any_of} invalid={has(errors, 'trigger.match')}
             onChange={(values) => onChange({ ...trigger, match: setAnyOf(values) })} />
         ) : null}
       </li>

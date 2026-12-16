@@ -23,7 +23,6 @@ export const DELIVERY_ROLES: readonly EntityInput[] = [
   sensor('origin', 'From', 'the restaurant or store', ['restaurant', 'store', 'merchant'], true),
   sensor('pin', 'PIN', 'a PIN sensor', ['dropoff_pin', 'pin'], true),
   { key: 'courier', label: 'Courier location', noun: 'a courier tracker', domains: ['device_tracker'], optional: true, prefill: ['device_tracker.courier'] },
-  { key: 'photo', label: 'Courier photo', noun: 'a courier photo', domains: ['image'], optional: true, prefill: ['image.courier_photo'] },
 ];
 
 export const DETAIL_KEYS = ['detail1', 'detail2', 'detail3'] as const;
@@ -78,7 +77,7 @@ export function deliveryCard(title: string, i: GalleryInputs): Card {
   const courier = pickOf(i, 'courier');
   return {
     ...base(title), fields,
-    image_entity: pickOf(i, 'photo')?.entity_id ?? null,
+    image_entity: null, // the delivery layout draws no picture
     map: courier ? { tracker_entity: courier.entity_id } : null,
     layout: 'delivery',
     delivery: { roles: { status: at('status') ?? 0, eta: at('eta') ?? 1, origin: at('origin'), pin: at('pin') }, status_phases: phases },

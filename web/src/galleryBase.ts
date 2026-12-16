@@ -42,7 +42,6 @@ export const DELIVERY_INPUTS: GalleryInputs = {
     origin: { entity_id: 'sensor.food_restaurant', name: 'Food restaurant' },
     pin: { entity_id: 'sensor.food_dropoff_pin', name: 'Food dropoff PIN' },
     courier: { entity_id: 'device_tracker.food_courier', name: 'Food courier' },
-    photo: { entity_id: 'image.food_courier_photo', name: 'Food courier photo' },
   },
 };
 /** The status entity says which states it can take: the phases and the rule keep only those. */

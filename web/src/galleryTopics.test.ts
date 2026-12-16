@@ -38,7 +38,7 @@ describe('card topics', () => {
   const HA: GalleryContext = { players: [], haConnected: true };
 
   it.each([
-    ['delivery', ['status', 'eta', 'origin', 'pin', 'courier', 'photo']],
+    ['delivery', ['status', 'eta', 'origin', 'pin', 'courier']],
     ['progress', ['status', 'end', 'start', 'percent', 'detail1', 'detail2', 'detail3', 'backdrop']],
   ])('%s is repeatable and asks for its entities, required first', (id, keys) => {
     expect(topic(id).repeatable).toBe(true);

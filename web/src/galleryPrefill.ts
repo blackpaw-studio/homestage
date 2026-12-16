@@ -26,10 +26,19 @@ export function candidatesFor(input: EntityInput, prefix: string): readonly stri
   });
 }
 
-/** One search per domain any non-anchor role could be filled from. */
+/** One search per candidate, by its full object id in its domain: a search by the bare prefix is capped (50 by id) and
+ * misses siblings on a device with many entities. */
 export function searchPlan(inputs: readonly EntityInput[], prefix: string): readonly PrefillSearch[] {
-  const domains = inputs.filter((e) => !e.anchor).flatMap((e) => candidatesFor(e, prefix).map(domainOf));
-  return [...new Set(domains)].map((domain) => ({ domain, q: prefix }));
+  const ids = [...new Set(inputs.filter((e) => !e.anchor).flatMap((e) => candidatesFor(e, prefix)))];
+  return ids.map((id) => ({ domain: domainOf(id), q: objectId(id) }));
+}
+
+/** Runs the search plan; every search must succeed, or the caller fills nothing. */
+export async function findSiblings(
+  search: (q: string, domain: string) => Promise<readonly HaEntity[]>, inputs: readonly EntityInput[], prefix: string,
+): Promise<readonly HaEntity[]> {
+  const lists = await Promise.all(searchPlan(inputs, prefix).map((s) => search(s.q, s.domain)));
+  return lists.flat();
 }
 
 const pickOf = (e: HaEntity): EntityPick =>
