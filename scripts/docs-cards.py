@@ -45,6 +45,21 @@ def header_pair_scene(name: str) -> Render:
     return lambda: render_header_pair_scene(HEADER_PAIR_SCENES[name]).image
 
 
+def scorebug_with_garage() -> Image.Image:
+    """The header band at 9:14 with the clock on: the score as the island, a garage-door text activity as the pill.
+    tests/pair_cases.py has the score first only with a bell pill, so this builds its own pair from the same pieces."""
+    from datetime import timedelta
+    from director.card.header.paint import paint_header
+    from tests.card_scenes import header_backdrop
+    from tests.test_header_island import TIMES, Ha, cover, garage, header
+    from tests.test_header_score import game, score_activity
+
+    now = TIMES["9:14"]
+    ha = Ha(sensor__game=game(), cover__garage=cover(changed=now - timedelta(minutes=14)))
+    pose = header(score_activity(), garage(), ha=ha, clock=True).pose(now, None)
+    return paint_header(header_backdrop(), pose)
+
+
 # Start here: what a first scene looks like on the HomeView.
 START_HERE: dict[str, Render] = {
     "np-music": np_scene("np-music"),
@@ -59,8 +74,18 @@ T02_NOW_PLAYING: dict[str, Render] = {
 }
 T03_CAMERA: dict[str, Render] = {}
 T04_RULES: dict[str, Render] = {}
-T05_GALLERY_CARDS: dict[str, Render] = {}
-T06_SPORTS: dict[str, Render] = {}
+T05_GALLERY_CARDS: dict[str, Render] = {
+    "delivery-preparing": scene("delivery-prep"),
+    "delivery-on-the-way": scene("delivery-otw"),
+    "delivery-nearby": scene("delivery-near"),
+    "delivery-at-door": scene("delivery-door"),
+    "progress-percent": scene("progress-percent"),
+    "progress-minutes-left": scene("progress-minutes"),
+    "progress-finished": scene("progress-finished"),
+}
+T06_SPORTS: dict[str, Render] = {
+    "scorebug": scorebug_with_garage,
+}
 T07_WEATHER: dict[str, Render] = {
     "weather-alert-rain": header_pair_scene("header-pair-alert+rain-914-clock"),
     "weather-rain-alert": header_pair_scene("header-pair-rain+alert-914-clock"),
