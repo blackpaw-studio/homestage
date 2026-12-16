@@ -298,6 +298,16 @@ async def test_put_round_trips_persists_and_wakes_the_runner(client, env):
     assert json.loads(env.path.read_text())["schema"] == 2
 
 
+async def test_an_any_of_rule_round_trips_through_put_and_get(client, env):
+    trigger = {**HA, "match": {"any_of": ["out_for_delivery", "arriving_soon"]}}
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Order", trigger=trigger)]))
+    assert resp.status == 200, await resp.text()
+    again = await (await client.get("/api/settings")).json()
+    assert again["settings"]["rules"][1]["trigger"]["match"] == {"any_of": ["out_for_delivery", "arriving_soon"]}
+    assert json.loads(env.path.read_text())["settings"]["rules"][1]["trigger"]["match"]["any_of"] == [
+        "out_for_delivery", "arriving_soon"]
+
+
 async def test_a_save_resubscribes_ha_to_the_rules_entities(client, env):
     resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Noise", trigger=HA)]))
     assert resp.status == 200

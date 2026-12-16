@@ -66,6 +66,15 @@ def test_a_condition_that_does_not_hold_means_inactive():
     assert select((a,), Ha(sensor__note=ent(), cover__garage=ent("open")), NOW).activity is a
 
 
+def test_an_any_of_condition_holds_for_any_listed_state():
+    a = Activity(id="note", name="note", enabled=True, entity="sensor.note", template={"type": "text", "title": "T"},
+                 active_when={"type": "ha_state", "entity_id": "cover.garage",
+                              "match": {"any_of": ["open", "opening"]}, "hold_after_min": 5, "max_min": None})
+    for state, shown in (("opening", True), ("open", True), ("closed", False)):
+        got = select((a,), Ha(sensor__note=ent(), cover__garage=ent(state)), NOW)
+        assert isinstance(got, Selected) is shown
+
+
 def test_an_unavailable_or_unknown_or_missing_entity_is_inactive_with_a_reason():
     for state in ("unavailable", "unknown"):
         got = select((text(),), Ha(sensor__note=ent(state)), NOW)

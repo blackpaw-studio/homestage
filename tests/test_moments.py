@@ -35,6 +35,12 @@ def test_equals_match_makes_a_moment_that_ends_after_the_hold():
     assert moments([rec(0, "off"), rec(10, "on"), rec(30, "off")]) == ((at(10), at(35)),)
 
 
+def test_two_listed_any_of_values_in_a_row_are_one_moment():
+    got = moments([rec(0, "preparing"), rec(10, "out_for_delivery"), rec(20, "arriving_soon"), rec(30, "delivered")],
+                  match={"any_of": ["out_for_delivery", "arriving_soon"]})
+    assert got == ((at(10), at(35)),)
+
+
 def test_numeric_match_uses_the_rule_comparison_and_ignores_non_numeric_states():
     got = moments([rec(0, "unavailable"), rec(10, "30"), rec(20, "unknown"), rec(40, "10")],
                   match={"above": 25}, hold=0)

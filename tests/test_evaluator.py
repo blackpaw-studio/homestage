@@ -246,6 +246,15 @@ def test_ha_match_conditions(match, value, matches):
     assert (desired(at(FRI, 20), inputs(rule, ha_history=history)) is not None) is matches
 
 
+def test_an_any_of_rule_holds_while_the_state_moves_between_listed_values_and_after_it_leaves_them():
+    rule = mk("order", ha(hold=5, match={"any_of": ["out_for_delivery", "arriving_soon"]}))
+    t0, moved, left = at(FRI, 20), at(FRI, 20, 10), at(FRI, 20, 20)
+    history = feed([rule], [(t0, "out_for_delivery", True), (moved, "arriving_soon", True), (left, "delivered", True)])
+    held = desired(left + timedelta(minutes=4), inputs(rule, ha_history=history))
+    assert held.start == t0 and held.until == left + timedelta(minutes=5)
+    assert desired(left + timedelta(minutes=5), inputs(rule, ha_history=history)) is None
+
+
 def test_editing_an_ha_condition_resets_its_tracking():
     old = mk("noise", ha(hold=5))
     new = mk("noise", ha(hold=5, match={"equals": "detected"}))
