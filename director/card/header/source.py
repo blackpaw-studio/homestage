@@ -116,21 +116,23 @@ class ActivityHeader:
     """The clock, and beside it the selected activity's island. With an island the clock docks at the margin and
     the island fills the rest of the row; without a clock the island spans margin to margin. With two or more
     active, the first is the primary island and a compact pill beside it shows one of the others, which the
-    shared `rotation` picks."""
+    shared `rotation` picks. `templates` are the template types this header may draw (default: all of them); an
+    activity of another type is never selected, so it falls through to the next one."""
 
     def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True, logos: Logos = NO_LOGOS,
-                 rotation: CompactRotation | None = None) -> None:
+                 rotation: CompactRotation | None = None, templates: frozenset[str] | None = None) -> None:
         self._tz = tz
+        self._templates = frozenset(TEMPLATES) if templates is None else templates
         self._board = board
         self._clock = clock
         self._logos = logos
         self._rotation = rotation or CompactRotation(None, lambda: DEFAULT_COMPACT_ROTATE_S)
 
     def with_clock(self, on: bool) -> "ActivityHeader":
-        return ActivityHeader(self._tz, self._board, on, self._logos, self._rotation)
+        return ActivityHeader(self._tz, self._board, on, self._logos, self._rotation, self._templates)
 
     def key(self, now: datetime) -> HeaderKey:
-        chosen = self._board.select(now, TEMPLATES.keys())
+        chosen = self._board.select(now, self._templates)
         if not isinstance(chosen, Selected):
             return HeaderKey(chosen)
         picked = self._rotation.pick(tuple(e.activity.id for e in chosen.rest), self._board.order(), now)
@@ -150,7 +152,7 @@ class ActivityHeader:
         return self._board.add_listener(listener)
 
     def next_change(self, now: datetime) -> float | None:
-        chosen = self._board.select(now, TEMPLATES.keys())
+        chosen = self._board.select(now, self._templates)
         if not isinstance(chosen, Selected):
             return None
         candidates = tuple(e.activity.id for e in chosen.rest)

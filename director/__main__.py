@@ -42,6 +42,7 @@ from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
 from director.card.header.renderer import LiveRenderer
+from director.card.header.templates import TEMPLATES
 from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit, with_header
@@ -239,6 +240,9 @@ def card_size(cfg: Config) -> SizeConfig:
     size = cfg.output_size
     return size if size is not None and size.w == size.h else CARD_SIZE_DEFAULT
 
+# The Now Playing scene already says what is playing: its header draws every other activity, never this one.
+NO_NOW_PLAYING_ISLAND = frozenset(TEMPLATES) - {"now_playing"}
+
 
 @dataclass(frozen=True)
 class HaPictures:
@@ -304,7 +308,8 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
-        renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation),
+        renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation,
+                                     NO_NOW_PLAYING_ISLAND),
         preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
         icons=icons)
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,

@@ -157,3 +157,49 @@ def test_the_now_playing_idle_face_gets_no_header_clock() -> None:
     media = with_header(NowPlayingRenderer(SIZE, TZ), TZ).render(PLAYING, START, artwork=None, device="Den")
     plain = NowPlayingRenderer(SIZE, TZ).render(PLAYING, START, artwork=None, device="Den")
     assert ImageChops.difference(band(media.image), band(plain.image)).getbbox() is not None  # while media does
+
+
+def test_the_now_playing_scene_never_shows_the_now_playing_island_while_other_feeds_and_activities_do(tmp_path) -> None:
+    """The scene already says what is playing; the other feeds (a camera's overlay, a card) carry the island, and
+    every other activity still draws on the scene."""
+    from types import MappingProxyType, SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from director.__main__ import build_card_kit
+    from director.activities.model import Activity
+    from director.card.header.source import HeaderKey
+    from director.ha import EntityData
+    from director.settings import EffectiveSettings, RetryConfig
+
+    class Players:
+        def entity(self, entity_id):
+            return EntityData("playing", MappingProxyType({"title": "Blue in Green"}))
+
+        def add_listener(self, listener):
+            return lambda: None
+
+    class Ha(Players):
+        def entity(self, entity_id):
+            return EntityData("open", MappingProxyType({}))
+
+    playing = Activity(id="np", name="Now playing", enabled=True, entity="now_playing.atv_den",
+                       template={"type": "now_playing"})
+    garage = Activity(id="garage", name="Garage", enabled=True, entity="cover.garage",
+                      template={"type": "text", "title": "Garage open"})
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ, tz=TZ.key), output_size=None,
+                          state_path=str(tmp_path / "state.json"), map_tiles=None, logo_hosts=())
+
+    def chosen(activities, which):
+        settings = MagicMock()
+        settings.current.return_value = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(), rules=(),
+                                                          activities=activities)
+        kit = build_card_kit(cfg, Ha(), FakeClock(START), settings, {}, MagicMock(), "test", now_playing=FakeLive(),
+                             virtual={"now_playing": Players()})
+        renderer = kit.now_playing.renderer() if which == "np" else kit.new_header_renderer()
+        key = renderer.header_key(START)
+        assert isinstance(key, HeaderKey)
+        return getattr(key.chosen, "activity", None) and key.chosen.activity.id
+
+    assert chosen((playing,), "camera") == "np"
+    assert chosen((playing,), "np") is None
+    assert chosen((playing, garage), "np") == "garage"
