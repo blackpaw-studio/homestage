@@ -46,6 +46,7 @@ function sensorVerbs(trigger: HaStateTrigger, unit: string): { start: string; st
   const m = trigger.match;
   if ('above' in m) return { start: 'goes ', stops: 'drops back', stop: 'drop back', numeric: true };
   if ('below' in m) return { start: 'drops ', stops: 'rises back', stop: 'rise back', numeric: true };
+  if ('any_of' in m) return { start: 'turns one of ', stops: 'stops being any of them', stop: 'stop being any of them', numeric: false };
   const v = m.equals;
   if (v === 'on') return { start: 'turns ', stops: 'turns off', stop: 'turn off', numeric: false };
   if (v === 'off') return { start: 'turns ', stops: 'turns on', stop: 'turn on', numeric: false };

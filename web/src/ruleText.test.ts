@@ -79,6 +79,9 @@ describe('triggerSummary', () => {
   it('match phrase for the sensor footer and readback', () => {
     expect(matchPhrase({ equals: 'on' })).toBe('on');
     expect(matchPhrase({ below: 3.5 }, '°F')).toBe('below 3.5 °F');
+    expect(matchPhrase({ any_of: ['a'] })).toBe('a');
+    expect(matchPhrase({ any_of: ['a', 'b'] })).toBe('a or b');
+    expect(matchPhrase({ any_of: ['a', 'b', 'c'] })).toBe('a, b or c');
   });
 });
 

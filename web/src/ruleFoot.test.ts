@@ -57,6 +57,14 @@ describe('sensorFoot', () => {
   });
 });
 
+describe('sensorFoot with a list of states', () => {
+  it('starts on any of them and ends once it leaves them all', () => {
+    expect(plain(sensorFoot(sensor({ match: { any_of: ['out_for_delivery', 'arriving_soon'] }, max_min: null }), ''))).toBe(
+      'Starts when it turns one of **out_for_delivery or arriving_soon**. Ends 5 min after it stops being any of them.',
+    );
+  });
+});
+
 describe('unitOf', () => {
   it('reads the unit off a numeric state, and nothing off a word', () => {
     expect(unitOf('41 dB')).toBe('dB');

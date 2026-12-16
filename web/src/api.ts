@@ -47,8 +47,12 @@ export interface ScheduleTrigger {
   readonly end: string;
 }
 
-/** Exactly one comparison; above/below are strict and numeric. */
-export type Match = { readonly equals: string } | { readonly above: number } | { readonly below: number };
+/** Exactly one comparison; any_of matches any listed state; above/below are strict and numeric. */
+export type Match =
+  | { readonly equals: string }
+  | { readonly any_of: readonly string[] }
+  | { readonly above: number }
+  | { readonly below: number };
 
 export interface HaStateTrigger {
   readonly type: 'ha_state';

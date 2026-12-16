@@ -76,16 +76,20 @@ function sunSummary(t: SunTrigger): string {
 export function matchPhrase(m: Match, unit = ''): string {
   const tail = unit ? ` ${unit}` : '';
   if ('equals' in m) return m.equals;
+  if ('any_of' in m) return orList(m.any_of);
   return 'above' in m ? `above ${m.above}${tail}` : `below ${m.below}${tail}`;
 }
 
 /** App names by bundle id; an unknown id reads as itself. */
 export type AppNames = Readonly<Record<string, string>>;
 
+/** "a", "a or b", "a, b or c". */
+export const orList = (items: readonly string[]): string =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+
 /** "Apple TV+, Disney+ or Plex": a trigger's apps by name. */
 export function appsText(ids: readonly string[], apps: AppNames): string {
-  const names = ids.map((id) => apps[id] ?? id);
-  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+  return orList(ids.map((id) => apps[id] ?? id));
 }
 
 /** "While Living Room plays · Plex", "· 3 apps", or nothing more for any app. */

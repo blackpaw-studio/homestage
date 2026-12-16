@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { AtvApp, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, WeatherTrigger } from './api';
 import {
   DEFAULT_HOLD_MIN,
+  MAX_ANY_OF,
   MAX_RULES,
+  addAnyOfValues,
   MAX_TRIGGER_APPS,
   appChips,
   appOptions,
@@ -15,7 +17,9 @@ import {
   setHaEventEntity,
   toggleEventType,
   setWeatherCondition,
+  setAnyOf,
   setMatch,
+  switchMatch,
   setRotate,
   switchTrigger,
   toRulePayload,
@@ -141,6 +145,52 @@ describe('match editing', () => {
     expect(setMatch('equals', 'on')).toEqual({ equals: 'on' });
     expect(Number.isNaN((setMatch('below', 'abc') as { below: number }).below)).toBe(true);
     expect(Number.isNaN((setMatch('below', '  ') as { below: number }).below)).toBe(true);
+  });
+});
+
+describe('any_of matches', () => {
+  const anyOf = (values: readonly string[]) => errors(withTrigger({ ...HA, match: { any_of: values } }));
+
+  it('takes 1–16 distinct values of 1–64 characters', () => {
+    expect(anyOf(['a'])).toEqual({});
+    expect(anyOf(Array.from({ length: MAX_ANY_OF }, (_, i) => `${i}`.padEnd(64, 'x')))).toEqual({});
+    expect(anyOf([])).toHaveProperty('trigger.match');
+    expect(anyOf(Array.from({ length: MAX_ANY_OF + 1 }, (_, i) => `s${i}`))).toHaveProperty('trigger.match');
+    expect(anyOf(['  '])).toHaveProperty('trigger.match');
+    expect(anyOf(['x'.repeat(65)])).toHaveProperty('trigger.match');
+    expect(anyOf(['a', 'a'])).toHaveProperty('trigger.match');
+  });
+
+  it('is its own kind and is set from a list', () => {
+    expect(matchKind({ any_of: ['a'] })).toBe('any_of');
+    expect(setAnyOf(['a', 'b'])).toEqual({ any_of: ['a', 'b'] });
+  });
+
+  it('switching kinds seeds the list from the old value and takes the first value back', () => {
+    expect(switchMatch({ equals: 'out_for_delivery' }, 'any_of')).toEqual({ any_of: ['out_for_delivery'] });
+    expect(switchMatch({ equals: '' }, 'any_of')).toEqual({ any_of: [] });
+    expect(switchMatch({ above: 3 }, 'any_of')).toEqual({ any_of: ['3'] });
+    expect(switchMatch({ any_of: ['a', 'b'] }, 'equals')).toEqual({ equals: 'a' });
+    expect(switchMatch({ any_of: [] }, 'equals')).toEqual({ equals: '' });
+    expect(Number.isNaN((switchMatch({ any_of: ['a'] }, 'above') as { above: number }).above)).toBe(true);
+    const same = { any_of: ['a'] };
+    expect(switchMatch(same, 'any_of')).toBe(same);
+  });
+
+  it('adds trimmed, comma-separated values once each, up to the cap', () => {
+    expect(addAnyOfValues(['a'], ' b, c ,,a ')).toEqual(['a', 'b', 'c']);
+    expect(addAnyOfValues([], '   ')).toEqual([]);
+    const full = Array.from({ length: MAX_ANY_OF }, (_, i) => `s${i}`);
+    expect(addAnyOfValues(full, 'extra')).toEqual(full);
+  });
+
+  it('a saved any_of rule loads, edits and goes back out as a list', () => {
+    const loaded: Rule = { ...RULE, trigger: { ...HA, match: { any_of: ['picking_up_order', 'out_for_delivery'] } } };
+    expect(matchKind((loaded.trigger as HaStateTrigger).match)).toBe('any_of');
+    const values = (loaded.trigger as HaStateTrigger & { match: { any_of: readonly string[] } }).match.any_of;
+    const edited: Rule = { ...loaded, trigger: { ...HA, match: setAnyOf([...values.slice(1), 'arriving_soon']) } };
+    expect(validateRule(edited, SOURCES)).toEqual({});
+    expect((toRulePayload(edited).trigger as HaStateTrigger).match).toEqual({ any_of: ['out_for_delivery', 'arriving_soon'] });
   });
 });
 
