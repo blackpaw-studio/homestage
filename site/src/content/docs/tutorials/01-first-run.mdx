@@ -1,0 +1,138 @@
+---
+title: First run
+description: Install HomeStage with Docker, pair your HomeView with the setup wizard, and put a first scene on screen.
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import hero from '@readme-images/hero.png';
+import find from '../../../assets/screenshots/t01-find-picked.png';
+import findIp from '../../../assets/screenshots/t01-find-ip.png';
+import pair from '../../../assets/screenshots/t01-pair.png';
+import pairCode from '../../../assets/screenshots/t01-pair-code.png';
+import network from '../../../assets/screenshots/t01-network.png';
+import test from '../../../assets/screenshots/t01-test.png';
+import done from '../../../assets/screenshots/t01-done.png';
+import dashboard from '../../../assets/screenshots/dashboard.png';
+
+By the end you'll have HomeStage running in Docker, paired with your HomeView, and a scene on the HomeView's
+screen.
+
+## You'll need
+
+- A Linux machine with Docker and Docker Compose, on the same network as the HomeView. See
+  [Requirements](/homestage/start-here/requirements/) if you're on macOS or Windows, where you run from source instead.
+- An Apple HomeView that is awake. HomeStage is tested on a HomeView (`HomeAccessory17,1`).
+- This machine's LAN address. Run `hostname -I` and use the first address it prints.
+- Optional: an HLS or RTSP camera URL. Without one, HomeStage starts with no sources, and
+  the last step shows two ways to add one.
+
+## Steps
+
+<Steps>
+
+1. **Get the files and set your address.**
+
+   ```sh
+   git clone https://github.com/blackpaw-studio/homestage && cd homestage
+   cp config/director.example.yaml config/director.yaml
+   ```
+
+   In `config/director.yaml`, set `api.bind_ip` to this machine's LAN address. It must be a private address, not
+   `0.0.0.0`:
+
+   ```yaml
+   api:
+     bind_ip: 192.0.2.10
+   ```
+
+   Set `location` too if you want rules that follow the sun. To seed a camera, set `source_url` to an HLS or RTSP
+   stream URL. The [Install](/homestage/start-here/install/) page has the details, and the
+   [configuration reference](/homestage/reference/configuration/) lists every key.
+
+2. **Start it.**
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The compose file uses host networking, so HomeStage can find your HomeView on the network and the HomeView
+   can fetch video from this machine.
+
+3. **Open the web UI.** Go to `http://192.0.2.10:8780/`, with your own `api.bind_ip`. Nothing is paired yet, so the
+   setup wizard opens at `#/setup`. Its four steps are **Find**, **Pair**, **Network** and **Test**.
+
+4. **Find your HomeView.** The page is titled **Find your HomeView**. HomeStage scans for AirPlay devices, and
+   HomeViews are listed first. Anything else it finds sits under **Other AirPlay devices**, marked *May work, not
+   supported*. Pick yours and press **Continue**.
+
+   <Image src={find} width={420} alt="The Find your HomeView step with Living Room selected" />
+
+   If yours isn't listed, press **Scan again**, or **Enter IP instead**. Type the HomeView's address under
+   **HomeView’s IP address** and press **Check**. The wizard is "Checking…" while it looks. A HomeView on another
+   network or VLAN often doesn't answer discovery. Open **Technical details** on the "No HomeView found" screen for what
+   to change.
+
+   <Image src={findIp} width={420} alt="Entering a HomeView's IP address" />
+
+5. **Pair.** The step is **Pair with** your HomeView's name.
+
+   <Image src={pair} width={420} alt="The Pair step before a code is shown" />
+
+   Anything playing on the HomeView stops while you pair, and rules start again when setup is done. Press
+   **Show code on HomeView**. The HomeView displays a 4-digit code, and the page changes to **Type the code on your
+   HomeView**. Type the code and press **Pair**. It expires after about two minutes. **Show a new code** gets
+   another.
+
+   <Image src={pairCode} width={420} alt="Typing the 4-digit code" />
+
+   Under **Advanced** is **Pairing name**, the name the HomeView lists this pairing under. It defaults to
+   `HomeStage`.
+
+6. **Pick the streaming address.** The step is **Pick the streaming address**: the address your HomeView streams
+   video from. HomeStage preselects the one on the same network as your HomeView and tags it **Recommended**.
+   Press **Continue**. With only one address, or one set in the config file, this step is skipped.
+
+   <Image src={network} width={420} alt="The streaming address step with a recommended address" />
+
+7. **Check the test picture.** The step is **Look at your HomeView**. HomeStage plays a short test card that says
+   **HomeStage is connected** with the time, for about 15 seconds. The page shows **On your HomeView now** while it plays. Video can
+   take a few seconds to start. When you see it, press **I see it**.
+
+   <Image src={test} width={420} alt="The test picture step" />
+
+   If you don't see it, press **I don’t**. The next screen lists what to check: the HomeView is awake, both
+   machines can reach each other, and another streaming address to try. Then press **Play test again**.
+
+8. **Put a scene on the HomeView.** The wizard ends on **You’re all set**. Press **Go to dashboard**.
+
+   <Image src={done} width={420} alt="The You're all set screen" />
+
+   - If you set `source_url`, there is a **Camera** source. On the dashboard press **Play now** and pick **Camera**.
+   - Otherwise the dashboard says **No camera: add one**, and **Play now** stays off until there is a source. Open **Sources**
+     and **Add source** with a stream URL (see [Sources](/homestage/reference/sources/)), or follow
+     [Now Playing](/homestage/tutorials/02-now-playing/) to draw what an Apple TV or a Home Assistant
+     `media_player` is playing.
+
+</Steps>
+
+## What you should see
+
+The HomeView shows your source. **Play now** keeps it up for 60 minutes, or until you press **Stop**. The dashboard shows
+the show that is playing, the rules coming up and whether Home Assistant is connected:
+
+<Image src={dashboard} alt="The HomeStage dashboard with its camera preview, next show and Up next list" />
+
+Scenes you'll build in the later tutorials look like this on the HomeView:
+
+<Image src={hero} width={720} alt="Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a laundry progress card with its end time" />
+
+## Where next
+
+- [Now Playing](/homestage/tutorials/02-now-playing/) shows what an Apple TV or a Home Assistant player is playing.
+- [Play now from Home Assistant](/homestage/tutorials/08-play-now/) starts a source from an automation.
+- To pair again or change HomeViews later, go to **Settings**. [Receiver from the config file](/homestage/reference/receiver-from-config/)
+  covers managing the pairing from `config/director.yaml` instead.
+- [Security](/homestage/concepts/security/) explains why the web UI belongs on a trusted LAN.
