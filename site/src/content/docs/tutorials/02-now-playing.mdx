@@ -1,0 +1,165 @@
+---
+title: Now Playing
+description: Show what an Apple TV or a Home Assistant media player is playing, and play it on the HomeView while it plays.
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import settingsAtv from '../../../assets/screenshots/t02-settings-apple-tvs.png';
+import atvFind from '../../../assets/screenshots/t02-atv-find.png';
+import atvTwoCodes from '../../../assets/screenshots/t02-atv-two-codes.png';
+import atvCode1 from '../../../assets/screenshots/t02-atv-code1.png';
+import atvCode2 from '../../../assets/screenshots/t02-atv-code2.png';
+import atvReady from '../../../assets/screenshots/t02-atv-ready.png';
+import sourceAtv from '../../../assets/screenshots/t02-source-apple-tv.png';
+import sourceAtvSaved from '../../../assets/screenshots/t02-source-apple-tv-saved.png';
+import ruleAtv from '../../../assets/screenshots/t02-rule-apple-tv.png';
+import sourceHaPick from '../../../assets/screenshots/t02-source-ha-pick.png';
+import sourceHa from '../../../assets/screenshots/t02-source-ha.png';
+import ruleHa from '../../../assets/screenshots/t02-rule-ha.png';
+import cardTv from '../../../assets/cards/np-tv.png';
+import cardHa from '../../../assets/cards/np-ha-music.png';
+
+A Now Playing source draws what a player is playing: artwork, title and a progress bar. A Now Playing rule plays that
+source on the HomeView while the player plays. The player is either an **Apple TV** or a **Home Assistant media
+player**. Pick one path below.
+
+## You'll need
+
+- HomeStage running and paired with your HomeView ([First run](/homestage/tutorials/01-first-run/)).
+- For an Apple TV: the Apple TV on the same network as HomeStage, and its screen in view. You'll type two codes from it.
+- For a Home Assistant player: `ha.url` and a token configured, as in [Home Assistant](/homestage/reference/home-assistant/), and a
+  `media_player.*` entity.
+
+## Path A: an Apple TV
+
+<Steps>
+
+1. **Start adding it.** Open **Settings**. Under **Apple TVs**, press **Add Apple TV**. You can add up to five.
+
+   <Image src={settingsAtv} width={520} alt="Settings, Apple TVs: No Apple TVs yet, with an Add Apple TV button" />
+
+2. **Find your Apple TV.** HomeStage lists the Apple TVs on the network. Pick yours and press **Continue**. If it isn't
+   listed, press **Enter IP instead** and type its address under **Apple TV’s IP address**, then **Check**.
+
+   <Image src={atvFind} width={420} alt="The Find your Apple TV step" />
+
+3. **Show the first code.** The step is **Two codes, once**. Your Apple TV will show two 4-digit codes, one
+   after the other, and you won't need them again. Press **Show first code**. HomeStage lists the pairing on the Apple TV under the same
+   name as your HomeView's.
+
+   <Image src={atvTwoCodes} width={420} alt="Two codes, once: AirPlay code and App list code" />
+
+4. **Type the AirPlay code.** This code lets HomeStage see what's playing. Type the 4 digits the Apple TV shows
+   and press **Continue**.
+
+   <Image src={atvCode1} width={420} alt="Typing the AirPlay code" />
+
+5. **Type the app list code.** The step is **One more code**, and a new code is on the Apple TV. This one is for the
+   app list, so a rule can pick which apps count. Type it and press **Finish**. If you press **Skip — any app will
+   count** instead, any app that plays shows the card, and you can pair the app list later from Settings.
+
+   <Image src={atvCode2} width={420} alt="One more code, with the app list code" />
+
+6. **Make a source.** The page says your Apple TV's name followed by **is ready**, with what it's playing now. Press
+   **Make a Now Playing source**.
+
+   <Image src={atvReady} width={420} alt="The Apple TV is ready, paired for what's playing and for its apps" />
+
+7. **Name and save the source.** The source editor opens with **Now Playing** chosen under **Source** and your Apple TV
+   picked under **Apple TV**. Give it a name, such as `Living Room TV`, and press **Save source**.
+
+   <Image src={sourceAtv} alt="The source editor for a Now Playing source on an Apple TV" />
+
+   After saving, the preview on the right, **On the HomeView**, is the card the HomeView will show, drawn from what the
+   Apple TV is playing right now.
+
+   <Image src={sourceAtvSaved} alt="The saved source with its live preview" />
+
+8. **Add a rule.** The source only plays when a rule says so (or you press **Play now**). Go to **Rules**, press **Add rule**, and set:
+   - **Name**: `TV time`.
+   - **Plays**: your source.
+   - **When**: **Now Playing**, with **Apple TV** as the player and your Apple TV picked.
+   - **Apps**: leave **Any app**, or add the apps that should start it. **Recently playing** and **Installed** (the app
+     list) are the choices.
+   - **Keep showing after**: how many minutes to keep the card up after the player pauses, stops or switches app. The default is 5.
+   - **Limit each show**: turn it on to stop after a set number of minutes, even if it's still playing.
+
+   Press **Save rule**.
+
+   <Image src={ruleAtv} alt="The rule editor with the Now Playing trigger for an Apple TV" />
+
+</Steps>
+
+## Path B: a Home Assistant media player
+
+This works for a Sonos, a Plex client, a Chromecast, or anything else Home Assistant already knows. There's no pairing.
+HomeStage follows the entity over Home Assistant's websocket, so it doesn't poll.
+
+<Steps>
+
+1. **Add a source.** Open **Sources** and press **Add source**. Under **Source** choose **Now Playing**, and under
+   **Player** choose **Home Assistant media player**. Name it, for example `Kitchen`.
+
+2. **Pick the player.** Press **Media player** and search for your entity. Each result shows its state, such as `playing`.
+
+   <Image src={sourceHaPick} alt="Picking a media player from the Home Assistant entity list" />
+
+3. **Save the source.** Press **Save source**. The preview shows the card drawn from the player.
+
+   <Image src={sourceHa} alt="The saved source drawn from a Home Assistant media player" />
+
+4. **Add a rule.** Go to **Rules** and press **Add rule**. Set **Name**, **Plays** (your source), and **When** to
+   **Now Playing**. Choose **Home Assistant media player** and pick the entity under **Media player**. The panel on the right says
+   *Player now* and *Matches now*. Press **Save rule**.
+
+   <Image src={ruleHa} alt="The Now Playing rule on a Home Assistant media player" />
+
+</Steps>
+
+The **Now Playing** topic in the gallery (**Add from gallery** on the dashboard) adds a source and a rule together in one step, for either kind of player.
+
+### What the card reads from Home Assistant
+
+HomeStage reads these attributes of the `media_player` entity. Any that is missing is left off the card.
+
+| Attribute | Shows as |
+|---|---|
+| `media_title` | The title. A player that is `playing`, `buffering` or `paused` with no title counts as idle. |
+| `media_artist`, `media_album_name` | The artist and album line. |
+| `media_series_title`, `media_season`, `media_episode` | For a TV episode: the series as the headline, then `S2 · E5` and the episode title. |
+| `media_position`, `media_duration`, `media_position_updated_at` | The progress bar and times. Without a duration, the card says Live or Paused. |
+| `entity_picture` or `entity_picture_local` | The artwork, only when it is the player's own `/api/media_player_proxy/<entity_id>` path. HomeStage fetches it through Home Assistant. Any other URL gives no artwork. |
+| `media_content_type` | `music` is shown as given. `video`, `movie`, `tvshow` and `episode` count as video, so a missing season is read from an album named `Season 2`, and a missing series from the artist. |
+| `app_id` | The app's icon, when it is a bundle id such as `com.apple.Music`. |
+| `app_name`, `source`, `friendly_name` | The app's name, in that order of preference. |
+
+A player that is `unavailable`, a missing entity, or Home Assistant being down draws nothing and matches no rule.
+
+## What you should see
+
+While the player plays, the HomeView shows a card like these, and **Play now** with your source gives the same card.
+
+An Apple TV playing a series (the series is the headline, the season and episode sit below it, with a progress bar):
+
+<Image src={cardTv} width={480} alt="Now Playing card for a TV episode: Severance, S2 E4, Woe's Hollow, with artwork and a progress bar" />
+
+A Home Assistant speaker playing a track:
+
+<Image src={cardHa} width={480} alt="Now Playing card for a music track from a Home Assistant speaker, with album art" />
+
+When the player pauses, stops or switches to an app the rule doesn't list, the card stays for the **Keep showing after**
+time, then the rules take over again.
+
+## App icons
+
+Each card shows the app that is playing. HomeStage looks the icon up by bundle id in the iTunes Search API and caches it. An app with no icon shows its name alone.
+
+- **Settings → Icon lookup → App Store country** is two letters, `us` by default.
+- **Settings → App icons** lists the apps your players have reported. Upload a PNG or JPEG (64 to 2048 pixels, up to 1 MB) to replace an icon.
+  **Remove** goes back to the lookup. A Home Assistant player with no `app_id` is listed under its own name and takes an upload, but is never looked up.
+
+See [Sources](/homestage/reference/sources/) and [Rules](/homestage/reference/rules/) for every option, and [Security](/homestage/concepts/security/)
+for what leaves your network (the icon lookup).

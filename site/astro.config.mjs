@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import mermaid from 'astro-mermaid';
 import starlightLinksValidator from 'starlight-links-validator';
 
 const section = (label, directory) => ({ label, items: [{ autogenerate: { directory } }] });
@@ -20,6 +21,8 @@ export default defineConfig({
     server: { fs: { allow: ['..'] } },
   },
   integrations: [
+    // Before starlight, so ```mermaid blocks become diagrams before the code-block renderer sees them.
+    mermaid({ autoTheme: true }),
     starlight({
       title: 'HomeStage',
       description: 'Put live camera feeds, Now Playing, deliveries, scores and weather on an Apple HomeView.',

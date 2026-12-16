@@ -53,7 +53,10 @@ START_HERE: dict[str, Render] = {
 
 # One dict per tutorial; the tutorial batches append to theirs.
 T01_FIRST_RUN: dict[str, Render] = {}
-T02_NOW_PLAYING: dict[str, Render] = {}
+T02_NOW_PLAYING: dict[str, Render] = {
+    "np-tv": np_scene("np-tv"),
+    "np-ha-music": np_scene("np-ha-music"),
+}
 T03_CAMERA: dict[str, Render] = {}
 T04_RULES: dict[str, Render] = {}
 T05_GALLERY_CARDS: dict[str, Render] = {}
