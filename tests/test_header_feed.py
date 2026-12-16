@@ -198,6 +198,20 @@ async def test_a_plain_stream_gets_a_header_only_feed_that_follows_its_clock_set
             await feed.stop()
 
 
+async def test_a_plain_stream_draws_its_header_at_the_edge_its_source_says():
+    async def inked_rows(position: str) -> tuple[bool, bool]:
+        feed = kit(StreamSource(id="cam", name="Cam", url="rtsp://cam/x", header_position=position)).overlay_feed("cam")
+        await feed.start()
+        try:
+            image = image_of(feed)
+        finally:
+            await feed.stop()
+        return ink(image, (0, 0, W, RESERVE)), ink(image, (0, W - RESERVE, W, W))
+
+    assert await inked_rows("top") == (True, False)
+    assert await inked_rows("bottom") == (False, True)
+
+
 def test_each_activation_gets_its_own_feed():
     k = kit(PLAIN)
     assert k.overlay_feed("cam") is not k.overlay_feed("cam")

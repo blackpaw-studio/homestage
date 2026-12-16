@@ -32,12 +32,14 @@ def _now(args: tuple) -> datetime:
 
 
 class HeaderedRenderer:
-    def __init__(self, inner: InnerRenderer, source: HeaderSource, clock: Clock | None = None) -> None:
+    def __init__(self, inner: InnerRenderer, source: HeaderSource, clock: Clock | None = None,
+                 position: str = "top") -> None:
         """`clock` times the header's transitions on its monotonic reading, so a step of the wall clock cannot stall
         or skip one. Without it (previews and replays, which never animate) the frame's own `now` is used."""
         self._inner = inner
         self._source = source
         self._clock = clock
+        self._position = position  # "top" or "bottom": which edge of the video the header band sits on
         self._last: RenderResult | None = None  # the inner result, its image without the header
         self._tracker = MotionTracker()  # turns the source's header into the one to paint, mid-transition or not
 
@@ -52,7 +54,12 @@ class HeaderedRenderer:
 
     def with_clock(self, on: bool) -> "HeaderedRenderer":
         """A renderer over the same inner one with the clock on or off. It keeps no frame of its own yet."""
-        return HeaderedRenderer(self._inner, self._source.with_clock(on), self._clock)
+        return HeaderedRenderer(self._inner, self._source.with_clock(on), self._clock, self._position)
+
+    def with_position(self, position: str) -> "HeaderedRenderer":
+        """A renderer over the same inner one with the header at the top or bottom edge. It keeps no frame of its own
+        yet."""
+        return HeaderedRenderer(self._inner, self._source, self._clock, position)
 
     def _mono(self, now: datetime) -> float:
         return now.timestamp() if self._clock is None else self._clock.monotonic()
@@ -85,7 +92,7 @@ class HeaderedRenderer:
 
     def _painted(self, inner: RenderResult, now: datetime, header_motion: Any) -> RenderResult:
         pose = self._tracker.pose(self._source.pose(now, inner.content), self._mono(now))
-        return replace(inner, image=paint_header(inner.image, pose), motion=(inner.motion, header_motion))
+        return replace(inner, image=paint_header(inner.image, pose, self._position), motion=(inner.motion, header_motion))
 
 
 class LiveRenderer:
@@ -112,6 +119,9 @@ class LiveRenderer:
 
     def with_clock(self, on: bool) -> Any:
         return self._current().with_clock(on)
+
+    def with_position(self, position: str) -> Any:
+        return self._current().with_position(position)
 
     def header_key(self, now: datetime) -> object:
         return self._current().header_key(now)

@@ -209,10 +209,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
     trace = Trace(moves=scenario.moves, paint_cost_s=max(paint_cost, default=0.0))
     costs = itertools.cycle(paint_cost or (0.0,))
 
-    def spying(base, pose):
+    def spying(base, pose, position="top"):
         spy.pose = pose
         at = clock.monotonic()
-        painted = real_paint(base, pose)
+        painted = real_paint(base, pose, position)
         trace.painted.append(_tick(at, painted.tobytes(), pose, spy.target, spy.paired))
         clock._mono += next(costs)  # the paint takes time: whoever looks at the clock next sees it
         return painted

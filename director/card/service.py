@@ -45,10 +45,13 @@ PREVIEW_FETCH_TIMEOUT_S = 3.0
 T = TypeVar("T")
 
 
-def clocked(renderer: Any, on: bool) -> Any:
-    """`renderer` with its header clock set to a source's `clock` setting. A renderer with no header (a test
-    double) is returned as it is."""
-    return renderer.with_clock(on) if isinstance(renderer, (HeaderedRenderer, LiveRenderer)) else renderer
+def headed(renderer: Any, source: Any) -> Any:
+    """`renderer` with its header set to a source's `clock` and `header_position` settings (only a stream has a
+    position; every other source keeps its header at the top). A renderer with no header (a test double) is
+    returned as it is."""
+    if not isinstance(renderer, (HeaderedRenderer, LiveRenderer)):
+        return renderer
+    return renderer.with_clock(source.clock).with_position(getattr(source, "header_position", "top"))
 
 
 def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,
@@ -156,10 +159,10 @@ class CardKit:
         playing = self._now_playing(source_id)
         if playing is not None:
             source, np = playing
-            deps = NpFeedDeps(clocked(np.renderer(), source.clock), np.live, self.clock, self.pool, np.icons)
+            deps = NpFeedDeps(headed(np.renderer(), source), np.live, self.clock, self.pool, np.icons)
             return NowPlayingFeed(source.now_playing.key, deps)
         source, current = self._card(source_id)
-        return CardFeed(source, replace(self._deps(current), renderer=clocked(self._feed_renderer(), source.clock)))
+        return CardFeed(source, replace(self._deps(current), renderer=headed(self._feed_renderer(), source)))
 
     def overlay_feed(self, source_id: str) -> CardFeed | HeaderFeed:
         """A fresh overlay feed for one activation of a saved stream: its progress panel (the card's
@@ -172,14 +175,14 @@ class CardKit:
         if source.overlay is None:
             if self.new_header_renderer is None:
                 raise LookupError("stream headers are not wired")
-            return HeaderFeed(clocked(self.new_header_renderer(), source.clock), self.clock, self.pool,
+            return HeaderFeed(headed(self.new_header_renderer(), source), self.clock, self.pool,
                               source_id=source.id)
         if self.panel_renderer is None:
             raise LookupError("stream overlays are not wired")
         card = source.overlay.card.model_copy(update={"image_entity": None, "image_crop": None})
         panel = CardSource(id=source.id, name=source.name, kind="card", card=card)
         renderer = self.panel_renderer if self.new_panel_renderer is None else self.new_panel_renderer()
-        return CardFeed(panel, replace(self._deps(current), renderer=clocked(renderer, source.clock)))
+        return CardFeed(panel, replace(self._deps(current), renderer=headed(renderer, source)))
 
     def frame(self, source_id: str, image: Image.Image | None = None, *, view: HaView | None = None,
               now: datetime | None = None, image_at: datetime | None = None) -> RenderResult:
@@ -196,7 +199,7 @@ class CardKit:
         deps = self._deps(current)
         template, key, tiles = deps.map_tiles.url_template, deps.api_key, self.tiles
         lookup = (lambda z, x, y: tiles.cached(template, z, x, y, key)) if tiles is not None else (lambda z, x, y: None)
-        return partial(clocked(self.renderer, source.clock).render, source.card, self.ha if view is None else view,
+        return partial(headed(self.renderer, source).render, source.card, self.ha if view is None else view,
                        self.clock.now() if now is None else now, image=image, tile=lookup,
                        map_tiles=deps.map_tiles, api_key=key, image_at=image_at)
 
@@ -232,7 +235,7 @@ class CardKit:
             if view is not None or now is not None:
                 raise LookupError("Now Playing has no history to replay")
             source, np = playing
-            renderer = clocked(np.preview, source.clock)
+            renderer = headed(np.preview, source)
             inputs = np_inputs(NpFeedDeps(renderer, np.live, self.clock, icons=np.icons), source.now_playing.key)
             return (await self._preview_render(partial(draw_np, renderer, inputs))).image
         source, current = self._card(source_id)
