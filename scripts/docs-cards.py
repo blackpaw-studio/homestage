@@ -61,7 +61,10 @@ T03_CAMERA: dict[str, Render] = {}
 T04_RULES: dict[str, Render] = {}
 T05_GALLERY_CARDS: dict[str, Render] = {}
 T06_SPORTS: dict[str, Render] = {}
-T07_WEATHER: dict[str, Render] = {}
+T07_WEATHER: dict[str, Render] = {
+    "weather-alert-rain": header_pair_scene("header-pair-alert+rain-914-clock"),
+    "weather-rain-alert": header_pair_scene("header-pair-rain+alert-914-clock"),
+}
 T08_PLAY_NOW: dict[str, Render] = {}
 
 IMAGES: dict[str, Render] = {
