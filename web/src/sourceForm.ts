@@ -13,6 +13,8 @@ export interface SourceDraft {
   readonly kind: SourceKind;
   /** Whether the shared header draws the clock; every kind has it. */
   readonly clock: boolean;
+  /** Which edge of a stream's video the header sits on; only a stream without an overlay sends it. */
+  readonly headerPosition: HeaderPosition;
   /** Where a stream's video comes from; the draft keeps both, only the chosen one is sent. */
   readonly video: StreamVideo;
   readonly url: string;
@@ -32,6 +34,7 @@ export interface SourceDraft {
 }
 
 export type StreamVideo = 'url' | 'camera';
+export type HeaderPosition = 'top' | 'bottom';
 
 export const MAX_SOURCES = 20;
 export const CAMERA_ENTITY = /^camera\.[a-z0-9_]+$/;
@@ -42,7 +45,7 @@ export const URL_SCHEMES: readonly string[] = ['http:', 'https:', 'rtsp:', 'rtsp
 
 export const emptySource = (): SourceDraft =>
   ({
-    id: null, name: '', kind: 'stream', clock: true, video: 'url', url: '', cameraEntity: '', crop: null, overlayOn: false,
+    id: null, name: '', kind: 'stream', clock: true, headerPosition: 'top', video: 'url', url: '', cameraEntity: '', crop: null, overlayOn: false,
     overlay: emptyOverlay(), card: emptyCard(), npBackend: 'apple_tv', deviceId: '', entityId: '',
   });
 
@@ -56,7 +59,7 @@ export function toDraft(s: Source): SourceDraft {
     };
     case 'stream': return {
       ...base, kind: 'stream', video: s.camera_entity ? 'camera' : 'url', url: s.url ?? '', cameraEntity: s.camera_entity ?? '',
-      crop: s.crop, overlayOn: Boolean(s.overlay), overlay: s.overlay ? s.overlay.card : emptyOverlay(),
+      headerPosition: s.header_position ?? 'top', crop: s.crop, overlayOn: Boolean(s.overlay), overlay: s.overlay ? s.overlay.card : emptyOverlay(),
     };
   }
 }
@@ -127,6 +130,7 @@ export function toSourcePayload(s: SourceDraft): Source {
       ...base, kind: 'stream',
       ...(s.video === 'camera' ? { camera_entity: s.cameraEntity } : { url: s.url.trim() }),
       crop: s.crop,
+      ...(s.headerPosition === 'bottom' && !s.overlayOn ? { header_position: 'bottom' as const } : {}),
       ...(s.overlayOn ? { overlay: { card: toCardPayload(overlayCard(s.overlay)) } } : {}),
     };
   }

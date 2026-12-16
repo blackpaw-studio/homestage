@@ -17,10 +17,13 @@ from PIL import Image, ImageDraw, ImageFilter
 from director.card.fonts import load_font
 from director.card.header.clock import ClockPose, clock_glyphs
 from director.card.header.island import IslandPose, island_layer
-from director.card.header.tokens import CLOCK_HALO, FRAME, LABEL, RESERVE
+from director.card.header.tokens import CLOCK_HALO, FRAME, ISLAND_H, ISLAND_TOP, LABEL, RESERVE
 from director.card.header.type import Glyph
 
 SS = 2
+# At the bottom the island's lower edge sits ISLAND_TOP above the video's bottom edge, as its upper edge does below
+# the top: the band is lifted by that margin less the gap it keeps under the island (RESERVE - island bottom).
+BOTTOM_LIFT = ISLAND_TOP - (RESERVE - (ISLAND_TOP + ISLAND_H))
 HALO_BLUR, HALO_ALPHA = CLOCK_HALO
 
 
@@ -79,12 +82,19 @@ def _island(island: IslandPose, size: tuple[int, int]) -> Image.Image:
     return island_layer(island, size)
 
 
-def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
-    """`base` with the header over its top RESERVE rows (scaled to the frame's width). Returns a new image."""
+def paint_header(base: Image.Image, pose: HeaderPose, position: str = "top") -> Image.Image:
+    """`base` with the header over its top RESERVE rows (scaled to the frame's width), or, for "bottom", over the
+    last RESERVE rows of the width-square video region. Returns a new image.
+
+    The band keeps its own layout either way, only where it is cropped and pasted changes: at the bottom the island
+    ends ISLAND_TOP above the video's bottom edge, mirroring its margin at the top. Bottom is measured
+    against the video square (`base.width` rows), not `base.height`: an overlay canvas carries its panel below the
+    video, and the remuxer crops that away."""
     if pose.clock is None and pose.island is None and pose.compact is None:
         return base.copy()
     size = (base.width, min(base.height, round(RESERVE * base.width / FRAME)))
-    band = base.crop((0, 0, *size)).convert("RGBA")
+    y0 = 0 if position == "top" else max(0, min(base.height, base.width) - size[1] - round(BOTTOM_LIFT * base.width / FRAME))
+    band = base.crop((0, y0, size[0], y0 + size[1])).convert("RGBA")
     if pose.clock is not None:
         band.alpha_composite(_overlay(pose.clock, size))
     if pose.compact is not None:
@@ -92,5 +102,5 @@ def paint_header(base: Image.Image, pose: HeaderPose) -> Image.Image:
     if pose.island is not None:
         band.alpha_composite(_island(pose.island, size))
     out = base.copy()
-    out.paste(band.convert(base.mode), (0, 0))
+    out.paste(band.convert(base.mode), (0, y0))
     return out

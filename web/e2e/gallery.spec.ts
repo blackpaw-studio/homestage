@@ -109,18 +109,26 @@ test('a press on the backdrop closes the sheet; one inside the panel does not', 
   await expect(sheet(page)).toHaveCount(0);
 });
 
-test('Now Playing creates its source and rule together, then every player has one', async ({ page }) => {
+test('Now Playing creates its source and rule together, then the pill, then every player has both', async ({ page }) => {
   await page.goto('/#/rules');
   await page.getByRole('button', { name: 'Add from gallery' }).click();
   await tile(page, 'Now Playing').click();
   await expect(sheet(page).getByLabel('Player')).toHaveValue('atv:living-room-apple-tv');
   await add(page).click();
-  await expect(tile(page, 'Now Playing')).toHaveAccessibleName('Now Playing Added');
+  // Only the source and rule were added; the pill over other scenes is still on offer, so the tile has no check.
+  await expect(tile(page, 'Now Playing')).toHaveAccessibleName('Now Playing');
 
   const s = saved();
   const source = s.sources.find((x) => x.kind === 'now_playing');
   expect(source?.now_playing?.device_id).toBe('living-room-apple-tv');
   expect(s.rules.find((r) => r.trigger.type === 'now_playing')?.source_id).toBe(source?.id);
+  expect(s.activities?.some((a) => a.entity.startsWith('now_playing.'))).toBe(false);
+
+  await tile(page, 'Now Playing').click();
+  await expect(sheet(page).getByText('You already have a Now Playing rule.', { exact: false })).toBeVisible();
+  await add(page).click();
+  await expect(tile(page, 'Now Playing')).toHaveAccessibleName('Now Playing Added');
+  expect(saved().activities?.some((a) => a.entity.startsWith('now_playing.'))).toBe(true);
 
   await tile(page, 'Now Playing').click();
   await expect(sheet(page).getByText('Now Playing is already added.')).toBeVisible();

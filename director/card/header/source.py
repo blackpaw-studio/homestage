@@ -18,11 +18,13 @@ from director.card.header.island import Geometry, IslandPose
 from director.card.header.pair import pick_tier, primary_geometry
 from director.card.header.paint import HeaderPose
 from director.card.header.templates import RENDERERS, TEMPLATES
+from director.card.header.templates.now_playing import next_step_in, progress_step
 from director.card.header.tokens import FRAME, ISLAND_GAP, MARGIN
 from director.settings import DEFAULT_COMPACT_ROTATE_S
 from director.card.np_layout import NpIdle
 
 _LOGGER = logging.getLogger(__name__)
+BAR_REPAINT_S = 1.0  # a now playing bar is repainted no more often than this, however short its steps
 Remove = Callable[[], None]
 
 
@@ -90,6 +92,20 @@ class HeaderKey:
     chosen: Selected | Inactive
     logos: int = 0
     compact: Selected | None = None
+    progress: tuple[int | None, ...] = ()  # a now playing bar's fill, quantised: it moves with time alone
+
+
+def _progress(*shown: Selected | None, now: datetime) -> tuple[int | None, ...]:
+    """The fill of each now_playing island among `shown`, quantised to the bar's steps (a held item stays put)."""
+    return tuple(progress_step(s.entity.attributes, s.entity.state, now) for s in shown
+                 if s is not None and s.activity.template.type == "now_playing")
+
+
+def _bar_due(*shown: Selected | None, now: datetime) -> float | None:
+    """Seconds until the soonest now_playing bar among `shown` moves a step, at most once a second."""
+    dues = [next_step_in(s.entity.attributes, s.entity.state, now) for s in shown
+            if s is not None and s.activity.template.type == "now_playing"]
+    return max(BAR_REPAINT_S, min(d for d in dues if d is not None)) if any(d is not None for d in dues) else None
 
 
 def _scored(chosen: Selected | None) -> bool:
@@ -100,21 +116,23 @@ class ActivityHeader:
     """The clock, and beside it the selected activity's island. With an island the clock docks at the margin and
     the island fills the rest of the row; without a clock the island spans margin to margin. With two or more
     active, the first is the primary island and a compact pill beside it shows one of the others, which the
-    shared `rotation` picks."""
+    shared `rotation` picks. `templates` are the template types this header may draw (default: all of them); an
+    activity of another type is never selected, so it falls through to the next one."""
 
     def __init__(self, tz: tzinfo, board: ActivityBoard, clock: bool = True, logos: Logos = NO_LOGOS,
-                 rotation: CompactRotation | None = None) -> None:
+                 rotation: CompactRotation | None = None, templates: frozenset[str] | None = None) -> None:
         self._tz = tz
+        self._templates = frozenset(TEMPLATES) if templates is None else templates
         self._board = board
         self._clock = clock
         self._logos = logos
         self._rotation = rotation or CompactRotation(None, lambda: DEFAULT_COMPACT_ROTATE_S)
 
     def with_clock(self, on: bool) -> "ActivityHeader":
-        return ActivityHeader(self._tz, self._board, on, self._logos, self._rotation)
+        return ActivityHeader(self._tz, self._board, on, self._logos, self._rotation, self._templates)
 
     def key(self, now: datetime) -> HeaderKey:
-        chosen = self._board.select(now, TEMPLATES.keys())
+        chosen = self._board.select(now, self._templates)
         if not isinstance(chosen, Selected):
             return HeaderKey(chosen)
         picked = self._rotation.pick(tuple(e.activity.id for e in chosen.rest), self._board.order(), now)
@@ -122,7 +140,7 @@ class ActivityHeader:
         compact = None if entry is None else Selected(entry.activity, entry.entity)
         primary = Selected(chosen.activity, chosen.entity, chosen.skipped)
         scored = _scored(primary) or _scored(compact)
-        return HeaderKey(primary, self._logos.version if scored else 0, compact)
+        return HeaderKey(primary, self._logos.version if scored else 0, compact, _progress(primary, compact, now=now))
 
     def shown(self, key: object) -> object:
         if not isinstance(key, HeaderKey) or not isinstance(key.chosen, Selected):
@@ -134,12 +152,15 @@ class ActivityHeader:
         return self._board.add_listener(listener)
 
     def next_change(self, now: datetime) -> float | None:
-        chosen = self._board.select(now, TEMPLATES.keys())
+        chosen = self._board.select(now, self._templates)
         if not isinstance(chosen, Selected):
             return None
         candidates = tuple(e.activity.id for e in chosen.rest)
         self._rotation.pick(candidates, self._board.order(), now)
-        return self._rotation.due(candidates, now)
+        rotation = self._rotation.due(candidates, now)
+        key = self.key(now)
+        bar = _bar_due(key.chosen if isinstance(key.chosen, Selected) else None, key.compact, now=now)
+        return rotation if bar is None else bar if rotation is None else min(rotation, bar)
 
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         shown = self._clock and not isinstance(content, NpIdle)  # the idle face is the clock, at 322 px

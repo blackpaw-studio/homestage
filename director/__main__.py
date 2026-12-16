@@ -42,6 +42,7 @@ from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
 from director.card.header.renderer import LiveRenderer
+from director.card.header.templates import TEMPLATES
 from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
 from director.card.service import CardKit, NowPlayingKit, with_header
@@ -51,6 +52,7 @@ from director.api_v2 import ApiV2, install_v2
 from director.clock import Clock, SystemClock
 from director.render_monitor import RenderMonitor
 from director.api_apple_tv import install_apple_tvs
+from director.activities.now_playing_entities import NowPlayingEntities
 from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
 from director.card.hold_card import hold_card_feed
@@ -75,6 +77,7 @@ from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
 from director.nws.seed import seed_weather_alerts
+from director.now_playing_ids import NOW_PLAYING_DOMAIN
 from director.sports.ids import SPORTS_DOMAIN
 from director.sports.fetch import (
     SCOREBOARD_MAX_BYTES, TEAMS_MAX_BYTES, ScoreboardFetch, TeamsFetch, scoreboard_fetch, sports_get, teams_fetch as espn_teams,
@@ -237,6 +240,9 @@ def card_size(cfg: Config) -> SizeConfig:
     size = cfg.output_size
     return size if size is not None and size.w == size.h else CARD_SIZE_DEFAULT
 
+# The Now Playing scene already says what is playing: its header draws every other activity, never this one.
+NO_NOW_PLAYING_ISLAND = frozenset(TEMPLATES) - {"now_playing"}
+
 
 @dataclass(frozen=True)
 class HaPictures:
@@ -302,7 +308,8 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
 
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
-        renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation),
+        renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation,
+                                     NO_NOW_PLAYING_ISLAND),
         preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
         icons=icons)
     return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
@@ -417,7 +424,8 @@ def build_services(
     sports = SportsScores(sports_fetch or scoreboard_fetch(sports_get(http, version, SCOREBOARD_MAX_BYTES)), clock,
                           lambda: wanted_sports(settings.current()))
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports},
+                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports,
+                                  NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
                          location=location, pool=pool)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,

@@ -14,7 +14,8 @@ from typing import Any, Callable
 
 from director.activities.alerts import has_qualifying, instant
 from director.activities.model import (
-    DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, RainTemplate, ScoreTemplate, TextTemplate,
+    DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, NowPlayingTemplate, RainTemplate, ScoreTemplate,
+    TextTemplate,
 )
 from director.ha import EntityData
 
@@ -25,6 +26,7 @@ RAIN_MAX_AGE = timedelta(minutes=15)  # the first forecast minute may be this fa
 RAIN_WET_COARSE = 0.4  # a 15-minute bucket is wet from here, mm/h: 0.1 mm a bucket, so drizzle noise stays dry
 COARSE_STEP_MIN = 15  # the step of a feed that says `resolution_min: 15`
 MINUTE = timedelta(minutes=1)
+NOW_PLAYING_STATES = frozenset({"playing", "paused"})  # a stopped, idle or disconnected player has nothing to show
 SCORE_REQUIRED = ("team_abbr", "opponent_abbr", "team_score", "opponent_score")
 SCORE_LIVE_STATE = "IN"
 SCORE_FINAL_STATE = "POST"
@@ -177,12 +179,19 @@ def _alert(template: AlertTemplate, entity: EntityData, now: datetime) -> Verdic
     return Valid(shown, drawable=shown)
 
 
+def _now_playing(_: NowPlayingTemplate, entity: EntityData, now: datetime) -> Verdict:
+    """Active while playing or paused. With no title there is nothing to name, so nothing draws at all."""
+    title = entity.attributes.get("title")
+    named = isinstance(title, str) and bool(title.strip())
+    return Valid(entity.state in NOW_PLAYING_STATES, drawable=named)
+
+
 def _text(template: TextTemplate, entity: EntityData, now: datetime) -> Verdict:
     return Valid(True)
 
 
 _PROBES: dict[str, Callable[[Any, EntityData, datetime], Verdict]] = {
-    "rain": _rain, "score": _score, "text": _text, "alert": _alert,
+    "rain": _rain, "score": _score, "text": _text, "alert": _alert, "now_playing": _now_playing,
 }
 
 

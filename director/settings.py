@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError, field_validator
 
-from director.activities.model import TEMPLATE_TYPES, Activity, ActivityPatch, activity_to_dict, is_virtual
+from director.activities.model import (
+    TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
+)
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.weather.config import Provider, WeatherSettings
@@ -119,10 +121,11 @@ class EffectiveSettings:
         return frozenset(e for e in everything if not is_virtual(e))
 
     def ha_players(self) -> frozenset[str]:
-        """The HA media players any Now Playing source or rule names."""
+        """The HA media players any Now Playing source, rule or activity names."""
         sources = (s.now_playing.entity_id for s in self.sources if isinstance(s, NowPlayingSource))
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, NowPlayingTrigger))
-        return frozenset(e for e in (*sources, *rules) if e is not None)
+        activities = (activity_player(a.entity) for a in self.activities)
+        return frozenset(e for e in (*sources, *rules, *activities) if e is not None)
 
     def uses_apple_tv(self, device_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """(source names, rule names) that name this Apple TV: what blocks removing it."""
@@ -521,7 +524,7 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
         if not crop_errors:
             sources.append(StreamSource(id=sid, name=src.name, url=src.url, camera_entity=src.camera_entity,
                                         crop=_crop_from_patch(src.crop), overlay=src.overlay,
-                                        clock=src.clock))
+                                        clock=src.clock, header_position=src.header_position))
     return sources
 
 

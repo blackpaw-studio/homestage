@@ -40,6 +40,8 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic rain, camera on', topic: 'rain', camera: true, base: BASE, inputs: INPUTS },
   { name: 'topic rain, card already there', topic: 'rain', camera: false, base: { ...BASE, activities: [RAIN_CARD] }, inputs: INPUTS },
   { name: 'topic now-playing, second player', topic: 'now-playing', camera: false, base: TAKEN, inputs: { ...INPUTS, player: { device_id: 'bedroom' } } },
+  { name: 'topic now-playing, activity on', topic: 'now-playing', camera: true, base: BASE, inputs: INPUTS },
+  { name: 'topic now-playing, Home Assistant player activity', topic: 'now-playing', camera: true, base: BASE, inputs: { ...INPUTS, player: KITCHEN_SPEAKER } },
   { name: 'topic mornings', topic: 'mornings', camera: false, base: BASE, inputs: INPUTS },
   { name: 'topic doorbell', topic: 'doorbell', camera: false, base: BASE, inputs: INPUTS },
   { name: 'topic doorbell, rule goes above existing rules', topic: 'doorbell', camera: false, base: { ...BASE, rules: [GOLDEN_RULE] }, inputs: INPUTS },
@@ -60,6 +62,7 @@ const cases: readonly Case[] = [
   { name: 'progress-card, minimal', recipe: 'progress-card', base: BASE, inputs: only(PROGRESS_INPUTS, 'status', 'end') },
   { name: 'now-playing, slug taken', recipe: 'now-playing', base: TAKEN, inputs: INPUTS },
   { name: 'now-playing, Home Assistant player', recipe: 'now-playing', base: BASE, inputs: { ...INPUTS, player: KITCHEN_SPEAKER } },
+  { name: 'now-playing-activity, Home Assistant player', recipe: 'now-playing-activity', base: BASE, inputs: { ...INPUTS, player: KITCHEN_SPEAKER } },
   { name: 'team-live, second team', recipe: 'team-live', base: BASE, inputs: { ...INPUTS, team: { league: 'nhl', id: '3', name: 'New York Rangers' } } },
 ];
 

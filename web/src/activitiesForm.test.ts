@@ -7,8 +7,10 @@ import {
   MIN_COMPACT_ROTATE_S,
   NWS_ALERTS,
   WEATHER_RAIN,
+  isBuiltInNowPlaying,
   isBuiltInRain,
   isBuiltInScore,
+  npEntity,
   setRainSource,
   setScoreSource,
   parseSportsEntity,
@@ -270,5 +272,38 @@ describe('the built-in score source', () => {
 
   it('the payload carries the sports id as it is', () => {
     expect(toActivityPayload({ ...SCORE, entity: ' sports.nba_18 ' }).entity).toBe('sports.nba_18');
+  });
+});
+
+describe('the built-in now playing source', () => {
+  const NP: Activity = { ...GARAGE, id: 'np', name: 'Now playing', entity: 'now_playing.atv_living_room', template: { type: 'now_playing' }, active_when: null };
+
+  it('names a player as the server does: an Apple TV by its id with underscores, an HA player by its object id', () => {
+    expect(npEntity({ device_id: 'living-room' })).toBe('now_playing.atv_living_room');
+    expect(npEntity({ device_id: 'den' })).toBe('now_playing.atv_den');
+    expect(npEntity({ entity_id: 'media_player.kitchen_speaker' })).toBe('now_playing.ha_kitchen_speaker');
+  });
+
+  it('is built-in exactly when the template is now_playing', () => {
+    expect(isBuiltInNowPlaying(NP)).toBe(true);
+    expect(isBuiltInNowPlaying({ ...NP, template: { type: 'text', title: 'x', subtitle: 'state', symbol: 'bell' } })).toBe(false);
+  });
+
+  it('is labelled and starts with no options', () => {
+    expect(TEMPLATE_LABELS.now_playing).toBe('Now playing');
+    expect(setTemplateType({ ...GARAGE, entity: '' }, 'now_playing').template).toEqual({ type: 'now_playing' });
+  });
+
+  it('leaving it, or arriving at it, never carries an entity the other side would misread', () => {
+    expect(setTemplateType(NP, 'text').entity).toBe('');
+    expect(setTemplateType(NP, 'alert').entity).toBe(NWS_ALERTS);
+    expect(setTemplateType(GARAGE, 'now_playing').entity).toBe('');
+  });
+
+  it('is valid with a built-in player and asks for one otherwise', () => {
+    expect(validateActivity(NP)).toEqual({});
+    expect(validateActivity({ ...NP, entity: 'now_playing.ha_kitchen_speaker' })).toEqual({});
+    expect(validateActivity({ ...NP, entity: '' })).toEqual({ entity: 'Pick a player.' });
+    expect(validateActivity({ ...NP, entity: 'media_player.kitchen_speaker' })).toEqual({ entity: 'Pick a player.' });
   });
 });

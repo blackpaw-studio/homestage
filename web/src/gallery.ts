@@ -2,7 +2,7 @@
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
 import type { Activity, Card, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
-import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, sportsEntity, type SportsLeague } from './activitiesForm';
+import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
 import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
@@ -119,9 +119,11 @@ export function defaultSource(s: RulesSettings): string | null {
 const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
   s.rules.some((r) => r.trigger.type === 'now_playing' && samePlayer(r.trigger, player));
 
-/** The first player without a Now Playing rule yet, else the first (all have one). */
+const hasNowPlayingActivity = (s: RulesSettings, player: PlayerKey): boolean => hasActivity(npEntity(player))(s);
+
+/** The first player without a Now Playing rule yet, else the first without its pill, else the first. */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
-  team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
+  team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players.find((p) => !hasNowPlayingActivity(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
   entities: {}, states: null,
 });
 
@@ -340,6 +342,13 @@ export const RECIPES: readonly Recipe[] = [
       const trigger = { type: 'now_playing', ...key, apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null } as Rule['trigger'];
       return append(append(s, 'sources', [source]), 'rules', [newRule(NOW_PLAYING_NAME, sourceId, trigger)]);
     },
+  }),
+  recipe({
+    id: 'now-playing-activity', title: 'Now Playing activity', group: 'Cards', inputs: ['player'], repeatable: false, adds: { activities: 1 },
+    blurb: 'A small Now Playing pill beside the clock over other scenes while the player plays or is paused.',
+    added: (s, i) => i?.player != null && hasActivity(npEntity(i.player))(s),
+    done: (s, _i, ctx) => ctx.players.length > 0 && ctx.players.every((p) => hasActivity(npEntity(p))(s)),
+    make: (s, i) => append(s, 'activities', [newActivity('Now playing', npEntity(i.player as PlayerKey), DEFAULT_TEMPLATES.now_playing)]),
   }),
   recipe({
     id: 'rain-near', title: 'Camera when rain is near', group: 'Rules', inputs: ['source'], repeatable: false, adds: { rules: 1 },
