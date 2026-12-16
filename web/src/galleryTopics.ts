@@ -79,6 +79,10 @@ export interface TopicPlan {
 
 const INPUT_KINDS = ['team', 'player', 'source', 'window', 'entity'] as const;
 
+/** Required pickers first, then the optional ones, each group in declared order. */
+export const orderEntityInputs = (inputs: readonly EntityInput[]): readonly EntityInput[] =>
+  [...inputs.filter((e) => !e.optional), ...inputs.filter((e) => e.optional)];
+
 const recipeOf = (part: TopicPart): Recipe => {
   const r = recipeById(part.recipe);
   if (!r) throw new Error(`topic part names no recipe: ${part.recipe}`);
@@ -94,7 +98,7 @@ export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs,
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
   const kinds = new Set(parts.flatMap((r) => r.inputs));
-  const entityInputs = parts.flatMap((r) => r.entityInputs ?? []);
+  const entityInputs = orderEntityInputs(parts.flatMap((r) => r.entityInputs ?? []));
   return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)), entityInputs };
 }
 

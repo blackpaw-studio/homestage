@@ -13,8 +13,8 @@ export type RecipeGroup = 'Cards' | 'Rules';
 
 export interface TeamPick { readonly league: SportsLeague; readonly id: string; readonly name: string }
 
-/** A picked Home Assistant entity: its id and the name the picker showed. */
-export interface EntityPick { readonly entity_id: string; readonly name: string }
+/** A picked Home Assistant entity: its id, the name the picker showed and, when it says, the states it can take. */
+export interface EntityPick { readonly entity_id: string; readonly name: string; readonly options?: readonly string[] }
 
 /** One entity a recipe asks for: filled under `key` in `GalleryInputs.entities`, from these domains. */
 export interface EntityInput {
@@ -23,6 +23,13 @@ export interface EntityInput {
   /** What "Pick …" asks for: "a camera". */
   readonly noun: string;
   readonly domains: readonly string[];
+  /** May be left empty; the page lists it under "Optional". */
+  readonly optional?: true;
+  /** Object-id suffixes to look for once the anchor is picked: a bare suffix is tried in each of `domains`, a
+   * "domain.suffix" only in that domain. On the anchor, the status suffixes stripped to find the shared prefix. */
+  readonly prefill?: readonly string[];
+  /** The picker the others are prefilled from (galleryPrefill.ts). */
+  readonly anchor?: true;
 }
 
 export interface GalleryInputs {
@@ -139,6 +146,10 @@ const domainOf = (entityId: string): string => entityId.split('.')[0] ?? '';
 const validEntity = (input: EntityInput, pick: EntityPick | null | undefined): boolean =>
   pick != null && input.domains.includes(domainOf(pick.entity_id));
 
+/** The first entity input that stops a build: a required one without a valid pick, or any pick outside its domains. */
+export const missingEntity = (wanted: readonly EntityInput[], entities: GalleryInputs['entities']): EntityInput | undefined =>
+  wanted.find((e) => (e.optional && entities[e.key] == null ? false : !validEntity(e, entities[e.key])));
+
 /** What `build` can know without the player list: capacity, then each input the recipe asks for. */
 function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): string | null {
   // A one-off already there (a conflict rebase can find it was added elsewhere meanwhile) is never added twice.
@@ -149,7 +160,7 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   if (recipe.inputs.includes('team') && inputs.team === null) return 'Pick a team.';
   if (recipe.inputs.includes('player') && inputs.player === null) return 'Pick a player.';
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
-  const wanted = (recipe.entityInputs ?? []).find((e) => !validEntity(e, inputs.entities[e.key]));
+  const wanted = missingEntity(recipe.entityInputs ?? [], inputs.entities);
   if (wanted) return `Pick ${wanted.noun}.`;
   if (recipe.inputs.includes('window')) {
     if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';

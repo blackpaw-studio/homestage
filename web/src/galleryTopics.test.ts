@@ -3,7 +3,7 @@ import type { Activity, Rule, RulesSettings } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import type { GalleryContext, GalleryInputs } from './gallery';
 import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
-import { TOPICS, buildTopic, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
+import { TOPICS, buildTopic, orderEntityInputs, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
 
 const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
 const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
@@ -112,6 +112,14 @@ describe('camera pop-up topics', () => {
     expect(once.rules[0]?.trigger).toMatchObject({ type: 'ha_event', entity_id: 'event.front_door_doorbell' });
     const saved = { ...once, sources: once.sources.map((x, i) => ({ ...x, id: x.id ?? `s${i}` })), rules: once.rules.map((r) => ({ ...r, id: 'bell' })) };
     expect(planTopic(saved, topic('doorbell'), INPUTS, false, HA).added).toBe(false);
+  });
+});
+
+describe('orderEntityInputs', () => {
+  it('lists the required pickers first, then the optional ones, each in declared order', () => {
+    const input = (key: string, optional: boolean) => ({ key, label: key, noun: key, domains: ['sensor'], ...(optional ? { optional: true as const } : {}) });
+    const ordered = orderEntityInputs(deepFreeze([input('a', true), input('b', false), input('c', true), input('d', false)]));
+    expect(ordered.map((e) => e.key)).toEqual(['b', 'd', 'a', 'c']);
   });
 });
 

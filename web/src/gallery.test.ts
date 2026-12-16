@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
-import { RECIPES, blockedReason, defaultSource, initialInputs, predictNewId, recipeById, type GalleryInputs, type Recipe } from './gallery';
+import { RECIPES, blockedReason, defaultSource, initialInputs, missingEntity, predictNewId, recipeById, type EntityInput, type GalleryInputs, type Recipe } from './gallery';
 import { BASE, CAMERA, FRONT_DOOR_BELL, FRONT_DOOR_CAMERA, FRONT_DOOR_DETECTION, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, NOW_PLAYING_SOURCE, deepFreeze } from './galleryBase';
 import { MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
@@ -286,6 +286,26 @@ describe('blocked', () => {
     ['weekday-mornings', { start: '', end: '09:00' }, 'Pick a start and end time.'],
   ])('%s with a missing or bad input is blocked', (id, patch, reason) => {
     expect(recipe(id as string).build(BASE, { ...INPUTS, ...(patch as Partial<GalleryInputs>) })).toEqual({ blocked: reason });
+  });
+});
+
+describe('missingEntity', () => {
+  const STATUS: EntityInput = { key: 'status', label: 'Status', noun: 'a status sensor', domains: ['sensor'], anchor: true };
+  const PHOTO: EntityInput = { key: 'photo', label: 'Photo', noun: 'a photo', domains: ['image'], optional: true };
+  const inputs = [STATUS, PHOTO];
+  const status = { entity_id: 'sensor.food_order_status', name: 'Order status' };
+
+  it('a required input needs a pick in one of its domains', () => {
+    expect(missingEntity(inputs, {})?.key).toBe('status');
+    expect(missingEntity(inputs, { status: null })?.key).toBe('status');
+    expect(missingEntity(inputs, { status: { entity_id: 'camera.x', name: 'X' } })?.key).toBe('status');
+  });
+
+  it('an optional input may be empty, but a pick there must be in its domains', () => {
+    expect(missingEntity(inputs, { status })).toBeUndefined();
+    expect(missingEntity(inputs, { status, photo: null })).toBeUndefined();
+    expect(missingEntity(inputs, { status, photo: { entity_id: 'image.food_courier_photo', name: 'Photo' } })).toBeUndefined();
+    expect(missingEntity(inputs, { status, photo: { entity_id: 'sensor.x', name: 'X' } })?.key).toBe('photo');
   });
 });
 
