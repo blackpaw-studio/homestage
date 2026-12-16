@@ -1,9 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
-import { nav, openPage, settled, shot } from './_shared';
+import { baseUrl, nav, openPage, restoreSettings, settled, shot, snapshotSettings, type SettingsSnapshot } from './_shared';
 
 // Shots for tutorial 7, Weather alerts and rain. Neither needs Home Assistant. The fake backend has no live NWS or
 // rain feed, so the rule editor's "No alert data yet." / "No rain data yet." note shows, as it would before the first poll.
 test.describe.configure({ mode: 'serial' });
+
+// The gallery tests add the Weather alerts and Rain activities; put the backend back when this file is done.
+const origin = baseUrl('configured');
+let original: SettingsSnapshot | null = null;
+
+test.beforeAll(async ({ playwright }) => {
+  const request = await playwright.request.newContext({ baseURL: origin });
+  original = await snapshotSettings(request);
+  await request.dispose();
+});
+
+test.afterAll(async ({ playwright }) => {
+  if (original === null) return;
+  const request = await playwright.request.newContext({ baseURL: origin });
+  await restoreSettings(request, origin, original);
+  await request.dispose();
+});
 
 /** Freeze CSS transitions so a shot never catches a toggle or tile halfway between states. */
 async function snap(page: Page, name: string, clip?: { width: number; height: number }) {

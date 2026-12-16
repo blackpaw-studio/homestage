@@ -28,13 +28,23 @@ export async function nav(page: Page, hash: string): Promise<void> {
   await settled(page);
 }
 
+/** Get the page into a steady state for a shot: move the pointer to the top-left corner, where nothing is
+ *  interactive, so no row or button is left in its hover state by wherever the last click landed; and switch off CSS
+ *  transitions, so a button that just enabled or a row that lost hover is not caught halfway between colours. */
+export async function parkPointer(page: Page): Promise<void> {
+  await page.mouse.move(0, 0);
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
+}
+
 export async function settled(page: Page): Promise<void> {
+  await parkPointer(page);
   await page.evaluate(() => document.fonts.ready);
   await page.waitForLoadState('networkidle');
 }
 
 /** Save `<name>.png` into OUT, optionally cropped to the top-left `clip` box. */
 export async function shot(page: Page, name: string, clip?: { width: number; height: number }): Promise<string> {
+  await parkPointer(page);
   fs.mkdirSync(OUT, { recursive: true });
   const file = path.join(OUT, `${name}.png`);
   await page.screenshot({ path: file, ...(clip ? { clip: { x: 0, y: 0, ...clip } } : {}) });
@@ -84,4 +94,22 @@ export async function seedHousehold(request: APIRequestContext, origin: string) 
       },
     ],
   }));
+}
+
+export interface SettingsSnapshot { settings_version: number; settings: Record<string, unknown> }
+
+/** The settings as the backend has them now, to put back when a spec is done. */
+export async function snapshotSettings(request: APIRequestContext): Promise<SettingsSnapshot> {
+  return (await request.get('/api/settings')).json();
+}
+
+/** Put a snapshot back. The wire shape leaves `activities` out while empty, and a save without it keeps the current
+ *  ones, so say so explicitly or an activity a spec added would outlive it. */
+export async function restoreSettings(request: APIRequestContext, origin: string, snapshot: SettingsSnapshot) {
+  const current = await (await request.get('/api/settings')).json();
+  const put = await request.put('/api/settings', {
+    headers: { Origin: origin },
+    data: { settings_version: current.settings_version, settings: { activities: [], ...snapshot.settings } },
+  });
+  expect(put.ok(), await put.text()).toBe(true);
 }

@@ -1,7 +1,7 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, baseUrl, nav, openPage, settled, shot } from './_shared';
+import { OUT, baseUrl, nav, openPage, parkPointer, restoreSettings, settled, shot, snapshotSettings } from './_shared';
 
 // Tutorial 2 (Now Playing): an Apple TV (the `configured` backend's fake Living Room Apple TV, PIN 1234 for both
 // codes) and a Home Assistant media player (the `haPlayer` backend's Kitchen Speaker). Both specs put the backend
@@ -11,22 +11,9 @@ test.describe.configure({ mode: 'serial' });
 const WIZARD = { width: 700, height: 780 };
 
 async function regionShot(target: Locator, name: string): Promise<void> {
+  await parkPointer(target.page());
   fs.mkdirSync(OUT, { recursive: true });
   await target.screenshot({ path: path.join(OUT, `${name}.png`) });
-}
-
-async function settings(request: APIRequestContext) {
-  return (await request.get('/api/settings')).json() as Promise<{ settings_version: number; settings: Record<string, unknown> }>;
-}
-
-/** Put `before` back (the saved settings from the start of a spec). */
-async function restore(request: APIRequestContext, origin: string, before: Record<string, unknown>) {
-  const current = await settings(request);
-  const put = await request.put('/api/settings', {
-    headers: { Origin: origin },
-    data: { settings_version: current.settings_version, settings: before },
-  });
-  expect(put.ok(), await put.text()).toBe(true);
 }
 
 async function previewLoaded(page: Page, name: string) {
@@ -39,7 +26,7 @@ async function previewLoaded(page: Page, name: string) {
 test('t02 Apple TV: Add Apple TV with two codes, a Now Playing source, a rule', async ({ browser, playwright }) => {
   const origin = baseUrl('configured');
   const request = await playwright.request.newContext({ baseURL: origin });
-  const before = (await settings(request)).settings;
+  const before = await snapshotSettings(request);
 
   const wizard = await openPage(browser, 'configured', WIZARD);
   await nav(wizard, '#/settings');
@@ -48,6 +35,7 @@ test('t02 Apple TV: Add Apple TV with two codes, a Now Playing source, a rule', 
   await wizard.getByRole('region', { name: 'Apple TVs' }).getByRole('link', { name: 'Add Apple TV' }).click();
 
   await expect(wizard.getByRole('radio', { name: /Living Room Apple TV/ })).toBeChecked();
+  await expect(wizard.getByRole('button', { name: 'Continue' })).toBeEnabled();
   await shot(wizard, 't02-atv-find');
   await wizard.getByRole('button', { name: 'Continue' }).click();
   await expect(wizard.getByRole('heading', { name: 'Two codes, once' })).toBeVisible();
@@ -57,12 +45,14 @@ test('t02 Apple TV: Add Apple TV with two codes, a Now Playing source, a rule', 
   await expect(wizard.getByRole('heading', { name: 'Type the AirPlay code' })).toBeVisible();
   const pin = wizard.getByLabel('4-digit code from your Apple TV');
   await pin.fill('1234');
+  await expect(wizard.getByRole('button', { name: 'Continue' })).toBeEnabled();
   await shot(wizard, 't02-atv-code1');
   await wizard.getByRole('button', { name: 'Continue' }).click();
 
   await expect(wizard.getByRole('heading', { name: 'One more code' })).toBeVisible();
   await expect(pin).toBeEditable();
   await pin.fill('1234');
+  await expect(wizard.getByRole('button', { name: 'Finish' })).toBeEnabled();
   await shot(wizard, 't02-atv-code2');
   await wizard.getByRole('button', { name: 'Finish' }).click();
 
@@ -94,7 +84,7 @@ test('t02 Apple TV: Add Apple TV with two codes, a Now Playing source, a rule', 
   await wizard.close();
 
   // Put the backend back: no Apple TV, no source, no rule of ours.
-  await restore(request, origin, before);
+  await restoreSettings(request, origin, before);
   const devices = (await (await request.get('/api/apple-tvs')).json()) as { devices: Array<{ id: string }> };
   for (const device of devices.devices) {
     const gone = await request.delete(`/api/apple-tvs/${device.id}`, { headers: { Origin: origin } });
@@ -106,7 +96,7 @@ test('t02 Apple TV: Add Apple TV with two codes, a Now Playing source, a rule', 
 test('t02 Home Assistant: a Now Playing source and rule on a media player', async ({ browser, playwright }) => {
   const origin = baseUrl('haPlayer');
   const request = await playwright.request.newContext({ baseURL: origin });
-  const before = (await settings(request)).settings;
+  const before = await snapshotSettings(request);
 
   const page = await openPage(browser, 'haPlayer');
   await nav(page, '#/sources/new');
@@ -135,6 +125,6 @@ test('t02 Home Assistant: a Now Playing source and rule on a media player', asyn
   await shot(page, 't02-rule-ha');
   await page.close();
 
-  await restore(request, origin, before);
+  await restoreSettings(request, origin, before);
   await request.dispose();
 });

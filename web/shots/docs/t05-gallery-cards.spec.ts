@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, baseUrl, nav, openPage, settled, shot } from './_shared';
+import { OUT, baseUrl, nav, openPage, parkPointer, settled, shot, restoreSettings, snapshotSettings, type SettingsSnapshot } from './_shared';
 
 // Tutorial 5: Delivery and Progress cards from Home Assistant entities, added through the gallery.
 // The backend is shared with other specs, so the settings are put back when this file is done.
@@ -23,32 +23,29 @@ async function pickEntity(page: Page, label: string, search: string, name: RegEx
 async function sheetShot(page: Page, name: string) {
   await page.addStyleTag({ content: '.sheet { max-height: none !important; }' });
   fs.mkdirSync(OUT, { recursive: true });
+  await parkPointer(page);
   await sheet(page).screenshot({ path: path.join(OUT, `${name}.png`) });
 }
 
 /** One settings group (a `section.group`) on its own, so a long editor page shows just the part a step is about. */
 async function groupShot(page: Page, labelledBy: string, name: string) {
   fs.mkdirSync(OUT, { recursive: true });
+  await parkPointer(page);
   await page.locator(`section[aria-labelledby="${labelledBy}"]`).screenshot({ path: path.join(OUT, `${name}.png`) });
 }
 
-let original: { settings_version: number; settings: unknown } | null = null;
+let original: SettingsSnapshot | null = null;
 
 test.beforeAll(async ({ playwright }) => {
   const request = await playwright.request.newContext({ baseURL: origin });
-  original = await (await request.get('/api/settings')).json();
+  original = await snapshotSettings(request);
   await request.dispose();
 });
 
 test.afterAll(async ({ playwright }) => {
   if (original === null) return;
   const request = await playwright.request.newContext({ baseURL: origin });
-  const current = await (await request.get('/api/settings')).json();
-  const put = await request.put('/api/settings', {
-    headers: { Origin: origin },
-    data: { settings_version: current.settings_version, settings: original.settings },
-  });
-  expect(put.ok(), await put.text()).toBe(true);
+  await restoreSettings(request, origin, original);
   await request.dispose();
 });
 

@@ -51,6 +51,7 @@ test('t01: the setup wizard from Find to "You’re all set"', async ({ browser }
   await page.getByRole('button', { name: 'Show code on HomeView' }).click();
   await expect(page.getByRole('heading', { name: 'Type the code on your HomeView' })).toBeVisible();
   await page.getByLabel('4-digit code from your HomeView').fill('1234');
+  await expect(page.getByRole('button', { name: 'Pair', exact: true })).toBeEnabled();
   await shot(page, 't01-pair-code');
   await page.getByRole('button', { name: 'Pair', exact: true }).click();
 
@@ -62,6 +63,7 @@ test('t01: the setup wizard from Find to "You’re all set"', async ({ browser }
   // Test picture.
   await expect(page.getByRole('heading', { name: 'Look at your HomeView' })).toBeVisible();
   await expect(page.getByText('On your HomeView now')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'I see it' })).toBeEnabled();
   await shot(page, 't01-test');
   await page.getByRole('button', { name: 'I see it' }).click();
 
