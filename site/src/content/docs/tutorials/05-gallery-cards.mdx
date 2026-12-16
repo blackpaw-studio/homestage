@@ -1,0 +1,182 @@
+---
+title: Gallery cards
+description: Add a Delivery or Progress card from Home Assistant entities, and the rule that plays it.
+sidebar:
+  order: 5
+---
+
+import { Image } from 'astro:assets';
+import img_cards_delivery_png from '@readme-images/cards-delivery.png';
+
+The setup gallery adds a card and the rule that plays it in one step. This tutorial uses its two
+Home Assistant card topics: **Delivery**, which tracks a food order from "preparing" to "at the
+door", and **Progress**, which counts down a 3D print or an appliance cycle. You pick the entities,
+HomeStage builds the card source and an `ha_state` rule, and you check the result on the HomeView
+preview.
+
+## You'll need
+
+- HomeStage [connected to Home Assistant](/homestage/reference/home-assistant/) (`ha.url` and a token). The gallery's pickers search Home Assistant, so without it there is nothing to pick.
+- For **Delivery**:
+  - an order **status** sensor whose state is a status code such as `out_for_delivery`;
+  - an **arrival time** sensor whose state is a timestamp with an offset, or whose `device_class` is `timestamp`;
+  - optionally a restaurant sensor and a PIN sensor;
+  - optionally a **courier location**: any entity with `latitude` and `longitude` attributes, such as a `device_tracker`, a `person` or a `zone`.
+- For **Progress**:
+  - a **status** sensor that says when the job is running;
+  - an **end** sensor, as a timestamp with an offset (or `device_class: timestamp`) or as a number of minutes left;
+  - optionally a **start** time, a **percent** from 0 to 100, up to three detail sensors and a camera or image entity for a backdrop.
+- A map key, if you want the delivery map. Without one the card draws without the map: see [Map tiles](/homestage/reference/map-tiles/).
+
+## What the entities must look like
+
+HomeStage reads each entity as the card form says. Delivery integrations (for example a food-delivery
+app) usually provide all of this already. If yours doesn't, a Home Assistant template sensor can.
+
+| Role | What HomeStage reads |
+|---|---|
+| Time (delivery arrival, progress end or start) | An ISO 8601 timestamp with an offset (`2026-12-06T19:46:00-05:00`, or `Z`). An entity with `device_class: timestamp` is always read as one, and Home Assistant writes the offset for it. A time with no offset is never read. |
+| Minutes left (progress end only) | A number from 0 to 10080 (a week), with no unit or the unit `min`. Any other unit, such as seconds or hours, is not guessed at. |
+| Percent (progress) | A number from 0 to 100. Anything outside that range is ignored. |
+| Status | The state as text. A snake_case code such as `out_for_delivery` is shown as "Out for delivery". `unknown` and `unavailable` count as no value. |
+| Courier location | The `latitude` and `longitude` attributes, both finite numbers in range. Home is Home Assistant's configured location. |
+
+A template sensor that turns "minutes until the dinner arrives" into a proper arrival time:
+
+```yaml
+template:
+  - sensor:
+      - name: "Dinner arrival"
+        unique_id: dinner_arrival
+        device_class: timestamp
+        state: "{{ now() + timedelta(minutes=states('sensor.dinner_minutes') | int(0)) }}"
+```
+
+A washer that only reports minutes left needs nothing: point the Progress **End** at the sensor, as
+long as its unit is `min` or it has none.
+
+## Add a Delivery card
+
+1. Open the gallery from the **Dashboard**, **Rules** or **Activities** page with **Add from gallery**, or go to `#/gallery`.
+
+   ![The gallery grid with the Delivery and Progress tiles at the bottom](../../../assets/screenshots/cards-gallery-grid.png)
+
+2. Tap **Delivery**. The **Add** button stays disabled until the two required pickers have a value.
+3. Under **Order status**, pick your status sensor.
+   - HomeStage then looks for sibling entities that share its name prefix and fills **Arrives**, **From**, **PIN** and **Courier location** for you. With `sensor.food_order_status` it takes `sensor.food_eta`, `sensor.food_restaurant`, `sensor.food_dropoff_pin` and `device_tracker.food_courier` when they exist. It needs a status entity whose ID ends in `order_status` or `status`.
+   - Change any picker by hand and it stays as you set it. **Clear** empties an optional one.
+4. Check **Plays while it’s**. The chips are the status values the rule plays the card in: `picking_up_order`, `out_for_delivery`, `arriving_soon` and `dropoff_arrived`. If the status entity lists the values it can take, only the ones it can take are offered. Remove a chip with its ✕, or type another status and press Enter.
+
+   ![The Delivery topic with the status, arrival, restaurant, PIN and courier pickers filled in](../../../assets/screenshots/cards-delivery-topic.png)
+
+5. Tap **Add**. The sheet goes back to the grid.
+
+HomeStage named the card after the status entity, minus a trailing "order status" ("Food order
+status" becomes **Food**; with no usable name it is **Delivery**). It created:
+
+- a card source of that name with the **Delivery** layout; and
+- a rule of the same name, using the **Sensor** trigger. The rule is a take-over rule, goes after any camera pop-ups at the top of the list, and keeps playing for 5 minutes after the status stops matching.
+
+### How the card moves through its phases
+
+The card shows one of four phases and moves the bar and the headline with it.
+
+| Phase | Status values that mean it | What the card shows |
+|---|---|---|
+| Preparing | `in_the_works`, `confirmed`, `heading_to_store`, `picking_up_order` | The restaurant, the arrival countdown, and the map (with the restaurant's pin if its entity has `latitude` and `longitude`). |
+| On the way | `out_for_delivery` | The countdown and the courier on the map. |
+| Nearby | `arriving_soon` | As above, plus the distance, and the PIN at the right. |
+| At the door | `dropoff_arrived` | "Your courier is here", with the PIN large. |
+
+<Image src={img_cards_delivery_png} alt="The delivery card in its four phases" />
+
+With a courier location the card can also move ahead of the status: a courier within 1 km is
+**Nearby** and within 150 m is **At the door**. A status that maps to **Preparing** is never promoted
+by distance, because a courier waiting at a restaurant near your home is not at the door. A status
+HomeStage has no phase for counts as **On the way** if a courier is tracked, else **Preparing**.
+
+The status values each phase stands for are not editable in the web UI. The gallery writes the table
+above into the card; to change it, edit the card's `delivery.status_phases` in `settings.json`
+(it sits next to `state_path`, so `/data/settings.json` with the example config and the compose setup), under that source's `card`. Stop HomeStage first so it doesn't write over your edit. The
+phases are `preparing`, `on_the_way`, `nearby` and `at_door`:
+
+```json
+"delivery": {
+  "roles": { "status": 0, "eta": 1, "origin": 2, "pin": 3 },
+  "status_phases": { "driver_assigned": "preparing", "on_route": "on_the_way" }
+}
+```
+
+## Review the card and its rule
+
+1. Go to **Sources** and open the new source. **Layout** is **Delivery**, and the **Delivery** group maps which field is which. Its labels differ from the gallery's: **Order status**, **Arrival time**, **Restaurant** and **PIN**.
+
+   ![The source editor for the Food card: layout, fields and the live preview](../../../assets/screenshots/cards-delivery-source.png)
+
+   ![The Delivery group of the card form](../../../assets/screenshots/cards-delivery-roles.png)
+
+2. The preview at the right is drawn by the director from Home Assistant as it is now, so the headline and the countdown follow your real sensors. A map needs a key: until you set one the preview says "Add a map key in Settings to show maps."
+3. Go to **Rules** and open the new rule. **Plays** names the card, and under **When** the **Sensor** trigger lists the status values as chips under **Matches when it’s**, with **One of** selected. Edit the chips here at any time.
+
+   ![The Food rule's When group: the Sensor trigger with the four status values](../../../assets/screenshots/cards-delivery-rule.png)
+
+## Add a Progress card
+
+1. Open the gallery again and tap **Progress**.
+2. Under **Status**, pick the sensor that reports the job state. Siblings with the same name prefix fill **Ends**, **Started**, **Progress**, **Detail 1** and **Detail 2**, and **Backdrop** takes `camera.<prefix>camera` or `image.<prefix>cover_image` when one exists. The status entity's ID must end in `print_status`, `status`, `run_state` or `operation_state`.
+3. **Plays while it’s** lists the states the rule plays the card in: `prepare`, `running`, `pause`, `printing` and `run`. Edit the chips to match your device's states.
+4. Fill any picker by hand, and **Clear** the ones you don't want. Only **Status** and **Ends** are required.
+
+   ![The Progress topic with status, end, start, percent, detail and backdrop pickers](../../../assets/screenshots/cards-progress-topic.png)
+
+5. Tap **Add**.
+
+HomeStage created a card source named after the status entity, minus a trailing "print status"
+("Printer print status" becomes **Printer**; with no usable name it is **Progress**), and a rule with
+the **Sensor** trigger. The rule is a **rotating** rule placed at the end of the list: it shares the
+screen with other rotating rules, a few minutes each, instead of taking it over.
+
+Open the source in **Sources** to see how it reads. **Layout** is **Progress** and the **Progress**
+group maps **End**, **Start** and **Percent**, followed by up to three **Details**.
+
+![The Progress group of the card form: End, Start, Percent and the Details](../../../assets/screenshots/cards-progress-roles.png)
+
+![The Printer progress source with its live preview](../../../assets/screenshots/cards-progress-source.png)
+
+### What the Progress card shows
+
+- **End** gives the headline: the end field's label, then the time. The card reads "label time", so label that field **Done** or **Ends**, not "Time left". The gallery labels it **Ends**.
+- **Start** or **Percent** adds a bar. With both, the percent decides the bar's length.
+- A **Detail** is one more line under the time: the first in white, the rest in grey. A detail whose value is `unknown`, `unavailable` or empty is dropped.
+- When the end passes, the bar fills and the time left reads **Done**.
+- If **End** has no usable value (a time with no offset, minutes in another unit), the card falls back to the plain **Info** layout.
+- A **Backdrop** camera or image sits behind the card. A camera's snapshot is refreshed from Home Assistant every few seconds, and the card shows when it was taken.
+
+## What you should see
+
+On the source page, **On the HomeView** shows the card as the HomeView draws it, with **Live** and
+**Replay** tabs. These renders use made-up data, with a placeholder grid in place of the map:
+
+| Delivery | Progress |
+|---|---|
+| ![Delivery card, preparing](../../../assets/cards/delivery-preparing.png) | ![Progress card with a percent bar](../../../assets/cards/progress-percent.png) |
+| ![Delivery card, on the way](../../../assets/cards/delivery-on-the-way.png) | ![Progress card once it has finished](../../../assets/cards/progress-finished.png) |
+| ![Delivery card, nearby with the PIN](../../../assets/cards/delivery-nearby.png) | |
+| ![Delivery card, at the door](../../../assets/cards/delivery-at-door.png) | |
+
+When the status sensor takes one of the rule's states, the rule matches and the HomeView shows the
+card. When it stops matching, the card stays for 5 minutes and the HomeView's own face comes back.
+
+:::caution[A label that reads wrong]
+This is what a Progress card looks like when the **End** field's label is "Time left": it reads
+"Time left 7:48 PM". Relabel the field (the label box on its row under **Fields**) to **Done**.
+
+![Progress card whose end field is labelled Time left](../../../assets/cards/progress-minutes-left.png)
+:::
+
+## Next
+
+- [Sources](/homestage/reference/sources/): the Card source in full, including the Info layout and an overlay card on a camera stream.
+- [Rules](/homestage/reference/rules/): triggers, hold, rotate and priority.
+- [Home Assistant](/homestage/reference/home-assistant/) and [Map tiles](/homestage/reference/map-tiles/).
+- [Camera pop-up](/homestage/tutorials/03-camera-popup/): a pop-up goes above a delivery card in the rule list.
