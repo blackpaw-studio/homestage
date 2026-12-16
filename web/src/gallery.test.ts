@@ -35,6 +35,39 @@ const withSources = (n: number): RulesSettings =>
 
 const NEW_RULE = { id: null, enabled: true, source_id: 'camera', active_hours: null, mode: 'takeover' } as const;
 
+const NP_ACTIVITY = (entity: string): Activity =>
+  ({ id: null, name: 'Now playing', enabled: true, entity, template: { type: 'now_playing' }, active_when: null });
+
+describe('the Now Playing activity recipe', () => {
+  it('adds one now_playing activity for the player and nothing else', () => {
+    const out = built('now-playing-activity');
+    expect(out.activities).toEqual([NP_ACTIVITY('now_playing.atv_living_room')]);
+    expect(out.sources).toEqual(BASE.sources);
+    expect(out.rules).toEqual(BASE.rules);
+  });
+
+  it('reads a Home Assistant player by its object id', () => {
+    expect(built('now-playing-activity', BASE, { ...INPUTS, player: KITCHEN_SPEAKER }).activities)
+      .toEqual([NP_ACTIVITY('now_playing.ha_kitchen_speaker')]);
+  });
+
+  it('is added for a player once it has its activity, and only that player', () => {
+    const s = { ...BASE, activities: [NP_ACTIVITY('now_playing.atv_living_room')] };
+    expect(recipe('now-playing-activity').added(s, { ...INPUTS, player: LIVING_ROOM })).toBe(true);
+    expect(recipe('now-playing-activity').added(s, { ...INPUTS, player: { device_id: 'bedroom' } })).toBe(false);
+    expect(recipe('now-playing-activity').build(s, INPUTS)).toEqual({ blocked: 'Now Playing activity is already added.' });
+  });
+
+  it('is done when every player has one, and capped by the activities list', () => {
+    const ctx = { players: [LIVING_ROOM, KITCHEN_SPEAKER], haConnected: true };
+    const one = { ...BASE, activities: [NP_ACTIVITY('now_playing.atv_living_room')] };
+    expect(recipe('now-playing-activity').done(one, INPUTS, ctx)).toBe(false);
+    expect(recipe('now-playing-activity').done({ ...one, activities: [...one.activities, NP_ACTIVITY('now_playing.ha_kitchen_speaker')] }, INPUTS, ctx)).toBe(true);
+    expect(blockedReason(withActivities(MAX_ACTIVITIES), recipe('now-playing-activity'), ATV_CTX)).toBe('Activities are full (10). Remove one to add this.');
+    expect(recipe('now-playing-activity').build(BASE, { ...INPUTS, player: null })).toEqual({ blocked: 'Pick a player.' });
+  });
+});
+
 describe('recipe output', () => {
   it('Team games adds a score activity named after the team', () => {
     expect(built('team-games').activities).toEqual([
@@ -443,6 +476,15 @@ describe('helpers', () => {
     expect(initialInputs(withRule, players).player).toEqual({ device_id: 'bedroom' });
     expect(initialInputs(withRule, [LIVING_ROOM]).player).toEqual(LIVING_ROOM);
     expect(initialInputs(BASE, []).player).toBeNull();
+  });
+
+  it('initialInputs, when every player has its rule, defaults to the first player with no Now Playing pill yet', () => {
+    const npRule = (device_id: string): Rule => rule(`NP ${device_id}`, { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null });
+    const players = [LIVING_ROOM, { device_id: 'bedroom' }];
+    const s = { ...BASE, rules: [npRule('living-room'), npRule('bedroom')], activities: [activity('now_playing.atv_living_room', { type: 'now_playing' })] };
+    expect(initialInputs(s, players).player).toEqual({ device_id: 'bedroom' });
+    const both = { ...s, activities: [...(s.activities ?? []), activity('now_playing.atv_bedroom', { type: 'now_playing' })] };
+    expect(initialInputs(both, players).player).toEqual(LIVING_ROOM);
   });
 
   it('predictNewId mirrors the server slug, numbering a collision', () => {

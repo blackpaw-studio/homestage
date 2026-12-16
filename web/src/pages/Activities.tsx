@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Activity, ActivityTemplateType, HaEntity } from '../api';
 import {
-  isBuiltInRain, isBuiltInScore, MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
+  isBuiltInNowPlaying, isBuiltInRain, isBuiltInScore, MAX_ACTIVITIES, MAX_COMPACT_ROTATE_S, MIN_COMPACT_ROTATE_S, TEMPLATE_LABELS, compactRotateOf, validateCompactRotate, activityErrorsFromServer, addActivity, emptyActivity, moveActivity, newRow, removeActivity,
   rowsOf, setTemplateType, toActivityPayload, validateAll,
 } from '../activitiesForm';
 import { countChanges } from '../changes';
@@ -100,7 +100,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
           const entity = known(activity.entity);
           const builtInRain = isBuiltInRain(activity); // the built-in weather source, not Home Assistant
           const builtInScore = isBuiltInScore(activity); // a team on ESPN's scoreboard, not a Home Assistant entity
-          const fixedEntity = activity.template.type === 'alert' || builtInRain || builtInScore; // alerts read the National Weather Service
+          const builtInPlayer = isBuiltInNowPlaying(activity); // a built-in player, picked in the setup gallery
+          const fixedEntity = activity.template.type === 'alert' || builtInRain || builtInScore || builtInPlayer; // alerts read the National Weather Service
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
             <section class="group" key={key} aria-labelledby={`${id}-title`}>
@@ -128,7 +129,8 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
                   <span>
                     <select class="select" id={`${id}-template`} value={activity.template.type}
                       onChange={(e) => replace(i, setTemplateType(activity, e.currentTarget.value as ActivityTemplateType))}>
-                      {TEMPLATE_TYPES.map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t]}</option>)}
+                      {/* Now playing needs a player, which only the gallery picks: it is listed for an activity that already has one. */}
+                      {TEMPLATE_TYPES.filter((t) => t !== 'now_playing' || builtInPlayer).map((t) => <option key={t} value={t}>{TEMPLATE_LABELS[t]}</option>)}
                     </select>
                   </span>
                 </li>
@@ -162,6 +164,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
               <GroupFoot error={own.form ?? own.id ?? own.entity ?? null}>
                 {builtInRain ? 'Reads the forecast for your home location from Open-Meteo, or Pirate Weather if you add a key under Settings.'
                   : builtInScore ? 'Reads live scores from ESPN. The score shows while the game is on, then the final for 30 minutes.'
+                  : builtInPlayer ? 'Shows what the player is playing while it plays or is paused. Add another from the setup gallery.'
                   : fixedEntity ? 'Reads National Weather Service alerts for your home location.'
                   : entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
               </GroupFoot>

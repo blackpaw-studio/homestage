@@ -56,12 +56,14 @@ def headed(renderer: Any, source: Any) -> Any:
 
 def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,
                 clock: Clock | None = None, logos: Logos = NO_LOGOS,
-                rotation: CompactRotation | None = None) -> HeaderedRenderer:
+                rotation: CompactRotation | None = None, templates: frozenset[str] | None = None) -> HeaderedRenderer:
     """`renderer` with the shared header painted over its frames: the clock, and beside it the island of the
     activity `board` selects (none: the clock alone). Every card, Now Playing and stream-overlay renderer goes
     through this, so no layout draws a clock of its own. `clock` times the header's transitions; `logos` serves the
-    teams' logos to a score; `rotation` (one per board, shared by its feeds) picks the compact beside the island."""
-    source = ClockHeader(tz) if board is None else ActivityHeader(tz, board, logos=logos, rotation=rotation)
+    teams' logos to a score; `rotation` (one per board, shared by its feeds) picks the compact beside the island;
+    `templates` limits which activity types it draws (default: all)."""
+    source = (ClockHeader(tz) if board is None
+              else ActivityHeader(tz, board, logos=logos, rotation=rotation, templates=templates))
     return HeaderedRenderer(renderer, source, clock)
 
 

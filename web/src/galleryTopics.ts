@@ -19,6 +19,8 @@ export interface Topic {
   /** Can be added again (another team, another window); never shown as added. */
   readonly repeatable: boolean;
   readonly parts: readonly TopicPart[];
+  /** The lede when only the part behind the switch is left; default: the rule-for-the-camera wording. */
+  readonly lockedLede?: string;
 }
 
 export const TOPICS: readonly Topic[] = [
@@ -40,7 +42,8 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'now-playing', title: 'Now Playing', repeatable: false,
     blurb: 'Show what an Apple TV or Home Assistant player is playing, while it plays.',
-    parts: [{ recipe: 'now-playing' }],
+    parts: [{ recipe: 'now-playing' }, { recipe: 'now-playing-activity', toggle: 'Also show it as a pill over other scenes' }],
+    lockedLede: 'You already have a Now Playing rule. Add a pill that shows what’s playing over other scenes.',
   },
   {
     id: 'golden-hour', title: 'Golden hour', repeatable: false,
@@ -102,8 +105,10 @@ const recipeOf = (part: TopicPart): Recipe => {
 /** What the topic's page offers against these settings. `wantOptional` is the switch's position. */
 export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): TopicPlan {
   const remaining = topic.parts.filter((p) => !recipeOf(p).done(s, inputs, ctx));
-  const required = remaining.filter((p) => p.toggle === undefined);
-  const optional = remaining.filter((p) => p.toggle !== undefined);
+  // A one-off the picked inputs already have (this player's rule, with others still to set up) can't be built again.
+  const open = remaining.filter((p) => recipeOf(p).repeatable || !recipeOf(p).added(s, inputs));
+  const required = open.filter((p) => p.toggle === undefined);
+  const optional = open.filter((p) => p.toggle !== undefined);
   const first = optional[0];
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
@@ -140,8 +145,16 @@ function buildParts(s: RulesSettings, topic: Topic, parts: readonly Recipe[], in
 export function buildTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs, wantOptional: boolean, ctx: GalleryContext): BuildResult {
   const plan = planTopic(s, topic, inputs, wantOptional, ctx);
   if (plan.added) return { blocked: `${topic.title} is already added.` };
+  if (plan.parts.length === 0) return { blocked: 'This player is already set up. Pick another.' };
   return buildParts(s, topic, plan.parts, inputs, ctx);
 }
+
+/** The sentence under the topic's title: its blurb, or, when only the part behind the switch is left, what that part
+ * adds (the rule that plays the camera, unless the topic says otherwise). */
+export const topicLede = (topic: Topic, plan: TopicPlan): string =>
+  plan.toggle?.locked === true
+    ? topic.lockedLede ?? `${topic.title} is already on the header. Add a rule to play the camera when it’s needed.`
+    : topic.blurb;
 
 /** The topic is done for the grid's check: everything it can create exists. */
 export const topicAdded = (s: RulesSettings, topic: Topic, inputs: GalleryInputs, ctx: GalleryContext): boolean =>

@@ -548,6 +548,88 @@
       }
     },
     {
+      "name": "now-playing-activity",
+      "recipe": "now-playing-activity",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Now playing",
+            "enabled": true,
+            "entity": "now_playing.atv_living_room",
+            "template": {
+              "type": "now_playing"
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
       "name": "rain-near",
       "recipe": "rain-near",
       "base": {
@@ -1992,6 +2074,88 @@
       }
     },
     {
+      "name": "now-playing-activity, Home Assistant player",
+      "recipe": "now-playing-activity",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "entity_id": "media_player.kitchen_speaker"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Now playing",
+            "enabled": true,
+            "entity": "now_playing.ha_kitchen_speaker",
+            "template": {
+              "type": "now_playing"
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
       "name": "team-live, second team",
       "recipe": "team-live",
       "base": {
@@ -2577,6 +2741,220 @@
           "attribution": "Example"
         },
         "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic now-playing, activity on",
+      "topic": "now-playing",
+      "camera": true,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "device_id": "living-room"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Now Playing",
+            "enabled": true,
+            "source_id": "now-playing",
+            "trigger": {
+              "type": "now_playing",
+              "device_id": "living-room",
+              "apps": [],
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Now playing",
+            "enabled": true,
+            "entity": "now_playing.atv_living_room",
+            "template": {
+              "type": "now_playing"
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "topic now-playing, Home Assistant player activity",
+      "topic": "now-playing",
+      "camera": true,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "entity_id": "media_player.kitchen_speaker"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Now Playing",
+            "kind": "now_playing",
+            "now_playing": {
+              "entity_id": "media_player.kitchen_speaker"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Now Playing",
+            "enabled": true,
+            "source_id": "now-playing",
+            "trigger": {
+              "type": "now_playing",
+              "entity_id": "media_player.kitchen_speaker",
+              "apps": [],
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "activities": [
+          {
+            "id": null,
+            "name": "Now playing",
+            "enabled": true,
+            "entity": "now_playing.ha_kitchen_speaker",
+            "template": {
+              "type": "now_playing"
+            },
+            "active_when": null
+          }
+        ]
       }
     },
     {

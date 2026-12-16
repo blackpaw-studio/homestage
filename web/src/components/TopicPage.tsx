@@ -6,7 +6,7 @@ import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
 import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { applyPrefill, findSiblings, prefixOf, withoutPrefill } from '../galleryPrefill';
 import { ValueList } from './ValueList';
-import { buildTopic, planTopic, topicBlocked, type Topic } from '../galleryTopics';
+import { buildTopic, planTopic, topicBlocked, topicLede, type Topic } from '../galleryTopics';
 import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
@@ -100,8 +100,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   const problem = reason ?? ('blocked' in built ? built.blocked : null);
   // "Pick a team." is what the empty picker already says; only a real obstacle gets a note.
   const note = problem !== null && (reason !== null || !problem.startsWith('Pick ')) ? problem : null;
-  const ruleOnly = plan.toggle?.locked === true;
-  const lede = ruleOnly ? `${topic.title} is already on the header. Add a rule to play the camera when it’s needed.` : topic.blurb;
+  const lede = topicLede(topic, plan);
 
   const teamPick = (l: SportsLeague, teamId: string | null, team?: { id: string; name: string }) => {
     setLeague(l);
