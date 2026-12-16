@@ -56,8 +56,18 @@ T01_FIRST_RUN: dict[str, Render] = {}
 T02_NOW_PLAYING: dict[str, Render] = {}
 T03_CAMERA: dict[str, Render] = {}
 T04_RULES: dict[str, Render] = {}
-T05_GALLERY_CARDS: dict[str, Render] = {}
-T06_SPORTS: dict[str, Render] = {}
+T05_GALLERY_CARDS: dict[str, Render] = {
+    "delivery-preparing": scene("delivery-prep"),
+    "delivery-on-the-way": scene("delivery-otw"),
+    "delivery-nearby": scene("delivery-near"),
+    "delivery-at-door": scene("delivery-door"),
+    "progress-percent": scene("progress-percent"),
+    "progress-minutes-left": scene("progress-minutes"),
+    "progress-finished": scene("progress-finished"),
+}
+T06_SPORTS: dict[str, Render] = {
+    "scorebug": header_pair_scene("header-pair-score+text-914-clock"),
+}
 T07_WEATHER: dict[str, Render] = {}
 T08_PLAY_NOW: dict[str, Render] = {}
 
