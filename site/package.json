@@ -1,0 +1,23 @@
+{
+  "name": "homestage-docs",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "gen": "node scripts/sync-content.mjs && cd .. && uv run --frozen python site/scripts/gen_config_schema.py --out site/src/generated/config-schema.md",
+    "predev": "npm run gen",
+    "dev": "astro dev",
+    "prebuild": "npm run gen",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.2",
+    "starlight-links-validator": "0.27.2"
+  }
+}
