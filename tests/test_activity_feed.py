@@ -253,3 +253,49 @@ async def test_a_transition_repaints_at_the_burst_rate_for_its_400_ms_and_then_s
     settled = renderer.repaints
     await rig.clock.advance(5)
     assert renderer.repaints == settled and len(rig.inner.calls) == 1
+
+
+# ---- the now playing activity: the bar moves, so the header repaints ----------------------------------------------
+
+NP_ENTITY = "now_playing.atv_den"
+
+
+def np_activity() -> Activity:
+    return Activity(id="np", name="Now playing", enabled=True, entity=NP_ENTITY, template={"type": "now_playing"})
+
+
+def np_player(state: str) -> "EntityData":
+    return ent(state, title="Blue in Green", artist="Miles Davis", position=0.0, duration=3600.0, updated_at=START,
+               artwork_hash=None, artwork=None, icon=None)
+
+
+async def np_feed(state: str):
+    """A header-only stream (no clock digits to roll over) with the now playing activity on show."""
+    clock, ha = FakeClock(START), FakeHa()
+    ha.data = {**ha.data, NP_ENTITY: np_player(state)}
+    rig = Rig(clock, ha, [np_activity()])
+    renderer = Counting(TransparentOverlay(), ActivityHeader(TZ, rig.board, clock=False), clock)
+    feed = HeaderFeed(renderer, clock)
+    await feed.start()
+    await clock.advance(2)  # the island's own transition is over
+    return clock, renderer, feed
+
+
+async def test_a_playing_item_repaints_the_header_as_its_bar_moves():
+    clock, renderer, feed = await np_feed("playing")
+    try:
+        settled = renderer.repaints
+        await clock.advance(60)  # a step of the bar is a few seconds on an hour-long item
+        assert renderer.repaints - settled >= 5
+    finally:
+        await feed.stop()
+
+
+async def test_a_paused_item_costs_no_repaints():
+    clock, renderer, feed = await np_feed("paused")
+    try:
+        settled = renderer.repaints
+        await clock.advance(120)
+        assert renderer.repaints - settled == 2  # the two minutes that turned, and nothing for the bar
+    finally:
+        await feed.stop()
