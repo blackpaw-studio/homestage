@@ -71,10 +71,9 @@ A built-in team can only be used with this trigger. A **Sensor** rule on `sports
 
 While your team's game is live, the score shows beside the clock: each team's crest and its score, with a live dot between them. When the team has no game, the header is just the clock.
 
-![A scorebug beside the clock: two crests, 3 and 2, a live dot, and a second activity as a small pill](../../../assets/cards/scorebug.png)
+![The clock, then the scorebug with two crests, the scores 3 and 2 and a live dot, then a small pill with a garage-door icon reading Open](../../../assets/cards/scorebug.png)
 
-This render uses invented crests and scores, with a garage door reading **Open** as the second
-activity. With the clock hidden, the island has room for the team abbreviations as well. Crest images
+This render uses invented crests and scores. The pill on the right, a garage-door icon and **Open**, is a second activity (a text activity), which shows beside the score as the next one in priority. With the clock hidden, the island has room for the team abbreviations as well. Crest images
 load from `a.espncdn.com`, the one host a score activity may fetch logos from by default (see `logo_hosts` in
 the [Configuration](/homestage/reference/configuration/) reference).
 

@@ -21,7 +21,7 @@ preview.
   - an order **status** sensor whose state is a status code such as `out_for_delivery`;
   - an **arrival time** sensor whose state is a timestamp with an offset, or whose `device_class` is `timestamp`;
   - optionally a restaurant sensor and a PIN sensor;
-  - optionally a **courier location**: any entity with `latitude` and `longitude` attributes, such as a `device_tracker`, a `person` or a `zone`.
+  - optionally a **courier location**: any entity with `latitude` and `longitude` attributes, such as a `device_tracker`, a `person` or a `zone`. The gallery's **Courier location** picker only offers `device_tracker` entities; to follow a `person` or a `zone`, set it afterwards under **Follow** in the source's **Map** group.
 - For **Progress**:
   - a **status** sensor that says when the job is running;
   - an **end** sensor, as a timestamp with an offset (or `device_class: timestamp`) or as a number of minutes left;
@@ -50,7 +50,10 @@ template:
         unique_id: dinner_arrival
         device_class: timestamp
         state: "{{ now() + timedelta(minutes=states('sensor.dinner_minutes') | int(0)) }}"
+        availability: "{{ states('sensor.dinner_minutes') | is_number }}"
 ```
+
+The `availability` line keeps the sensor `unavailable` while `sensor.dinner_minutes` has no number, so the card shows no arrival time instead of a made-up one.
 
 A washer that only reports minutes left needs nothing: point the Progress **End** at the sensor, as
 long as its unit is `min` or it has none.
@@ -103,9 +106,19 @@ phases are `preparing`, `on_the_way`, `nearby` and `at_door`:
 ```json
 "delivery": {
   "roles": { "status": 0, "eta": 1, "origin": 2, "pin": 3 },
-  "status_phases": { "driver_assigned": "preparing", "on_route": "on_the_way" }
+  "status_phases": {
+    "in_the_works": "preparing", "confirmed": "preparing", "heading_to_store": "preparing",
+    "picking_up_order": "preparing", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
+    "dropoff_arrived": "at_door",
+    "driver_assigned": "preparing", "on_route": "on_the_way"
+  }
 }
 ```
+
+The first seven entries are the gallery's defaults; the last two are the new codes, added alongside
+them. A status you add here only changes the phase. The rule still plays the card only in the states
+listed under **Matches when it’s**, so also add `driver_assigned` and `on_route` to those chips on the
+rule (see below).
 
 ## Review the card and its rule
 
@@ -147,7 +160,7 @@ group maps **End**, **Start** and **Percent**, followed by up to three **Details
 
 - **End** gives the headline: the end field's label, then the time. The card reads "label time", so label that field **Done** or **Ends**, not "Time left". The gallery labels it **Ends**.
 - **Start** or **Percent** adds a bar. With both, the percent decides the bar's length.
-- A **Detail** is one more line under the time: the first in white, the rest in grey. A detail whose value is `unknown`, `unavailable` or empty is dropped.
+- The **Details** share one line under the time: the first in white, the rest in grey. A detail whose value is `unknown`, `unavailable` or empty is dropped.
 - When the end passes, the bar fills and the time left reads **Done**.
 - If **End** has no usable value (a time with no offset, minutes in another unit), the card falls back to the plain **Info** layout.
 - A **Backdrop** camera or image sits behind the card. A camera's snapshot is refreshed from Home Assistant every few seconds, and the card shows when it was taken.
