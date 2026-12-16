@@ -285,7 +285,26 @@ describe('Find: checking an IP address', () => {
     expect(s.ipError).toBeNull();
   });
 
-  it('a failed check ends the busy state', () => {
-    expect(run(checking(), { type: 'failed', code: 'network' }).ipCheck).toBeNull();
+  it('a failed check ends the busy state and shows the error', () => {
+    const s = run(checking(), { type: 'ipCheckFailed', token: 1, code: 'network' });
+    expect(s.ipCheck).toBeNull();
+    expect(s.error).not.toBeNull();
+  });
+
+  it('an error after the field changed is dropped', () => {
+    const s = run(checking(), { type: 'ipChanged', text: '192.0.2.5' }, { type: 'ipCheckFailed', token: 1, code: 'network' });
+    expect(s.error).toBeNull();
+  });
+
+  it('an error after going back is dropped', () => {
+    const s = run(checking(), { type: 'back' }, { type: 'ipCheckFailed', token: 1, code: 'network' });
+    expect(s.error).toBeNull();
+  });
+
+  it('searching the network again abandons the check, so its late answer cannot cut the scan short', () => {
+    const s = run(checking(), { type: 'scanStarted' }, { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: LIVING });
+    expect(s.find).toBe('scanning');
+    expect(s.ipCheck).toBeNull();
+    expect(s.receivers).toEqual([]);
   });
 });

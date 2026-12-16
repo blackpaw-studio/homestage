@@ -55,6 +55,7 @@ export type WizardAction =
   | { readonly type: 'enterIp' }
   | { readonly type: 'ipChanged'; readonly text: string }
   | { readonly type: 'ipCheckStarted'; readonly token: number }
+  | { readonly type: 'ipCheckFailed'; readonly token: number; readonly code: string }
   | { readonly type: 'ipChecked'; readonly token: number; readonly ip: string; readonly found: FoundReceiver | null }
   | { readonly type: 'toPair' }
   | { readonly type: 'repairFound'; readonly found: FoundReceiver }
@@ -140,7 +141,6 @@ const START_OVER = new Set(['test_failed', 'save_failed']);
 
 function failed(s: WizardState, code: string): WizardState {
   const error = errorCopy(code, selectedReceiver(s)?.name ?? s.known?.name ?? 'your HomeView');
-  if (s.ipCheck !== null) return failed({ ...s, ipCheck: null }, code);
   if (code === 'pin_mismatch') return { ...s, pair: 'wrong', error: null };
   if (PIN_GONE.has(code)) return { ...s, step: 'pair', pair: 'expired', sessionId: null, pin: '', error: null };
   if (START_OVER.has(code)) return { ...s, step: 'pair', pair: 'ready', sessionId: null, pin: '', error };
@@ -150,12 +150,13 @@ function failed(s: WizardState, code: string): WizardState {
 
 export function reduce(s: WizardState, a: WizardAction): WizardState {
   switch (a.type) {
-    case 'scanStarted': return { ...s, find: 'scanning', error: null };
+    case 'scanStarted': return { ...s, find: 'scanning', error: null, ipCheck: null };
     case 'scanned': return scanned(s, a.receivers);
     case 'select': return { ...s, selected: a.id };
     case 'enterIp': return { ...s, find: 'ip', ipError: null, findNotice: null };
     case 'ipChanged': return { ...s, ipText: a.text, ipError: null, ipCheck: null };
     case 'ipCheckStarted': return s.ipCheck === null ? { ...s, ipCheck: a.token, ipError: null } : s;
+    case 'ipCheckFailed': return s.ipCheck === a.token ? failed({ ...s, ipCheck: null }, a.code) : s;
     case 'ipChecked':
       if (s.ipCheck !== a.token) return s; // the field changed or the user left: this answer is stale
       return a.found

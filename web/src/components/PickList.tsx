@@ -101,11 +101,13 @@ export function IpForm({ label, value, error, busy, busyText, onChange, onCheck 
         <input class="input" id="wz-ip" type="text" inputMode="decimal" autocomplete="off" spellcheck={false}
           value={value} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'wz-ip-msg' : undefined}
           onInput={(e) => onChange(e.currentTarget.value)} />
-        <Button type="submit" label={busy && busyText ? 'Checking…' : 'Check'} busy={busy} disabled={!value.trim()} />
+        <Button type="submit" label={busy && busyText !== undefined ? 'Checking…' : 'Check'} busy={busy} disabled={!value.trim()} />
       </div>
-      <div class="checking" role="status" aria-live="polite">
-        {busy && busyText ? <><span class="spin" aria-hidden="true" /><span>{busyText}</span></> : null}
-      </div>
+      {busyText === undefined ? null : (
+        <div class="checking" role="status" aria-live="polite">
+          {busy ? <><span class="spin" aria-hidden="true" /><span>{busyText}</span></> : null}
+        </div>
+      )}
       {error ? <p class="field__msg error" id="wz-ip-msg">{Icon.alert()}<span>{error}</span></p> : null}
     </form>
   );

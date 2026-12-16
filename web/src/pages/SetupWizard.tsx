@@ -81,7 +81,7 @@ export function SetupWizard({ api, mode, receiver, go, onChanged }: SetupWizardP
       try {
         dispatch({ type: 'ipChecked', token, ip, found: await api.scanReceiver(ip) });
       } catch (e) {
-        if (token === ipTokens.current) fail(e); // a newer check owns the screen now
+        dispatch({ type: 'ipCheckFailed', token, code: codeOf(e) });
       }
     },
     showCode: () => act(async () => {
