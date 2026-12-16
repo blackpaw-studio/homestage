@@ -926,6 +926,11 @@ def test_a_clock_off_source_keeps_its_choice_through_validation_and_a_default_st
     assert [x.clock for x in s.sources] == [False, True]
 
 
+def test_a_bottom_header_source_keeps_its_choice_through_validation_and_a_default_stays_top():
+    s = check(raw(sources=[{**source("camera"), "header_position": "bottom"}, source(None, name="Nursery", url=SKY_URL)]))
+    assert [x.header_position for x in s.sources] == ["bottom", "top"]
+
+
 # ---- weather alerts seeding flag ----------------------------------------------------------
 
 

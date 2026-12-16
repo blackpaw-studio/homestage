@@ -521,7 +521,7 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
         if not crop_errors:
             sources.append(StreamSource(id=sid, name=src.name, url=src.url, camera_entity=src.camera_entity,
                                         crop=_crop_from_patch(src.crop), overlay=src.overlay,
-                                        clock=src.clock))
+                                        clock=src.clock, header_position=src.header_position))
     return sources
 
 

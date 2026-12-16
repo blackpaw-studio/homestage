@@ -1326,3 +1326,19 @@ async def test_a_valid_built_in_team_saves_and_is_never_subscribed_from_home_ass
     resp = await put(client, body(0, activities=[team_activity("sports.nba_18")]))
     assert resp.status == 200
     assert all("sports.nba_18" not in entities for entities in env.ha.entity_sets)
+
+
+async def test_a_bottom_header_position_round_trips_on_a_stream_source_and_top_is_omitted(client, env):
+    resp = await put(client, body(0, sources=[{**harbor(), "header_position": "bottom"}]))
+    assert resp.status == 200
+    assert (await resp.json())["settings"]["sources"][0]["header_position"] == "bottom"
+    resp = await put(client, body(1, sources=[{**harbor(), "header_position": "top"}]))
+    assert resp.status == 200
+    assert "header_position" not in (await resp.json())["settings"]["sources"][0]
+
+
+async def test_a_bottom_header_position_on_a_card_source_is_422_at_its_field(client, env):
+    card = {**CARD_SOURCE, "header_position": "bottom"}
+    resp = await put(client, body(0, sources=[harbor(), card]))
+    assert resp.status == 422
+    assert "sources.1.header_position" in (await resp.json())["fields"]
