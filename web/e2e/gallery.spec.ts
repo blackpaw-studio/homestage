@@ -9,10 +9,13 @@ test.use({ baseURL: ORIGIN });
 test.describe.configure({ mode: 'serial' });
 
 interface Settings {
-  sources: Array<{ id: string; kind?: string; camera_entity?: string; now_playing?: { device_id: string } }>;
+  sources: Array<{ id: string; name?: string; kind?: string; camera_entity?: string; now_playing?: { device_id: string }; card?: Record<string, unknown> }>;
   rules: Array<{
-    id: string; name: string; source_id: string;
-    trigger: { type: string; team?: string; device_id?: string; entity_id?: string; event_types?: string[] | null; show_for_s?: number };
+    id: string; name: string; source_id: string; mode?: string;
+    trigger: {
+      type: string; team?: string; device_id?: string; entity_id?: string; event_types?: string[] | null; show_for_s?: number;
+      match?: { any_of?: string[] }; hold_after_min?: number;
+    };
   }>;
   activities?: Array<{ id: string; name: string; entity: string }>;
   [key: string]: unknown;
@@ -189,4 +192,93 @@ test('an HA event rule can be edited: pick its event types and change how long i
   expect(saved().rules.find((r) => r.id === id)?.trigger).toMatchObject({ event_types: ['person'], show_for_s: 45 });
   await page.goto('/#/rules');
   await expect(page.getByText('Front door smart detection: person, 45 s')).toBeVisible();
+});
+
+/** The entity picker labelled `label` on a topic page: its name carries the pick. */
+const picker = (page: Page, label: string) => sheet(page).getByRole('button', { name: new RegExp(`^${label} `) });
+
+test('Delivery prefills its roles from the status entity, keeps a hand pick, and adds a card with a takeover rule', async ({ page }) => {
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Add from gallery' }).click();
+  await tile(page, 'Delivery').click();
+  await expect(add(page)).toBeDisabled();
+  await pickEntity(page, 'Order status', 'food order', /Food order status/);
+  await expect(picker(page, 'Arrives')).toHaveAccessibleName(/Food ETA/);
+  await expect(picker(page, 'From')).toHaveAccessibleName(/Food restaurant/);
+  await expect(picker(page, 'PIN')).toHaveAccessibleName(/Food dropoff PIN/);
+  await expect(picker(page, 'Courier location')).toHaveAccessibleName(/Food courier/);
+  await expect(picker(page, 'Courier photo')).toHaveAccessibleName(/Food courier photo/);
+  await expect(sheet(page).getByRole('heading', { name: 'Optional' })).toBeVisible();
+  const states = sheet(page).getByRole('group', { name: 'States' });
+  await expect(states.getByRole('button', { name: /^Remove / })).toHaveCount(4);
+
+  // A hand pick survives a new status entity; what the old one prefilled gives way to the new one's siblings.
+  await pickEntity(page, 'PIN', 'delivery pin', /Delivery PIN/);
+  await pickEntity(page, 'Order status', 'delivery status', /Delivery status/);
+  await expect(picker(page, 'Courier location')).toHaveAccessibleName(/Delivery courier/);
+  await expect(picker(page, 'Arrives')).toHaveAccessibleName(/^Arrives Pick an arrival time sensor/);
+  await pickEntity(page, 'Order status', 'food order', /Food order status/);
+  await expect(picker(page, 'Arrives')).toHaveAccessibleName(/Food ETA/);
+  await expect(picker(page, 'Courier location')).toHaveAccessibleName(/Food courier/);
+  await expect(picker(page, 'PIN')).toHaveAccessibleName(/Delivery PIN/);
+  await add(page).click();
+  await expect(sheet(page)).toHaveAccessibleName('Add from gallery');
+
+  const s = saved();
+  const source = s.sources.find((x) => x.kind === 'card' && x.name === 'Food');
+  expect(source?.card).toMatchObject({
+    title: 'Food', layout: 'delivery', image_entity: 'image.food_courier_photo', map: { tracker_entity: 'device_tracker.food_courier' },
+    delivery: { roles: { status: 0, eta: 1, origin: 2, pin: 3 } },
+  });
+  expect((source?.card?.fields as Array<{ entity_id: string }>).map((f) => f.entity_id))
+    .toEqual(['sensor.food_order_status', 'sensor.food_eta', 'sensor.food_restaurant', 'sensor.delivery_pin']);
+  const at = s.rules.findIndex((r) => r.source_id === source?.id);
+  expect(s.rules.slice(0, at).every((r) => r.trigger.type === 'ha_event')).toBe(true);
+  expect(s.rules[at]).toMatchObject({
+    trigger: { type: 'ha_state', entity_id: 'sensor.food_order_status', hold_after_min: 5,
+      match: { any_of: ['picking_up_order', 'out_for_delivery', 'arriving_soon', 'dropoff_arrived'] } },
+  });
+  expect(s.rules[at]?.mode ?? 'takeover').toBe('takeover');
+});
+
+test('Progress prefills its roles and adds a card with a rotating rule at the end of the list', async ({ page }) => {
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Add from gallery' }).click();
+  await tile(page, 'Progress').click();
+  await pickEntity(page, 'Status', 'printer print status', /Printer print status/);
+  await expect(picker(page, 'Ends')).toHaveAccessibleName(/Printer end time/);
+  await expect(picker(page, 'Started')).toHaveAccessibleName(/Printer start time/);
+  await expect(picker(page, 'Progress')).toHaveAccessibleName(/Printer print progress/);
+  await expect(picker(page, 'Detail 1')).toHaveAccessibleName(/Printer task name/);
+  await expect(picker(page, 'Detail 2')).toHaveAccessibleName(/Printer current stage/);
+  await expect(picker(page, 'Backdrop')).toHaveAccessibleName(/Printer camera/);
+  await sheet(page).getByRole('button', { name: 'Clear Detail 2' }).click();
+  await expect(picker(page, 'Detail 2')).toHaveAccessibleName(/^Detail 2 Pick a detail/);
+  await add(page).click();
+  await expect(sheet(page)).toHaveAccessibleName('Add from gallery');
+
+  const s = saved();
+  const source = s.sources.find((x) => x.kind === 'card' && x.name === 'Printer');
+  expect(source?.card).toMatchObject({
+    title: 'Printer', layout: 'progress', image_entity: 'camera.printer_camera',
+    progress: { end: 0, start: 1, percent: 2, details: [3] },
+  });
+  expect(s.rules.at(-1)).toMatchObject({
+    source_id: source?.id, mode: 'rotate',
+    trigger: { type: 'ha_state', entity_id: 'sensor.printer_print_status', match: { any_of: ['prepare', 'running', 'pause', 'printing', 'run'] } },
+  });
+});
+
+test('the rule editor shows the delivery rule’s states as chips and saves an edit to them', async ({ page }) => {
+  const rule = saved().rules.find((r) => r.trigger.entity_id === 'sensor.food_order_status');
+  expect(rule).toBeTruthy();
+  await page.goto(`/#/rules/${rule?.id ?? ''}`);
+  await expect(page.getByRole('radio', { name: 'One of' })).toBeChecked();
+  const states = page.getByRole('group', { name: 'States' });
+  await expect(states.getByRole('button', { name: /^Remove / })).toHaveCount(4);
+  await states.getByRole('button', { name: 'Remove picking_up_order' }).click();
+  await page.getByRole('button', { name: 'Save rule' }).click();
+  await expect(page.getByText(/Saved/)).toBeVisible();
+  expect(saved().rules.find((r) => r.id === rule?.id)?.trigger.match)
+    .toEqual({ any_of: ['out_for_delivery', 'arriving_soon', 'dropoff_arrived'] });
 });

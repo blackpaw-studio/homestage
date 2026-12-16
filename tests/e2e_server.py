@@ -219,6 +219,9 @@ class FakeGrabber:
         return Snapshot(self._jpeg, FRAME_SIZE)  # type: ignore[arg-type]
 
 
+FOOD_ORDER_STATES = ("in_the_works", "confirmed", "picking_up_order", "out_for_delivery", "arriving_soon",
+                     "dropoff_arrived", "delivered")
+
 # A canned Home Assistant: the entity picker searches these, and rules read their states.
 ENTITIES = (
     Entity("binary_sensor.nursery_room_noise", "Nursery room noise", "off"),
@@ -235,9 +238,26 @@ ENTITIES = (
            ("event_type", "event_types"), ("motion", "person", "vehicle")),
     Entity("device_tracker.delivery_courier", "Delivery courier", "not_home",
            ("courier_name", "friendly_name", "latitude", "longitude")),
+    # The gallery's Delivery and Progress topics: a food order and a 3D printer whose entities share a prefix.
+    Entity("sensor.food_order_status", "Food order status", "out_for_delivery", ("options",), None, FOOD_ORDER_STATES),
+    Entity("sensor.food_eta", "Food ETA", "2026-12-06T12:25:00-05:00"),
+    Entity("sensor.food_restaurant", "Food restaurant", "Corner Noodle Bar"),
+    Entity("sensor.food_dropoff_pin", "Food dropoff PIN", "3906"),
+    Entity("device_tracker.food_courier", "Food courier", "not_home", ("latitude", "longitude")),
+    Entity("image.food_courier_photo", "Food courier photo", "2026-12-06T11:50:00+00:00"),
+    Entity("sensor.printer_print_status", "Printer print status", "running"),
+    Entity("sensor.printer_end_time", "Printer end time", "2026-12-06T13:10:00-05:00"),
+    Entity("sensor.printer_start_time", "Printer start time", "2026-12-06T10:40:00-05:00"),
+    Entity("sensor.printer_print_progress", "Printer print progress", "62"),
+    Entity("sensor.printer_task_name", "Printer task name", "Gear housing"),
+    Entity("sensor.printer_current_stage", "Printer current stage", "Printing"),
+    Entity("camera.printer_camera", "Printer camera", "idle"),
 )
 ATTRIBUTES = {"device_tracker.delivery_courier": {"latitude": 41.013836, "longitude": -122.39,
-                                                  "courier_name": "Marco"}}
+                                                  "courier_name": "Marco"},
+              "sensor.food_order_status": {"options": list(FOOD_ORDER_STATES)},
+              "device_tracker.food_courier": {"latitude": 41.013836, "longitude": -122.39},
+              "sensor.printer_print_progress": {"unit_of_measurement": "%"}}
 HA_PLAYER = "media_player.kitchen_speaker"
 HA_PLAYER_ENTITY = Entity(HA_PLAYER, "Kitchen Speaker", "playing")
 HA_PLAYER_ATTRIBUTES = {
