@@ -21,7 +21,6 @@ test('Add Apple TV, find by IP: Check shows progress while the address is probed
   await expect(checking).toBeDisabled();
   await expect(checking).toHaveAttribute('aria-busy', 'true');
   await expect(page.getByRole('status').filter({ hasText: 'Checking 192.0.2.99…' })).toBeVisible();
-  if (process.env.ATV_SHOT) await page.screenshot({ path: process.env.ATV_SHOT });
   await page.getByLabel('Apple TV’s IP address').press('Enter');
   expect(probes).toBe(1);
 
