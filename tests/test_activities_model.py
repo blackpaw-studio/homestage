@@ -175,3 +175,42 @@ def test_a_sports_rule_trigger_with_a_bad_team_errors_at_its_path():
 
     got = errors(raw(rules=[rule("golden-hour", trigger={"type": "sports", "team": "sports.xfl_1"})]))
     assert "rules.0.trigger.team" in got, got
+
+
+# ---- the built-in now playing source (now_playing.atv_<slug>, now_playing.ha_<player>) ---------------------------
+
+NP_ACTIVITY = {"id": None, "name": "Now playing", "enabled": True, "entity": "now_playing.atv_living_room",
+               "template": {"type": "now_playing"}, "active_when": None}
+
+
+def test_a_now_playing_activity_round_trips_and_is_never_subscribed_from_home_assistant():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(with_activities(NP_ACTIVITY))
+    assert s.activities[0].template.type == "now_playing"
+    assert to_dict(s)["activities"][0]["template"] == {"type": "now_playing"}
+    assert check(to_file_dict(s), current=None).activities == s.activities
+    assert "now_playing.atv_living_room" not in s.ha_entities()
+
+
+@pytest.mark.parametrize("entity", ["now_playing.ha_kitchen_sonos", "now_playing.atv_2"])
+def test_a_now_playing_activity_may_read_either_kind_of_player(entity):
+    assert check(with_activities({**NP_ACTIVITY, "entity": entity})).activities[0].entity == entity
+
+
+@pytest.mark.parametrize("entity", ["sensor.music", "now_playing.living_room", "now_playing.atv_"])
+def test_a_now_playing_activity_must_read_a_built_in_player(entity):
+    got = errors(with_activities({**NP_ACTIVITY, "entity": entity}))
+    assert any("now_playing.atv_" in message for message in got.values()), got
+
+
+def test_only_the_now_playing_template_reads_the_now_playing_domain():
+    got = errors(with_activities({**GARAGE, "entity": "now_playing.atv_living_room"}))
+    assert any("now_playing" in message for message in got.values()), got
+
+
+def test_an_ha_state_condition_on_a_now_playing_player_may_name_a_built_in_player_only():
+    ok = {**NP_ACTIVITY, "active_when": {**HA_TRIGGER, "entity_id": "now_playing.atv_living_room"}}
+    assert check(with_activities(ok)).activities[0].active_when.entity_id == "now_playing.atv_living_room"
+    bad = {**NP_ACTIVITY, "active_when": {**HA_TRIGGER, "entity_id": "now_playing.nope"}}
+    assert errors(with_activities(bad))

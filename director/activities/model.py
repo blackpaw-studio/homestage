@@ -23,6 +23,7 @@ from director.rules import (
     _Model,
     trigger_to_dict,
 )
+from director.now_playing_ids import NOW_PLAYING_DOMAIN, NOW_PLAYING_FORM, parse_now_playing_id
 from director.sports.ids import SPORTS_DOMAIN, SPORTS_FORM, parse_sports_id
 
 DEFAULT_RAIN_ATTRIBUTE = "forecast"
@@ -34,7 +35,8 @@ ATTRIBUTE_PREFIX = "attribute:"
 # NWS alerts: the virtual entity the poller serves. Its domain is reserved; Home Assistant is never asked for it.
 NWS_ALERTS = "nws.alerts"
 # The built-in sports scores: one virtual entity per team, `sports.<league>_<ESPN team id>`.
-VIRTUAL_DOMAINS = frozenset({"nws", SPORTS_DOMAIN})
+# The built-in Now Playing players: `now_playing.atv_<id>` and `now_playing.ha_<player>`, served by the hub.
+VIRTUAL_DOMAINS = frozenset({"nws", SPORTS_DOMAIN, NOW_PLAYING_DOMAIN})
 # The built-in rain nowcast. Home Assistant has real `weather.*` entities, so it is reserved by exact id, not domain.
 WEATHER_RAIN = "weather.rain"
 VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})
@@ -73,8 +75,15 @@ class AlertTemplate(_Model):
     min_severity: Severity = "Moderate"
 
 
-Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate, AlertTemplate], Field(discriminator="type")]
-TEMPLATE_TYPES = ("rain", "text", "score", "alert")
+class NowPlayingTemplate(_Model):
+    """What a player is playing: artwork, title, artist or series, and a progress bar when the length is known."""
+
+    type: Literal["now_playing"]
+
+
+Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate, AlertTemplate, NowPlayingTemplate],
+                     Field(discriminator="type")]
+TEMPLATE_TYPES = ("rain", "text", "score", "alert", "now_playing")
 
 
 class _ActivityFields(_Model):
@@ -105,6 +114,18 @@ class _ActivityFields(_Model):
         return self
 
     @model_validator(mode="after")
+    def _now_playing_reads_a_built_in_player(self) -> "_ActivityFields":
+        """The `now_playing` domain is the hub's: only its template reads it, and it reads nothing else."""
+        if self.template.type == "now_playing" and parse_now_playing_id(self.entity) is None:
+            raise ValueError(NOW_PLAYING_FORM)
+        if self.template.type != "now_playing" and _is_now_playing(self.entity):
+            raise ValueError("the now_playing domain is read by the now_playing template")
+        if self.active_when is not None and _is_now_playing(self.active_when.entity_id):
+            if parse_now_playing_id(self.active_when.entity_id) is None:
+                raise ValueError(NOW_PLAYING_FORM)
+        return self
+
+    @model_validator(mode="after")
     def _alert_reads_nws(self) -> "_ActivityFields":
         if self.template.type == "alert" and self.entity != NWS_ALERTS:
             raise ValueError(f"an alert activity reads {NWS_ALERTS}")
@@ -113,6 +134,10 @@ class _ActivityFields(_Model):
 
 def _is_sports(entity_id: str) -> bool:
     return entity_id.partition(".")[0] == SPORTS_DOMAIN
+
+
+def _is_now_playing(entity_id: str) -> bool:
+    return entity_id.partition(".")[0] == NOW_PLAYING_DOMAIN
 
 
 class ActivityPatch(_ActivityFields):
