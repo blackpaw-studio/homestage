@@ -7,6 +7,9 @@ The pin is what "unchanged" means for a lone island: regenerating it needs the o
 
     uv run --frozen python scripts/header-pin.py --bottom --out <file>   # the bottom-position pin, plus <file>.png
     uv run --frozen python scripts/header-pin.py --bottom --write        # write tests/fixtures/header/bottom-pin.json
+
+    uv run --frozen python scripts/header-pin.py --now-playing --out <file>   # the Now Playing island pin, plus pngs
+    uv run --frozen python scripts/header-pin.py --now-playing --write        # write tests/fixtures/header/np-island-pin.json
 """
 
 from __future__ import annotations
@@ -20,7 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tests.header_pin import BOTTOM_PIN_PATH, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, static_pins, trace_pins  # noqa: E402
+from tests.header_pin import (  # noqa: E402
+    BOTTOM_PIN_PATH, NP_PIN_PATH, NP_STATES, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, np_frame, np_pins,
+    static_pins, trace_pins,
+)
 
 
 def write_bottom(out: Path | None, write: bool) -> int:
@@ -35,13 +41,29 @@ def write_bottom(out: Path | None, write: bool) -> int:
     return 0
 
 
+def write_now_playing(out: Path | None, write: bool) -> int:
+    path = NP_PIN_PATH if write else out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"static": np_pins()}, indent=1, sort_keys=True) + "\n")
+    print(path)
+    if not write:  # pictures to look at before anyone signs the pin off
+        for state in NP_STATES:
+            png = path.with_name(f"{path.stem}-{state}.png")
+            np_frame(state).save(png)
+            print(png)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="write the digests to this file")
     target.add_argument("--write", action="store_true", help="overwrite the pinned digests")
     parser.add_argument("--bottom", action="store_true", help="pin the bottom-position header instead")
+    parser.add_argument("--now-playing", action="store_true", help="pin the Now Playing island instead")
     args = parser.parse_args(argv)
+    if args.now_playing:
+        return write_now_playing(args.out, args.write)
     if args.bottom:
         return write_bottom(args.out, args.write)
     pin = {"static": static_pins(), "trace": asyncio.run(trace_pins())}
