@@ -1,0 +1,14 @@
+---
+title: AirPlay service record
+description: The shape of device.airplay_service for a HomeView on another subnet.
+sidebar:
+  order: 10
+---
+
+import { Code } from '@astrojs/starlight/components';
+import yaml from '../../../../../docs/homeview-airplay-service.yaml?raw';
+
+Set `device.airplay_service` when the HomeView is on another subnet and ignores mDNS (see
+[Managing the receiver from the config file](/homestage/reference/receiver-from-config/)). This is the shape:
+
+<Code lang="yaml" code={yaml} />

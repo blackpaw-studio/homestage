@@ -1,0 +1,90 @@
+---
+title: Overview
+description: What HomeStage does, with screenshots.
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import img_hero_png from '@readme-images/hero.png';
+import img_cards_delivery_png from '@readme-images/cards-delivery.png';
+import img_cards_more_png from '@readme-images/cards-more.png';
+import img_ui_dashboard_png from '@readme-images/ui-dashboard.png';
+import img_ui_gallery_png from '@readme-images/ui-gallery.png';
+import img_ui_rules_png from '@readme-images/ui-rules.png';
+import img_ui_card_source_png from '@readme-images/ui-card-source.png';
+import img_ui_setup_png from '@readme-images/ui-setup.png';
+
+**An ambient director for Apple HomeView.** Rules you set decide what the HomeView shows over
+AirPlay: a camera stream at sunset, a delivery tracker while dinner is on its way, what the Apple TV
+is playing. When no rule matches, HomeStage stops, and the HomeView's own face comes back.
+
+:::caution[Alpha software (0.x)]
+Expect breaking changes to settings and APIs between releases.
+It relies on a [patched pyatv](/homestage/project/development/), because stock pyatv can't drive a HomeView. It is
+a personal project with no support guarantees. Issues and pull requests are welcome.
+:::
+
+<Image src={img_hero_png} alt="Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a laundry progress card with its end time" />
+
+## What it does
+
+- **Plays camera streams.** It plays HLS or RTSP, or a Home Assistant `camera.*` entity, either
+  copied as-is or re-encoded to a square crop of your choice for the HomeView's 1088 × 1088 screen.
+  A stream can carry a frosted progress panel and the clock over the live video, for watching a
+  print job or anything with an end time.
+- **Draws info cards from Home Assistant.** An info card shows entity states and attributes, with
+  an optional picture and an optional map of anything that has a location. The delivery layout was
+  built for food-delivery orders. It follows the order through its phases, shows the courier on a
+  live map, counts down the ETA and puts the door PIN up large. The progress layout tracks a
+  washer, an oven or a print job with its end time and a bar, optionally over a camera snapshot.
+- **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
+  artwork, title, series and episode, an app icon and progress.
+- **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state, what the
+  Apple TV or a Home Assistant media player is playing, weather alerts and rain, a team's live game,
+  or a Home Assistant event such as a doorbell press. They run in priority order, and the top rule that matches plays.
+- **Comes with a web UI.** It has a setup wizard that pairs the HomeView, a dashboard with Play now
+  and Skip today, editors for rules and sources, and a card preview that can replay a past
+  activation from Home Assistant history.
+
+**Tested device:** Apple HomeView `HomeAccessory17,1`, OS 27.2. Other AirPlay receivers are
+untested, and the sender is tuned to the HomeView's behaviour.
+
+## Screenshots
+
+The delivery card moves through four phases: preparing, on the way, nearby and at the door. The
+PIN shows up once the courier is close.
+
+<Image src={img_cards_delivery_png} alt="The delivery card in its four phases" />
+
+<Image src={img_cards_more_png} alt="Now Playing for a TV episode with artwork, a progress card for a dishwasher with its end time, and Now Playing without artwork" />
+
+The dashboard shows the camera preview, the next show and the rules coming up:
+
+<Image src={img_ui_dashboard_png} alt="Web UI dashboard: camera preview, next show, and the rules up next" />
+
+The setup gallery adds ready-made cards and rules in a few taps: pick a topic, answer the one or two things it asks, and Add. Open it from the Dashboard, Activities or Rules page, or at `#/gallery`. Here, a team's live score plus the camera while their game is on:
+
+<Image src={img_ui_gallery_png} alt="Setup gallery topic page for My team, with the camera switch on" />
+
+<details>
+<summary>More of the web UI: rules, a card source and the setup wizard</summary>
+
+Rules run in priority order:
+
+<Image src={img_ui_rules_png} alt="Rules list in priority order" />
+
+A card source previews the card exactly as the HomeView will show it, here a progress card for a washer:
+
+<Image src={img_ui_card_source_png} alt="Card source editor with the progress layout and the rendered card preview" />
+
+The setup wizard finds and pairs the HomeView:
+
+<Image src={img_ui_setup_png} width={480} alt="Setup wizard, step 1: find your HomeView" />
+
+</details>
+
+Every image is synthetic: the cards come from the real renderer with invented data (the delivery
+maps are public streets in downtown Portland, Oregon, and the "home" pin is a street corner), and
+the UI shots come from the e2e test server's fake devices. `scripts/readme-cards.py` and
+`npm run shots` in `web/` regenerate them.
