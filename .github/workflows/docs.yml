@@ -24,18 +24,15 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-# One deploy at a time; a newer push supersedes a queued one but never cancels a running deploy.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A newer push to the same PR supersedes its build; main builds are never cancelled.
+    concurrency:
+      group: docs-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
       # `npm run build` runs the config-schema generator first (prebuild), which needs uv and the
@@ -58,6 +55,14 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # One deploy at a time, and a PR run can never cancel one (PRs don't reach this job).
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
