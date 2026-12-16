@@ -174,11 +174,14 @@ describe('planTopic', () => {
     expect(planTopic(built('my-team'), topic('my-team'), INPUTS, false, CTX).added).toBe(false);
   });
 
-  it('counts Now Playing as added only when every player has a rule', () => {
+  it('counts Now Playing as added only when every player has a rule and its activity', () => {
     const ctx: GalleryContext = { players: [LIVING_ROOM, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
     expect(planTopic({ ...BASE, rules: [npRule('living-room')] }, topic('now-playing'), INPUTS, false, ctx).added).toBe(false);
     const all = { ...BASE, rules: [npRule('living-room'), npRule('bedroom'), { ...npRule('x'), trigger: { type: 'now_playing', entity_id: 'media_player.kitchen_speaker', apps: [], hold_after_min: 5, max_min: null } } as Rule] };
-    expect(planTopic(all, topic('now-playing'), INPUTS, false, ctx).added).toBe(true);
+    expect(planTopic(all, topic('now-playing'), INPUTS, false, ctx).added).toBe(false); // the live activity is still to come
+    const pills = ['now_playing.atv_living_room', 'now_playing.atv_bedroom', 'now_playing.ha_kitchen_speaker'].map((entity): Activity =>
+      ({ id: null, name: 'Now playing', enabled: true, entity, template: { type: 'now_playing' }, active_when: null }));
+    expect(planTopic({ ...all, activities: pills }, topic('now-playing'), INPUTS, false, ctx).added).toBe(true);
     expect(planTopic(BASE, topic('now-playing'), INPUTS, false, { players: [], haConnected: false }).added).toBe(false);
   });
 });
@@ -210,5 +213,27 @@ describe('topicApply (what a save runs against the latest settings)', () => {
   it('never adds a camera rule the user did not choose: the card appeared elsewhere while the camera was off', () => {
     const latest = { ...BASE, activities: [rainCard] };
     expect(() => topicApply(topic('rain'), ['rain'], INPUTS, CTX)(latest)).toThrow('Rain is already added.');
+  });
+});
+
+describe('the Now Playing topic offers the live activity behind a switch', () => {
+  it('is off by default, so the rule and its source are all Add creates', () => {
+    const plan = planTopic(BASE, topic('now-playing'), INPUTS, false, CTX);
+    expect(plan.toggle).toMatchObject({ on: false, locked: false });
+    expect(plan.parts.map((r) => r.id)).toEqual(['now-playing']);
+  });
+
+  it('adds the activity too when switched on, in one result', () => {
+    const out = built('now-playing', BASE, true);
+    expect(out.sources.at(-1)).toMatchObject({ kind: 'now_playing' });
+    expect(out.rules.at(-1)).toMatchObject({ name: 'Now Playing' });
+    expect(out.activities).toEqual([{ id: null, name: 'Now playing', enabled: true, entity: 'now_playing.atv_living_room', template: { type: 'now_playing' }, active_when: null }]);
+  });
+
+  it('with every player already on a rule, the activity is what is left, so it is on and locked', () => {
+    const plan = planTopic({ ...BASE, rules: [npRule('living-room')] }, topic('now-playing'), INPUTS, false, CTX);
+    expect(plan.toggle).toMatchObject({ on: true, locked: true });
+    expect(plan.parts.map((r) => r.id)).toEqual(['now-playing-activity']);
+    expect(plan.added).toBe(false);
   });
 });

@@ -255,7 +255,9 @@ export type ActivityTemplate =
   | { readonly type: 'text'; readonly title: string; readonly subtitle: string; readonly symbol: ActivitySymbol }
   | { readonly type: 'score'; readonly note_attribute: string | null }
   /** NWS alerts for the home location; the entity is always `nws.alerts`. */
-  | { readonly type: 'alert'; readonly min_severity: AlertSeverity };
+  | { readonly type: 'alert'; readonly min_severity: AlertSeverity }
+  /** What a built-in player (an Apple TV or an HA media player) is playing; the entity is `now_playing.atv_<id>` or `now_playing.ha_<player>`. */
+  | { readonly type: 'now_playing' };
 
 export type ActivityTemplateType = ActivityTemplate['type'];
 

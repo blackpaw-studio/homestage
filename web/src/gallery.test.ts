@@ -35,6 +35,39 @@ const withSources = (n: number): RulesSettings =>
 
 const NEW_RULE = { id: null, enabled: true, source_id: 'camera', active_hours: null, mode: 'takeover' } as const;
 
+const NP_ACTIVITY = (entity: string): Activity =>
+  ({ id: null, name: 'Now playing', enabled: true, entity, template: { type: 'now_playing' }, active_when: null });
+
+describe('the Now Playing activity recipe', () => {
+  it('adds one now_playing activity for the player and nothing else', () => {
+    const out = built('now-playing-activity');
+    expect(out.activities).toEqual([NP_ACTIVITY('now_playing.atv_living_room')]);
+    expect(out.sources).toEqual(BASE.sources);
+    expect(out.rules).toEqual(BASE.rules);
+  });
+
+  it('reads a Home Assistant player by its object id', () => {
+    expect(built('now-playing-activity', BASE, { ...INPUTS, player: KITCHEN_SPEAKER }).activities)
+      .toEqual([NP_ACTIVITY('now_playing.ha_kitchen_speaker')]);
+  });
+
+  it('is added for a player once it has its activity, and only that player', () => {
+    const s = { ...BASE, activities: [NP_ACTIVITY('now_playing.atv_living_room')] };
+    expect(recipe('now-playing-activity').added(s, { ...INPUTS, player: LIVING_ROOM })).toBe(true);
+    expect(recipe('now-playing-activity').added(s, { ...INPUTS, player: { device_id: 'bedroom' } })).toBe(false);
+    expect(recipe('now-playing-activity').build(s, INPUTS)).toEqual({ blocked: 'Now Playing activity is already added.' });
+  });
+
+  it('is done when every player has one, and capped by the activities list', () => {
+    const ctx = { players: [LIVING_ROOM, KITCHEN_SPEAKER], haConnected: true };
+    const one = { ...BASE, activities: [NP_ACTIVITY('now_playing.atv_living_room')] };
+    expect(recipe('now-playing-activity').done(one, INPUTS, ctx)).toBe(false);
+    expect(recipe('now-playing-activity').done({ ...one, activities: [...one.activities, NP_ACTIVITY('now_playing.ha_kitchen_speaker')] }, INPUTS, ctx)).toBe(true);
+    expect(blockedReason(withActivities(MAX_ACTIVITIES), recipe('now-playing-activity'), ATV_CTX)).toBe('Activities are full (10). Remove one to add this.');
+    expect(recipe('now-playing-activity').build(BASE, { ...INPUTS, player: null })).toEqual({ blocked: 'Pick a player.' });
+  });
+});
+
 describe('recipe output', () => {
   it('Team games adds a score activity named after the team', () => {
     expect(built('team-games').activities).toEqual([

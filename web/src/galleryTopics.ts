@@ -40,7 +40,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'now-playing', title: 'Now Playing', repeatable: false,
     blurb: 'Show what an Apple TV or Home Assistant player is playing, while it plays.',
-    parts: [{ recipe: 'now-playing' }],
+    parts: [{ recipe: 'now-playing' }, { recipe: 'now-playing-activity', toggle: 'Also show it as a pill over other scenes' }],
   },
   {
     id: 'golden-hour', title: 'Golden hour', repeatable: false,

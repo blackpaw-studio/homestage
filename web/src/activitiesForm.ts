@@ -1,6 +1,6 @@
 // The Activities page's draft: pure edits on the ordered list, validation that mirrors director/activities/model.py
 // and director/settings.py, and the payload the server takes. List order is priority.
-import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, ActivityTemplateType, HaStateTrigger } from './api';
+import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, ActivityTemplateType, HaStateTrigger, PlayerKey } from './api';
 import { nameError, scopedErrors, type FieldErrors } from './formRules';
 import { DEFAULT_HOLD_MIN, haErrors } from './ruleForm';
 import { moveTo } from './ruleOrder';
@@ -28,9 +28,11 @@ export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   text: 'Text',
   score: 'Live score',
   alert: 'Weather alerts',
+  now_playing: 'Now playing',
 };
 
 const SPORTS_PREFIX = 'sports.';
+const NOW_PLAYING_ENTITY = /^now_playing\.(?:atv|ha)_[a-z0-9_]+$/;
 const SPORTS_ENTITY = new RegExp('^sports\\.(' + SPORTS_LEAGUES.map((l) => l.id).join('|') + ')_([1-9][0-9]{0,5})?$');
 const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 const ATTRIBUTE = /^[a-z0-9_]{1,64}$/;
@@ -42,6 +44,7 @@ export const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTe
   text: { type: 'text', title: '', subtitle: 'state', symbol: 'bell' },
   score: { type: 'score', note_attribute: null },
   alert: { type: 'alert', min_severity: 'Moderate' },
+  now_playing: { type: 'now_playing' },
 };
 
 /** A condition to start from when "Active when" moves from the template's default to a custom one. */
@@ -75,6 +78,16 @@ export const parseSportsEntity = (entity: string): { readonly league: SportsLeag
 
 export const sportsEntity = (league: SportsLeague, teamId: string | null): string => SPORTS_PREFIX + league + '_' + (teamId ?? '');
 
+/** The built-in player an activity reads (director/now_playing_ids.py): an Apple TV by its id, an HA player by its
+ * object id, each with underscores, since an entity id has no hyphen. */
+export const npEntity = (player: PlayerKey): string =>
+  player.device_id !== undefined
+    ? `now_playing.atv_${player.device_id.replace(/-/g, '_')}`
+    : `now_playing.ha_${(player.entity_id ?? '').replace(/^media_player\./, '')}`;
+
+/** A now playing activity: it reads a built-in player, never a Home Assistant entity. */
+export const isBuiltInNowPlaying = (activity: Activity): boolean => activity.template.type === 'now_playing';
+
 /** A score activity on a built-in team (or one being set up: a league with no team yet). */
 export const isBuiltInScore = (activity: Activity): boolean => activity.template.type === 'score' && activity.entity.startsWith(SPORTS_PREFIX);
 
@@ -88,10 +101,11 @@ export const setScoreSource = (activity: Activity, source: 'builtin' | 'ha'): Ac
 /** The same activity on another template, with that template's defaults. */
 export const setTemplateType = (activity: Activity, type: ActivityTemplateType): Activity => {
   if (activity.template.type === type) return activity;
-  // The alert type, built-in rain and built-in scores own their entity; leaving them must not carry `nws.alerts`,
-  // `weather.rain` or a `sports.*` id into a template that would read it as HA's.
-  const owned = activity.template.type === 'alert' || isBuiltInRain(activity) || isBuiltInScore(activity);
-  const entity = type === 'alert' ? NWS_ALERTS : owned ? '' : activity.entity;
+  // The alert type, now playing, built-in rain and built-in scores own their entity; leaving them must not carry
+  // `nws.alerts`, `now_playing.*`, `weather.rain` or a `sports.*` id into a template that would read it as HA's, and
+  // arriving at now playing must not carry an HA entity into one that reads a player.
+  const owned = activity.template.type === 'alert' || isBuiltInNowPlaying(activity) || isBuiltInRain(activity) || isBuiltInScore(activity);
+  const entity = type === 'alert' ? NWS_ALERTS : type === 'now_playing' || owned ? '' : activity.entity;
   return { ...activity, entity, template: DEFAULT_TEMPLATES[type] };
 };
 
@@ -118,7 +132,7 @@ type Errors = Record<string, string>;
 function templateErrors(t: ActivityTemplate): Errors {
   const attribute = 'Use lowercase letters, digits and underscores.';
   if (t.type === 'rain') return ATTRIBUTE.test(t.attribute) ? {} : { 'template.attribute': attribute };
-  if (t.type === 'alert') return {};
+  if (t.type === 'alert' || t.type === 'now_playing') return {};
   if (t.type === 'score') {
     return t.note_attribute === null || t.note_attribute.trim() === '' || ATTRIBUTE.test(t.note_attribute)
       ? {} : { 'template.note_attribute': attribute };
@@ -149,6 +163,8 @@ export function validateActivity(activity: Activity): FieldErrors {
   if (name) errors.name = name;
   if (activity.template.type === 'alert') {
     if (activity.entity !== NWS_ALERTS) errors.entity = 'Weather alerts read the National Weather Service.';
+  } else if (activity.template.type === 'now_playing') {
+    if (!NOW_PLAYING_ENTITY.test(activity.entity.trim())) errors.entity = 'Pick a player.';
   } else if (isBuiltInScore(activity)) {
     if (parseSportsEntity(activity.entity.trim())?.teamId == null) errors.entity = 'Pick a team.';
   } else if (!ENTITY_ID.test(activity.entity.trim())) errors.entity = 'Pick a Home Assistant entity.';
