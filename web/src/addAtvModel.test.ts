@@ -32,10 +32,10 @@ describe('find', () => {
   });
 
   it('adds an Apple TV found by IP and selects it, or says what went wrong', () => {
-    const s = run(initAdd('add'), { type: 'scanned', apple_tvs: [] }, { type: 'enterIp' }, { type: 'ipChanged', text: '192.0.2.22' });
-    expect(reduce(s, { type: 'ipChecked', ip: '192.0.2.22', found: OLD })).toMatchObject({ find: 'results', selected: OLD.id, apple_tvs: [OLD] });
-    expect(reduce(s, { type: 'ipChecked', ip: '192.0.2.22', found: null }).ipError).toMatch(/Nothing answered at 192\.0\.2\.22/);
-    expect(reduce(s, { type: 'ipChecked', ip: '192.0.2.21', found: DEN })).toMatchObject({
+    const s = run(initAdd('add'), { type: 'scanned', apple_tvs: [] }, { type: 'enterIp' }, { type: 'ipChanged', text: '192.0.2.22' }, { type: 'ipCheckStarted', token: 1 });
+    expect(reduce(s, { type: 'ipChecked', token: 1, ip: '192.0.2.22', found: OLD })).toMatchObject({ find: 'results', selected: OLD.id, apple_tvs: [OLD] });
+    expect(reduce(s, { type: 'ipChecked', token: 1, ip: '192.0.2.22', found: null }).ipError).toMatch(/Nothing answered at 192\.0\.2\.22/);
+    expect(reduce(s, { type: 'ipChecked', token: 1, ip: '192.0.2.21', found: DEN })).toMatchObject({
       selected: null, ipError: expect.stringMatching(/Den is already added/),
     });
   });
@@ -44,6 +44,49 @@ describe('find', () => {
     const s = reduce(found(), { type: 'toPair' });
     expect(s).toMatchObject({ step: 'pair', target: { device: LIVING.id, name: 'Living Room', companion: true } });
     expect(stepIndex(s)).toBe(1);
+  });
+});
+
+describe('IP check in flight', () => {
+  const ipForm = () => run(initAdd('add'), { type: 'scanned', apple_tvs: [] }, { type: 'enterIp' }, { type: 'ipChanged', text: '192.0.2.22' });
+  const checking = (token = 1) => reduce(ipForm(), { type: 'ipCheckStarted', token });
+  const answer = (token = 1): AddAction => ({ type: 'ipChecked', token, ip: '192.0.2.22', found: OLD });
+
+  it('is busy from start until the answer or error arrives', () => {
+    expect(ipForm().ipCheck).toBeNull();
+    expect(checking().ipCheck).toBe(1);
+    expect(reduce(checking(), answer()).ipCheck).toBeNull();
+    const failedState = reduce(checking(), { type: 'ipCheckFailed', token: 1, code: 'network' });
+    expect(failedState.ipCheck).toBeNull();
+    expect(failedState.error).not.toBeNull();
+  });
+
+  it('ignores a second start while one is in flight', () => {
+    expect(reduce(checking(1), { type: 'ipCheckStarted', token: 2 }).ipCheck).toBe(1);
+  });
+
+  it.each([
+    ['the field changed', { type: 'ipChanged', text: '192.0.2.23' } as AddAction],
+    ['Back was pressed', { type: 'back' } as AddAction],
+    ['a rescan started', { type: 'scanStarted' } as AddAction],
+  ])('drops a late answer after %s', (_n, action) => {
+    const s = run(checking(), action);
+    expect(s.ipCheck).toBeNull();
+    expect(reduce(s, answer())).toEqual(s);
+  });
+
+  it('drops an answer from an older check once a newer one began', () => {
+    const s = run(checking(1), { type: 'ipChanged', text: '192.0.2.23' }, { type: 'ipCheckStarted', token: 2 });
+    expect(reduce(s, answer(1))).toEqual(s);
+    expect(reduce(s, answer(2)).find).toBe('results');
+  });
+
+  it.each([
+    ['the field changed', { type: 'ipChanged', text: '192.0.2.23' } as AddAction],
+    ['Back was pressed', { type: 'back' } as AddAction],
+  ])('drops a late error after %s', (_n, action) => {
+    const s = run(checking(), action);
+    expect(reduce(s, { type: 'ipCheckFailed', token: 1, code: 'network' })).toEqual(s);
   });
 });
 

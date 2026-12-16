@@ -79,6 +79,7 @@ function useAppCount(api: Api, deviceId: string | null, connected: boolean): num
 export function AddAppleTv({ api, mode, saved, clientName, go, onChanged, devices }: AddAppleTvProps) {
   const [s, dispatch] = useReducer(reduce, undefined, () => initAdd(mode, saved));
   const [busy, setBusy] = useState(false);
+  const ipTokens = useRef(0);
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -125,11 +126,18 @@ export function AddAppleTv({ api, mode, saved, clientName, go, onChanged, device
 
   const on: AddHandlers = {
     rescan: () => dispatch({ type: 'scanStarted' }),
-    checkIp: () => act(async () => {
+    checkIp: async () => {
+      if (s.ipCheck !== null) return; // one check at a time
       const ip = s.ipText.trim();
       if (!IPV4.test(ip)) return dispatch({ type: 'failed', code: 'bad_ip' });
-      dispatch({ type: 'ipChecked', ip, found: await api.scanAppleTv(ip) });
-    }),
+      const token = ++ipTokens.current;
+      dispatch({ type: 'ipCheckStarted', token });
+      try {
+        dispatch({ type: 'ipChecked', token, ip, found: await api.scanAppleTv(ip) });
+      } catch (e) {
+        dispatch({ type: 'ipCheckFailed', token, code: codeOf(e) });
+      }
+    },
     showCode: () => void showCode(s.step === 'code2' ? 'companion' : 'airplay'),
     finish: () => act(async () => {
       if (!s.sessionId || s.pin.length !== PIN_LENGTH) return;

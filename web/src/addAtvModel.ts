@@ -28,6 +28,8 @@ export interface AddState {
   readonly selected: string | null;
   readonly ipText: string;
   readonly ipError: string | null;
+  /** Token of the IP check in flight (null when idle); an answer only counts while it still matches. */
+  readonly ipCheck: number | null;
   readonly target: AddTarget | null;
   readonly code: CodePhase;
   readonly pin: string;
@@ -47,7 +49,9 @@ export type AddAction =
   | { readonly type: 'select'; readonly id: string }
   | { readonly type: 'enterIp' }
   | { readonly type: 'ipChanged'; readonly text: string }
-  | { readonly type: 'ipChecked'; readonly ip: string; readonly found: FoundAppleTv | null }
+  | { readonly type: 'ipCheckStarted'; readonly token: number }
+  | { readonly type: 'ipCheckFailed'; readonly token: number; readonly code: string }
+  | { readonly type: 'ipChecked'; readonly token: number; readonly ip: string; readonly found: FoundAppleTv | null }
   | { readonly type: 'toPair' }
   | { readonly type: 'codeShown'; readonly sessionId: string; readonly at: number }
   | { readonly type: 'pinChanged'; readonly pin: string }
@@ -57,7 +61,7 @@ export type AddAction =
   | { readonly type: 'failed'; readonly code: string };
 
 const BLANK: AddState = {
-  mode: 'add', step: 'find', find: 'scanning', apple_tvs: [], selected: null, ipText: '', ipError: null,
+  mode: 'add', step: 'find', find: 'scanning', apple_tvs: [], selected: null, ipText: '', ipError: null, ipCheck: null,
   target: null, code: 'ready', pin: '', sessionId: null, codeShownAt: null, busy: false, deviceId: null,
   appList: false, error: null,
 };
@@ -80,7 +84,8 @@ function scanned(s: AddState, apple_tvs: readonly FoundAppleTv[]): AddState {
   return { ...s, apple_tvs, find: apple_tvs.length ? 'results' : 'empty', selected: keep ?? first?.id ?? null };
 }
 
-function ipChecked(s: AddState, ip: string, found: FoundAppleTv | null): AddState {
+function ipChecked(prev: AddState, ip: string, found: FoundAppleTv | null): AddState {
+  const s = { ...prev, ipCheck: null };
   if (!found) {
     return { ...s, ipError: `Nothing answered at ${ip}. Check the address, and that the Apple TV is turned on.` };
   }
@@ -109,7 +114,7 @@ function finished(s: AddState, result: AtvPairResult, skipped: boolean): AddStat
 function back(s: AddState): AddState {
   switch (s.step) {
     case 'find':
-      return s.find === 'ip' ? { ...s, find: s.apple_tvs.length ? 'results' : 'empty', ipError: null } : s;
+      return s.find === 'ip' ? { ...s, find: s.apple_tvs.length ? 'results' : 'empty', ipError: null, ipCheck: null } : s;
     case 'pair':
       return s.mode === 'add' ? { ...s, step: 'find', find: s.apple_tvs.length ? 'results' : 'scanning', busy: false } : s;
     case 'code1':
@@ -136,12 +141,14 @@ function failed(prev: AddState, code: string): AddState {
 
 export function reduce(s: AddState, a: AddAction): AddState {
   switch (a.type) {
-    case 'scanStarted': return { ...s, find: 'scanning', error: null };
+    case 'scanStarted': return { ...s, find: 'scanning', error: null, ipCheck: null };
     case 'scanned': return scanned(s, a.apple_tvs);
     case 'select': return pickable(s.apple_tvs, a.id) ? { ...s, selected: a.id } : s;
     case 'enterIp': return { ...s, find: 'ip', ipError: null };
-    case 'ipChanged': return { ...s, ipText: a.text, ipError: null };
-    case 'ipChecked': return ipChecked(s, a.ip, a.found);
+    case 'ipChanged': return { ...s, ipText: a.text, ipError: null, ipCheck: null };
+    case 'ipCheckStarted': return s.ipCheck === null ? { ...s, ipCheck: a.token, ipError: null } : s;
+    case 'ipCheckFailed': return s.ipCheck === a.token ? failed({ ...s, ipCheck: null }, a.code) : s;
+    case 'ipChecked': return s.ipCheck === a.token ? ipChecked(s, a.ip, a.found) : s; // stale answers are ignored
     case 'toPair': return toPair(s);
     case 'codeShown': {
       const step = s.step === 'code2' ? 'code2' : 'code1';
