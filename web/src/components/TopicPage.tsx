@@ -146,13 +146,15 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
     const labelId = `${uid}-${input.key}-label`;
     return (
       <li class="stack" key={input.key}>
-        <span class="k" id={labelId}>{input.label}</span>
+        <span class="topic__role">
+          <span class="k" id={labelId}>{input.label}</span>
+          {input.optional && pick ? (
+            <button class="link-btn" type="button" aria-label={`Clear ${input.label}`} onClick={() => pickEntity(input, null)}>Clear</button>
+          ) : null}
+        </span>
         <EntityPicker api={api} entity={pick && { ...pick, state: '' }} entityId={pick?.entity_id ?? ''} invalid={false} labelledBy={labelId}
           domain={input.domains} placeholder={`Pick ${input.noun}`} showState={false}
           onPick={(e) => pickEntity(input, e.options ? { entity_id: e.entity_id, name: e.name, options: e.options } : { entity_id: e.entity_id, name: e.name })} />
-        {input.optional && pick ? (
-          <button class="btn btn--small" type="button" aria-label={`Clear ${input.label}`} onClick={() => pickEntity(input, null)}>Clear</button>
-        ) : null}
       </li>
     );
   };
