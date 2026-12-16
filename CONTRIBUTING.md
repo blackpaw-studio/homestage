@@ -5,7 +5,7 @@ a large change saves everyone effort.
 
 ## Set up
 
-The [Development section of the README](README.md#development) has the commands. In short:
+The [Development page of the docs](https://blackpaw-studio.github.io/homestage/project/development/) has the commands. In short:
 
 ```sh
 ./setup.sh                                   # .venv with stock pyatv 0.18.0 plus the local patch
@@ -46,6 +46,6 @@ use made-up businesses and places.
 - CI must pass: the Python tests, and the web typecheck, unit tests, build and browser smoke test.
 - Explain what changed and why, and how you checked it. For a visual change, attach before and
   after images.
-- Update the README or `config/director.example.yaml` when you change behaviour or a config key,
+- Update the docs (`site/`) or `config/director.example.yaml` when you change behaviour or a config key,
   and add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
 - Report security problems privately, as [SECURITY.md](SECURITY.md) describes, not in a pull request.

@@ -1,0 +1,47 @@
+---
+title: Rules
+description: Rule triggers, take-over and rotate modes.
+sidebar:
+  order: 3
+---
+
+A rule plays one source while its trigger matches. There are seven triggers:
+
+| Trigger | Matches |
+| --- | --- |
+| Sun | Around sunrise, sunset or either golden hour, with start and end offsets. |
+| Schedule | Chosen weekdays, between two times. |
+| Sensor (Home Assistant state) | While an entity equals a value, is one of up to 16 states (**One of**, `any_of`), or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
+| Now Playing | While an Apple TV or a Home Assistant media player plays, in any app or in the apps you pick. |
+| Weather | While an NWS alert at or above a severity (moderate, severe or extreme) is active, while it is raining, or while rain is due within 5 to 60 minutes. See [Weather alerts and rain](/homestage/tutorials/07-weather-rain/). |
+| Team game | While a team you pick is playing a live game. See [Sports scores](/homestage/tutorials/06-sports/). |
+| HA event (camera pop-up) | When a Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, for 10 to 600 seconds (30 by default). See [Camera pop-up](/homestage/tutorials/03-camera-popup/). |
+
+Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
+the next rule that still matches takes over. If someone stops the show on the HomeView, or another
+AirPlay sender takes over, HomeStage leaves that activation alone until it would have ended. For
+a state or Now Playing rule, that is midnight at the latest. A dropped connection is retried,
+as `retry` (or Settings) sets.
+
+**Take over or rotate.** A rule's mode decides what happens when several rules match at once.
+
+- **Take-over** (the default) is the behaviour above: the top matching rule owns the screen. Take-over
+  rules always win, wherever they sit in the list.
+- **Rotate** rules share the screen. When two or more rotating rules match and no take-over rule does,
+  each plays for one slot, in list order, then the next takes its turn, wrapping round. The slot
+  length is **Settings → Rotation interval** (15 seconds to 60 minutes, 5 minutes by default). A lone rotating rule
+  plays like any other rule.
+
+Rotation details:
+
+- A rule that stops matching, hits its cap or is dismissed hands over at once, and the next rule gets a
+  fresh slot. A rule that starts matching mid-slot waits its turn.
+- When a take-over rule, Play now or a skip ends, rotation carries on with the rule after the one last
+  shown, so rules lower in the list don't starve. A restart of HomeStage begins again from the top.
+- If someone stops the show (on the HomeView or with Stop on the dashboard), another AirPlay sender
+  takes over, or the receiver is busy, every rotating rule that matches at that moment is dismissed,
+  so rotation doesn't take the screen back. A rule whose retries run out is the exception: only that
+  rule is dismissed, and rotation moves on.
+- Consecutive slots on the same source keep playing; a different source is cut in, inside the same session.
+- Rotation never changes a rule's own timing. Its hold and cap keep running from when it matched, even
+  while it waits its turn, so a rule can expire off screen.

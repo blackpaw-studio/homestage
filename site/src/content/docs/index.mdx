@@ -1,0 +1,58 @@
+---
+title: HomeStage
+description: Put live camera feeds, Now Playing, deliveries, scores and weather on an Apple HomeView.
+template: splash
+editUrl: false
+hero:
+  tagline: An ambient director for Apple HomeView. Rules you set decide what it shows over AirPlay, and when none match, the HomeView's own face comes back.
+  actions:
+    - text: Get started
+      link: /homestage/start-here/overview/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/blackpaw-studio/homestage
+      icon: external
+      variant: minimal
+---
+
+import { Image } from 'astro:assets';
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import heroImage from '@readme-images/hero.png';
+
+{/* The full-width render goes here, not in hero.image: Starlight crops that slot to 400 × 400. */}
+<Image
+  src={heroImage}
+  alt="Three HomeStage cards on a HomeView: a delivery ETA with the door PIN, Now Playing for music, and a laundry progress card with its end time"
+  widths={[720, 1280, 2528]}
+  sizes="(min-width: 72rem) 68rem, 100vw"
+  loading="eager"
+  fetchpriority="high"
+/>
+
+## What it does
+
+<CardGrid>
+  <Card title="Plays camera streams" icon="seti:video">
+    HLS, RTSP or a Home Assistant camera, copied as-is or cropped square for the HomeView's
+    1088 × 1088 screen.
+  </Card>
+  <Card title="Draws info cards" icon="document">
+    Deliveries with a live map and the door PIN, and progress for a washer or a print job, from
+    your Home Assistant entities.
+  </Card>
+  <Card title="Shows Now Playing" icon="seti:audio">
+    Artwork, title and progress from a paired Apple TV or a Home Assistant media player.
+  </Card>
+  <Card title="Runs on rules" icon="setting">
+    Follow the sun, a schedule, a Home Assistant state or event, the weather, or a team's live
+    game. The top rule that matches plays.
+  </Card>
+</CardGrid>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Start here" description="What HomeStage does, what it needs, and how to install it." href="/homestage/start-here/overview/" />
+  <LinkCard title="Tutorials" description="Step-by-step walkthroughs, from the first run to cameras, rules and cards." href="/homestage/tutorials/" />
+  <LinkCard title="Reference" description="Configuration, rules, sources and the Home Assistant integration." href="/homestage/reference/" />
+</CardGrid>

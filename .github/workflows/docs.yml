@@ -1,0 +1,71 @@
+name: docs
+
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/images/**'
+      - 'docs/homeview-airplay-service.yaml'
+      - 'director/config.py'
+      - 'CHANGELOG.md'
+      - 'README.md'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/images/**'
+      - 'docs/homeview-airplay-service.yaml'
+      - 'director/config.py'
+      - 'CHANGELOG.md'
+      - 'README.md'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A newer push to the same PR supersedes its build; main builds are never cancelled.
+    concurrency:
+      group: docs-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7
+      # `npm run build` runs the config-schema generator first (prebuild), which needs uv and the
+      # locked Python deps to import director.config. uv fetches the pinned Python itself.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.10.0"
+          enable-cache: true
+      - name: Install Python deps
+        run: uv sync --frozen
+      # Installs with npm ci, builds (link validation included), and uploads the Pages artifact.
+      # On pull requests the artifact is simply never deployed.
+      - uses: withastro/action@v6
+        with:
+          path: site
+          node-version: 22
+          package-manager: npm
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # One deploy at a time, and a PR run can never cancel one (PRs don't reach this job).
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

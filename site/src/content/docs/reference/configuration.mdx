@@ -1,0 +1,45 @@
+---
+title: Configuration
+description: Every key in the director configuration file.
+sidebar:
+  order: 1
+---
+
+import Schema from '../../../generated/config-schema.md';
+
+`config/director.yaml` holds what HomeStage needs to start, and every key is documented in
+[`config/director.example.yaml`](https://github.com/blackpaw-studio/homestage/blob/main/config/director.example.yaml). Everyday settings live in the web
+UI: sources, rules, crop, retries and map tiles. The UI saves them to `settings.json` next to
+`state_path`, and they override the file's values.
+
+Only two keys need your values to start:
+
+```yaml
+api:
+  bind_ip: 192.0.2.10   # this host's LAN address; the web UI listens here
+location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}   # for sun times
+```
+
+Optional sections switch on more features. Each is documented in the example file; the pages below cover them:
+
+```yaml
+ha:
+  url: http://192.0.2.20:8123      # see Home Assistant
+  token_env: HOMEVIEW_HA_TOKEN
+map_tiles:
+  url_template: https://tiles.example.com/{z}/{x}/{y}.png?key={key}
+  key_env: HOMEVIEW_TILE_KEY       # see Map tiles
+retry: {count: 3, delays_s: [15, 60, 180]}
+```
+
+Check a file without starting anything: `docker compose run --rm director --config /config/director.yaml --check-config`.
+
+- [Sources](/homestage/reference/sources/) and [Rules](/homestage/reference/rules/)
+- [Home Assistant](/homestage/reference/home-assistant/), [Map tiles](/homestage/reference/map-tiles/), [Built-in rain](/homestage/reference/built-in-rain/)
+- [Environment variables](/homestage/reference/environment-variables/)
+
+## All keys
+
+The table below is generated from `director/config.py` at build time.
+
+<Schema />

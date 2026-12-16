@@ -59,7 +59,7 @@ class ConfigError(ValueError):
 
 
 class _Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", use_attribute_docstrings=True)
 
 
 _LOGO_HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
@@ -85,9 +85,13 @@ class AirPlayServiceConfig(_Frozen):
     """
 
     identifier: StrictStr = Field(min_length=1)
+    """The receiver's AirPlay device ID, MAC-style (`AA:BB:CC:DD:EE:FF`)."""
     port: Port
+    """TCP port the receiver's AirPlay service listens on."""
     name: StrictStr = "HomeView"
+    """The service name the receiver advertises over mDNS."""
     properties: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    """The TXT record's key/value pairs, copied from the receiver's published service record."""
 
     @field_validator("port", mode="before")
     @classmethod
@@ -99,11 +103,14 @@ class AirPlayServiceConfig(_Frozen):
 
 class DeviceConfig(_Frozen):
     ip: str
+    """IP address of the receiver (the HomeView) on your LAN."""
     identifier: str | None = None
+    """The receiver's AirPlay identifier; when set, it must match `airplay_service.identifier`."""
     airplay_service: AirPlayServiceConfig | None = None
-    # Name the receiver shows while pairing and the sender name it sees. Pairings made
-    # under another name keep working; set this to the name used when pairing.
+    """The receiver's AirPlay service record, for connecting without an mDNS scan."""
     client_name: StrictStr = DEFAULT_CLIENT_NAME
+    """Name the receiver shows while pairing and the sender name it sees. Pairings made
+    under another name keep working; set this to the name used when pairing."""
 
     _client_name_valid = field_validator("client_name")(validate_client_name)
 
@@ -122,12 +129,15 @@ class DeviceConfig(_Frozen):
 
 
 class HlsConfig(_Frozen):
-    # None: chosen in the setup wizard (receiver.json) instead of here.
     bind_ip: str | None = None
+    """This host's LAN address, where the receiver fetches the playlist from; it must be a specific
+    address, not a wildcard. Unset: chosen in the setup wizard (receiver.json) instead of here."""
     port: Port = 8765
+    """TCP port the HLS server listens on."""
     out_dir: str = "/hls"
-    # Deprecated and ignored: seamless switching is always on. Still accepted so existing configs load.
+    """Directory the HLS segments and playlist are written to."""
     seamless_switch: bool | None = None
+    """Deprecated and ignored: seamless switching is always on. Still accepted so existing configs load."""
 
     @field_validator("seamless_switch")
     @classmethod
@@ -152,9 +162,10 @@ class HlsConfig(_Frozen):
 
 class ApiConfig(_Frozen):
     bind_ip: str
+    """Address the web UI and API bind to. The API is unauthenticated: use a LAN or loopback address."""
     port: Port = 8780
+    """TCP port the web UI and API listen on."""
 
-    # Unauthenticated in v1: LAN or loopback only.
     @field_validator("bind_ip")
     @classmethod
     def _lan_ip(cls, value: str) -> str:
@@ -163,8 +174,11 @@ class ApiConfig(_Frozen):
 
 class LocationConfig(_Frozen):
     lat: float = Field(ge=-90, le=90)
+    """Latitude in decimal degrees (-90 to 90), for sunset."""
     lon: float = Field(ge=-180, le=180)
+    """Longitude in decimal degrees (-180 to 180), for sunset."""
     tz: str
+    """IANA time zone name, such as `America/Los_Angeles`."""
 
     @field_validator("tz")
     @classmethod
@@ -182,12 +196,16 @@ class LocationConfig(_Frozen):
 
 class WindowConfig(_Frozen):
     before_min: int = Field(default=45, ge=0, le=720)
+    """Minutes before the trigger (sunset) that the playback window opens."""
     after_min: int = Field(default=15, ge=0, le=720)
+    """Minutes after the trigger (sunset) that the playback window stays open."""
 
 
 class RetryConfig(_Frozen):
     count: int = Field(default=3, ge=0, le=20)
+    """How many times a failed start is retried."""
     delays_s: tuple[float, ...] = Field(default=(15, 60, 180), min_length=1)
+    """Seconds to wait before each retry; the last delay is reused when there are more retries than delays."""
 
     @field_validator("delays_s")
     @classmethod
@@ -212,9 +230,13 @@ class CropConfig(_Frozen):
     """Source-pixel crop rectangle; enables re-encoding instead of copy."""
 
     x: StrictInt = Field(ge=0)
+    """Left edge of the crop, in source pixels (even)."""
     y: StrictInt = Field(ge=0)
+    """Top edge of the crop, in source pixels (even)."""
     w: StrictInt = Field(gt=0)
+    """Crop width in source pixels (even)."""
     h: StrictInt = Field(gt=0)
+    """Crop height in source pixels (even)."""
 
     @field_validator("x", "y", "w", "h")
     @classmethod
@@ -224,7 +246,9 @@ class CropConfig(_Frozen):
 
 class SizeConfig(_Frozen):
     w: StrictInt = Field(gt=0)
+    """Output width in pixels (even)."""
     h: StrictInt = Field(gt=0)
+    """Output height in pixels (even)."""
 
     @field_validator("w", "h")
     @classmethod
@@ -239,7 +263,9 @@ class HaConfig(_Frozen):
     """Home Assistant's base URL; the long-lived token comes from the env var `token_env`."""
 
     url: StrictStr
+    """Home Assistant's base URL, such as `http://192.0.2.20:8123`; no credentials, query or fragment."""
     token_env: Annotated[StrictStr, Field(pattern=r"^[A-Z_][A-Z0-9_]*$")] = HA_TOKEN_ENV
+    """Name of the environment variable that holds the long-lived access token."""
 
     @field_validator("url")
     @classmethod
@@ -262,9 +288,11 @@ class MapTilesConfig(_Frozen):
     """YAML defaults for map tiles; the web UI's saved values win over these."""
 
     url_template: StrictStr | None = None
+    """Tile URL template with `{z}`, `{x}` and `{y}` placeholders."""
     attribution: StrictStr | None = None
-    # Name of an env var holding the tile API key, used when no key is saved in settings.
+    """Credit line drawn on the map."""
     key_env: StrictStr | None = None
+    """Name of an env var holding the tile API key, used when no key is saved in settings."""
 
     @field_validator("url_template")
     @classmethod
@@ -289,31 +317,41 @@ class MapTilesConfig(_Frozen):
 
 
 class Config(_Frozen):
-    # None: the receiver is set up in the web UI (director.receiver_store) instead.
     device: DeviceConfig | None = None
+    """The receiver (HomeView) to play on. Unset: the receiver is set up in the web UI
+    (`director.receiver_store`) instead."""
     hls: HlsConfig
+    """The HLS server the receiver pulls the stream from."""
     api: ApiConfig
-    # Optional: with none, first start seeds no Camera source or Golden hour rule (the Gallery adds them).
+    """The web UI and API server."""
     source_url: str | None = None
+    """Optional first camera stream (HLS or RTSP URL). With none, first start seeds no Camera source or Golden hour rule
+    (the Gallery adds them)."""
     location: LocationConfig
+    """Where the home is, for sunset and time zones."""
     window: WindowConfig = WindowConfig()
+    """Minutes around the trigger that the playback window covers."""
     retry: RetryConfig = RetryConfig()
+    """How failed starts are retried."""
     state_path: str
-    # Where the web UI's settings.json lives; defaults to next to state_path.
+    """File the director keeps its run state in."""
     settings_path: str | None = None
+    """Where the web UI's `settings.json` lives. Unset: next to `state_path`."""
     crop: CropConfig | None = None
+    """Source-pixel crop rectangle; setting it makes the director re-encode instead of copying the stream."""
     output_size: SizeConfig | None = None
-    # Caps ffmpeg decoder/filter/encoder threads on the re-encode path (RAM scales with them).
+    """Size to scale the output to, when re-encoding."""
     ffmpeg_threads: int = Field(default=2, ge=1, le=64, strict=True)
-    # Host header values the web API answers to (DNS-rebinding guard); None = the defaults below.
+    """Caps ffmpeg decoder, filter and encoder threads on the re-encode path (RAM scales with them)."""
     allowed_hosts: list[StrictStr] | None = None
-    # Home Assistant link for ha_state rules; absent = those rules never match.
+    """Host header values the web API answers to (DNS-rebinding guard). Unset: the built-in defaults."""
     ha: HaConfig | None = None
-    # Map tile defaults for info cards; absent = CARTO Dark Matter (director.map_tiles).
+    """Home Assistant link for `ha_state` rules. Absent: those rules never match."""
     map_tiles: MapTilesConfig | None = None
-    # Hosts a score activity may fetch team logos from (https only, no redirects); the logo URLs come from Home
-    # Assistant, so anything not listed falls back to a crest.
+    """Map tile defaults for info cards. Absent: CARTO Dark Matter (`director.map_tiles`)."""
     logo_hosts: tuple[StrictStr, ...] = DEFAULT_LOGO_HOSTS
+    """Hosts a score activity may fetch team logos from (https only, no redirects). The logo URLs come from
+    Home Assistant, so anything not listed falls back to a crest."""
 
     @field_validator("logo_hosts")
     @classmethod
