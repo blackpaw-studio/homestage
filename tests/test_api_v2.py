@@ -959,6 +959,14 @@ async def test_an_event_entitys_types_are_listed_and_other_entities_have_no_key(
                     {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
 
 
+async def test_an_entitys_options_are_listed_when_it_has_them(client, env):
+    env.ha.catalog = [Entity("sensor.order", "Order", "a", (), None, ("a", "b")), Entity("sensor.s", "S", "1")]
+    data = await (await client.get("/api/ha/entities?q=")).json()
+    assert data == [{"entity_id": "sensor.order", "name": "Order", "state": "a", "attributes": [],
+                     "options": ["a", "b"]},
+                    {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
+
+
 @pytest.mark.parametrize("domain", ["Image", "image.x", "../x", "", "a" * 65])
 async def test_a_bad_domain_is_400(client, env, domain):
     resp = await client.get("/api/ha/entities", params={"q": "x", "domain": domain})

@@ -481,7 +481,8 @@ def install_v2(app: web.Application, control: ControlV2, deps: ApiV2) -> None:
 
 def _entity_json(e: Entity) -> dict[str, Any]:
     data = {"entity_id": e.entity_id, "name": e.name, "state": e.state, "attributes": list(e.attributes)}
-    return data if e.event_types is None else {**data, "event_types": list(e.event_types)}
+    lists = {"event_types": e.event_types, "options": e.options}
+    return {**data, **{key: list(value) for key, value in lists.items() if value is not None}}
 
 
 def _read_only(deps: ApiV2, refusal: SettingsReadOnly | None = None) -> web.Response:

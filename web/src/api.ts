@@ -416,6 +416,8 @@ export interface HaEntity {
   attributes?: readonly string[];
   /** What an event.* entity can fire, when it says; absent for any other entity. */
   event_types?: readonly string[];
+  /** The states an enum sensor or select can take, when it says; absent otherwise. */
+  options?: readonly string[];
 }
 
 export interface PausedState {
