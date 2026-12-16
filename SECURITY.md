@@ -21,8 +21,8 @@ guarantee, but reports are read and a fix is made as soon as one can be.
 ## What counts
 
 HomeStage has no authentication by design. The web UI and API belong on a trusted LAN, and the
-config refuses wildcard and public bind addresses (see [Security](README.md#security) in the
-README). A report that only says "the API has no login" is a known limit, not a vulnerability.
+config refuses wildcard and public bind addresses (see the [Security page](https://blackpaw-studio.github.io/homestage/concepts/security/)
+of the docs). A report that only says "the API has no login" is a known limit, not a vulnerability.
 These are in scope:
 
 - **The Home Assistant token.** Anything that leaks it (`HOMEVIEW_HA_TOKEN`, or the variable
