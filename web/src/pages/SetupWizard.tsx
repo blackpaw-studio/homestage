@@ -37,6 +37,7 @@ function useTicker(running: boolean): number {
 export function SetupWizard({ api, mode, receiver, go, onChanged }: SetupWizardProps) {
   const [s, dispatch] = useReducer(reduce, undefined, () => initWizard(mode, receiver));
   const [busy, setBusy] = useState(false);
+  const ipTokens = useRef(0);
   const fail = (e: unknown) => dispatch({ type: 'failed', code: codeOf(e) });
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -71,11 +72,18 @@ export function SetupWizard({ api, mode, receiver, go, onChanged }: SetupWizardP
 
   const on: StepHandlers = {
     rescan: () => dispatch({ type: 'scanStarted' }),
-    checkIp: () => act(async () => {
+    checkIp: async () => {
+      if (s.ipCheck !== null) return; // one check at a time
       const ip = s.ipText.trim();
       if (!IPV4.test(ip)) return dispatch({ type: 'failed', code: 'bad_ip' });
-      dispatch({ type: 'ipChecked', ip, found: await api.scanReceiver(ip) });
-    }),
+      const token = ++ipTokens.current;
+      dispatch({ type: 'ipCheckStarted', token });
+      try {
+        dispatch({ type: 'ipChecked', token, ip, found: await api.scanReceiver(ip) });
+      } catch (e) {
+        dispatch({ type: 'ipCheckFailed', token, code: codeOf(e) });
+      }
+    },
     showCode: () => act(async () => {
       if (!s.selected) return;
       const sessionId = await api.pairStart(s.selected, pairingName(s.clientName), s.sessionId ?? undefined);

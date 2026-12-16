@@ -129,7 +129,8 @@ function FindIp({ s, dispatch, on, busy }: StepProps) {
   return (
     <Card s={s} head={<FindHead lede="Type your HomeView’s IP address. Your router’s list of devices shows it." />}
       actions={<><BackButton on={on} busy={busy} /><Button primary label="Continue" disabled /></>}>
-      <IpForm label="HomeView’s IP address" value={s.ipText} error={s.ipError} busy={busy}
+      <IpForm label="HomeView’s IP address" value={s.ipText} error={s.ipError} busy={s.ipCheck !== null}
+        busyText={`Checking ${s.ipText.trim()}…`}
         onChange={(text) => dispatch({ type: 'ipChanged', text })} onCheck={on.checkIp} />
       <span class="wz-note"><button class="link-btn" type="button" style={{ fontSize: 'inherit' }} onClick={on.rescan}>
         Search the network again</button></span>

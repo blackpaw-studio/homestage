@@ -6,6 +6,33 @@ import { SETUP_PORT } from '../playwright.config';
 test.use({ baseURL: `http://localhost:${SETUP_PORT}` });
 test.describe.configure({ mode: 'serial' });
 
+test('Find by IP: the Check button shows progress while the address is probed, and blocks a second submit', async ({ page }) => {
+  let probes = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/receiver/scan', async (route) => {
+    probes += 1;
+    await gate;
+    await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'not_found' }) });
+  });
+  await page.goto('/#/setup');
+  await page.getByRole('button', { name: 'Enter IP instead' }).click();
+  await page.getByLabel('HomeView’s IP address').fill('192.0.2.99');
+  await page.getByRole('button', { name: 'Check', exact: true }).click();
+
+  const checking = page.getByRole('button', { name: 'Checking…' });
+  await expect(checking).toBeDisabled();
+  await expect(checking).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByRole('status').filter({ hasText: 'Checking 192.0.2.99…' })).toBeVisible();
+  await page.getByLabel('HomeView’s IP address').press('Enter');
+  expect(probes).toBe(1);
+
+  release();
+  await expect(page.getByText('Nothing answered at 192.0.2.99.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check', exact: true })).toBeEnabled();
+  expect(probes).toBe(1);
+});
+
 test('first run: the dashboard opens the wizard, which pairs, tests and commits Living Room', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveURL(/#\/setup$/);
