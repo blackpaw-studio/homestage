@@ -72,7 +72,9 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   const pickEntity = (input: EntityInput, pick: EntityPick | null) => {
     touched.current.add(input.key);
     setChoice((c) => {
-      const kept = input.anchor ? withoutPrefill(c.entities ?? {}, entityInputs.current, touched.current) : c.entities ?? {};
+      const current = c.entities ?? {};
+      const newAnchor = input.anchor === true && current[input.key]?.entity_id !== pick?.entity_id;
+      const kept = newAnchor ? withoutPrefill(current, entityInputs.current, touched.current) : current;
       return { ...c, entities: { ...kept, [input.key]: pick } };
     });
   };
