@@ -403,3 +403,28 @@ def test_logo_hosts_default_to_espns_cdn_and_can_be_listed_in_any_case(tmp_path)
 def test_a_logo_host_must_be_a_bare_dotted_host_name(tmp_path, host):
     with pytest.raises(ConfigError, match="logo_hosts"):
         load_config(write(tmp_path, {**VALID, "logo_hosts": [host]}))
+
+
+def _config_models() -> list[type]:
+    import director.config as config_module
+    from pydantic import BaseModel
+
+    return [
+        obj
+        for obj in vars(config_module).values()
+        if isinstance(obj, type) and issubclass(obj, BaseModel) and obj.__module__ == config_module.__name__
+    ]
+
+
+def test_every_config_field_has_a_description():
+    """The docs site's generated schema table reads these, so none may be blank."""
+    from director.config import Config
+
+    assert Config.model_fields["device"].description
+    blank = [
+        f"{model.__name__}.{name}"
+        for model in _config_models()
+        for name, field in model.model_fields.items()
+        if not field.description
+    ]
+    assert blank == []
