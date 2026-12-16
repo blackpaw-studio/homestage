@@ -56,9 +56,9 @@ describe('Find', () => {
   it('an IP that answers joins the list and is selected; a miss explains itself', () => {
     const ip = run(initWizard('first', null), { type: 'scanned', receivers: [] }, { type: 'enterIp' }, { type: 'ipChanged', text: '192.0.2.99' });
     expect(ip.find).toBe('ip');
-    const miss = run(ip, { type: 'ipChecked', ip: '192.0.2.99', found: null });
+    const miss = run(ip, { type: 'ipCheckStarted', token: 1 }, { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: null });
     expect(miss.ipError).toBe('Nothing answered at 192.0.2.99. Check the address, and that the HomeView is turned on.');
-    const hit = run(miss, { type: 'ipChecked', ip: '192.0.2.226', found: LIVING });
+    const hit = run(miss, { type: 'ipCheckStarted', token: 2 }, { type: 'ipChecked', token: 2, ip: '192.0.2.226', found: LIVING });
     expect(hit.find).toBe('results');
     expect(hit.selected).toBe('A');
     expect(hit.ipError).toBeNull();
@@ -244,5 +244,48 @@ describe('deviceKind', () => {
     [{ ...DEN, model: null }, 'AirPlay device', 'tv'],
   ])('%#: labels and draws each model', (found, label, icon) => {
     expect(deviceKind(found)).toEqual({ label, icon });
+  });
+});
+
+describe('Find: checking an IP address', () => {
+  const ip = () => run(initWizard('first', null), { type: 'scanned', receivers: [] }, { type: 'enterIp' },
+    { type: 'ipChanged', text: '192.0.2.99' });
+  const checking = () => run(ip(), { type: 'ipCheckStarted', token: 1 });
+
+  it('is busy from the moment the check starts until its answer lands', () => {
+    expect(ip().ipCheck).toBeNull();
+    expect(checking().ipCheck).toBe(1);
+    expect(run(checking(), { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: null }).ipCheck).toBeNull();
+  });
+
+  it('a second submit while one is in flight does not start another', () => {
+    const s = run(checking(), { type: 'ipCheckStarted', token: 2 });
+    expect(s.ipCheck).toBe(1);
+  });
+
+  it('a late answer after the field changed is dropped', () => {
+    const s = run(checking(), { type: 'ipChanged', text: '192.0.2.5' }, { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: LIVING });
+    expect(s.ipCheck).toBeNull();
+    expect(s.find).toBe('ip');
+    expect(s.receivers).toEqual([]);
+    expect(s.ipError).toBeNull();
+  });
+
+  it('a late answer after going back is dropped', () => {
+    const s = run(checking(), { type: 'back' }, { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: LIVING });
+    expect(s.find).toBe('empty');
+    expect(s.receivers).toEqual([]);
+    expect(s.selected).toBeNull();
+  });
+
+  it('an old answer cannot land on a newer check of the same address', () => {
+    const s = run(checking(), { type: 'ipChanged', text: '192.0.2.5' }, { type: 'ipChanged', text: '192.0.2.99' },
+      { type: 'ipCheckStarted', token: 2 }, { type: 'ipChecked', token: 1, ip: '192.0.2.99', found: null });
+    expect(s.ipCheck).toBe(2);
+    expect(s.ipError).toBeNull();
+  });
+
+  it('a failed check ends the busy state', () => {
+    expect(run(checking(), { type: 'failed', code: 'network' }).ipCheck).toBeNull();
   });
 });

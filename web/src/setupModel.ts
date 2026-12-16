@@ -33,6 +33,8 @@ export interface WizardState {
   readonly selected: string | null;
   readonly ipText: string;
   readonly ipError: string | null;
+  /** Token of the IP check in flight (null when idle); an answer only counts while it still matches. */
+  readonly ipCheck: number | null;
   readonly pair: PairPhase;
   readonly clientName: string;
   readonly pin: string;
@@ -52,7 +54,8 @@ export type WizardAction =
   | { readonly type: 'select'; readonly id: string }
   | { readonly type: 'enterIp' }
   | { readonly type: 'ipChanged'; readonly text: string }
-  | { readonly type: 'ipChecked'; readonly ip: string; readonly found: FoundReceiver | null }
+  | { readonly type: 'ipCheckStarted'; readonly token: number }
+  | { readonly type: 'ipChecked'; readonly token: number; readonly ip: string; readonly found: FoundReceiver | null }
   | { readonly type: 'toPair' }
   | { readonly type: 'repairFound'; readonly found: FoundReceiver }
   | { readonly type: 'repairMissing' }
@@ -85,6 +88,7 @@ export function initWizard(mode: SetupMode, receiver: ReceiverInfo | null): Wiza
     selected: null,
     ipText: '',
     ipError: null,
+    ipCheck: null,
     pair: repair ? 'checking' : 'ready',
     clientName: receiver?.client_name ?? DEFAULT_CLIENT_NAME,
     pin: '',
@@ -118,7 +122,7 @@ function networkLoaded(s: WizardState, network: NetworkInfo): WizardState {
 function back(s: WizardState): WizardState {
   switch (s.step) {
     case 'find':
-      return s.find === 'ip' ? { ...s, find: s.receivers.length ? 'results' : 'empty', ipError: null } : s;
+      return s.find === 'ip' ? { ...s, find: s.receivers.length ? 'results' : 'empty', ipError: null, ipCheck: null } : s;
     case 'pair': // the page cancels the session on the server first
       return { ...s, step: 'find', find: s.receivers.length ? 'results' : 'scanning', sessionId: null, pin: '',
         codeShownAt: null, pair: 'ready' };
@@ -136,6 +140,7 @@ const START_OVER = new Set(['test_failed', 'save_failed']);
 
 function failed(s: WizardState, code: string): WizardState {
   const error = errorCopy(code, selectedReceiver(s)?.name ?? s.known?.name ?? 'your HomeView');
+  if (s.ipCheck !== null) return failed({ ...s, ipCheck: null }, code);
   if (code === 'pin_mismatch') return { ...s, pair: 'wrong', error: null };
   if (PIN_GONE.has(code)) return { ...s, step: 'pair', pair: 'expired', sessionId: null, pin: '', error: null };
   if (START_OVER.has(code)) return { ...s, step: 'pair', pair: 'ready', sessionId: null, pin: '', error };
@@ -149,11 +154,13 @@ export function reduce(s: WizardState, a: WizardAction): WizardState {
     case 'scanned': return scanned(s, a.receivers);
     case 'select': return { ...s, selected: a.id };
     case 'enterIp': return { ...s, find: 'ip', ipError: null, findNotice: null };
-    case 'ipChanged': return { ...s, ipText: a.text, ipError: null };
+    case 'ipChanged': return { ...s, ipText: a.text, ipError: null, ipCheck: null };
+    case 'ipCheckStarted': return s.ipCheck === null ? { ...s, ipCheck: a.token, ipError: null } : s;
     case 'ipChecked':
+      if (s.ipCheck !== a.token) return s; // the field changed or the user left: this answer is stale
       return a.found
-        ? { ...s, receivers: withReceiver(s.receivers, a.found), selected: a.found.id, find: 'results', ipError: null }
-        : { ...s, ipError: `Nothing answered at ${a.ip}. Check the address, and that the HomeView is turned on.` };
+        ? { ...s, receivers: withReceiver(s.receivers, a.found), selected: a.found.id, find: 'results', ipError: null, ipCheck: null }
+        : { ...s, ipCheck: null, ipError: `Nothing answered at ${a.ip}. Check the address, and that the HomeView is turned on.` };
     case 'toPair': return { ...s, step: 'pair', pair: 'ready', error: null };
     case 'repairFound':
       return { ...s, receivers: withReceiver(s.receivers, a.found), selected: a.found.id, pair: 'ready' };

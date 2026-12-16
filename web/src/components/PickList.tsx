@@ -83,23 +83,28 @@ export interface IpFormProps {
   readonly value: string;
   readonly error: string | null;
   readonly busy: boolean;
+  /** What to say while `busy` ("Checking 192.0.2.5…"); announced politely. */
+  readonly busyText?: string;
   readonly onChange: (text: string) => void;
   readonly onCheck: () => void;
 }
 
-export function IpForm({ label, value, error, busy, onChange, onCheck }: IpFormProps) {
+export function IpForm({ label, value, error, busy, busyText, onChange, onCheck }: IpFormProps) {
   const submit = (e: Event) => {
     e.preventDefault();
     onCheck();
   };
   return (
-    <form class="field" onSubmit={submit}>
+    <form class="field" onSubmit={submit} aria-busy={busy || undefined}>
       <label for="wz-ip">{label}</label>
       <div class="field__row">
         <input class="input" id="wz-ip" type="text" inputMode="decimal" autocomplete="off" spellcheck={false}
           value={value} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'wz-ip-msg' : undefined}
           onInput={(e) => onChange(e.currentTarget.value)} />
-        <Button type="submit" label="Check" busy={busy} disabled={!value.trim()} />
+        <Button type="submit" label={busy && busyText ? 'Checking…' : 'Check'} busy={busy} disabled={!value.trim()} />
+      </div>
+      <div class="checking" role="status" aria-live="polite">
+        {busy && busyText ? <><span class="spin" aria-hidden="true" /><span>{busyText}</span></> : null}
       </div>
       {error ? <p class="field__msg error" id="wz-ip-msg">{Icon.alert()}<span>{error}</span></p> : null}
     </form>
