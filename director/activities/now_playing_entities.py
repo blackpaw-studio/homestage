@@ -21,7 +21,7 @@ from types import MappingProxyType
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 from director.activities.board import Remove
 from director.activities.model import activity_player
@@ -32,6 +32,7 @@ from director.now_playing_state import NpState
 
 THUMB = 128  # a thumbnail's side: the island draws it at about 120 px
 CAPACITY = 16
+CORNER = 0.22  # the tile's corner radius, as a share of its side
 DISCONNECTED = "disconnected"
 IDLE = "idle"
 ITEM_FIELDS = ("title", "artist", "album", "series", "season", "episode", "position", "duration", "updated_at",
@@ -58,11 +59,20 @@ class Art:
     pixels: Image.Image = field(compare=False, hash=False, repr=False)
 
 
+def _rounded() -> Image.Image:
+    """The tile's corner mask, drawn at 4x and shrunk so the edge is smooth."""
+    big = Image.new("L", (THUMB * 4,) * 2, 0)
+    ImageDraw.Draw(big).rounded_rectangle((0, 0, THUMB * 4 - 1, THUMB * 4 - 1), radius=THUMB * 4 * CORNER, fill=255)
+    return big.resize((THUMB, THUMB), Image.LANCZOS)
+
+
 def _square(image: Image.Image) -> Image.Image:
+    """The picture's middle as a THUMB square with rounded corners."""
     side = min(image.size)
     left, top = (image.width - side) // 2, (image.height - side) // 2
-    thumb = image.convert("RGBA").crop((left, top, left + side, top + side))
-    return thumb.resize((min(side, THUMB),) * 2, Image.LANCZOS)
+    thumb = image.convert("RGBA").crop((left, top, left + side, top + side)).resize((THUMB, THUMB), Image.LANCZOS)
+    thumb.putalpha(ImageChops.multiply(thumb.getchannel("A"), _rounded()))
+    return thumb
 
 
 class _Thumbs:
