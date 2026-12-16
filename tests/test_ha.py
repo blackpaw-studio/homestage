@@ -507,3 +507,30 @@ async def test_event_types_are_capped_at_sixty_four(env):
     await env.connected()
     (hit,) = await env.client.search("doorbell")
     assert hit.event_types == tuple(f"t{n}" for n in range(64))
+
+
+async def test_search_lists_an_entitys_options_from_a_list_attribute(env):
+    env.fake.states = [
+        state("sensor.food_order_status", "out_for_delivery", "Order status",
+              options=["in_the_works", "", "x" * 65, 7, "out_for_delivery"]),
+        state("select.mode", "a", "Mode", options=["a", "b"]),
+        state("sensor.text_options", "1", "Text options", options="a,b"),
+        state("sensor.no_usable_options", "1", "No usable options", options=[3, ""]),
+        state("sensor.plain", "1", "Plain"),
+    ]
+    env.start(entities=())
+    await env.connected()
+    found = {e.entity_id: e for e in await env.client.search("")}
+    assert found["sensor.food_order_status"].options == ("in_the_works", "out_for_delivery")
+    assert found["select.mode"].options == ("a", "b")
+    assert found["sensor.text_options"].options is None
+    assert found["sensor.no_usable_options"].options is None
+    assert found["sensor.plain"].options is None
+
+
+async def test_options_are_capped_at_thirty_two(env):
+    env.fake.states = [state("sensor.many", "s0", "Many", options=[f"s{n}" for n in range(40)])]
+    env.start(entities=())
+    await env.connected()
+    (hit,) = await env.client.search("many")
+    assert hit.options == tuple(f"s{n}" for n in range(32))

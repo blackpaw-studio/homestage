@@ -47,8 +47,12 @@ export interface ScheduleTrigger {
   readonly end: string;
 }
 
-/** Exactly one comparison; above/below are strict and numeric. */
-export type Match = { readonly equals: string } | { readonly above: number } | { readonly below: number };
+/** Exactly one comparison; any_of matches any listed state; above/below are strict and numeric. */
+export type Match =
+  | { readonly equals: string }
+  | { readonly any_of: readonly string[] }
+  | { readonly above: number }
+  | { readonly below: number };
 
 export interface HaStateTrigger {
   readonly type: 'ha_state';
@@ -416,6 +420,8 @@ export interface HaEntity {
   attributes?: readonly string[];
   /** What an event.* entity can fire, when it says; absent for any other entity. */
   event_types?: readonly string[];
+  /** The states an enum sensor or select can take, when it says; absent otherwise. */
+  options?: readonly string[];
 }
 
 export interface PausedState {

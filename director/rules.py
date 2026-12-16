@@ -130,17 +130,24 @@ class ScheduleTrigger(_Model):
         return self
 
 
+MAX_ANY_OF = 16
+MAX_ANY_OF_LENGTH = 64
+AnyOfValue = Annotated[StrictStr, StringConstraints(min_length=1, max_length=MAX_ANY_OF_LENGTH)]
+
+
 class Match(_Model):
-    """Exactly one of equals (a state string), above or below (strict numeric comparisons)."""
+    """Exactly one of equals (a state string), any_of (a set of state strings), above or below
+    (strict numeric comparisons)."""
 
     equals: Annotated[StrictStr, StringConstraints(min_length=1, max_length=255)] | None = None
+    any_of: Annotated[tuple[AnyOfValue, ...], Field(min_length=1, max_length=MAX_ANY_OF)] | None = None
     above: Number | None = None
     below: Number | None = None
 
     @model_validator(mode="after")
     def _exactly_one(self) -> "Match":
-        if sum(v is not None for v in (self.equals, self.above, self.below)) != 1:
-            raise ValueError("needs exactly one of equals, above or below")
+        if sum(v is not None for v in (self.equals, self.any_of, self.above, self.below)) != 1:
+            raise ValueError("needs exactly one of equals, any_of, above or below")
         return self
 
     def matches(self, state: str | None) -> bool:
@@ -148,6 +155,8 @@ class Match(_Model):
             return False
         if self.equals is not None:
             return state == self.equals
+        if self.any_of is not None:
+            return state in self.any_of
         try:
             value = float(state)
         except ValueError:
@@ -157,7 +166,10 @@ class Match(_Model):
         return value > self.above if self.above is not None else value < self.below  # type: ignore[operator]
 
     def to_dict(self) -> dict:
-        return self.model_dump(exclude_none=True)
+        data = self.model_dump(exclude_none=True)
+        if self.any_of is not None:
+            data["any_of"] = list(self.any_of)
+        return data
 
 
 class HaStateTrigger(_Model):

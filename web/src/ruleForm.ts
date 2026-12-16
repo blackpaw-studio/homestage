@@ -24,6 +24,8 @@ export const MAX_SHOW_FOR_S = 600;
 export const DEFAULT_SHOW_FOR_S = 30;
 export const MAX_EVENT_TYPES = 16;
 export const MAX_EVENT_TYPE_LENGTH = 40;
+export const MAX_ANY_OF = 16;
+export const MAX_ANY_OF_LENGTH = 64;
 export const HA_EVENT_DOMAINS: readonly string[] = ['event', 'binary_sensor'];
 
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -85,12 +87,46 @@ export function setRotate(rule: Rule, on: boolean): Rule {
   return rest;
 }
 
-export type MatchKind = 'equals' | 'above' | 'below';
+export type MatchKind = 'equals' | 'any_of' | 'above' | 'below';
 
-export const matchKind = (m: Match): MatchKind => ('equals' in m ? 'equals' : 'above' in m ? 'above' : 'below');
+export const matchKind = (m: Match): MatchKind =>
+  'equals' in m ? 'equals' : 'any_of' in m ? 'any_of' : 'above' in m ? 'above' : 'below';
+
+export const setAnyOf = (values: readonly string[]): Match => ({ any_of: values });
+
+/** The match's value as form text: the state, the first listed state, or the threshold ('' when not a number). */
+function matchText(m: Match): string {
+  if ('equals' in m) return m.equals;
+  if ('any_of' in m) return m.any_of[0] ?? '';
+  const n = 'above' in m ? m.above : m.below;
+  return Number.isFinite(n) ? String(n) : '';
+}
+
+/** Changes the comparison, carrying the value across: a list starts from the old value, a single value from the first listed. */
+export function switchMatch(m: Match, kind: MatchKind): Match {
+  if (matchKind(m) === kind) return m;
+  const text = matchText(m);
+  if (kind === 'any_of') return setAnyOf(text ? [text] : []);
+  return setMatch(kind, 'equals' in m && kind !== 'equals' ? '' : text);
+}
+
+/** Which chip takes focus after the one at `removed` goes, as an index into the shorter list: the next chip, else the
+ * previous one; null: none is left, so the input. */
+export function focusAfterRemove(count: number, removed: number): number | null {
+  const left = count - 1;
+  if (left <= 0) return null;
+  return removed < left ? removed : left - 1;
+}
+
+/** Adds typed values (comma-separated) to a list: trimmed, blanks and repeats dropped, stopping at the cap. */
+export function addAnyOfValues(values: readonly string[], typed: string): readonly string[] {
+  const fresh = typed.split(',').map((v) => v.trim()).filter((v) => v !== '');
+  return fresh.reduce<readonly string[]>(
+    (list, v) => (list.includes(v) || list.length >= MAX_ANY_OF ? list : [...list, v]), values);
+}
 
 /** Build a match from form text; a blank or non-numeric threshold becomes NaN, which validation rejects. */
-export function setMatch(kind: MatchKind, value: string): Match {
+export function setMatch(kind: Exclude<MatchKind, 'any_of'>, value: string): Match {
   if (kind === 'equals') return { equals: value };
   const n = value.trim() === '' ? Number.NaN : Number(value);
   return kind === 'above' ? { above: n } : { below: n };
@@ -125,7 +161,15 @@ function scheduleErrors(t: ScheduleTrigger): Errors {
   return { ...errors, ...timeSpanErrors(t, 'trigger') };
 }
 
+function anyOfError(values: readonly string[]): string | null {
+  if (values.length < 1) return 'Add at least one state.';
+  if (values.length > MAX_ANY_OF) return `Up to ${MAX_ANY_OF} states.`;
+  if (values.some((v) => v.trim() === '' || v.length > MAX_ANY_OF_LENGTH)) return `Each state is 1 to ${MAX_ANY_OF_LENGTH} characters.`;
+  return new Set(values.map((v) => v.trim())).size === values.length ? null : 'Each state only once.';
+}
+
 function matchError(m: Match): string | null {
+  if ('any_of' in m) return anyOfError(m.any_of);
   if ('equals' in m) {
     return m.equals.length < 1 || m.equals.length > MAX_STATE_LENGTH ? 'Enter the state to match.' : null;
   }

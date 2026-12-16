@@ -37,6 +37,8 @@ HISTORY_TIMEOUT_S = 15.0
 SEARCH_LIMIT = 50
 MAX_ATTRIBUTE_NAMES = 64
 MAX_EVENT_TYPES_LISTED = 64
+MAX_OPTIONS_LISTED = 32
+MAX_OPTION_LENGTH = 64
 ATTRIBUTE_NAME_RE = re.compile(r"[a-z0-9_]{1,64}")
 
 CONNECTED = "connected"
@@ -52,6 +54,8 @@ class Entity(NamedTuple):
     attributes: tuple[str, ...] = ()
     # The `event_types` an event.* entity can fire (its attribute's values), for the pop-up rule's type picker.
     event_types: tuple[str, ...] | None = None
+    # The states an enum sensor or select can take (its `options` attribute), to narrow a recipe's presets.
+    options: tuple[str, ...] | None = None
 
 
 class EntityData(NamedTuple):
@@ -223,7 +227,7 @@ def _entity(raw: object) -> Entity | None:
     attrs = attrs if isinstance(attrs, dict) else {}
     name = attrs.get("friendly_name")
     return Entity(entity_id, name if isinstance(name, str) and name else entity_id, value, _attribute_names(attrs),
-                  _event_types(entity_id, attrs))
+                  _event_types(entity_id, attrs), _options(attrs))
 
 
 def _event_types(entity_id: str, attrs: Mapping[str, Any]) -> tuple[str, ...] | None:
@@ -233,6 +237,16 @@ def _event_types(entity_id: str, attrs: Mapping[str, Any]) -> tuple[str, ...] | 
         return None
     usable = (t for t in raw if isinstance(t, str) and 0 < len(t) <= MAX_EVENT_TYPE_LENGTH)
     return tuple(islice(usable, MAX_EVENT_TYPES_LISTED))
+
+
+def _options(attrs: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """An entity's declared states: its `options` list's usable strings, at most MAX_OPTIONS_LISTED of them."""
+    raw = attrs.get("options")
+    if not isinstance(raw, list):
+        return None
+    usable = tuple(islice((o for o in raw if isinstance(o, str) and 0 < len(o) <= MAX_OPTION_LENGTH),
+                          MAX_OPTIONS_LISTED))
+    return usable or None
 
 
 def _attribute_names(attrs: Mapping[str, Any]) -> tuple[str, ...]:

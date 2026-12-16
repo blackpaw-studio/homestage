@@ -56,6 +56,15 @@ const derive = (s: Partial<Status>, now = at('19:40'), c: Partial<DashContext> =
 const routeText = (r: { lead: string; source: string } | null) => (r ? `${r.lead} → ${r.source}` : null);
 
 describe('idle', () => {
+  it('waits on an any_of sensor rule by naming its states', () => {
+    const ORDER: Rule = { ...NOISE, trigger: { ...NOISE.trigger, match: { any_of: ['a', 'b', 'c'] } } as Rule['trigger'] };
+    const v = derive({ rules: [{ rule_id: 'golden-hour', at: at('20:43', '06') }, { rule_id: 'nursery-noise', at: null }],
+      next: { rule_id: 'golden-hour', rule_name: 'Golden hour', at: at('20:43', '06') } }, at('02:30', '06'),
+    { settings: { ...SETTINGS, rules: [GOLDEN, ORDER, WEEKEND] } });
+    expect(v.meta).toBe('Plays when it’s a, b or c, until 7:00 AM. After that, Golden hour tomorrow at 3:43 PM.');
+  });
+
+
   it('names the next show with its route; Play now and Skip today', () => {
     const v = derive({});
     expect(v.pill).toEqual({ text: 'Idle', tone: 'neutral' });

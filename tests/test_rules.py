@@ -7,6 +7,7 @@ from director.ha import EntityData
 from director.rules import (
     HaEventTrigger,
     HaStateTrigger,
+    Match,
     RulePatch,
     ScheduleTrigger,
     CardSource,
@@ -847,3 +848,42 @@ def test_an_event_entity_does_not_fire_leaving_unavailable_or_going_unknown():
 
 def test_a_binary_sensor_does_not_fire_from_unknown_to_on():
     assert not trigger(entity_id="binary_sensor.motion", event_types=None).fires(entity("unknown"), entity("on"))
+
+
+# --- ha_state any_of ---------------------------------------------------------------------------
+
+def test_any_of_accepts_sixteen_values_of_sixty_four_characters():
+    values = [f"{i:02d}" + "x" * 62 for i in range(16)]
+    assert Match.model_validate({"any_of": values}).any_of == tuple(values)
+
+
+@pytest.mark.parametrize(
+    "match",
+    [
+        {"any_of": []},
+        {"any_of": [f"s{i}" for i in range(17)]},
+        {"any_of": [""]},
+        {"any_of": ["x" * 65]},
+        {"any_of": [3]},
+        {"any_of": "out_for_delivery"},
+        {"any_of": ["a"], "equals": "a"},
+        {"any_of": ["a"], "above": 1},
+        {"any_of": ["a"], "below": 1},
+    ],
+)
+def test_invalid_any_of_matches_are_rejected(match):
+    with pytest.raises(ValidationError):
+        Match.model_validate(match)
+
+
+def test_any_of_matches_a_listed_state_only():
+    match = Match.model_validate({"any_of": ["out_for_delivery", "arriving_soon"]})
+    assert match.matches("arriving_soon")
+    assert not match.matches("delivered")
+    assert not match.matches(None)
+
+
+def test_an_any_of_trigger_round_trips_as_a_list():
+    t = HaStateTrigger.model_validate({**HA, "match": {"any_of": ["a", "b"]}})
+    assert t.match.to_dict() == {"any_of": ["a", "b"]}
+    assert hash(t)  # frozen and hashable: advance_held keys a dict by the trigger

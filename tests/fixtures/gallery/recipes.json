@@ -63,7 +63,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -155,7 +156,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -249,7 +251,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -331,7 +334,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -413,7 +417,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -495,7 +500,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -588,7 +594,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -673,7 +680,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -757,7 +765,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -847,7 +856,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -873,6 +883,901 @@
             },
             "active_hours": null,
             "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "delivery-card",
+      "recipe": "delivery-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.food_order_status",
+            "name": "Food order status"
+          },
+          "eta": {
+            "entity_id": "sensor.food_eta",
+            "name": "Food ETA"
+          },
+          "origin": {
+            "entity_id": "sensor.food_restaurant",
+            "name": "Food restaurant"
+          },
+          "pin": {
+            "entity_id": "sensor.food_dropoff_pin",
+            "name": "Food dropoff PIN"
+          },
+          "courier": {
+            "entity_id": "device_tracker.food_courier",
+            "name": "Food courier"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "kind": "card",
+            "card": {
+              "title": "Food",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Status",
+                  "entity_id": "sensor.food_order_status",
+                  "attribute": null
+                },
+                {
+                  "label": "Arrives",
+                  "entity_id": "sensor.food_eta",
+                  "attribute": null
+                },
+                {
+                  "label": "From",
+                  "entity_id": "sensor.food_restaurant",
+                  "attribute": null
+                },
+                {
+                  "label": "PIN",
+                  "entity_id": "sensor.food_dropoff_pin",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": {
+                "tracker_entity": "device_tracker.food_courier"
+              },
+              "layout": "delivery",
+              "delivery": {
+                "roles": {
+                  "status": 0,
+                  "eta": 1,
+                  "origin": 2,
+                  "pin": 3
+                },
+                "status_phases": {
+                  "in_the_works": "preparing",
+                  "confirmed": "preparing",
+                  "heading_to_store": "preparing",
+                  "picking_up_order": "preparing",
+                  "out_for_delivery": "on_the_way",
+                  "arriving_soon": "nearby",
+                  "dropoff_arrived": "at_door"
+                }
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Food",
+            "enabled": true,
+            "source_id": "food",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.food_order_status",
+              "match": {
+                "any_of": [
+                  "picking_up_order",
+                  "out_for_delivery",
+                  "arriving_soon",
+                  "dropoff_arrived"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "progress-card",
+      "recipe": "progress-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.printer_print_status",
+            "name": "Printer print status"
+          },
+          "end": {
+            "entity_id": "sensor.printer_end_time",
+            "name": "Printer end time"
+          },
+          "start": {
+            "entity_id": "sensor.printer_start_time",
+            "name": "Printer start time"
+          },
+          "percent": {
+            "entity_id": "sensor.printer_print_progress",
+            "name": "Printer print progress"
+          },
+          "detail1": {
+            "entity_id": "sensor.printer_task_name",
+            "name": "Printer task name"
+          },
+          "detail2": {
+            "entity_id": "sensor.printer_current_stage",
+            "name": "Printer current stage"
+          },
+          "backdrop": {
+            "entity_id": "camera.printer_camera",
+            "name": "Printer camera"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Printer",
+            "kind": "card",
+            "card": {
+              "title": "Printer",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Ends",
+                  "entity_id": "sensor.printer_end_time",
+                  "attribute": null
+                },
+                {
+                  "label": "Started",
+                  "entity_id": "sensor.printer_start_time",
+                  "attribute": null
+                },
+                {
+                  "label": "Progress",
+                  "entity_id": "sensor.printer_print_progress",
+                  "attribute": null
+                },
+                {
+                  "label": "Printer task name",
+                  "entity_id": "sensor.printer_task_name",
+                  "attribute": null
+                },
+                {
+                  "label": "Printer current stage",
+                  "entity_id": "sensor.printer_current_stage",
+                  "attribute": null
+                }
+              ],
+              "image_entity": "camera.printer_camera",
+              "map": null,
+              "layout": "progress",
+              "progress": {
+                "end": 0,
+                "start": 1,
+                "percent": 2,
+                "details": [
+                  3,
+                  4
+                ]
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Printer",
+            "enabled": true,
+            "source_id": "printer",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.printer_print_status",
+              "match": {
+                "any_of": [
+                  "prepare",
+                  "running",
+                  "pause",
+                  "printing",
+                  "run"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "rotate"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "delivery-card, minimal",
+      "recipe": "delivery-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.food_order_status",
+            "name": "Food order status"
+          },
+          "eta": {
+            "entity_id": "sensor.food_eta",
+            "name": "Food ETA"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "kind": "card",
+            "card": {
+              "title": "Food",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Status",
+                  "entity_id": "sensor.food_order_status",
+                  "attribute": null
+                },
+                {
+                  "label": "Arrives",
+                  "entity_id": "sensor.food_eta",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": null,
+              "layout": "delivery",
+              "delivery": {
+                "roles": {
+                  "status": 0,
+                  "eta": 1,
+                  "origin": null,
+                  "pin": null
+                },
+                "status_phases": {
+                  "in_the_works": "preparing",
+                  "confirmed": "preparing",
+                  "heading_to_store": "preparing",
+                  "picking_up_order": "preparing",
+                  "out_for_delivery": "on_the_way",
+                  "arriving_soon": "nearby",
+                  "dropoff_arrived": "at_door"
+                }
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Food",
+            "enabled": true,
+            "source_id": "food",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.food_order_status",
+              "match": {
+                "any_of": [
+                  "picking_up_order",
+                  "out_for_delivery",
+                  "arriving_soon",
+                  "dropoff_arrived"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "delivery-card, options and chosen states",
+      "recipe": "delivery-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "eta": {
+            "entity_id": "sensor.food_eta",
+            "name": "Food ETA"
+          },
+          "status": {
+            "entity_id": "sensor.food_order_status",
+            "name": "Food order status",
+            "options": [
+              "in_the_works",
+              "picking_up_order",
+              "out_for_delivery",
+              "delivered"
+            ]
+          }
+        },
+        "states": [
+          "out_for_delivery"
+        ]
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "kind": "card",
+            "card": {
+              "title": "Food",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Status",
+                  "entity_id": "sensor.food_order_status",
+                  "attribute": null
+                },
+                {
+                  "label": "Arrives",
+                  "entity_id": "sensor.food_eta",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": null,
+              "layout": "delivery",
+              "delivery": {
+                "roles": {
+                  "status": 0,
+                  "eta": 1,
+                  "origin": null,
+                  "pin": null
+                },
+                "status_phases": {
+                  "in_the_works": "preparing",
+                  "picking_up_order": "preparing",
+                  "out_for_delivery": "on_the_way"
+                }
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Food",
+            "enabled": true,
+            "source_id": "food",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.food_order_status",
+              "match": {
+                "any_of": [
+                  "out_for_delivery"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "delivery-card, after a pop-up",
+      "recipe": "delivery-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": "front-door-doorbell",
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            }
+          },
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.food_order_status",
+            "name": "Food order status"
+          },
+          "eta": {
+            "entity_id": "sensor.food_eta",
+            "name": "Food ETA"
+          },
+          "origin": {
+            "entity_id": "sensor.food_restaurant",
+            "name": "Food restaurant"
+          },
+          "pin": {
+            "entity_id": "sensor.food_dropoff_pin",
+            "name": "Food dropoff PIN"
+          },
+          "courier": {
+            "entity_id": "device_tracker.food_courier",
+            "name": "Food courier"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "kind": "card",
+            "card": {
+              "title": "Food",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Status",
+                  "entity_id": "sensor.food_order_status",
+                  "attribute": null
+                },
+                {
+                  "label": "Arrives",
+                  "entity_id": "sensor.food_eta",
+                  "attribute": null
+                },
+                {
+                  "label": "From",
+                  "entity_id": "sensor.food_restaurant",
+                  "attribute": null
+                },
+                {
+                  "label": "PIN",
+                  "entity_id": "sensor.food_dropoff_pin",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": {
+                "tracker_entity": "device_tracker.food_courier"
+              },
+              "layout": "delivery",
+              "delivery": {
+                "roles": {
+                  "status": 0,
+                  "eta": 1,
+                  "origin": 2,
+                  "pin": 3
+                },
+                "status_phases": {
+                  "in_the_works": "preparing",
+                  "confirmed": "preparing",
+                  "heading_to_store": "preparing",
+                  "picking_up_order": "preparing",
+                  "out_for_delivery": "on_the_way",
+                  "arriving_soon": "nearby",
+                  "dropoff_arrived": "at_door"
+                }
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": "front-door-doorbell",
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            }
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "enabled": true,
+            "source_id": "food",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.food_order_status",
+              "match": {
+                "any_of": [
+                  "picking_up_order",
+                  "out_for_delivery",
+                  "arriving_soon",
+                  "dropoff_arrived"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          },
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "progress-card, minimal",
+      "recipe": "progress-card",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.printer_print_status",
+            "name": "Printer print status"
+          },
+          "end": {
+            "entity_id": "sensor.printer_end_time",
+            "name": "Printer end time"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Printer",
+            "kind": "card",
+            "card": {
+              "title": "Printer",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Ends",
+                  "entity_id": "sensor.printer_end_time",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": null,
+              "layout": "progress",
+              "progress": {
+                "end": 0,
+                "start": null,
+                "percent": null,
+                "details": []
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Printer",
+            "enabled": true,
+            "source_id": "printer",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.printer_print_status",
+              "match": {
+                "any_of": [
+                  "prepare",
+                  "running",
+                  "pause",
+                  "printing",
+                  "run"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "rotate"
           }
         ],
         "map_tiles": {
@@ -937,7 +1842,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1038,7 +1944,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1131,7 +2038,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1214,7 +2122,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1297,7 +2206,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1393,7 +2303,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1505,7 +2416,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1612,7 +2524,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1714,7 +2627,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1805,7 +2719,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -1912,7 +2827,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -2025,7 +2941,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -2117,7 +3034,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -2210,7 +3128,8 @@
             "entity_id": "event.front_door_smart_detection",
             "name": "Front door Smart detection"
           }
-        }
+        },
+        "states": null
       },
       "settings": {
         "enabled": true,
@@ -2248,6 +3167,320 @@
             },
             "active_hours": null,
             "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic delivery",
+      "topic": "delivery",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.food_order_status",
+            "name": "Food order status"
+          },
+          "eta": {
+            "entity_id": "sensor.food_eta",
+            "name": "Food ETA"
+          },
+          "origin": {
+            "entity_id": "sensor.food_restaurant",
+            "name": "Food restaurant"
+          },
+          "pin": {
+            "entity_id": "sensor.food_dropoff_pin",
+            "name": "Food dropoff PIN"
+          },
+          "courier": {
+            "entity_id": "device_tracker.food_courier",
+            "name": "Food courier"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Food",
+            "kind": "card",
+            "card": {
+              "title": "Food",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Status",
+                  "entity_id": "sensor.food_order_status",
+                  "attribute": null
+                },
+                {
+                  "label": "Arrives",
+                  "entity_id": "sensor.food_eta",
+                  "attribute": null
+                },
+                {
+                  "label": "From",
+                  "entity_id": "sensor.food_restaurant",
+                  "attribute": null
+                },
+                {
+                  "label": "PIN",
+                  "entity_id": "sensor.food_dropoff_pin",
+                  "attribute": null
+                }
+              ],
+              "image_entity": null,
+              "map": {
+                "tracker_entity": "device_tracker.food_courier"
+              },
+              "layout": "delivery",
+              "delivery": {
+                "roles": {
+                  "status": 0,
+                  "eta": 1,
+                  "origin": 2,
+                  "pin": 3
+                },
+                "status_phases": {
+                  "in_the_works": "preparing",
+                  "confirmed": "preparing",
+                  "heading_to_store": "preparing",
+                  "picking_up_order": "preparing",
+                  "out_for_delivery": "on_the_way",
+                  "arriving_soon": "nearby",
+                  "dropoff_arrived": "at_door"
+                }
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Food",
+            "enabled": true,
+            "source_id": "food",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.food_order_status",
+              "match": {
+                "any_of": [
+                  "picking_up_order",
+                  "out_for_delivery",
+                  "arriving_soon",
+                  "dropoff_arrived"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic progress",
+      "topic": "progress",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "entities": {
+          "status": {
+            "entity_id": "sensor.printer_print_status",
+            "name": "Printer print status"
+          },
+          "end": {
+            "entity_id": "sensor.printer_end_time",
+            "name": "Printer end time"
+          },
+          "start": {
+            "entity_id": "sensor.printer_start_time",
+            "name": "Printer start time"
+          },
+          "percent": {
+            "entity_id": "sensor.printer_print_progress",
+            "name": "Printer print progress"
+          },
+          "detail1": {
+            "entity_id": "sensor.printer_task_name",
+            "name": "Printer task name"
+          },
+          "detail2": {
+            "entity_id": "sensor.printer_current_stage",
+            "name": "Printer current stage"
+          },
+          "backdrop": {
+            "entity_id": "camera.printer_camera",
+            "name": "Printer camera"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Printer",
+            "kind": "card",
+            "card": {
+              "title": "Printer",
+              "highlight_field": null,
+              "fields": [
+                {
+                  "label": "Ends",
+                  "entity_id": "sensor.printer_end_time",
+                  "attribute": null
+                },
+                {
+                  "label": "Started",
+                  "entity_id": "sensor.printer_start_time",
+                  "attribute": null
+                },
+                {
+                  "label": "Progress",
+                  "entity_id": "sensor.printer_print_progress",
+                  "attribute": null
+                },
+                {
+                  "label": "Printer task name",
+                  "entity_id": "sensor.printer_task_name",
+                  "attribute": null
+                },
+                {
+                  "label": "Printer current stage",
+                  "entity_id": "sensor.printer_current_stage",
+                  "attribute": null
+                }
+              ],
+              "image_entity": "camera.printer_camera",
+              "map": null,
+              "layout": "progress",
+              "progress": {
+                "end": 0,
+                "start": 1,
+                "percent": 2,
+                "details": [
+                  3,
+                  4
+                ]
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Printer",
+            "enabled": true,
+            "source_id": "printer",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "sensor.printer_print_status",
+              "match": {
+                "any_of": [
+                  "prepare",
+                  "running",
+                  "pause",
+                  "printing",
+                  "run"
+                ]
+              },
+              "hold_after_min": 5,
+              "max_min": null
+            },
+            "active_hours": null,
+            "mode": "rotate"
           }
         ],
         "map_tiles": {

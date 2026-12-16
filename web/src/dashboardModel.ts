@@ -2,7 +2,7 @@
 import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, SportsTrigger, Status, TriggerType, WeatherTrigger } from './api';
 import { dashboardLines } from './atvModel';
 import { dayOffset, fmtAtDay, fmtDay, fmtFromNow, fmtTime, fmtWhen } from './format';
-import { SEVERITY_NAME, appsText, clock12, inHours, possessive, sportsTeamLabel } from './ruleText';
+import { SEVERITY_NAME, appsText, clock12, inHours, matchPhrase, possessive, sportsTeamLabel } from './ruleText';
 import {
   DISMISSALS, MANUAL, appNamesOf, appleTvOf, dismissedToday, findRule, playerName, sourceName, type DashContext,
 } from './dashContext';
@@ -175,6 +175,7 @@ function sensorWhen(rule: Rule, c: DashContext): string {
   if (rule.trigger.type !== 'ha_state') return '';
   const m = rule.trigger.match;
   if ('equals' in m) return m.equals === 'on' ? 'the sensor turns on' : `it’s ${m.equals}`;
+  if ('any_of' in m) return `it’s ${matchPhrase(m)}`;
   return 'above' in m ? `it goes above ${m.above}` : `it drops below ${m.below}`;
 }
 

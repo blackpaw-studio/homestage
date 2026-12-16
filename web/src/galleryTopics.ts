@@ -1,4 +1,4 @@
-// The gallery's six topics, each made of one or two recipes (gallery.ts): a card, and optionally a rule that plays a
+// The gallery's topics, each made of one or two recipes (gallery.ts): a card, and optionally a rule that plays a
 // source for it. One Add builds every chosen part in a single result, so one save puts them in together or not at all.
 import type { RulesSettings } from './api';
 import {
@@ -62,6 +62,16 @@ export const TOPICS: readonly Topic[] = [
     blurb: 'Show a camera for a few seconds when it sees a person, then go back to what was playing.',
     parts: [{ recipe: 'camera-person-popup' }],
   },
+  {
+    id: 'delivery', title: 'Delivery', repeatable: true,
+    blurb: 'Track a food order on the HomeView while it’s on its way.',
+    parts: [{ recipe: 'delivery-card' }],
+  },
+  {
+    id: 'progress', title: 'Progress', repeatable: true,
+    blurb: 'Show a 3D print or an appliance’s progress while it runs.',
+    parts: [{ recipe: 'progress-card' }],
+  },
 ];
 
 export interface TopicPlan {
@@ -79,6 +89,10 @@ export interface TopicPlan {
 
 const INPUT_KINDS = ['team', 'player', 'source', 'window', 'entity'] as const;
 
+/** Required pickers first, then the optional ones, each group in declared order. */
+export const orderEntityInputs = (inputs: readonly EntityInput[]): readonly EntityInput[] =>
+  [...inputs.filter((e) => !e.optional), ...inputs.filter((e) => e.optional)];
+
 const recipeOf = (part: TopicPart): Recipe => {
   const r = recipeById(part.recipe);
   if (!r) throw new Error(`topic part names no recipe: ${part.recipe}`);
@@ -94,7 +108,7 @@ export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs,
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
   const kinds = new Set(parts.flatMap((r) => r.inputs));
-  const entityInputs = parts.flatMap((r) => r.entityInputs ?? []);
+  const entityInputs = orderEntityInputs(parts.flatMap((r) => r.entityInputs ?? []));
   return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)), entityInputs };
 }
 

@@ -298,6 +298,16 @@ async def test_put_round_trips_persists_and_wakes_the_runner(client, env):
     assert json.loads(env.path.read_text())["schema"] == 2
 
 
+async def test_an_any_of_rule_round_trips_through_put_and_get(client, env):
+    trigger = {**HA, "match": {"any_of": ["out_for_delivery", "arriving_soon"]}}
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Order", trigger=trigger)]))
+    assert resp.status == 200, await resp.text()
+    again = await (await client.get("/api/settings")).json()
+    assert again["settings"]["rules"][1]["trigger"]["match"] == {"any_of": ["out_for_delivery", "arriving_soon"]}
+    assert json.loads(env.path.read_text())["settings"]["rules"][1]["trigger"]["match"]["any_of"] == [
+        "out_for_delivery", "arriving_soon"]
+
+
 async def test_a_save_resubscribes_ha_to_the_rules_entities(client, env):
     resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Noise", trigger=HA)]))
     assert resp.status == 200
@@ -946,6 +956,14 @@ async def test_an_event_entitys_types_are_listed_and_other_entities_have_no_key(
     data = await (await client.get("/api/ha/entities?q=")).json()
     assert data == [{"entity_id": "event.bell", "name": "Bell", "state": "t1", "attributes": ["event_type"],
                      "event_types": ["ring", "motion"]},
+                    {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
+
+
+async def test_an_entitys_options_are_listed_when_it_has_them(client, env):
+    env.ha.catalog = [Entity("sensor.order", "Order", "a", (), None, ("a", "b")), Entity("sensor.s", "S", "1")]
+    data = await (await client.get("/api/ha/entities?q=")).json()
+    assert data == [{"entity_id": "sensor.order", "name": "Order", "state": "a", "attributes": [],
+                     "options": ["a", "b"]},
                     {"entity_id": "sensor.s", "name": "S", "state": "1", "attributes": []}]
 
 

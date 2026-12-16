@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Activity, Rule, RulesSettings } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import type { GalleryContext, GalleryInputs } from './gallery';
-import { BASE, CAMERA, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
-import { TOPICS, buildTopic, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
+import { BASE, CAMERA, DELIVERY_INPUTS, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
+import { TOPICS, buildTopic, orderEntityInputs, planTopic, topicApply, topicBlocked, type Topic } from './galleryTopics';
 
 const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
 const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
@@ -27,9 +27,38 @@ const npRule = (device_id: string): Rule => ({
   trigger: { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null },
 });
 
-describe('the eight topics', () => {
-  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell and Someone at the camera, in that order', () => {
-    expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings', 'Doorbell', 'Someone at the camera']);
+describe('the ten topics', () => {
+  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell, Someone at the camera, Delivery and Progress, in that order', () => {
+    expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings', 'Doorbell',
+      'Someone at the camera', 'Delivery', 'Progress']);
+  });
+});
+
+describe('card topics', () => {
+  const HA: GalleryContext = { players: [], haConnected: true };
+
+  it.each([
+    ['delivery', ['status', 'eta', 'origin', 'pin', 'courier']],
+    ['progress', ['status', 'end', 'start', 'percent', 'detail1', 'detail2', 'detail3', 'backdrop']],
+  ])('%s is repeatable and asks for its entities, required first', (id, keys) => {
+    expect(topic(id).repeatable).toBe(true);
+    const plan = planTopic(BASE, topic(id), INPUTS, false, HA);
+    expect(plan.inputs).toEqual(['entity']);
+    expect(plan.entityInputs.map((e) => e.key)).toEqual(keys);
+    expect(plan.entityInputs.filter((e) => !e.optional).map((e) => e.key)).toEqual(keys.slice(0, 2));
+    expect(plan.added).toBe(false);
+  });
+
+  it.each([['delivery'], ['progress']])('%s is blocked until Home Assistant is connected', (id) => {
+    const plan = planTopic(BASE, topic(id), INPUTS, false, CTX);
+    expect(topicBlocked(BASE, plan, CTX)).toBe('Home Assistant isn’t connected.');
+    expect(topicBlocked(BASE, plan, HA)).toBeNull();
+  });
+
+  it('builds the card and its rule in one result', () => {
+    const out = built('delivery', BASE, false, DELIVERY_INPUTS, HA);
+    expect(out.sources.map((x) => x.kind)).toEqual(['stream', 'card']);
+    expect(out.rules[0]?.trigger).toMatchObject({ type: 'ha_state', match: { any_of: expect.any(Array) } });
   });
 });
 
@@ -112,6 +141,14 @@ describe('camera pop-up topics', () => {
     expect(once.rules[0]?.trigger).toMatchObject({ type: 'ha_event', entity_id: 'event.front_door_doorbell' });
     const saved = { ...once, sources: once.sources.map((x, i) => ({ ...x, id: x.id ?? `s${i}` })), rules: once.rules.map((r) => ({ ...r, id: 'bell' })) };
     expect(planTopic(saved, topic('doorbell'), INPUTS, false, HA).added).toBe(false);
+  });
+});
+
+describe('orderEntityInputs', () => {
+  it('lists the required pickers first, then the optional ones, each in declared order', () => {
+    const input = (key: string, optional: boolean) => ({ key, label: key, noun: key, domains: ['sensor'], ...(optional ? { optional: true as const } : {}) });
+    const ordered = orderEntityInputs(deepFreeze([input('a', true), input('b', false), input('c', true), input('d', false)]));
+    expect(ordered.map((e) => e.key)).toEqual(['b', 'd', 'a', 'c']);
   });
 });
 

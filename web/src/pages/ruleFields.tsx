@@ -10,10 +10,11 @@ import { EntityPicker } from '../components/EntityPicker';
 import { EventTypeChips } from '../components/EventTypeChips';
 import { LeagueTeamPicker } from '../components/LeagueTeamPicker';
 import { Track } from '../components/Track';
+import { ValueList } from '../components/ValueList';
 import type { FieldErrors } from '../formRules';
 import {
   DEFAULT_WITHIN_MIN, HA_EVENT_DOMAINS, MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_SHOW_FOR_S, MAX_WITHIN_MIN, MIN_SHOW_FOR_S,
-  MIN_WITHIN_MIN, matchKind, setHaEventEntity, setMatch, setWeatherCondition, toggleEventType, type MatchKind,
+  MIN_WITHIN_MIN, matchKind, setAnyOf, setHaEventEntity, setMatch, setWeatherCondition, switchMatch, toggleEventType, type MatchKind,
 } from '../ruleForm';
 import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
 import { NIGHT, nightWindows, onRail, sunTrack } from '../track';
@@ -35,6 +36,10 @@ const EVENTS: ReadonlyArray<readonly [SunEvent, string]> = [
 /** A number field's value; blank stays NaN so validation can name it. */
 const num = (v: string): number => (v.trim() === '' ? Number.NaN : Number(v));
 const shown = (n: number): string => (Number.isFinite(n) ? String(n) : '');
+
+const MATCH_KINDS: ReadonlyArray<readonly [MatchKind, string]> = [
+  ['equals', 'Equals'], ['any_of', 'One of'], ['above', 'Above'], ['below', 'Below'],
+];
 const has = (errors: FieldErrors, ...keys: string[]) => keys.some((k) => k in errors);
 
 function TimeRow({ id, label, value, nextDay = false, invalid, onChange }: {
@@ -185,7 +190,8 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
   const entId = `${idPrefix}ent-label`;
   const condId = `${idPrefix}cond-label`;
   const kind = matchKind(trigger.match);
-  const value = 'equals' in trigger.match ? trigger.match.equals : shown('above' in trigger.match ? trigger.match.above : trigger.match.below);
+  const m = trigger.match;
+  const value = 'equals' in m ? m.equals : 'any_of' in m ? '' : shown('above' in m ? m.above : m.below);
   return (
     <>
       <li class="stack">
@@ -200,24 +206,28 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
         <span class="k" id={condId}>Matches when it’s</span>
         <span class="ctrl">
           <span class="seg seg--sm" role="radiogroup" aria-labelledby={condId}>
-            {(['equals', 'above', 'below'] as const).map((c) => (
+            {MATCH_KINDS.map(([c, label]) => (
               <label key={c}>
-                <input type="radio" name={`${idPrefix}cond`} checked={c === kind} onChange={() => onChange({ ...trigger, match: setMatch(c, kind === 'equals' && c !== 'equals' ? '' : value) })} />
-                <span>{c[0]?.toUpperCase()}{c.slice(1)}</span>
+                <input type="radio" name={`${idPrefix}cond`} checked={c === kind} onChange={() => onChange({ ...trigger, match: switchMatch(m, c) })} />
+                <span>{label}</span>
               </label>
             ))}
           </span>
-          <span>
+          {'any_of' in m ? null : <span>
             {kind === 'equals' ? (
               <input class="text" style={{ width: '96px' }} type="text" value={value} aria-label="Value" aria-invalid={has(errors, 'trigger.match') || undefined}
                 onInput={(e) => onChange({ ...trigger, match: setMatch('equals', e.currentTarget.value) })} />
             ) : (
               <input type="number" inputmode="decimal" value={value} aria-label="Value" aria-invalid={has(errors, 'trigger.match') || undefined}
-                onInput={(e) => onChange({ ...trigger, match: setMatch(kind as MatchKind, e.currentTarget.value) })} />
+                onInput={(e) => onChange({ ...trigger, match: setMatch(kind as Exclude<MatchKind, 'any_of'>, e.currentTarget.value) })} />
             )}
             {kind !== 'equals' && unit ? <span class="unit">{unit}</span> : null}
-          </span>
+          </span>}
         </span>
+        {'any_of' in m ? (
+          <ValueList labelledBy={condId} values={m.any_of} invalid={has(errors, 'trigger.match')}
+            onChange={(values) => onChange({ ...trigger, match: setAnyOf(values) })} />
+        ) : null}
       </li>
       {held ? (
         <HeldRows trigger={trigger} errors={errors} onChange={onChange}
