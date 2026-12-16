@@ -62,7 +62,7 @@ after, which is what the gallery's **Golden hour** adds.
 For the two golden-hour events the offsets are measured from the window's own edges. **Start** reads **before it starts**
 or **after it starts**, and **End** reads **before it ends** or **after it ends**.
 
-## 2. A schedule rule: weekdays between two times
+## 2. A schedule rule: late weekends
 
 1. Select **Add rule** and name it `Late weekends`.
 2. Choose **Schedule**.
@@ -124,8 +124,8 @@ Off means the rule can match at any hour.
 
 ## What you should see
 
-- **Rules** lists your three rules with their trigger summary, for example `45 min before to 15 min after sunset →
-  Camera` and `Weekdays · 7:00 AM – 8:30 AM → Camera`, and each one's status line.
+- **Rules** lists your three rules with their trigger summary, for example `30 min before to 90 min after sunset →
+  Camera` and `Weekends · 10:00 PM – 1:00 AM → Camera`, and each one's status line.
 - Each rule's preview sentence matches what you meant: for example "Plays Camera from 30 min before sunset to 90 min
   after."
 - At sunset, the HomeView shows the sun rule's source. If you also have a schedule or sensor rule that matches

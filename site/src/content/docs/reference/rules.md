@@ -11,11 +11,11 @@ A rule plays one source while its trigger matches. There are seven triggers:
 | --- | --- |
 | Sun | Around sunrise, sunset or either golden hour, with start and end offsets. |
 | Schedule | Chosen weekdays, between two times. |
-| Home Assistant state | While an entity equals a value, or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
+| Sensor (Home Assistant state) | While an entity equals a value, is one of up to 16 states (**One of**, `any_of`), or is above or below a number. It keeps playing for a set number of minutes after it stops matching (5 by default), with an optional cap. |
 | Now Playing | While an Apple TV or a Home Assistant media player plays, in any app or in the apps you pick. |
 | Weather | While an NWS alert at or above a severity (moderate, severe or extreme) is active, while it is raining, or while rain is due within 5 to 60 minutes. See [Weather alerts and rain](/homestage/tutorials/07-weather-rain/). |
-| Sports | While a team you pick is playing a live game. See [Sports scores](/homestage/tutorials/06-sports/). |
-| Camera / event pop-up | When a Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, for 10 to 600 seconds (30 by default). See [Camera pop-up](/homestage/tutorials/03-camera-popup/). |
+| Team game | While a team you pick is playing a live game. See [Sports scores](/homestage/tutorials/06-sports/). |
+| HA event (camera pop-up) | When a Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, for 10 to 600 seconds (30 by default). See [Camera pop-up](/homestage/tutorials/03-camera-popup/). |
 
 Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
 the next rule that still matches takes over. If someone stops the show on the HomeView, or another

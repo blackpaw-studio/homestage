@@ -70,10 +70,9 @@ compact pill beside it:
 
 ![The header with the rain forecast as the island and a Storm alert as the pill.](../../../assets/cards/weather-rain-alert.png)
 
-These are rendered from fixture data, so the text is an example.
-
-With the Open-Meteo source, the forecast moves in 15-minute steps, so the header says things like "Rain around 2:45"
-and never counts down in minutes. A Pirate Weather key (below) gives minute-by-minute rain.
+These are rendered from fixture data, so the text is an example. The rain card counts down in minutes ("In 12 min"),
+which needs minute-by-minute data, as a Pirate Weather key (below) provides. The default Open-Meteo source forecasts in
+15-minute steps and does not provide that.
 
 ## 3. Play a camera when the weather turns
 

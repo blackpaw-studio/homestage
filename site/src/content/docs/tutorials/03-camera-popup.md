@@ -49,7 +49,7 @@ The rest of this page covers cropping the camera and tuning the rule. To build e
 ### 1. Add the camera as a source
 
 1. Open **Sources** and select **Add source**. The page is titled **New source**.
-2. Type a **Name**, for example `Front door`. Leave **Kind** on **Stream**.
+2. Type a **Name**, for example `Front door`. Leave **Stream** selected.
 3. Under **Stream**, choose how the video arrives:
    - **Stream URL.** Paste the URL. The chip beside the label reads **RTSP · TCP** for `rtsp` and `rtsps`, and **HLS**
      for `http` and `https`. The field accepts only those four schemes, and pulls RTSP over TCP.
@@ -94,8 +94,8 @@ from the dashboard: while a stream source is showing, the hero picture carries a
 
 ![The rule editor for a pop-up: the HA event trigger, a person event type, and the camera preview.](../../../assets/screenshots/t03-rule-event.png)
 
-The line under the trigger reads back what you made, for example "Pops up for 30 s each time … reports person,
-then goes back to what was playing."
+The line under the trigger reads back what you made, for example "Pops up for **30 s** each time **Front door smart
+detection** reports **person**. Another one inside that time starts it over. It outranks Play now and every other rule."
 
 How a pop-up behaves:
 
