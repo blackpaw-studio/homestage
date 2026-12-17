@@ -45,6 +45,7 @@ STEP_MARGIN_S = 0.01  # a step is "due" just after it starts, so the repaint see
 C_ART = 76  # the compact's artwork, and the artwork-only compact's
 C_ART_ONLY = 84
 C_TITLE_LONG, C_TITLE_SHORT = 280, 150  # the compact's title tiers: the most it may take
+C_BAR_H, C_BAR_GAP = 6, 16  # the compact's bar: slimmer than the island's, under the title and as wide as it
 
 
 def _text(value: object) -> str | None:
@@ -122,11 +123,11 @@ def _stack(geo: Geometry, has_second: bool, has_bar: bool) -> tuple[float, float
     return base, second, bar
 
 
-def _bar(x: float, y: float, w: float, step: int, playing: bool) -> list[Prim]:
-    bar = [R(x, y, w, BAR_H, BAR_H / 2, WHITE, TRACK_ALPHA)]
+def _bar(x: float, y: float, w: float, step: int, playing: bool, h: float = BAR_H) -> list[Prim]:
+    bar = [R(x, y, w, h, h / 2, WHITE, TRACK_ALPHA)]
     if step > 0:
-        fill = max(w * step / BAR_STEPS, BAR_H)
-        bar.append(R(x, y, fill, BAR_H, BAR_H / 2, *((GOLD, 1.0) if playing else (WHITE, PAUSED_ALPHA))))
+        fill = max(w * step / BAR_STEPS, h)
+        bar.append(R(x, y, fill, h, h / 2, *((GOLD, 1.0) if playing else (WHITE, PAUSED_ALPHA))))
     return bar
 
 
@@ -153,15 +154,23 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _log
     return two_lines(_title(entity.attributes), second_line(entity.attributes) or "", ACCENT, KEYLINE_ALPHA)
 
 
-def _titled_tier(attributes: Mapping[str, Any], title: str) -> CompactTier:
+def _titled_tier(attributes: Mapping[str, Any], title: str, step: int | None, playing: bool) -> CompactTier:
     lead = C_LEAD + C_ART + C_GAP
+    text_w = measure(title, C_VALUE, SEMIBOLD)
 
     def draw(geo: Geometry) -> Content:
-        base = geo.cy + cap(C_VALUE) / 2
-        return Content((*_art(attributes, geo.x0 + C_LEAD + C_ART / 2, geo.cy, C_ART),
-                        T(geo.x0 + lead, base, C_VALUE, SEMIBOLD, LABEL, title)), ACCENT, COMPACT_KEYLINE_ALPHA)
+        tx = geo.x0 + lead
+        art = _art(attributes, geo.x0 + C_LEAD + C_ART / 2, geo.cy, C_ART)
+        if step is None:
+            return Content((*art, T(tx, geo.cy + cap(C_VALUE) / 2, C_VALUE, SEMIBOLD, LABEL, title)),
+                           ACCENT, COMPACT_KEYLINE_ALPHA)
+        block = cap(C_VALUE) + C_BAR_GAP + C_BAR_H  # the title over its bar, centred on the capsule
+        base = geo.cy - block / 2 + cap(C_VALUE)
+        return Content((*art, T(tx, base, C_VALUE, SEMIBOLD, LABEL, title),
+                        *_bar(tx, base + C_BAR_GAP, text_w, step, playing, C_BAR_H)),
+                       ACCENT, COMPACT_KEYLINE_ALPHA)
 
-    return CompactTier(lead + measure(title, C_VALUE, SEMIBOLD) + C_TRAIL, True, draw)
+    return CompactTier(lead + text_w + C_TRAIL, True, draw)
 
 
 def _art_only_tier(attributes: Mapping[str, Any]) -> CompactTier:
@@ -171,10 +180,13 @@ def _art_only_tier(attributes: Mapping[str, Any]) -> CompactTier:
     return CompactTier(ISLAND_H, False, draw)
 
 
-def compact(activity: Activity, entity: EntityData, _now: datetime, _tz: tzinfo,
+def compact(activity: Activity, entity: EntityData, now: datetime, _tz: tzinfo,
             _logos: Logos) -> tuple[CompactTier, ...]:
-    """The artwork and a truncated title, a shorter title, then the artwork alone."""
+    """The artwork and a truncated title over a slim progress bar (when the length is known), a shorter title, then
+    the artwork alone."""
     assert isinstance(activity.template, NowPlayingTemplate)
     title = _title(entity.attributes)
     shown = dict.fromkeys(ellipsize(title, C_VALUE, SEMIBOLD, limit) for limit in (C_TITLE_LONG, C_TITLE_SHORT))
-    return (*(_titled_tier(entity.attributes, s) for s in shown if s), _art_only_tier(entity.attributes))
+    step = progress_step(entity.attributes, entity.state, now)
+    playing = entity.state == "playing"
+    return (*(_titled_tier(entity.attributes, s, step, playing) for s in shown if s), _art_only_tier(entity.attributes))

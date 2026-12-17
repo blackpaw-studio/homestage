@@ -215,3 +215,27 @@ def test_the_compact_fits_the_row_it_is_given_by_dropping_the_title():
     tiers = np_template.compact(activity(), media(), NOW, TZ, NO_LOGOS)
     tight = primary.need + 24 + tiers[-1].w
     assert pick_tier(tight, primary, tiers) is tiers[-1]
+
+
+def compact_bars(entity: EntityData, tier: int = 0) -> list[R]:
+    tiers = np_template.compact(activity(), entity, NOW, TZ, NO_LOGOS)
+    return [p for p in tiers[tier].draw(Geometry(700, 700 + tiers[tier].w)).prims if isinstance(p, R)
+            and p.h < np_template.BAR_H + 1]
+
+
+def test_the_compact_carries_the_progress_bar_under_its_title_while_the_length_is_known():
+    tiers = np_template.compact(activity(), media(), NOW, TZ, NO_LOGOS)
+    geo = Geometry(700, 700 + tiers[0].w)
+    drawn = tiers[0].draw(geo).prims
+    title = next(p for p in drawn if isinstance(p, T))
+    track, fill = compact_bars(media())
+    assert track.y > title.base and track.y + track.h < geo.cy + 74  # under the title, inside the capsule
+    assert track.alpha == TRACK_ALPHA and 0 < fill.w < track.w
+    assert fill.w / track.w == pytest.approx(30 / 337, abs=0.01)  # a named tolerance: the fill is quantised
+    assert compact_bars(media(duration=None)) == []
+    assert compact_bars(media(state="paused"), 0)[1].alpha == PAUSED_ALPHA
+
+
+def test_the_artwork_only_compact_has_no_bar():
+    assert not [p for p in np_template.compact(activity(), media(), NOW, TZ, NO_LOGOS)[-1].draw(
+        Geometry(700, 800)).prims if isinstance(p, R)]
