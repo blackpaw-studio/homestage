@@ -247,7 +247,7 @@ describe('card recipes', () => {
         delivery: {
           roles: { status: 0, eta: 1, origin: 2, pin: 3 },
           status_phases: {
-            in_the_works: 'preparing', confirmed: 'preparing', heading_to_store: 'preparing', picking_up_order: 'preparing',
+            in_the_works: 'preparing', confirmed: 'preparing', heading_to_store: 'preparing', picking_up_order: 'picking_up',
             out_for_delivery: 'on_the_way', arriving_soon: 'nearby', dropoff_arrived: 'at_door',
           },
         },
@@ -270,7 +270,7 @@ describe('card recipes', () => {
   it('Delivery keeps only the phases and states the status entity can take', () => {
     const out = built('delivery-card', BASE, withEntities(deliveryMinimal, { ...deliveryMinimal.entities, status: FOOD_ORDER_WITH_OPTIONS }));
     expect((out.sources[1] as { card: Card }).card.delivery?.status_phases).toEqual(
-      { in_the_works: 'preparing', picking_up_order: 'preparing', out_for_delivery: 'on_the_way' });
+      { in_the_works: 'preparing', picking_up_order: 'picking_up', out_for_delivery: 'on_the_way' });
     expect(out.rules[0]?.trigger).toMatchObject({ match: { any_of: ['picking_up_order', 'out_for_delivery'] } });
   });
 
