@@ -180,8 +180,8 @@ def test_stream():
         shutil.rmtree(root, ignore_errors=True)
 
 
-async def measure(case: str, fps: int, seconds: float, warmup: float, stream_url: str | None) -> float:
-    """CPU in percent of one core over `seconds`, after `warmup`."""
+async def measure(case: str, fps: int, seconds: float, warmup: float, stream_url: str | None) -> tuple[float, float]:
+    """CPU in percent of one core over `seconds`, after `warmup`: (this process, the Remuxer's ffmpeg)."""
     from concurrent.futures import ThreadPoolExecutor
 
     kind, toggling = CASES[case]
@@ -202,7 +202,7 @@ async def measure(case: str, fps: int, seconds: float, warmup: float, stream_url
             own0, kids0, wall0 = time.process_time(), sum(child_cpu_s(p) for p in pids), time.monotonic()
             await asyncio.sleep(seconds)
             own1, kids1, wall1 = time.process_time(), sum(child_cpu_s(p) for p in pids), time.monotonic()
-            return 100.0 * ((own1 - own0) + (kids1 - kids0)) / (wall1 - wall0)
+            return 100.0 * (own1 - own0) / (wall1 - wall0), 100.0 * (kids1 - kids0) / (wall1 - wall0)
     finally:
         if toggler is not None:
             toggler.cancel()
@@ -221,9 +221,10 @@ async def sweep(cases: list[str], fps_list: list[int], runs: int, seconds: float
         with (test_stream() if CASES[case][0] == "stream" else contextlib.nullcontext()) as url:
             for _ in range(runs):
                 for fps in fps_list:  # interleaved: 15, 30, 15, 30, ...
-                    cpu = await measure(case, fps, seconds, warmup, url)
-                    results[case][fps].append(cpu)
-                    print(f"{case} @ {fps} fps: {cpu:.1f} %", file=sys.stderr, flush=True)
+                    own, ffmpeg = await measure(case, fps, seconds, warmup, url)
+                    results[case][fps].append(own + ffmpeg)
+                    print(f"{case} @ {fps} fps: {own + ffmpeg:.1f} % (director {own:.1f}, ffmpeg {ffmpeg:.1f})",
+                          file=sys.stderr, flush=True)
     return results
 
 
