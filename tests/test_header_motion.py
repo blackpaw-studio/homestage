@@ -285,16 +285,37 @@ def test_a_retarget_the_other_way_may_turn_the_edge_round():
     assert x1s[-1] < max(x1s)  # ... but it turns round, and heads for its circle
 
 
-def test_the_speed_is_continuous_across_a_retarget_and_zero_from_rest():
+STEP_S = 1e-4  # the finite difference's step: 0.1 ms
+CONTINUITY_PX_S = 50.0  # A retarget changes the spring's pull, so the speed either side of it differs by the pull
+#                         (up to ~2e5 px/s² on the longest move) times that step: about 20 px/s. A header that forgot
+#                         its momentum would differ by the speed itself, thousands.
+
+
+def edge_speeds(m: HeaderMotion, now: float, after: HeaderMotion) -> tuple[list[float], list[float]]:
+    """The clock's, the island's left and its right edge's speed (px/s) just before `now` under `m` and just after it
+    under `after`, by finite differences of `pose_at`."""
+    channels = (lambda p: clock_left(p.clock), lambda p: p.island.geometry.x0, lambda p: p.island.geometry.x1)
+    speed = lambda motion, t0, t1, of: (of(pose_at(motion, t1)) - of(pose_at(motion, t0))) / (t1 - t0)
+    return ([speed(m, now - STEP_S, now, of) for of in channels], [speed(after, now, now + STEP_S, of) for of in channels])
+
+
+def test_the_speed_is_zero_from_rest():
     m = entry()
     assert all(v == pytest.approx(0.0, abs=1e-6) for v in speeds(velocity_at(m, T0)))
     assert all(v == pytest.approx(0.0, abs=1e-6) for v in speeds(follow(m, idle(at(9)), T0).velocity))
-    for elapsed in (0.03, 0.08, 0.15, 0.30):
-        now = T0 + elapsed
-        for target in (m.target, idle(at(9)), island(at(10))):
-            carried = speeds(velocity_at(m, now))
-            assert speeds(velocity_at(follow(m, target, now), now)) == pytest.approx(carried, abs=1.0)  # px/s
-    assert any(abs(v) > 100 for v in speeds(velocity_at(m, T0 + 0.05)))  # the speeds are not trivially zero
+
+
+@pytest.mark.parametrize("elapsed", (0.03, 0.08, 0.15, 0.30))
+@pytest.mark.parametrize("target", (lambda: entry().target, lambda: idle(at(9)), lambda: island(at(10))),
+                         ids=("same", "exit", "wider"))
+def test_the_edges_keep_their_speed_across_a_retarget_measured_on_the_poses(elapsed, target):
+    m = entry()
+    now = T0 + elapsed
+    before, after = edge_speeds(m, now, follow(m, target(), now))
+    assert before == pytest.approx(after, abs=CONTINUITY_PX_S)
+    if max(abs(v) for v in before) > 1000:  # moving fast: a retarget that forgot the speed is plain to see
+        _, forgot = edge_speeds(m, now, HeaderMotion(pose_at(m, now), target(), now))
+        assert max(abs(b - f) for b, f in zip(before, forgot)) > 10 * CONTINUITY_PX_S  # so this test can tell
 
 
 def test_pose_at_is_a_pure_function_of_the_motion_and_the_time():
