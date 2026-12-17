@@ -65,25 +65,33 @@ BLINK_S = 1.0  # visible → hidden → visible within this long is a bug (rules
 
 
 FRAME_PX = 272  # a quarter of the real frame: the poses are in 1088 units whatever the size, and this keeps it quick
+BACKDROP = (30, 30, 40)
 
 
 class BigInner(FakeRenderer):
     """FakeRenderer with a frame big enough to paint a header on."""
 
+    def __init__(self, *args, frame_px: int = FRAME_PX, backdrop: tuple[int, int, int] = BACKDROP, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.frame_px, self.backdrop = frame_px, backdrop
+
     def render(self, *args, **kwargs):
-        return replace(super().render(*args, **kwargs), image=Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)))
+        return replace(super().render(*args, **kwargs),
+                       image=Image.new("RGB", (self.frame_px, self.frame_px), self.backdrop))
 
 
 class NpInner:
     """A Now Playing renderer that draws a plain frame, and reports `animating` while `busy` renders remain."""
 
-    def __init__(self) -> None:
+    def __init__(self, frame_px: int = FRAME_PX, backdrop: tuple[int, int, int] = BACKDROP) -> None:
         self.busy = 0
+        self.frame_px, self.backdrop = frame_px, backdrop
 
     def render(self, state, now, *, artwork, device, icon=None):
         animating = self.busy > 0
         self.busy = max(0, self.busy - 1)
-        return RenderResult(Image.new("RGB", (FRAME_PX, FRAME_PX), (30, 30, 40)), None, (), animating=animating)
+        return RenderResult(Image.new("RGB", (self.frame_px, self.frame_px), self.backdrop), None, (),
+                            animating=animating)
 
 
 @dataclass
@@ -199,11 +207,15 @@ def _gapped(pose) -> bool:
             and abs(pose.compact.geometry.x0 - pose.island.geometry.x1 - PAIR_GAP) <= SPAN_TOLERANCE_PX)
 
 
-async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[float, ...] = ()) -> Trace:
+async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[float, ...] = (), *,
+               frame_px: int = FRAME_PX, backdrop: tuple[int, int, int] = BACKDROP,
+               on_sample: Callable[[float, bytes], None] | None = None) -> Trace:
     """Run `scenario` through a `card`, `np` (Now Playing) or `overlay` (a plain stream's header-only) feed.
 
     `paint_cost` is how long each paint takes, in seconds, cycling through the values: a real paint is 6-31 ms of
-    the loop's time, so the clock the feed reads after it is later than the one it painted with."""
+    the loop's time, so the clock the feed reads after it is later than the one it painted with. `frame_px` and
+    `backdrop` size and colour a card's frame (the film plays it at the real 1088), and `on_sample(t, frame)` is told
+    every frame the sampler takes: what the encoder would be given."""
     clock, ha, spy = FakeClock(scenario.start), FakeHa(), Spy()
     ha.data = {**ha.data, "cover.garage": ent("closed"), "binary_sensor.door": ent("closed"),
                "binary_sensor.shed": ent("closed"), **{entity: make(scenario.start) for entity, make in scenario.data}}
@@ -223,14 +235,14 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
         return painted
 
     if feed_kind == "np":
-        live, inner = FakeLive(), NpInner()
+        live, inner = FakeLive(), NpInner(frame_px, backdrop)
         live.states["den"] = PLAYING
         ha.rig = Rig(inner, live)
         feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(inner, header, clock), live, clock))
     elif feed_kind == "overlay":
         feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header, clock), clock)
     else:
-        inner = BigInner()
+        inner = BigInner(frame_px=frame_px, backdrop=backdrop)
         ha.rig = Rig(inner)
         deps = FeedDeps(renderer=HeaderedRenderer(inner, header, clock), ha=ha, images=None, tiles=None, clock=clock,
                         map_tiles=MapTiles("https://t/{z}/{x}/{y}", "a"), api_key=None)
@@ -238,7 +250,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
 
     async def sample() -> None:
         while True:
-            trace.ticks.append(_tick(clock.monotonic(), feed.frame_bytes(), spy.pose))
+            frame = feed.frame_bytes()
+            trace.ticks.append(_tick(clock.monotonic(), frame, spy.pose))
+            if on_sample is not None:
+                on_sample(clock.monotonic(), frame)
             await clock.sleep(FRAME_INTERVAL_S)
 
     def tracking(tracker, target, now):

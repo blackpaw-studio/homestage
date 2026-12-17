@@ -203,13 +203,16 @@ Rain as primary shows its terse head over the band word (`In 12 min` / `Heavy`).
 
 ### Motion
 
-Each island is a slot that moves by the lone island's rules over the same 400 ms ease-out. The compact is painted
-under the primary, and comes and goes as a 148 circle tucked under the primary's right end cap:
+Each island is a slot that moves by the lone island's rules, on a damped spring (about 6 % overshoot, within half a
+pixel of its target in 550 ms) painted at 30 fps. A move that changes mid-flight keeps the speed it has. The compact is
+painted under the primary, and comes and goes as a 148 circle tucked under the primary's right end cap:
 
 - **One to two:** the primary narrows while the compact grows out from under it (its right end stays at 1024) and
-  its content fades in. **Two to one** is that played backwards.
+  its content fades in. **Two to one** is the primary widening over it: the compact sits hidden under the end cap
+  and is dropped when the move ends.
 - **Rotation, reorder, or a change of primary with three active:** both slots cross-fade to their new content and
-  place with the same ease, so the gap stays exactly 24 on every frame. A change of primary with two active
+  place on the same spring, so the gap stays exactly 24 unless a move was interrupted with speed in it (it may flex,
+  but the islands never overlap). A change of primary with two active
   cross-fades the primary while the compact shrinks back under it.
 - The rotation is timed on the director's steady clock; every feed shares one rotation, so they all show the same
   compact.
@@ -235,11 +238,12 @@ under the primary, and comes and goes as a 148 circle tucked under the primary's
      crests + scores with the clock on, abbreviations added with the clock off.
    - Production should read Team Tracker's `team_logo` / `opponent_logo` images (new attributes; cache them). The
      crests here stand in for those. Fallback with no logo: abbreviations only, keeping the colour wash.
-7. **Motion** (the 400 ms timing is unchanged):
+7. **Motion** (a damped spring, 550 ms to settle):
    - The clock slides as specified.
    - The island grows out from its leading edge, from a 148 px circle beside the clock to full width, the way the
      Dynamic Island expands. It does not slide in.
-   - Content fades in over the last 60 %. When the activity ends, this reverses.
+   - Content fades in after the shape, on a slower spring (done by 450 ms). When the activity ends the content
+     fades out first and the island is dropped as soon as it has narrowed to its circle.
    - Swapping activities crossfades the content, and the key line's tint changes with it.
 8. **Type floor**: 40 px everywhere, except the 34 px chart axis.
 9. **Padding rule**: ink ≥ 24 px from the island's top and bottom, and ≥ (radius − 24) + 12 from its ends. The
