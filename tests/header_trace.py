@@ -6,10 +6,10 @@ Assistant is a fake whose entities the script changes. A sampler does what the r
 (read from the painter, not from pixels) and a digest of the frame itself, so a frame that repeats is not counted as
 a new one.
 
-The invariants are the plan's (the live-activities plan, 4.3), and they hold for every scenario:
-the clock's and each island's x move at most one eased step between frames, neither island blinks out and back,
-every transition shows at least MIN_FRAMES distinct frames, an island appears only as a faded circle and leaves only
-faded, and a move between two pairs keeps the islands exactly PAIR_GAP apart on every frame.
+The invariants hold for every scenario: the clock's and each island's x move at most one spring step between
+frames, neither island blinks out and back, every transition shows at least MIN_FRAMES distinct frames, an island
+appears only as a faded circle and leaves only faded, the capsules stay inside the frame and never narrower than
+their circle, and the two islands of a pair never overlap while it moves.
 """
 
 from __future__ import annotations
@@ -35,10 +35,10 @@ from director.card.header_feed import HeaderFeed, TransparentOverlay
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
 from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
-from director.card.header.motion import DURATION_S, MotionTracker, clock_left, ease_out
+from director.card.header.motion import SETTLE_S, MotionTracker, clock_left, spring_s
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.source import ActivityHeader
-from director.card.header.tokens import ISLAND_H, PAIR_GAP
+from director.card.header.tokens import FRAME, ISLAND_H, PAIR_GAP
 from director.ha import EntityData
 from director.map_tiles import MapTiles
 from tests.fakes import FakeClock
@@ -49,10 +49,15 @@ from tests.test_np_feed import PLAYING, FakeLive
 
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
-FRAME_INTERVAL_S = 1.0 / ENCODE_FPS
-ROTATE_S = 10  # the compact's rotation, the setting's default
-MIN_FRAMES = 4  # distinct frames in one transition (the plan's rule)
-EASED_STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
+SAMPLE_FPS = 30  # the rate the encoder must run at for a transition to read as smooth (test_header_trace pins it)
+FRAME_INTERVAL_S = 1.0 / ENCODE_FPS  # the sampler takes frames at the rate the encoder really does
+ROTATE_S = 5  # the compact's rotation: shorter than the setting's default (10 s), to keep the long scenarios short
+MIN_FRAMES = 8  # distinct frames in one transition: 550 ms at 30 fps is 16, less the tail where little moves
+# A slow paint (the "costly" runs: 40 ms, a busy host) caps the encoder at ~18 distinct frames a second, and the
+# first paint of a move is the rest frame again: the same bar would test the host, not the motion.
+MIN_FRAMES_SLOW = 6
+SLOW_PAINT_S = 0.02
+STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
 SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
 IDLE_S = 2.0  # the quiet at the end of a scenario in which nothing may repaint at the burst rate
 NEXT_MOVE_SLACK_S = 0.1  # how early a scripted move may really begin
@@ -266,10 +271,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
 
 
 def _spans(moves: tuple[float, ...]) -> list[tuple[float, float]]:
-    """The time ranges transitions occupy: each move's 400 ms plus one frame, overlapping ones merged."""
+    """The time ranges transitions occupy: each move's settling time plus one frame, overlapping ones merged."""
     spans: list[tuple[float, float]] = []
     for t in sorted(moves):
-        lo, hi = t, t + DURATION_S + FRAME_INTERVAL_S
+        lo, hi = t, t + SETTLE_S + FRAME_INTERVAL_S
         spans[-1:] = [(spans[-1][0], max(spans[-1][1], hi))] if spans and lo <= spans[-1][1] else [*spans[-1:], (lo, hi)]
     return spans
 
@@ -286,10 +291,17 @@ def _quantities(tick: Tick) -> dict[str, float | None]:
             "compact_x1": tick.cx1}
 
 
-def eased_step(paint_cost_s: float = 0.0) -> float:
-    """The largest share of a move one sampled frame may cover: the first step of the ease-out. A paint that takes
-    time makes the frames after it later by as much, so their step is larger by the same time."""
-    return ease_out((EASED_STEP_JITTER * FRAME_INTERVAL_S + paint_cost_s) / DURATION_S)
+def spring_step(paint_cost_s: float = 0.0) -> float:
+    """The largest share of a move one sampled frame may cover: the spring's steepest stretch over the time between
+    two samples. A paint that takes time makes the frames after it later by as much, so their step is larger by the
+    same time."""
+    gap = STEP_JITTER * FRAME_INTERVAL_S + paint_cost_s
+    return max(abs(spring_s(t / 1000 + gap) - spring_s(t / 1000)) for t in range(int(SETTLE_S * 1000)))
+
+
+def reach(elapsed_s: float) -> float:
+    """How far a move has got `elapsed_s` in, at the furthest it has been: the spring's overshoot counts."""
+    return max(spring_s(t / 1000) for t in range(int(elapsed_s * 1000) + 1))
 
 
 def _travel(ticks: list[Tick], name: str) -> float:
@@ -299,18 +311,18 @@ def _travel(ticks: list[Tick], name: str) -> float:
 
 def _commanded_travel(painted: list[Tick], name: str, began: float) -> float:
     """The travel a move that the next one cut short was asked for. It never reaches its target, so the range it
-    painted is only the eased share of it that it got to: the furthest it went, over the ease at that point."""
+    painted is only the share of it that it got to: the furthest it went, over how far the spring had got."""
     pairs = [(tk.t, v) for tk in painted if (v := _quantities(tk)[name]) is not None]
     if not pairs:
         return 0.0
     start = pairs[0][1]
     turned_at, extent = max(((t, abs(v - start)) for t, v in pairs), key=lambda pair: pair[1])
-    cut_progress = min(1.0, (turned_at - began) / DURATION_S)
-    return max(_travel(painted, name), extent / ease_out(cut_progress)) if cut_progress > 0 else 0.0
+    got = reach(min(SETTLE_S, turned_at - began))
+    return max(_travel(painted, name), extent / got) if got > 0 else 0.0
 
 
 def jumps(trace: Trace) -> list[str]:
-    """Frames where the clock or an island edge moved more than one eased step of its transition's travel, or
+    """Frames where the clock or an island edge moved more than one spring step of its transition's travel, or
     moved at all outside a transition."""
     spans, found = _spans(trace.moves), []
     for lo, hi in spans:
@@ -324,7 +336,7 @@ def jumps(trace: Trace) -> list[str]:
             travel = _commanded_travel(painted, name, lo) if retargeted else _travel(painted, name)
             for a, b in zip(window, window[1:]):
                 va, vb = _quantities(a)[name], _quantities(b)[name]
-                if va is not None and vb is not None and abs(vb - va) > travel * eased_step(trace.paint_cost_s) + SPAN_TOLERANCE_PX:
+                if va is not None and vb is not None and abs(vb - va) > travel * spring_step(trace.paint_cost_s) + SPAN_TOLERANCE_PX:
                     found.append(f"{name} jumped {abs(vb - va):.1f} px of {travel:.1f} at t={b.t:.2f}")
     for a, b in zip(trace.ticks, trace.ticks[1:]):
         if _in(spans, a.t) or _in(spans, b.t):
@@ -355,11 +367,11 @@ def blinks(trace: Trace) -> list[str]:
 def pops(trace: Trace) -> list[str]:
     """An island (either one) that appears at more than a circle's width or with its content showing, a compact that
     appears anywhere but tucked under the primary's right end cap, or an island that goes while its content still
-    shows or while it is wider than one eased step from its circle (its black capsule paints at full opacity, so a
+    shows or while it is wider than one spring step from its circle (its black capsule paints at full opacity, so a
     wide vanish is seen whatever the content's alpha). The first frame is where the scenario starts, not an
     appearance."""
     found = []
-    step = eased_step(trace.paint_cost_s)
+    step = spring_step(trace.paint_cost_s)
     slots = (("island", lambda tk: (tk.visible, tk.x0, tk.x1, tk.alpha)),
              ("compact", lambda tk: (tk.cvisible, tk.cx0, tk.cx1, tk.calpha)))
     for name, of in slots:
@@ -371,27 +383,43 @@ def pops(trace: Trace) -> list[str]:
                 found.append(f"the compact appeared ending at {x1:.0f}, not tucked under the primary's end "
                              f"({b.x1}), t={b.t:.3f}")
             if was and not now:
-                widest = max(w for tk in trace.painted[:i + 1] if tk.t >= a.t - DURATION_S - FRAME_INTERVAL_S
+                widest = max(w for tk in trace.painted[:i + 1] if tk.t >= a.t - SETTLE_S - FRAME_INTERVAL_S
                              for v, w0, w1, _ in (of(tk),) if v for w in (w1 - w0,))
                 if before > 0 or ax1 - ax0 > ISLAND_H + (widest - ISLAND_H) * step + SPAN_TOLERANCE_PX:
                     found.append(f"the {name} left {ax1 - ax0:.0f} px wide at alpha {before:.2f}, t={b.t:.3f}")
     return found
 
 
-def gaps(trace: Trace) -> list[str]:
+def overlaps(trace: Trace) -> list[str]:
     """Frames of a move from one pair to another (a rotation, a primary change with three active, a reorder) in
-    which the islands are not exactly PAIR_GAP apart."""
-    return [f"the islands are {tk.cx0 - tk.x1:.1f} px apart at t={tk.t:.3f}" for tk in trace.painted
-            if tk.paired and tk.visible and tk.cvisible and abs(tk.cx0 - tk.x1 - PAIR_GAP) > SPAN_TOLERANCE_PX]
+    which the compact starts left of where the primary ends. The gap may flex with the overshoot; it never closes.
+    (The exact PAIR_GAP at rest is `settles`'s.)"""
+    return [f"the islands overlap by {tk.x1 - tk.cx0:.1f} px at t={tk.t:.3f}" for tk in trace.painted
+            if tk.paired and tk.visible and tk.cvisible and tk.cx0 - tk.x1 < -SPAN_TOLERANCE_PX]
+
+
+def bounds(trace: Trace) -> list[str]:
+    """Painted capsules that leave the frame, or are narrower than their own circle (the overshoot is not clamped to
+    the target, but it is to these)."""
+    found = []
+    for tk in trace.painted:
+        for name, x0, x1 in (("island", tk.x0, tk.x1), ("compact", tk.cx0, tk.cx1)):
+            if x0 is None or x1 is None:
+                continue
+            if x0 < -SPAN_TOLERANCE_PX or x1 > FRAME + SPAN_TOLERANCE_PX:
+                found.append(f"the {name} spans {x0:.1f}..{x1:.1f}, outside the frame, at t={tk.t:.3f}")
+            if x1 - x0 < ISLAND_H - SPAN_TOLERANCE_PX:
+                found.append(f"the {name} is {x1 - x0:.1f} px wide, under its circle, at t={tk.t:.3f}")
+    return found
 
 
 def thin_transitions(trace: Trace) -> list[str]:
-    """Transitions that showed fewer than MIN_FRAMES distinct frames."""
-    found = []
+    """Transitions that showed fewer than MIN_FRAMES distinct frames (MIN_FRAMES_SLOW when painting is slow)."""
+    found, floor = [], MIN_FRAMES_SLOW if trace.paint_cost_s >= SLOW_PAINT_S else MIN_FRAMES
     for lo, hi in _spans(trace.moves):
         digests = [tk.digest for tk in trace.ticks if lo <= tk.t <= hi]
         shown = 1 + sum(1 for a, b in zip(digests, digests[1:]) if a != b)
-        if shown < MIN_FRAMES:
+        if shown < floor:
             found.append(f"only {shown} distinct frames in the transition at t={lo:.2f}")
     return found
 
@@ -425,7 +453,8 @@ def idle(trace: Trace) -> list[str]:
 def problems(trace: Trace) -> dict[str, list[str]]:
     """Every invariant at once; all empty lists is a pass."""
     return {"jumps": jumps(trace), "blinks": blinks(trace), "thin": thin_transitions(trace),
-            "settles": settles(trace), "idle": idle(trace), "gaps": gaps(trace), "pops": pops(trace)}
+            "settles": settles(trace), "idle": idle(trace), "overlaps": overlaps(trace), "bounds": bounds(trace),
+            "pops": pops(trace)}
 
 
 # ---- the scripted cases ------------------------------------------------------------------------------------------
@@ -534,9 +563,31 @@ def rotation3() -> Scenario:
         for entity in ("cover.garage", "binary_sensor.door", "binary_sensor.shed"):
             ha.change(entity, ent("open"))
 
-    return Scenario("rotation across three", EVENING, (GARAGE, DOOR, SHED), ((1.0, open_all),), end=24.0,
+    return Scenario("rotation across three", EVENING, (GARAGE, DOOR, SHED), ((1.0, open_all),), end=14.0,
                     moves=(1.0, 1.0 + ROTATE_S, 1.0 + 2 * ROTATE_S))
 
 
-SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change)
+ALMOST_TEN = datetime(2026, 12, 9, 2, 59, 57, tzinfo=UTC)  # 9:59:57 pm: the minute turns 3 s in
+
+
+def reel() -> Scenario:
+    """The approval film's sequence, a beat a second: an island appears, swaps for another activity, resizes at 10:00,
+    a compact appears beside it, the compact is closed and reopened 200 ms later (a retarget with the spring in
+    flight), and everything goes."""
+
+    def swap_to_shed(ha: FakeHa) -> None:
+        ha.data = {**ha.data, "binary_sensor.door": ent("closed")}  # one change for the header to see, not two
+        ha.change("binary_sensor.shed", ent("open"))
+
+    def all_closed(ha: FakeHa) -> None:
+        ha.data = {**ha.data, "binary_sensor.shed": ent("closed")}
+        ha.change("binary_sensor.door", ent("closed"))
+
+    return Scenario("reel", ALMOST_TEN, (GARAGE, SHED, DOOR),
+                    ((1.0, open_("binary_sensor.door")), (2.0, swap_to_shed), (4.0, open_("binary_sensor.door")),
+                     (5.0, close("binary_sensor.door")), (5.2, open_("binary_sensor.door")), (7.0, all_closed)),
+                    end=10.0, moves=(1.0, 2.0, 3.05, 4.0, 5.0, 5.2, 7.0))
+
+
+SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change, reel)
 PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder, rotation3)

@@ -9,8 +9,8 @@ import pytest
 from director.card.header.clock import ClockPose, clock_pose, clock_slot, slot_width
 from director.card.header.island import Content, Geometry, IslandPose
 from director.card.header.motion import (
-    CROSS_S, OVERSHOOT, SETTLE_PX, SETTLE_S, SETTLE_TRAVEL, HeaderMotion, MotionTracker, clock_left, follow, pose_at,
-    settled, spring_g, spring_s, velocity_at,
+    CROSS_S, FADE_S, OVERSHOOT, SETTLE_PX, SETTLE_S, SETTLE_TRAVEL, HeaderMotion, MotionTracker, clock_left,
+    fade_progress, follow, pose_at, settled, spring_g, spring_s, velocity_at,
 )
 from director.card.header.paint import HeaderPose
 from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, MARGIN, RESERVE
@@ -134,12 +134,12 @@ def test_the_island_never_leaves_the_frame_or_the_band_or_gets_thinner_than_its_
                 assert g.top >= 0 and g.top + g.h <= RESERVE
 
 
-def test_the_content_fades_in_on_the_springs_progress_only_and_stays_between_nothing_and_everything():
+def test_the_content_fades_in_on_a_springs_progress_after_the_shape_and_stays_between_nothing_and_everything():
     m = entry()
     alphas = [pose_at(m, t).island.alpha for t in every_ms()]
     assert all(0.0 <= a <= 1.0 for a in alphas)
-    quiet = [a for t, a in zip(every_ms(), alphas) if spring_s(t - T0) <= 0.4]
-    assert quiet and quiet == [0.0] * len(quiet)  # no content until the spring is 40 % of the way
+    quiet = [a for t, a in zip(every_ms(), alphas) if fade_progress(t - T0) <= 0.4]
+    assert quiet and quiet == [0.0] * len(quiet)  # no content until the fade is 40 % of the way
     assert alphas == sorted(alphas) and alphas[-1] == 1.0  # and it does not flicker as the spring rings
 
 
@@ -303,7 +303,7 @@ def test_a_moving_island_paints_no_content_before_the_fade_and_none_outside_its_
 
     _, early = bright(T0 + 0.04)
     assert early is None  # the capsule is black: nothing is drawn in it until the content fades in
-    geo, mid = bright(T0 + 0.12)
+    geo, mid = bright(T0 + 0.40)
     assert mid is not None and mid[0] >= geo.x0 and mid[2] <= geo.x1
 
 
@@ -417,13 +417,30 @@ def numbers(pose: HeaderPose) -> list:
     return out
 
 
-def test_two_to_one_drops_the_compact_when_it_is_hidden_under_the_primarys_end_cap() -> None:
+def test_two_to_one_keeps_the_compact_hidden_under_the_primarys_end_cap_until_the_move_is_over() -> None:
     m = two_to_one()
-    just_before = pose_at(m, T0 + CROSS_S - 1e-3)
-    cap_x0 = just_before.island.geometry.x1 - ISLAND_H
-    assert just_before.compact.geometry.x0 >= cap_x0 - 3 and just_before.compact.geometry.x1 <= just_before.island.geometry.x1 + 3
-    assert all(pose_at(m, T0 + CROSS_S + i / 1000).compact is None for i in range(0, 400, 20))
+    for i in range(int(CROSS_S * 1000), int(SETTLE_S * 1000), 10):  # from the primary first reaching its place
+        pose = pose_at(m, T0 + i / 1000)
+        assert pose.compact.geometry.x1 <= pose.island.geometry.x1 + 3  # (the primary rings ~1 px short of it, once)
+        assert pose.compact.geometry.x0 >= pose.island.geometry.x0  # inside the primary, so under it
+        assert pose.compact.alpha == 0.0
     assert pose_at(m, T0 + SETTLE_S + EPS) == island(at(9))
+
+
+def test_closing_everything_drops_the_compact_with_the_island_not_as_a_bare_circle() -> None:
+    m = HeaderMotion(pair(at(9)), idle(at(9)), T0)
+    assert pose_at(m, T0 + CROSS_S - 1e-3).compact is not None
+    assert all(pose_at(m, T0 + CROSS_S + i / 1000) == replace(pose_at(m, T0 + CROSS_S + i / 1000), island=None, compact=None)
+               for i in range(0, 400, 20))
+
+
+def test_a_compact_closed_and_reopened_stays_there_and_never_blinks() -> None:
+    m = two_to_one()
+    for elapsed in (0.05, 0.14, 0.20, 0.35):
+        now = T0 + elapsed
+        assert pose_at(m, now).compact is not None
+        reopened = follow(m, pair(at(9)), now)
+        assert all(pose_at(reopened, now + i / 1000).compact is not None for i in range(int(SETTLE_S * 1000)))
 
 
 def test_a_rotation_keeps_the_compacts_right_end_and_the_gap_on_every_frame() -> None:
@@ -441,7 +458,7 @@ def test_a_rotation_cross_fades_the_compact_with_its_old_content_following_the_l
     start, target = pair(at(9), 250.0), pair(at(9), 310.0, compact=(WIND, "alert"))
     pose = pose_at(HeaderMotion(start, target, T0), T0 + 0.05)
     (old,) = pose.compact.below
-    q = spring_s(0.05)
+    q = fade_progress(0.05)
     assert old.content == OPEN and 0 < old.alpha < 1 and pose.compact.alpha == pytest.approx(q)
     assert old.alpha == pytest.approx(1 - q)
     assert old.dx == pytest.approx(pose.compact.geometry.x0 - start.compact.geometry.x0)

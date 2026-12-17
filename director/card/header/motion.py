@@ -45,8 +45,10 @@ DECAY = math.log(SETTLE_TRAVEL / (SETTLE_PX * _DAMPED)) / SETTLE_S  # ζω: the 
 OMEGA = DECAY / DAMPING  # the natural frequency, rad/s
 OMEGA_D = OMEGA * _DAMPED  # the damped one: what the motion rings at
 CROSS_S = (math.pi - math.atan(OMEGA_D / DECAY)) / OMEGA_D  # when the spring first reaches its target
-FADE_IN = (0.4, 1.0)  # the spring's progress over which a new island's content fades in ...
+FADE_IN = (0.4, 1.0)  # the fade's progress over which a new island's content fades in ...
 FADE_OUT = (0.0, 0.6)  # ... and over which a going island's content fades out (the content goes first)
+FADE_S = 0.45  # when content that arrives (a new island's, a cross-fade's) is fully in: the spring at a slower pace
+_FADE_RATE = CROSS_S / FADE_S  # so its first arrival at 1 is then
 
 
 def spring_s(t: float) -> float:
@@ -83,8 +85,16 @@ def _lerp(a: float, b: float, e: float) -> float:
 
 
 def fade_progress(elapsed_s: float) -> float:
-    """How far content has faded, 0..1: the spring's progress until it first reaches its target, then done. (Not the
-    spring itself, which rings: a fade that came back would show the old content again.)"""
+    """How far content that arrives has faded in, 0..1: a spring's progress, run slower than the capsule's so the
+    content settles in after the shape has (a fade as short as the capsule's first crossing is only four frames).
+    Done when that spring first reaches 1, not the spring itself, which rings: a fade that came back would show the
+    old content again."""
+    return 1.0 if elapsed_s >= FADE_S else _clamp(spring_s(elapsed_s * _FADE_RATE))
+
+
+def leave_progress(elapsed_s: float) -> float:
+    """How far content that is going has faded out: the capsule's own spring, done when it first reaches its target,
+    so the content is gone by the time a going island is down to its circle."""
     return 1.0 if elapsed_s >= CROSS_S else _clamp(spring_s(elapsed_s))
 
 
@@ -167,21 +177,26 @@ def _ends(s: HeaderPose, t: HeaderPose) -> tuple[tuple[Geometry, Geometry], tupl
                             cb.geometry if cb is not None else _tucked(geo_b))
 
 
-def _confined(g: Geometry) -> Geometry:
+def _confined(g: Geometry, hold_left: bool) -> Geometry:
     """`g` held inside the frame and the header band, and no narrower than its circle: an overshoot is allowed to run
-    past the target, not out of the picture."""
+    past the target, not out of the picture. A capsule that is too narrow is widened on the side that moves
+    (`hold_left`: the right edge, else the left one), so the edge that is staying put does."""
     h = _clamp(g.h, 0.0, RESERVE)
     top = _clamp(g.top, 0.0, RESERVE - h)
-    x0 = _clamp(g.x0, 0.0, FRAME - h)
-    return Geometry(x0, _clamp(g.x1, x0 + h, FRAME), top, h)
+    x0, x1 = g.x0, g.x1
+    if x1 - x0 < h:
+        x0, x1 = (x0, x0 + h) if hold_left else (x1 - h, x1)
+    x0 = _clamp(x0, 0.0, FRAME - h)
+    return Geometry(x0, _clamp(x1, x0 + h, FRAME), top, h)
 
 
 def _geometry(a: Geometry, b: Geometry, e: float, push: GeoVelocity | None) -> Geometry:
     """`a` to `b`, `e` of the way (past 1 on an overshoot), plus the displacement `push` that the speed it started
     with adds."""
     p = push or GeoVelocity()
-    return _confined(Geometry(_lerp(a.x0, b.x0, e) + p.x0, _lerp(a.x1, b.x1, e) + p.x1,
-                              _lerp(a.top, b.top, e) + p.top, _lerp(a.h, b.h, e) + p.h))
+    free = Geometry(_lerp(a.x0, b.x0, e) + p.x0, _lerp(a.x1, b.x1, e) + p.x1,
+                    _lerp(a.top, b.top, e) + p.top, _lerp(a.h, b.h, e) + p.h)
+    return _confined(free, hold_left=abs(b.x0 - a.x0) <= abs(b.x1 - a.x1))
 
 
 def _clock(s: HeaderPose, t: HeaderPose, e: float, push: float) -> ClockPose | None:
@@ -195,10 +210,11 @@ def _scaled(layers: tuple[Layer, ...], keep: float, shift: float) -> tuple[Layer
     return tuple(lay for lay in scaled if lay.alpha > 0)
 
 
-def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Geometry, e: float, q: float,
+def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Geometry, e: float, fade: Fade,
           push: GeoVelocity | None) -> IslandPose | None:
-    """One island `e` of the way (on the spring) and `q` of the way (in fade progress) from `a` to `b`. A missing
-    end is at its seed geometry (`geo_a` or `geo_b`)."""
+    """One island `e` of the way (on the spring) from `a` to `b`, with its content `fade` of the way. A missing end
+    is at its seed geometry (`geo_a` or `geo_b`)."""
+    q = fade.arrive
     if a is None and b is None:
         return None
     geo = _geometry(geo_a, geo_b, e, push)
@@ -206,7 +222,7 @@ def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Ge
     if a is None:  # in: the content fades in last
         return replace(b, geometry=geo, alpha=_ramp(q, FADE_IN), dx=0.0, below=())
     if b is None:  # out, from wherever it is: the content fades out first
-        keep = 1 - _ramp(q, FADE_OUT)
+        keep = 1 - _ramp(fade.leave, FADE_OUT)
         return replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0))
     # a different activity or a different width: cross-fade
     same = a.content == b.content and a.key == b.key
@@ -222,14 +238,22 @@ def _inherited(motion: HeaderMotion) -> HeaderVelocity:
                           v.island if s.island is not None else None, v.compact if s.compact is not None else None)
 
 
-def _blend(s: HeaderPose, t: HeaderPose, e: float, q: float, push: HeaderVelocity = NO_VELOCITY) -> HeaderPose:
-    """The pose `e` of the way (on the spring) and `q` of the way (in fade progress) from `s` to `t`, at least one of
-    which has an island; `push` is the displacement the speed it started with adds."""
+@dataclass(frozen=True)
+class Fade:
+    """How far content has faded: what arrives (a new island's, a cross-fade's), and what goes."""
+
+    arrive: float
+    leave: float
+
+
+def _blend(s: HeaderPose, t: HeaderPose, e: float, fade: Fade, push: HeaderVelocity = NO_VELOCITY) -> HeaderPose:
+    """The pose `e` of the way (on the spring) from `s` to `t`, at least one of which has an island, with its content
+    `fade` of the way; `push` is the displacement the speed it started with adds."""
     (geo_a, geo_b), compact_ends = _ends(s, t)
-    island = _slot(s.island, t.island, geo_a, geo_b, e, q, push.island)
+    island = _slot(s.island, t.island, geo_a, geo_b, e, fade, push.island)
     compact = None
     if compact_ends is not None:
-        compact = _slot(s.compact, t.compact, *compact_ends, e, q, push.compact)
+        compact = _slot(s.compact, t.compact, *compact_ends, e, fade, push.compact)
     return HeaderPose(_clock(s, t, e, push.clock_x), island, compact)
 
 
@@ -239,10 +263,13 @@ def pose_at(motion: HeaderMotion, now: float) -> HeaderPose:
     start, target = motion.start, motion.target
     if elapsed >= SETTLE_S or (start.island is None and target.island is None):
         return target
-    pose = _blend(start, target, spring_s(elapsed), fade_progress(elapsed), _inherited(motion).scaled(spring_g(elapsed)))
-    if elapsed >= CROSS_S:  # a slot that is going has reached its circle: it is done, whatever the clock is doing
-        pose = replace(pose, island=pose.island if target.island is not None else None,
-                       compact=pose.compact if target.compact is not None else None)
+    fade = Fade(fade_progress(elapsed), leave_progress(elapsed))
+    pose = _blend(start, target, spring_s(elapsed), fade, _inherited(motion).scaled(spring_g(elapsed)))
+    if elapsed >= CROSS_S and target.island is None:
+        # The island that is going has reached its circle: it is done, whatever the clock is doing, and so is a
+        # compact (which would be left as a bare circle with nothing over it). With an island staying, a compact that
+        # is going sits hidden under its end cap until the move is over, so a reversal finds it where it was.
+        pose = replace(pose, island=None, compact=None)
     return replace(pose, clock=_text_of(pose.clock, target.clock))
 
 

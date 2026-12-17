@@ -1,21 +1,26 @@
 """The header never teleports: per-frame traces of scripted scenarios through a real feed, on a fake clock.
 
-Each scenario is played once and held to every invariant: the clock and the island's edges move at most one eased
-step per frame, the island never blinks out and back, and each transition shows at least four distinct frames.
+Each scenario is played once and held to every invariant: the clock and the island's edges move at most one spring
+step per frame, the island never blinks out and back, and each transition shows at least eight distinct frames.
 """
 
 from unittest.mock import patch
 
 import pytest
 
+from director.card import ENCODE_FPS
 from director.card.header.motion import MotionTracker
-from tests.header_trace import (PAIR_SCENARIOS, SCENARIOS, animating_card, off_on_off, play, problems, reorder, rollover,
-                                settles, swap, width_change)
+from tests.header_trace import (PAIR_SCENARIOS, SAMPLE_FPS, SCENARIOS, animating_card, off_on_off, play, problems, reorder,
+                                rollover, settles, swap, width_change)
 
-CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "gaps": [], "pops": []}
+CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "overlaps": [], "bounds": [], "pops": []}
 # What painting really costs: 6-31 ms in production, and more on a busy host; the clock moves while it is done.
 PAINT_COST_S = (0.04,)
 PAINT_COSTS = pytest.mark.parametrize("paint_cost", ((), PAINT_COST_S), ids=("instant", "costly"))
+
+
+def test_the_encoder_runs_at_the_rate_the_trace_samples():
+    assert ENCODE_FPS == SAMPLE_FPS
 
 
 @PAINT_COSTS
@@ -73,7 +78,7 @@ def test_pops_catches_an_island_that_vanishes_at_full_width_even_faded() -> None
     assert any("left" in p for p in pops(gone))
 
 
-def test_pops_lets_an_island_go_from_within_one_eased_step_of_its_circle() -> None:
+def test_pops_lets_an_island_go_from_within_one_spring_step_of_its_circle() -> None:
     shrinking = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.3, (300, 300 + 200), alpha=0.0), tick(0.4)])
     assert pops(shrinking) == []
 
