@@ -31,7 +31,7 @@ from director.activities.model import Activity
 from director.activities.rotation import CompactRotation
 from director.card import ENCODE_FPS
 from director.card.feed import CardFeed, FeedDeps
-from director.card.header_feed import HeaderFeed, TransparentOverlay
+from director.card.header_feed import HeaderFeed
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
 from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
@@ -39,6 +39,7 @@ from director.card.header.motion import SETTLE_S, MotionTracker, clock_left, spr
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.source import ActivityHeader
 from director.card.header.tokens import FRAME, ISLAND_H, PAIR_GAP
+from director.card.panel_render import OVERLAY_SIZE
 from director.ha import EntityData
 from director.map_tiles import MapTiles
 from tests.fakes import FakeClock
@@ -89,6 +90,18 @@ class NpInner:
         self.busy = max(0, self.busy - 1)
         return RenderResult(Image.new("RGB", (self.frame_px, self.frame_px), self.backdrop), None, (),
                             animating=animating)
+
+
+class SmallOverlay:
+    """A stream's header-only overlay (`TransparentOverlay`'s frame, RGBA and nothing on it) at the trace's frame size
+    instead of the real 1088 x ~1300: the poses are in 1088 units whatever the size, and a paint and a hash of the
+    real one cost sixteen times as much."""
+
+    def __init__(self, frame_px: int = FRAME_PX) -> None:
+        self._size = (frame_px, round(frame_px * OVERLAY_SIZE[1] / OVERLAY_SIZE[0]))
+
+    def render(self, *_, **__) -> RenderResult:
+        return RenderResult(Image.new("RGBA", self._size, (0, 0, 0, 0)), None, ())
 
 
 @dataclass
@@ -240,7 +253,7 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
         ha.rig = Rig(inner, live)
         feed = NowPlayingFeed("den", NpFeedDeps(HeaderedRenderer(inner, header, clock), live, clock))
     elif feed_kind == "overlay":
-        feed = HeaderFeed(HeaderedRenderer(TransparentOverlay(), header, clock), clock)
+        feed = HeaderFeed(HeaderedRenderer(SmallOverlay(frame_px), header, clock), clock)
     else:
         inner = BigInner(frame_px=frame_px, backdrop=backdrop)
         ha.rig = Rig(inner)
