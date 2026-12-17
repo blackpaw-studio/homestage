@@ -19,9 +19,10 @@ from director.rules import Phase
 FRAME = 1088
 MARGIN = 64
 CENTRE = FRAME / 2
-PHASE_LABELS: dict[Phase, str] = {"preparing": "Preparing", "on_the_way": "On the way", "nearby": "Nearby",
+PHASE_LABELS: dict[Phase, str] = {"preparing": "Preparing", "picking_up": "Picking up",
+                                  "on_the_way": "On the way", "nearby": "Nearby",
                                   "at_door": "At the door"}
-STAGES: tuple[Phase, ...] = ("preparing", "on_the_way", "nearby", "at_door")
+STAGES: tuple[Phase, ...] = ("preparing", "picking_up", "on_the_way", "nearby", "at_door")
 SEP = " · "
 MEDIUM, SEMIBOLD, BOLD = 500, 600, 700
 
@@ -159,10 +160,10 @@ def _door(c: DeliveryContent, measure: Measure) -> list[Op]:
 # ---- shared ---------------------------------------------------------------------------------------------
 
 def _stage_bar(current: int) -> list[Op]:
-    seg = (STAGE.w - 3 * STAGE.gap) / 4
+    seg = (STAGE.w - (len(STAGES) - 1) * STAGE.gap) / len(STAGES)
     y = FRAME - STAGE.bottom - STAGE.h
     return [Rect(STAGE.x + i * (seg + STAGE.gap), y, seg, STAGE.h, STAGE.r, GOLD if i <= current else STAGE.track)
-            for i in range(4)]
+            for i in range(len(STAGES))]
 
 
 def _centred(s: str, run: Run, color: str, measure: Measure) -> Text:

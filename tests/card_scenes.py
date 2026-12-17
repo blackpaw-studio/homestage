@@ -165,7 +165,7 @@ D_ETA = datetime(2026, 12, 6, 0, 46, tzinfo=timezone.utc)  # 7:46 PM in New York
 D_NOW = {"prep": D_ETA - timedelta(minutes=36), "otw": D_ETA - timedelta(minutes=16),
          "near": D_ETA - timedelta(minutes=4), "door": D_ETA}
 STATUS_PHASES = {"confirmed": "preparing", "in_the_works": "preparing", "heading_to_store": "preparing",
-                 "picking_up_order": "preparing", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
+                 "picking_up_order": "picking_up", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
                  "dropoff_arrived": "at_door", "delivered": "at_door", "fulfilled": "at_door",
                  "completed": "at_door"}
 DELIVERY_APP = Card(
@@ -240,6 +240,7 @@ SCENES: dict[str, Scene] = {
     "app-long-name": Scene(APP_CARD, FakeHaView(entities=APP_LONG_NAME)),
     "app-no-photo": Scene(APP_CARD, FakeHaView(entities=APP_ENTITIES), image=False),
     "delivery-prep": delivery_scene("prep", "picking_up_order", None),
+    "delivery-preparing": delivery_scene("prep", "heading_to_store", None),
     "delivery-otw": delivery_scene("otw", "out_for_delivery", D_COURIER["otw"]),
     "delivery-near": delivery_scene("near", "out_for_delivery", D_COURIER["near"]),
     "delivery-door": delivery_scene("door", "dropoff_arrived", D_COURIER["door"]),

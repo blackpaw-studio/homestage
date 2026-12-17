@@ -2,10 +2,10 @@
 
 The phase comes from the order status, mapped through the card's `status_phases`, plus the
 courier's distance to home. A status mapped to a phase sets at least that phase. Once the
-courier has the order (the status maps past Preparing, or is unmapped and a courier is
+courier has the order (the status maps past Picking up, or is unmapped and a courier is
 tracked), distance promotes it: within NEARBY_M is Nearby, within DOOR_M is At the door. A
-status mapped to Preparing is never promoted by distance: the courier may be waiting at a
-restaurant near home. A phase reached by distance is left only past HYSTERESIS × its
+status mapped to Preparing or Picking up is never promoted by distance: the courier may be at
+a restaurant near home, and their GPS is live while collecting the order. A phase reached by distance is left only past HYSTERESIS × its
 threshold, so GPS jitter on the boundary doesn't flap it. When the status and the tracker both
 drop out at once (unknown or unavailable), the last phase holds.
 """
@@ -22,7 +22,10 @@ from director.rules import Phase
 DOOR_M = 150.0
 NEARBY_M = 1000.0
 HYSTERESIS = 1.3
-PHASES: tuple[Phase, ...] = ("preparing", "on_the_way", "nearby", "at_door")
+PHASES: tuple[Phase, ...] = ("preparing", "picking_up", "on_the_way", "nearby", "at_door")
+
+
+BY_STATUS_ONLY: frozenset[Phase] = frozenset({"preparing", "picking_up"})  # distance never promotes these
 
 
 def rank(phase: Phase) -> int:
@@ -36,7 +39,7 @@ def phase_for(status: str | None, status_phases: Mapping[str, Phase], courier: L
         return previous  # both inputs dropped out at once (a reload or poll error): hold, don't regress
     mapped = status_phases.get(status) if status is not None else None
     base: Phase = mapped or ("on_the_way" if courier is not None else "preparing")
-    if base == "preparing" or courier is None or home is None:
+    if base in BY_STATUS_ONLY or courier is None or home is None:
         return base
     return max(base, _by_distance(haversine_m(courier, home), previous), key=rank)
 

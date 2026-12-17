@@ -40,6 +40,7 @@ from director.map_tiles import MapTiles
 from director.rules import Card, Phase
 
 FRAME = 1088
+AT_RESTAURANT: frozenset[Phase] = frozenset({"preparing", "picking_up"})  # the restaurant is shown, not "From …"
 
 
 # Scrims: (start, end, alpha at start, alpha at end) in frame rows, linear between;
@@ -155,12 +156,12 @@ def detail_line(phase: Phase, inputs: Inputs) -> str | None:
         return f"{distance_text(haversine_m(inputs.courier, inputs.home))} away"
     if inputs.origin is None:
         return None
-    return inputs.origin if phase == "preparing" else f"From {inputs.origin}"
+    return inputs.origin if phase in AT_RESTAURANT else f"From {inputs.origin}"
 
 
 def map_points(phase: Phase, inputs: Inputs) -> list[LatLon]:
     """What the camera fits: home, the courier, and the restaurant while preparing."""
-    origin = (inputs.origin_at,) if phase == "preparing" else ()
+    origin = (inputs.origin_at,) if phase in AT_RESTAURANT else ()
     return [p for p in (inputs.home, *origin, inputs.courier) if p is not None]
 
 
@@ -268,7 +269,7 @@ class DeliveryRenderer:
         """(kind, x, y) in frame px, unrounded: the cache key and what `_draw_markers` paints."""
         k = self._k
         out = []
-        for kind, point in (("home", inputs.home), ("store", inputs.origin_at if phase == "preparing" else None),
+        for kind, point in (("home", inputs.home), ("store", inputs.origin_at if phase in AT_RESTAURANT else None),
                             ("courier", inputs.courier)):
             if point is not None:
                 x, y = project(cam, point)

@@ -23,6 +23,8 @@ ATTRIBUTION = "© Mapbox © OpenStreetMap"
 SAMPLE = {
     "prep": DeliveryContent(phase="preparing", detail="Corner Noodle Bar", minutes=36,
                             eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
+    "pick": DeliveryContent(phase="picking_up", detail="Corner Noodle Bar", minutes=30,
+                            eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
     "otw": DeliveryContent(phase="on_the_way", detail="From Corner Noodle Bar", minutes=16,
                            eta="7:46 PM", pin="31", attribution=ATTRIBUTION),
     "near": DeliveryContent(phase="nearby", detail="0.9 km away", minutes=4, eta="7:46 PM",
@@ -59,11 +61,11 @@ def test_nothing_is_drawn_in_the_shared_header_band(key):
     assert all(op.base - CAP * op.size >= RESERVE for op in texts(layout_delivery(SAMPLE[key], measure)))
 
 
-@pytest.mark.parametrize("key,lit", [("prep", 1), ("otw", 2), ("near", 3), ("door", 4)])
-def test_the_stage_bar_matches_the_mockup(key, lit):
+@pytest.mark.parametrize("key,lit", [("prep", 1), ("pick", 2), ("otw", 3), ("near", 4), ("door", 5)])
+def test_the_stage_bar_has_five_steps_and_lights_up_to_the_current_one(key, lit):
     rects = [op for op in layout_delivery(SAMPLE[key], measure) if isinstance(op, Rect)]
-    assert len(rects) == 4
-    seg = (STAGE.w - 3 * STAGE.gap) / 4
+    assert len(rects) == 5
+    seg = (STAGE.w - 4 * STAGE.gap) / 5
     for i, r in enumerate(rects):
         assert (r.x, r.y, r.w, r.h, r.r) == pytest.approx((64 + i * (seg + 10), FRAME - 56 - 12, seg, 12, 6))
         assert r.fill == (GOLD if i < lit else STAGE.track)
@@ -122,3 +124,11 @@ def test_no_map_drops_the_attribution():
     content = DeliveryContent(**{**SAMPLE["otw"].__dict__, "attribution": None})
     assert ATTRIBUTION not in [o.s for o in texts(layout_delivery(content, measure))]
 
+
+
+def test_picking_up_shows_its_label_untruncated_and_the_detail_after_it():
+    ops = texts(layout_delivery(SAMPLE["pick"], measure))
+    assert PHASE_LABELS["picking_up"] == "Picking up"
+    label = next(o for o in ops if o.s == "Picking up")
+    detail = next(o for o in ops if o.s.endswith("Corner Noodle Bar"))
+    assert right_edge(label) <= detail.x + 1 and right_edge(detail) <= FRAME - MARGIN

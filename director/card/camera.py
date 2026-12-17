@@ -35,12 +35,13 @@ PX_EPS = 0.25  # snap once the centre is this close (frame px at the target zoom
 # (top, right, bottom, left) frame px the fitted points stay inside, per phase (mockup JOBS c-*).
 FIT_PAD: dict[Phase, tuple[int, int, int, int]] = {
     "preparing": (190, 120, 636, 120),
+    "picking_up": (190, 120, 636, 120),
     "on_the_way": (190, 120, 636, 120),
     "nearby": (190, 140, 636, 140),
     "at_door": (200, 260, 818, 260),
 }
 # A lone point (home unknown, or nothing else to show) has no span to fit.
-LONE_ZOOM: dict[Phase, float] = {"preparing": Z_MIN, "on_the_way": 13.0, "nearby": 15.0, "at_door": Z_MAX}
+LONE_ZOOM: dict[Phase, float] = {"preparing": Z_MIN, "picking_up": Z_MIN, "on_the_way": 13.0, "nearby": 15.0, "at_door": Z_MAX}
 
 
 @dataclass(frozen=True)

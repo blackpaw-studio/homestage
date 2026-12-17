@@ -73,7 +73,7 @@ def centroid(frame, color, cx, cy, r, door=False):
     return sum(xs) / len(xs), sum(ys) / len(ys)
 
 
-@pytest.mark.parametrize("name,phase", [("delivery-prep", "preparing"), ("delivery-otw", "on_the_way"),
+@pytest.mark.parametrize("name,phase", [("delivery-preparing", "preparing"), ("delivery-prep", "picking_up"), ("delivery-otw", "on_the_way"),
                                         ("delivery-near", "nearby"), ("delivery-door", "at_door")])
 def test_each_scene_renders_its_phase(name, phase):
     result = render_scene(SCENES[name])
@@ -93,8 +93,9 @@ def test_the_courier_marker_sits_on_its_own_coordinates(key):
     assert abs(gx - cx) <= 1 and abs(gy - cy) <= 1
 
 
-def test_home_and_the_restaurant_sit_on_their_coordinates_in_preparing():
-    result = render_scene(SCENES["delivery-prep"])
+@pytest.mark.parametrize("scene", ["delivery-preparing", "delivery-prep"])
+def test_home_and_the_restaurant_sit_on_their_coordinates_before_the_courier_leaves(scene):
+    result = render_scene(SCENES[scene])
     cam = result.motion.camera
     for point in (D_HOME, D_STORE):
         x, y = project(cam, point)
