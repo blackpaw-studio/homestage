@@ -40,7 +40,7 @@ from director.map_tiles import MapTiles
 from director.rules import Card, Phase
 
 FRAME = 1088
-AT_RESTAURANT: frozenset[Phase] = frozenset({"preparing", "picking_up"})  # the restaurant is shown, not "From …"
+AT_RESTAURANT: frozenset[Phase] = frozenset({"preparing", "picking_up"})  # courier still at the restaurant: its marker, and the bare name instead of "From …"
 
 
 # Scrims: (start, end, alpha at start, alpha at end) in frame rows, linear between;
