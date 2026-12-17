@@ -1,6 +1,6 @@
 """A scripted delivery, played through a real CardFeed on an injected clock, recording a per-frame trace.
 
-The courier waits at the restaurant (Preparing), takes the order (On the way), then drives
+The courier heads to the restaurant (Preparing), collects the order (Picking up), leaves (On the way), then drives
 straight to the door: GPS fixes QUIET_GPS_S apart for the first leg (production's cadence, so
 the camera settles and goes quiet between fixes), then every GPS_EVERY_S through Nearby to At
 the door, and the status turns `dropoff_arrived`. Every render is recorded: time, phase, fade progress,
@@ -158,7 +158,7 @@ class Trace:
 
 async def run_trace(start: datetime) -> Trace:
     clock = FakeClock(start)
-    ha = ScriptedHa(delivery_entities("picking_up_order", at_distance(START_M), eta=D_ETA))
+    ha = ScriptedHa(delivery_entities("heading_to_store", at_distance(START_M), eta=D_ETA))
     renderer = TracingRenderer(clock, ha)
     deps = FeedDeps(renderer=renderer, ha=ha, images=None, tiles=WarmTiles(), clock=clock, map_tiles=MAPBOX,
                     api_key=None)
@@ -171,7 +171,10 @@ async def run_trace(start: datetime) -> Trace:
             raise renderer.failure
 
     try:
-        await step(10)
+        await step(5)
+        ha.set({"sensor.delivery_order_status": delivery_entities("picking_up_order", None)[
+            "sensor.delivery_order_status"]})
+        await step(5)
         ha.set({"sensor.delivery_order_status": delivery_entities("out_for_delivery", None)[
             "sensor.delivery_order_status"]})
         await step(GPS_EVERY_S)

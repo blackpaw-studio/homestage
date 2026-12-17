@@ -251,6 +251,12 @@ def test_a_delivery_card_parses_its_roles_and_phases():
     assert card.delivery.status_phases["arriving_soon"] == "nearby"
 
 
+def test_picking_up_is_a_valid_status_phase():
+    card = SOURCE_PATCH.validate_python(delivery_source(
+        delivery={**DELIVERY, "status_phases": {"picking_up_order": "picking_up"}})).card
+    assert card.delivery.status_phases == {"picking_up_order": "picking_up"}
+
+
 def test_delivery_optional_roles_default_to_none():
     card = SOURCE_PATCH.validate_python(
         delivery_source(delivery={"roles": {"status": 0, "eta": 1}, "status_phases": {}})).card

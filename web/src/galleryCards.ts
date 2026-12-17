@@ -6,7 +6,7 @@ import type { EntityInput, EntityPick, GalleryInputs } from './gallery';
 
 /** What each order status means on the delivery card. */
 export const DELIVERY_PHASES: Readonly<Record<string, DeliveryPhase>> = {
-  in_the_works: 'preparing', confirmed: 'preparing', heading_to_store: 'preparing', picking_up_order: 'preparing',
+  in_the_works: 'preparing', confirmed: 'preparing', heading_to_store: 'preparing', picking_up_order: 'picking_up',
   out_for_delivery: 'on_the_way', arriving_soon: 'nearby', dropoff_arrived: 'at_door',
 };
 /** The order is on its way: the delivery rule plays the card in these states. */

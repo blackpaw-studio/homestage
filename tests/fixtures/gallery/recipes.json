@@ -1088,7 +1088,7 @@
                   "in_the_works": "preparing",
                   "confirmed": "preparing",
                   "heading_to_store": "preparing",
-                  "picking_up_order": "preparing",
+                  "picking_up_order": "picking_up",
                   "out_for_delivery": "on_the_way",
                   "arriving_soon": "nearby",
                   "dropoff_arrived": "at_door"
@@ -1376,7 +1376,7 @@
                   "in_the_works": "preparing",
                   "confirmed": "preparing",
                   "heading_to_store": "preparing",
-                  "picking_up_order": "preparing",
+                  "picking_up_order": "picking_up",
                   "out_for_delivery": "on_the_way",
                   "arriving_soon": "nearby",
                   "dropoff_arrived": "at_door"
@@ -1512,7 +1512,7 @@
                 },
                 "status_phases": {
                   "in_the_works": "preparing",
-                  "picking_up_order": "preparing",
+                  "picking_up_order": "picking_up",
                   "out_for_delivery": "on_the_way"
                 }
               }
@@ -1688,7 +1688,7 @@
                   "in_the_works": "preparing",
                   "confirmed": "preparing",
                   "heading_to_store": "preparing",
-                  "picking_up_order": "preparing",
+                  "picking_up_order": "picking_up",
                   "out_for_delivery": "on_the_way",
                   "arriving_soon": "nearby",
                   "dropoff_arrived": "at_door"
@@ -3669,7 +3669,7 @@
                   "in_the_works": "preparing",
                   "confirmed": "preparing",
                   "heading_to_store": "preparing",
-                  "picking_up_order": "preparing",
+                  "picking_up_order": "picking_up",
                   "out_for_delivery": "on_the_way",
                   "arriving_soon": "nearby",
                   "dropoff_arrived": "at_door"

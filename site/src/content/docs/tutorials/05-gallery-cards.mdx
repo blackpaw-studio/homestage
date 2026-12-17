@@ -82,11 +82,12 @@ status" becomes **Food**; with no usable name it is **Delivery**). It created:
 
 ### How the card moves through its phases
 
-The card shows one of four phases and moves the bar and the headline with it.
+The card shows one of five phases and moves the bar and the headline with it.
 
 | Phase | Status values that mean it | What the card shows |
 |---|---|---|
-| Preparing | `in_the_works`, `confirmed`, `heading_to_store`, `picking_up_order` | The restaurant, the arrival countdown, and the map (with the restaurant's pin if its entity has `latitude` and `longitude`). |
+| Preparing | `in_the_works`, `confirmed`, `heading_to_store` | The restaurant, the arrival countdown, and the map (with the restaurant's pin if its entity has `latitude` and `longitude`). |
+| Picking up | `picking_up_order` | As Preparing: the courier is at the restaurant, so distance never moves the card on. |
 | On the way | `out_for_delivery` | The countdown and the courier on the map. |
 | Nearby | `arriving_soon` | As above, plus the distance, and the PIN at the right. |
 | At the door | `dropoff_arrived` | "Your courier is here", with the PIN large. |
@@ -101,14 +102,14 @@ HomeStage has no phase for counts as **On the way** if a courier is tracked, els
 The status values each phase stands for are not editable in the web UI. The gallery writes the table
 above into the card; to change it, edit the card's `delivery.status_phases` in `settings.json`
 (it sits next to `state_path`, so `/data/settings.json` with the example config and the compose setup), under that source's `card`. Stop HomeStage first so it doesn't write over your edit. The
-phases are `preparing`, `on_the_way`, `nearby` and `at_door`:
+phases are `preparing`, `picking_up`, `on_the_way`, `nearby` and `at_door`:
 
 ```json
 "delivery": {
   "roles": { "status": 0, "eta": 1, "origin": 2, "pin": 3 },
   "status_phases": {
     "in_the_works": "preparing", "confirmed": "preparing", "heading_to_store": "preparing",
-    "picking_up_order": "preparing", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
+    "picking_up_order": "picking_up", "out_for_delivery": "on_the_way", "arriving_soon": "nearby",
     "dropoff_arrived": "at_door",
     "driver_assigned": "preparing", "on_route": "on_the_way"
   }

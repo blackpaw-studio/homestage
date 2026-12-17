@@ -8,14 +8,17 @@ from director.card.delivery_phase import (
     DOOR_M,
     HYSTERESIS,
     NEARBY_M,
+    PHASES,
     countdown_minutes,
     distance_text,
     phase_for,
+    rank,
 )
 from director.card.geo import haversine_m
 
 HOME = (41.0, -122.4)
-MAP = {"in_the_works": "preparing", "heading_to_store": "preparing", "out_for_delivery": "on_the_way",
+MAP = {"in_the_works": "preparing", "heading_to_store": "preparing", "picking_up_order": "picking_up",
+       "out_for_delivery": "on_the_way",
        "arriving_soon": "nearby", "dropoff_arrived": "at_door"}
 NORTH_M_PER_DEG = 111_195.0  # haversine metres per degree of latitude (R = 6371008.8 m)
 
@@ -53,6 +56,21 @@ def test_status_mapping_and_courier_presence(status, courier, expected):
 ])
 def test_distance_thresholds_promote_once_the_courier_has_the_order(status, metres, expected):
     assert phase_for(status, MAP, north(metres), HOME, None) == expected
+
+
+@pytest.mark.parametrize("metres", [3000, NEARBY_M - 1, DOOR_M - 1])
+def test_picking_up_is_never_promoted_by_distance(metres):
+    assert phase_for("picking_up_order", MAP, north(metres), HOME, None) == "picking_up"
+    assert phase_for("picking_up_order", MAP, north(metres), HOME, "picking_up") == "picking_up"
+
+
+def test_phases_run_in_order_and_picking_up_sits_between_preparing_and_on_the_way():
+    assert PHASES == ("preparing", "picking_up", "on_the_way", "nearby", "at_door")
+    assert rank("preparing") < rank("picking_up") < rank("on_the_way")
+
+
+def test_hold_on_dropout_keeps_picking_up():
+    assert phase_for(None, MAP, None, HOME, "picking_up") == "picking_up"
 
 
 def test_a_phase_is_left_only_past_its_threshold_times_the_hysteresis():

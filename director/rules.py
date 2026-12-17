@@ -397,7 +397,7 @@ class CardMap(_Model):
     tracker_entity: EntityId
 
 
-Phase = Literal["preparing", "on_the_way", "nearby", "at_door"]
+Phase = Literal["preparing", "picking_up", "on_the_way", "nearby", "at_door"]
 StatusValue = Annotated[StrictStr, StringConstraints(min_length=1, max_length=MAX_STATUS_VALUE)]
 
 

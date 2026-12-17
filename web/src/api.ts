@@ -138,7 +138,7 @@ export interface CardField {
 export interface CardMap { readonly tracker_entity: string }
 
 export type CardLayout = 'info' | 'delivery' | 'progress';
-export type DeliveryPhase = 'preparing' | 'on_the_way' | 'nearby' | 'at_door';
+export type DeliveryPhase = 'preparing' | 'picking_up' | 'on_the_way' | 'nearby' | 'at_door';
 export type DeliveryRole = 'status' | 'eta' | 'origin' | 'pin';
 
 /** Which field plays each part on the delivery card, by index into `fields`. The server needs
