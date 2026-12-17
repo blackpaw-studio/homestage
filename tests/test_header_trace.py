@@ -9,8 +9,9 @@ from unittest.mock import patch
 import pytest
 
 from director.card import ENCODE_FPS
+from director.card.header.watch import BURST_INTERVAL_S
 from director.card.header.motion import MotionTracker
-from tests.header_trace import (PAIR_SCENARIOS, SAMPLE_FPS, SCENARIOS, animating_card, off_on_off, play, problems, reorder,
+from tests.header_trace import (PAIR_SCENARIOS, SCENARIOS, animating_card, off_on_off, play, problems, reorder,
                                 rollover, settles, swap, width_change)
 
 CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "overlaps": [], "bounds": [], "pops": [], "vanishes": []}
@@ -20,8 +21,8 @@ PAINT_COST_S = (0.03,)
 PAINT_COSTS = pytest.mark.parametrize("paint_cost", ((), PAINT_COST_S), ids=("instant", "costly"))
 
 
-def test_the_encoder_runs_at_the_rate_the_trace_samples():
-    assert ENCODE_FPS == SAMPLE_FPS
+def test_the_header_is_painted_twice_per_encoded_frame_so_every_frame_the_encoder_takes_is_a_fresh_pose():
+    assert BURST_INTERVAL_S == 0.5 / ENCODE_FPS
 
 
 @PAINT_COSTS

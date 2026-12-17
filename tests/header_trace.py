@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import math
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -35,7 +36,7 @@ from director.card.header_feed import HeaderFeed
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
 from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
-from director.card.header.motion import SETTLE_S, MotionTracker, clock_left, spring_s
+from director.card.header.motion import FADE_S, SETTLE_S, MotionTracker, clock_left, spring_s
 from director.card.header.renderer import HeaderedRenderer
 from director.card.header.source import ActivityHeader
 from director.card.header.tokens import FRAME, ISLAND_H, PAIR_GAP
@@ -50,10 +51,13 @@ from tests.test_np_feed import PLAYING, FakeLive
 
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
-SAMPLE_FPS = 30  # the rate the encoder must run at for a transition to read as smooth (test_header_trace pins it)
 FRAME_INTERVAL_S = 1.0 / ENCODE_FPS  # the sampler takes frames at the rate the encoder really does
 ROTATE_S = 5  # the compact's rotation: shorter than the setting's default (10 s), to keep the long scenarios short
-MIN_FRAMES = 8  # distinct frames in one transition: 550 ms at 30 fps is 16, less the tail where little moves
+# Distinct frames in one transition. A move that only cross-fades (nothing travels) shows new frames for as long as
+# its fade runs, FADE_S, and nothing else moves: floor(FADE_S * fps) is what it must show (6 at 15 fps). That is a
+# guard against a feed or a curve that shows less than that, not a test of the spring: at 15 fps the old 400 ms
+# ease-out shows as many (6-9 frames to the spring's 7-11), so a frame count cannot tell the two curves apart.
+MIN_FRAMES = math.floor(FADE_S * ENCODE_FPS)
 STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
 SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
 IDLE_S = 2.0  # the quiet at the end of a scenario in which nothing may repaint at the burst rate
