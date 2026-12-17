@@ -321,7 +321,7 @@ def test_a_faded_capsule_is_painted_whole_at_that_alpha_and_not_at_all_at_zero()
 
     full, half, gone = alpha_peak(1.0), alpha_peak(0.5), alpha_peak(0.0)
     assert full[0] == 255 and half[0] == pytest.approx(128, abs=1) and gone == (0, None)  # fill, keyline and ink alike
-    assert half[1] == full[1]  # the same shape, only fainter
+    assert half[1] == pytest.approx(full[1], abs=1)  # the same shape (its faintest edge pixels round away), fainter
 
 
 async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall_time():
