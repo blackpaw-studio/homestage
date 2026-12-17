@@ -53,10 +53,6 @@ SAMPLE_FPS = 30  # the rate the encoder must run at for a transition to read as 
 FRAME_INTERVAL_S = 1.0 / ENCODE_FPS  # the sampler takes frames at the rate the encoder really does
 ROTATE_S = 5  # the compact's rotation: shorter than the setting's default (10 s), to keep the long scenarios short
 MIN_FRAMES = 8  # distinct frames in one transition: 550 ms at 30 fps is 16, less the tail where little moves
-# A slow paint (the "costly" runs: 40 ms, a busy host) caps the encoder at ~18 distinct frames a second, and the
-# first paint of a move is the rest frame again: the same bar would test the host, not the motion.
-MIN_FRAMES_SLOW = 6
-SLOW_PAINT_S = 0.02
 STEP_JITTER = 1.5  # a sample may see a painted frame up to 1.5 intervals after the last one it saw
 SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real is tens of pixels
 IDLE_S = 2.0  # the quiet at the end of a scenario in which nothing may repaint at the burst rate
@@ -438,12 +434,12 @@ def bounds(trace: Trace) -> list[str]:
 
 
 def thin_transitions(trace: Trace) -> list[str]:
-    """Transitions that showed fewer than MIN_FRAMES distinct frames (MIN_FRAMES_SLOW when painting is slow)."""
-    found, floor = [], MIN_FRAMES_SLOW if trace.paint_cost_s >= SLOW_PAINT_S else MIN_FRAMES
+    """Transitions that showed fewer than MIN_FRAMES distinct frames."""
+    found = []
     for lo, hi in _spans(trace.moves):
         digests = [tk.digest for tk in trace.ticks if lo <= tk.t <= hi]
         shown = 1 + sum(1 for a, b in zip(digests, digests[1:]) if a != b)
-        if shown < floor:
+        if shown < MIN_FRAMES:
             found.append(f"only {shown} distinct frames in the transition at t={lo:.2f}")
     return found
 

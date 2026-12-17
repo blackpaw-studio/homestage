@@ -14,8 +14,9 @@ from tests.header_trace import (PAIR_SCENARIOS, SAMPLE_FPS, SCENARIOS, animating
                                 rollover, settles, swap, width_change)
 
 CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "overlaps": [], "bounds": [], "pops": [], "vanishes": []}
-# What painting really costs: 6-31 ms in production, and more on a busy host; the clock moves while it is done.
-PAINT_COST_S = (0.04,)
+# What painting really costs: 6-31 ms in production, and more on a busy host (30 ms is the top of that, with a burst
+# interval after it: a new frame about every 47 ms); the clock moves while it is done.
+PAINT_COST_S = (0.03,)
 PAINT_COSTS = pytest.mark.parametrize("paint_cost", ((), PAINT_COST_S), ids=("instant", "costly"))
 
 
