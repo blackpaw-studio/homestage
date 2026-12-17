@@ -307,6 +307,23 @@ def test_a_moving_island_paints_no_content_before_the_fade_and_none_outside_its_
     assert mid is not None and mid[0] >= geo.x0 and mid[2] <= geo.x1
 
 
+def test_a_faded_capsule_is_painted_whole_at_that_alpha_and_not_at_all_at_zero():
+    from director.card.header.island import island_layer
+    from director.card.header.shapes import T
+
+    word = Content(prims=(T(600, 110, 52, 600, "#f3f3f3", "Rain in 12 min", anchor="ls"),), keyline="#0091ff")
+    base = island(at(9), word).island
+
+    def alpha_peak(capsule: float) -> tuple[int, tuple | None]:
+        layer = island_layer(replace(base, capsule=capsule), (FRAME, RESERVE))
+        alpha = layer.getchannel("A")
+        return alpha.getextrema()[1], alpha.getbbox()
+
+    full, half, gone = alpha_peak(1.0), alpha_peak(0.5), alpha_peak(0.0)
+    assert full[0] == 255 and half[0] == pytest.approx(128, abs=1) and gone == (0, None)  # fill, keyline and ink alike
+    assert half[1] == full[1]  # the same shape, only fainter
+
+
 async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall_time():
     """An NTP step (the `now` a frame is drawn for jumping back an hour) must neither freeze nor skip a motion."""
     from datetime import timedelta
