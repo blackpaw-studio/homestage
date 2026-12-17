@@ -62,6 +62,7 @@ SPAN_TOLERANCE_PX = 1.0  # rounding in the painter's coordinates; anything real 
 IDLE_S = 2.0  # the quiet at the end of a scenario in which nothing may repaint at the burst rate
 NEXT_MOVE_SLACK_S = 0.1  # how early a scripted move may really begin
 BLINK_S = 1.0  # visible → hidden → visible within this long is a bug (rules/common/game-presentation.md)
+GONE = 0.01  # a capsule this faint (under 3/255) is not there: dropping it is not a vanish
 
 
 FRAME_PX = 272  # a quarter of the real frame: the poses are in 1088 units whatever the size, and this keeps it quick
@@ -130,6 +131,8 @@ class Tick:
     calpha: float | None = None
     cvisible: bool = False  # a compact is painted
     paired: bool = False  # painted on the way from one pair to another, when the gap between them must hold
+    capsule: float | None = None  # the island's opacity as a whole (fill, key line and content)
+    ccapsule: float | None = None  # the compact's
 
 
 @dataclass
@@ -198,7 +201,8 @@ def _tick(t: float, frame: bytes, pose, target=None, paired: bool = False) -> Ti
                 None if island is None else island.alpha, island is not None,
                 resting if target is None else pose is target or pose == target,
                 None if compact is None else compact.geometry.x0, None if compact is None else compact.geometry.x1,
-                None if compact is None else compact.alpha, compact is not None, paired)
+                None if compact is None else compact.alpha, compact is not None, paired,
+                None if island is None else island.capsule, None if compact is None else compact.capsule)
 
 
 def _gapped(pose) -> bool:
@@ -314,26 +318,23 @@ def spring_step(paint_cost_s: float = 0.0) -> float:
     return max(abs(spring_s(t / 1000 + gap) - spring_s(t / 1000)) for t in range(int(SETTLE_S * 1000)))
 
 
-def reach(elapsed_s: float) -> float:
-    """How far a move has got `elapsed_s` in, at the furthest it has been: the spring's overshoot counts."""
-    return max(spring_s(t / 1000) for t in range(int(elapsed_s * 1000) + 1))
-
-
 def _travel(ticks: list[Tick], name: str) -> float:
     values = [v for v in (_quantities(tk)[name] for tk in ticks) if v is not None]
     return max(values) - min(values) if values else 0.0
 
 
-def _commanded_travel(painted: list[Tick], name: str, began: float) -> float:
-    """The travel a move that the next one cut short was asked for. It never reaches its target, so the range it
-    painted is only the share of it that it got to: the furthest it went, over how far the spring had got."""
+def _commanded_travel(painted: list[Tick], name: str, began: float, cut: float) -> float:
+    """The travel a move that the next one (at `cut`) interrupted was asked for. It never reaches its target, so the
+    range it painted is only the share of it that it got to. The first frame painted at or after the cut is the
+    pose the interrupted move had reached (the retarget starts from it, before any momentum turns it round), so:
+    how far it had gone, over how far the spring had got."""
     pairs = [(tk.t, v) for tk in painted if (v := _quantities(tk)[name]) is not None]
     if not pairs:
         return 0.0
     start = pairs[0][1]
-    turned_at, extent = max(((t, abs(v - start)) for t, v in pairs), key=lambda pair: pair[1])
-    got = reach(min(SETTLE_S, turned_at - began))
-    return max(_travel(painted, name), extent / got) if got > 0 else 0.0
+    at_cut = next(((t, abs(v - start)) for t, v in pairs if t >= cut), None)
+    got = spring_s(at_cut[0] - began) if at_cut is not None else 0.0
+    return max(_travel(painted, name), at_cut[1] / got) if got > 0 else _travel(painted, name)
 
 
 def jumps(trace: Trace) -> list[str]:
@@ -346,9 +347,9 @@ def jumps(trace: Trace) -> list[str]:
         # rates the sampler never sees the island's first pose (the circle at its start), which would shrink the
         # travel and make the first, legitimate eased step look like a jump.
         painted = [tk for tk in trace.painted if lo - FRAME_INTERVAL_S <= tk.t <= hi]
-        retargeted = sum(lo <= m <= hi for m in trace.moves) > 1
+        inside = sorted(m for m in trace.moves if lo <= m <= hi)
         for name in QUANTITIES:
-            travel = _commanded_travel(painted, name, lo) if retargeted else _travel(painted, name)
+            travel = _commanded_travel(painted, name, lo, inside[1]) if len(inside) > 1 else _travel(painted, name)
             for a, b in zip(window, window[1:]):
                 va, vb = _quantities(a)[name], _quantities(b)[name]
                 if va is not None and vb is not None and abs(vb - va) > travel * spring_step(trace.paint_cost_s) + SPAN_TOLERANCE_PX:
@@ -364,16 +365,19 @@ def jumps(trace: Trace) -> list[str]:
 
 
 def blinks(trace: Trace) -> list[str]:
-    """An island (the primary or the compact, each on its own) that was painted, went, and came back within
-    BLINK_S."""
+    """An island (the primary or the compact, each on its own) that was painted, went while it could be seen, and
+    came back within BLINK_S. One that faded out first and was dropped (a close) is not a blink: its return is a
+    fresh appear, and `vanishes` is what holds the drop itself to account."""
     found = []
-    for name, visible in (("island", lambda tk: tk.visible), ("compact", lambda tk: tk.cvisible)):
-        gone_at, seen = None, False
+    slots = (("island", lambda tk: tk.visible, lambda tk: tk.capsule),
+             ("compact", lambda tk: tk.cvisible, lambda tk: tk.ccapsule))
+    for name, visible, capsule in slots:
+        gone_at, seen, last = None, False, None
         for tk in trace.ticks:
-            if visible(tk) and gone_at is not None and tk.t - gone_at < BLINK_S:
+            if visible(tk) and gone_at is not None and tk.t - gone_at < BLINK_S and (capsule(last) or 0.0) > GONE:
                 found.append(f"the {name} blinked out at t={gone_at:.2f} and back at t={tk.t:.2f}")
             if visible(tk):
-                seen, gone_at = True, None
+                seen, gone_at, last = True, None, tk
             elif seen and gone_at is None:
                 gone_at = tk.t
     return found
@@ -381,27 +385,32 @@ def blinks(trace: Trace) -> list[str]:
 
 def pops(trace: Trace) -> list[str]:
     """An island (either one) that appears at more than a circle's width or with its content showing, a compact that
-    appears anywhere but tucked under the primary's right end cap, or an island that goes while its content still
-    shows or while it is wider than one spring step from its circle (its black capsule paints at full opacity, so a
-    wide vanish is seen whatever the content's alpha). The first frame is where the scenario starts, not an
-    appearance."""
+    appears anywhere but tucked under the primary's right end cap. (Going is `vanishes`'s.) The first frame is where
+    the scenario starts, not an appearance."""
     found = []
-    step = spring_step(trace.paint_cost_s)
     slots = (("island", lambda tk: (tk.visible, tk.x0, tk.x1, tk.alpha)),
              ("compact", lambda tk: (tk.cvisible, tk.cx0, tk.cx1, tk.calpha)))
     for name, of in slots:
         for i, (a, b) in enumerate(zip(trace.painted, trace.painted[1:])):
-            (was, ax0, ax1, before), (now, x0, x1, alpha) = of(a), of(b)
+            (was, _, _, _), (now, x0, x1, alpha) = of(a), of(b)
             if now and not was and (x1 - x0 > ISLAND_H + SPAN_TOLERANCE_PX or alpha > 0):
                 found.append(f"the {name} appeared {x1 - x0:.0f} px wide at alpha {alpha:.2f}, t={b.t:.3f}")
             if now and not was and name == "compact" and (b.x1 is None or abs(x1 - b.x1) > SPAN_TOLERANCE_PX):
                 found.append(f"the compact appeared ending at {x1:.0f}, not tucked under the primary's end "
                              f"({b.x1}), t={b.t:.3f}")
-            if was and not now:
-                widest = max(w for tk in trace.painted[:i + 1] if tk.t >= a.t - SETTLE_S - FRAME_INTERVAL_S
-                             for v, w0, w1, _ in (of(tk),) if v for w in (w1 - w0,))
-                if before > 0 or ax1 - ax0 > ISLAND_H + (widest - ISLAND_H) * step + SPAN_TOLERANCE_PX:
-                    found.append(f"the {name} left {ax1 - ax0:.0f} px wide at alpha {before:.2f}, t={b.t:.3f}")
+    return found
+
+
+def vanishes(trace: Trace) -> list[str]:
+    """A slot (the primary or the compact) removed from the painted frame while its capsule could still be seen:
+    nothing that is visible may simply disappear. It fades out whole first (fill, key line and content), however
+    wide it is by then."""
+    found = []
+    for name, capsule in (("island", lambda tk: (tk.visible, tk.capsule)), ("compact", lambda tk: (tk.cvisible, tk.ccapsule))):
+        for a, b in zip(trace.painted, trace.painted[1:]):
+            (was, faint), (now, _) = capsule(a), capsule(b)
+            if was and not now and (faint if faint is not None else 1.0) > GONE:
+                found.append(f"the {name} vanished at t={b.t:.3f} while at capsule alpha {faint:.2f}")
     return found
 
 
@@ -469,7 +478,7 @@ def problems(trace: Trace) -> dict[str, list[str]]:
     """Every invariant at once; all empty lists is a pass."""
     return {"jumps": jumps(trace), "blinks": blinks(trace), "thin": thin_transitions(trace),
             "settles": settles(trace), "idle": idle(trace), "overlaps": overlaps(trace), "bounds": bounds(trace),
-            "pops": pops(trace)}
+            "pops": pops(trace), "vanishes": vanishes(trace)}
 
 
 # ---- the scripted cases ------------------------------------------------------------------------------------------
@@ -499,6 +508,19 @@ def swap() -> Scenario:
 def retarget() -> Scenario:
     return Scenario("closed again mid-entry", EVENING, (GARAGE,),
                     ((2.0, open_("cover.garage")), (2.2, close("cover.garage"))), end=6.0, moves=(2.0, 2.2))
+
+
+def reopen() -> Scenario:
+    """Closed, then opened again 0.3 s later: while the first island is still on its way out."""
+    return Scenario("closed then reopened 0.3 s later", EVENING, (GARAGE,),
+                    ((2.0, open_("cover.garage")), (3.0, close("cover.garage")), (3.3, open_("cover.garage"))),
+                    end=7.0, moves=(2.0, 3.0, 3.3))
+
+
+def quick_close() -> Scenario:
+    """Closed 50 ms after it opened: the island is a part-grown capsule, carrying its speed, when it starts to go."""
+    return Scenario("closed 50 ms after opening", EVENING, (GARAGE,),
+                    ((2.0, open_("cover.garage")), (2.05, close("cover.garage"))), end=6.0, moves=(2.0, 2.05))
 
 
 def animating_card() -> Scenario:
@@ -604,5 +626,5 @@ def reel() -> Scenario:
                     end=10.0, moves=(1.0, 2.0, 3.05, 4.0, 5.0, 5.2, 7.0))
 
 
-SCENARIOS = (off_on_off, rollover, swap, retarget, animating_card, reorder, width_change, reel)
+SCENARIOS = (off_on_off, rollover, swap, retarget, reopen, quick_close, animating_card, reorder, width_change, reel)
 PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder, rotation3)

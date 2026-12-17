@@ -49,6 +49,10 @@ FADE_IN = (0.4, 1.0)  # the fade's progress over which a new island's content fa
 FADE_OUT = (0.0, 0.6)  # ... and over which a going island's content fades out (the content goes first)
 FADE_S = 0.45  # when content that arrives (a new island's, a cross-fade's) is fully in: the spring at a slower pace
 _FADE_RATE = CROSS_S / FADE_S  # so its first arrival at 1 is then
+DROP_WITHIN_PX = 1.0  # a going capsule this close to its circle's width is done
+CAPSULE_FADE_S = 0.08  # how long a going island's whole capsule takes to fade out ...
+CAPSULE_LEAD_S = 0.06  # ... finishing this long before it is dropped (a slow paint is up to this late), so the drop is
+#                        of nothing that can be seen
 
 
 def spring_s(t: float) -> float:
@@ -211,7 +215,7 @@ def _scaled(layers: tuple[Layer, ...], keep: float, shift: float) -> tuple[Layer
 
 
 def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Geometry, e: float, fade: Fade,
-          push: GeoVelocity | None) -> IslandPose | None:
+          out: float, push: GeoVelocity | None) -> IslandPose | None:
     """One island `e` of the way (on the spring) from `a` to `b`, with its content `fade` of the way. A missing end
     is at its seed geometry (`geo_a` or `geo_b`)."""
     q = fade.arrive
@@ -223,12 +227,14 @@ def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Ge
         return replace(b, geometry=geo, alpha=_ramp(q, FADE_IN), dx=0.0, below=())
     if b is None:  # out, from wherever it is: the content fades out first
         keep = 1 - _ramp(fade.leave, FADE_OUT)
-        return replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0))
+        return replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0),
+                       capsule=a.capsule * (1 - out))
     # a different activity or a different width: cross-fade
     same = a.content == b.content and a.key == b.key
     top = a.alpha + (1 - a.alpha) * q if same else q
     below = _scaled(a.below if same else a.layers, 1 - q, shift)
-    return replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, below=below)
+    return replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, below=below,
+                   capsule=a.capsule + (1 - a.capsule) * q)  # a fading island that is wanted again comes back
 
 
 def _inherited(motion: HeaderMotion) -> HeaderVelocity:
@@ -238,22 +244,31 @@ def _inherited(motion: HeaderMotion) -> HeaderVelocity:
                           v.island if s.island is not None else None, v.compact if s.compact is not None else None)
 
 
+def capsule_out(elapsed_s: float, drop_s: float) -> float:
+    """How far a going island's whole capsule has faded out, 0..1, when it is to be dropped at `drop_s`."""
+    return _ramp(elapsed_s, (drop_s - CAPSULE_LEAD_S - CAPSULE_FADE_S, drop_s - CAPSULE_LEAD_S))
+
+
 @dataclass(frozen=True)
 class Fade:
-    """How far content has faded: what arrives (a new island's, a cross-fade's), and what goes."""
+    """How far content has faded: what arrives (a new island's, a cross-fade's), and what goes; and how far the
+    whole capsule of a slot that goes has faded (the primary's, then the compact's: they are dropped at different
+    times when only the compact goes)."""
 
     arrive: float
     leave: float
+    island_out: float = 0.0
+    compact_out: float = 0.0
 
 
 def _blend(s: HeaderPose, t: HeaderPose, e: float, fade: Fade, push: HeaderVelocity = NO_VELOCITY) -> HeaderPose:
     """The pose `e` of the way (on the spring) from `s` to `t`, at least one of which has an island, with its content
     `fade` of the way; `push` is the displacement the speed it started with adds."""
     (geo_a, geo_b), compact_ends = _ends(s, t)
-    island = _slot(s.island, t.island, geo_a, geo_b, e, fade, push.island)
+    island = _slot(s.island, t.island, geo_a, geo_b, e, fade, fade.island_out, push.island)
     compact = None
     if compact_ends is not None:
-        compact = _slot(s.compact, t.compact, *compact_ends, e, fade, push.compact)
+        compact = _slot(s.compact, t.compact, *compact_ends, e, fade, fade.compact_out, push.compact)
     return HeaderPose(_clock(s, t, e, push.clock_x), island, compact)
 
 
@@ -263,14 +278,23 @@ def pose_at(motion: HeaderMotion, now: float) -> HeaderPose:
     start, target = motion.start, motion.target
     if elapsed >= SETTLE_S or (start.island is None and target.island is None):
         return target
-    fade = Fade(fade_progress(elapsed), leave_progress(elapsed))
+    island_drop = CROSS_S if target.island is None else SETTLE_S
+    fade = Fade(fade_progress(elapsed), leave_progress(elapsed), capsule_out(elapsed, island_drop),
+                capsule_out(elapsed, CROSS_S if target.island is None else SETTLE_S))
     pose = _blend(start, target, spring_s(elapsed), fade, _inherited(motion).scaled(spring_g(elapsed)))
     if elapsed >= CROSS_S and target.island is None:
-        # The island that is going has reached its circle: it is done, whatever the clock is doing, and so is a
-        # compact (which would be left as a bare circle with nothing over it). With an island staying, a compact that
-        # is going sits hidden under its end cap until the move is over, so a reversal finds it where it was.
-        pose = replace(pose, island=None, compact=None)
+        # A slot that is going is dropped at the first moment after the capsule has reached its circle that it can no
+        # longer be seen: faded out whole, or down to its circle. Whatever the clock is doing. (A compact under a
+        # primary that stays is dropped when the move ends, hidden under its end cap until then, so a reversal finds
+        # it where it was.)
+        pose = replace(pose, island=_kept(pose.island), compact=_kept(pose.compact))
     return replace(pose, clock=_text_of(pose.clock, target.clock))
+
+
+def _kept(slot: IslandPose | None) -> IslandPose | None:
+    """`slot` unless it can no longer be seen: faded out whole, or down to its circle."""
+    gone = slot is None or slot.capsule <= 0 or slot.geometry.w <= slot.geometry.h + DROP_WITHIN_PX
+    return None if gone else slot
 
 
 def _text_of(clock: ClockPose | None, newest: ClockPose | None) -> ClockPose | None:

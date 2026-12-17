@@ -157,6 +157,57 @@ def test_the_exit_is_a_forward_spring_that_drops_the_island_at_its_circle_and_ne
     assert alphas == sorted(alphas, reverse=True) and alphas[0] == 1.0  # the content goes first
 
 
+def present_ms(m: HeaderMotion, slot: str, start: float = T0):
+    """(t, pose of `slot`) for every millisecond of the move that the slot is there, and the first one it is not."""
+    out = []
+    for t in every_ms(SETTLE_S + 0.01):
+        if t < start:
+            continue
+        pose = getattr(pose_at(m, t), slot)
+        out.append((t, pose))
+        if pose is None:
+            break
+    return out
+
+
+def test_an_exiting_island_fades_whole_to_nothing_before_it_is_dropped_and_is_dropped_at_the_first_crossing():
+    seen = present_ms(exit_(), "island")
+    *shown, (dropped_at, none) = seen
+    assert none is None and dropped_at - T0 == pytest.approx(CROSS_S, abs=2e-3)
+    capsules = [pose.capsule for _, pose in shown]
+    assert capsules[0] == 1.0 and capsules == sorted(capsules, reverse=True)  # the fill, key line and content together
+    assert capsules[-1] == 0.0  # nothing that can be seen is removed
+
+
+def test_a_part_grown_island_closed_in_a_hurry_is_just_as_gone_when_it_is_dropped_however_wide_it_was():
+    m = follow(entry(), idle(at(9)), T0 + 0.05)  # opened 50 ms ago: wide, and still moving
+    assert pose_at(m, m.t0).island.geometry.w > ISLAND_H + 20
+    *shown, (_, none) = present_ms(m, "island", m.t0)
+    assert none is None and shown[-1][1].capsule == 0.0
+
+
+def test_a_compact_that_goes_under_a_staying_primary_fades_whole_before_the_move_ends():
+    *shown, (_, none) = present_ms(two_to_one(), "compact")
+    assert none is None and shown[-1][1].capsule == 0.0
+    assert [pose.capsule for _, pose in shown] == sorted((pose.capsule for _, pose in shown), reverse=True)
+
+
+@pytest.mark.parametrize("closed_for", (0.05, 0.2, 0.5))
+def test_a_reopen_after_a_close_is_a_fresh_appear_from_a_faded_circle_or_a_return_of_the_fading_island(closed_for):
+    closing = follow(entry(), idle(at(9)), T0 + 0.3)
+    now = closing.t0 + closed_for
+    here = pose_at(closing, now).island
+    reopened = follow(closing, island(at(9)), now)
+    first = pose_at(reopened, now).island
+    assert first is not None
+    if here is None:  # it had already been dropped: it comes back as the appear does
+        assert first.geometry.w == pytest.approx(ISLAND_H) and first.alpha == 0.0 and first.capsule == 1.0
+    else:  # still on its way out: it turns round from where it is, and its capsule comes back
+        assert (first.geometry, first.capsule) == (here.geometry, here.capsule)
+        capsules = [pose_at(reopened, now + i / 1000).island.capsule for i in range(0, 480, 10)]
+        assert capsules == sorted(capsules) and capsules[-1] == 1.0
+
+
 def test_the_exit_ends_with_no_island_and_the_clock_centred():
     leave = exit_()
     assert pose_at(leave, T0 + SETTLE_S + EPS) == leave.target and leave.target.island is None
