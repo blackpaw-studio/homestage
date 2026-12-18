@@ -78,7 +78,7 @@ from director.card.header.shapes import R, T, Logo  # noqa: E402
 from director.card.header.templates import RENDERERS, TEMPLATES  # noqa: E402
 from director.card.header.templates import now_playing as np_template  # noqa: E402
 from director.card.header.tokens import FRAME, MARGIN  # noqa: E402
-from director.card.np_layout import PAUSED_ALPHA, TRACK_ALPHA  # noqa: E402
+from director.card.np_layout import PAUSED_ALPHA, TRACK_ALPHA, WHITE  # noqa: E402
 from tests.island_padding import content_insets  # noqa: E402
 from tests.test_header_island import TZ, Ha as IslandHa, header  # noqa: E402
 
@@ -246,6 +246,7 @@ def test_the_artwork_only_compact_has_no_bar():
 TINT = (40, 160, 220)
 TINT_HEX = "#28a0dc"
 GOLD_HEX = np_template.GOLD
+SOFT_WASH_MAX = 0.3  # a wash at or past this reads as a colored panel, not a tint
 
 
 def washes(entity: EntityData, **kw):
@@ -257,7 +258,8 @@ def test_with_a_tint_the_full_island_uses_it_for_keyline_bar_and_a_soft_wash_at_
     assert pose.content.keyline == TINT_HEX
     assert bars(media(tint=TINT))[1].color == TINT_HEX
     (wash,) = pose.content.washes
-    assert wash.color == TINT_HEX and wash.end == "left" and wash.strength <= np_template.WASH_STRENGTH
+    assert wash.color == TINT_HEX and wash.end == "left"
+    assert 0 < wash.strength < SOFT_WASH_MAX  # visible, yet soft enough not to compete with the title
 
 
 def test_with_a_tint_the_pair_and_compact_forms_take_the_keyline_only():
@@ -276,10 +278,11 @@ def test_with_a_tint_the_pair_and_compact_forms_take_the_keyline_only():
 def test_paused_keeps_the_keyline_and_wash_tinted_and_the_bar_white():
     pose = island(media("paused", tint=TINT))
     assert pose.content.keyline == TINT_HEX and pose.content.washes[0].color == TINT_HEX
-    assert bars(media("paused", tint=TINT))[1].color != TINT_HEX
+    fill = bars(media("paused", tint=TINT))[1]
+    assert (fill.color, fill.alpha) == (WHITE, PAUSED_ALPHA)
     paused_tiers = np_template.compact(activity(), media("paused", tint=TINT), NOW, TZ, NO_LOGOS)
     fills = [p for p in paused_tiers[0].draw(Geometry(300, 900)).prims if isinstance(p, R) and p.h <= np_template.C_BAR_H]
-    assert fills[1].color != TINT_HEX
+    assert (fills[1].color, fills[1].alpha) == (WHITE, PAUSED_ALPHA)
 
 
 @pytest.mark.parametrize("extra", [{}, {"tint": None}])
