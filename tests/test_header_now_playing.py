@@ -239,3 +239,52 @@ def test_the_compact_carries_the_progress_bar_under_its_title_while_the_length_i
 def test_the_artwork_only_compact_has_no_bar():
     assert not [p for p in np_template.compact(activity(), media(), NOW, TZ, NO_LOGOS)[-1].draw(
         Geometry(700, 800)).prims if isinstance(p, R)]
+
+
+# ---- the tint ------------------------------------------------------------------------------------------
+
+TINT = (40, 160, 220)
+TINT_HEX = "#28a0dc"
+GOLD_HEX = np_template.GOLD
+
+
+def washes(entity: EntityData, **kw):
+    return island(entity, **kw).content.washes
+
+
+def test_with_a_tint_the_full_island_uses_it_for_keyline_bar_and_a_soft_wash_at_the_artwork_end():
+    pose = island(media(tint=TINT))
+    assert pose.content.keyline == TINT_HEX
+    assert bars(media(tint=TINT))[1].color == TINT_HEX
+    (wash,) = pose.content.washes
+    assert wash.color == TINT_HEX and wash.end == "left" and wash.strength <= np_template.WASH_STRENGTH
+
+
+def test_with_a_tint_the_pair_and_compact_forms_take_the_keyline_only():
+    attrs = media(tint=TINT).attributes
+    form = np_template.pair(activity(), media(tint=TINT), NOW, TZ, NO_LOGOS)
+    assert form.draw(Geometry(300, 900)).keyline == TINT_HEX
+    tiers = np_template.compact(activity(), media(tint=TINT), NOW, TZ, NO_LOGOS)
+    for tier in tiers:
+        drawn = tier.draw(Geometry(300, 900))
+        assert drawn.keyline == TINT_HEX and not drawn.washes
+    fills = [p for p in tiers[0].draw(Geometry(300, 900)).prims if isinstance(p, R) and p.h <= np_template.C_BAR_H]
+    assert fills[1].color == TINT_HEX
+    assert attrs["tint"] == TINT
+
+
+def test_paused_keeps_the_keyline_and_wash_tinted_and_the_bar_white():
+    pose = island(media("paused", tint=TINT))
+    assert pose.content.keyline == TINT_HEX and pose.content.washes[0].color == TINT_HEX
+    assert bars(media("paused", tint=TINT))[1].color != TINT_HEX
+    paused_tiers = np_template.compact(activity(), media("paused", tint=TINT), NOW, TZ, NO_LOGOS)
+    fills = [p for p in paused_tiers[0].draw(Geometry(300, 900)).prims if isinstance(p, R) and p.h <= np_template.C_BAR_H]
+    assert fills[1].color != TINT_HEX
+
+
+@pytest.mark.parametrize("extra", [{}, {"tint": None}])
+def test_with_no_tint_it_is_gold_with_no_wash_as_before(extra):
+    pose = island(media(**extra))
+    assert pose.content.keyline == GOLD_HEX and pose.content.washes == ()
+    assert bars(media(**extra))[1].color == GOLD_HEX
+    assert np_template.pair(activity(), media(**extra), NOW, TZ, NO_LOGOS).draw(Geometry(300, 900)).keyline == GOLD_HEX
