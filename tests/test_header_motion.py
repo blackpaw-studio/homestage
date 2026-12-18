@@ -1,4 +1,4 @@
-"""The header's motion model: a 400 ms ease-out between two header poses, as a pure function of time."""
+"""The header's motion model: a damped spring between two header poses, as a pure function of time."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ import pytest
 from director.card.header.clock import ClockPose, clock_pose, clock_slot, slot_width
 from director.card.header.island import Content, Geometry, IslandPose
 from director.card.header.motion import (
-    DURATION_S, HeaderMotion, MotionTracker, clock_left, ease_out, follow, pose_at, settled,
+    CROSS_S, FADE_S, OVERSHOOT, SETTLE_PX, SETTLE_S, SETTLE_TRAVEL, HeaderMotion, MotionTracker, clock_left,
+    fade_progress, follow, pose_at, settled, spring_g, spring_s, velocity_at,
 )
 from director.card.header.paint import HeaderPose
-from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, MARGIN
+from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, MARGIN, RESERVE
 
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -20,6 +21,7 @@ from zoneinfo import ZoneInfo
 TZ = ZoneInfo("America/New_York")
 UTC = timezone.utc
 T0 = 100.0
+EPS = 1e-6  # T0 + SETTLE_S - T0 is a hair under SETTLE_S in floating point: "at rest" means a hair past it
 RAIN = Content(prims=(), keyline="#0091ff")
 NOTE = Content(prims=(), keyline="#ffb547")
 
@@ -47,13 +49,41 @@ def exit_(now: datetime = at(9)) -> HeaderMotion:
 
 
 def progress(fractions=(0.0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0)):
-    return [T0 + f * DURATION_S for f in fractions]
+    return [T0 + f * SETTLE_S + (EPS if f >= 1.0 else 0.0) for f in fractions]
 
 
-def test_the_easing_starts_fast_and_lands_exactly():
-    assert ease_out(0.0) == 0.0 and ease_out(1.0) == 1.0
-    steps = [ease_out((i + 1) / 10) - ease_out(i / 10) for i in range(10)]
-    assert steps == sorted(steps, reverse=True) and all(s > 0 for s in steps)
+def every_ms(until: float = SETTLE_S):
+    """T0 and every millisecond after it, until `until` seconds in."""
+    return [T0 + i / 1000 for i in range(int(until * 1000) + 1)]
+
+
+def speeds(v) -> list[float]:
+    """Every channel of a HeaderVelocity, flat."""
+    return [v.clock_x, *(c for g in (v.island, v.compact) if g is not None for c in (g.x0, g.x1, g.top, g.h))]
+
+
+# ---- the spring --------------------------------------------------------------------------------------------------
+
+
+def test_the_spring_starts_from_rest_and_ends_at_the_target():
+    assert spring_s(0.0) == 0.0 and spring_g(0.0) == 0.0  # no step, and no speed (s' is proportional to g)
+    assert spring_s(2.0) == pytest.approx(1.0, abs=1e-9)
+    assert spring_s(1e-3) < 1e-3  # it eases in
+
+
+def test_the_spring_overshoots_by_about_six_percent_and_never_more_than_ten():
+    peak = max(spring_s(i / 1000) for i in range(1000))
+    assert peak - 1 == pytest.approx(OVERSHOOT, abs=0.01) and peak - 1 <= 0.10
+
+
+def test_the_spring_is_within_half_a_pixel_of_the_target_after_about_550_ms_for_the_longest_move():
+    last_off = max(i / 1000 for i in range(2000) if abs(1 - spring_s(i / 1000)) * SETTLE_TRAVEL > SETTLE_PX)
+    assert 0.45 <= last_off <= 0.60
+
+
+def test_the_spring_reaches_its_target_first_at_the_crossing_time_and_no_frame_covers_a_third_of_the_travel_more():
+    assert spring_s(CROSS_S) == pytest.approx(1.0, abs=1e-9) and spring_s(CROSS_S - 1e-3) < 1.0
+    assert max(spring_s(t / 1000 + 1 / 30) - spring_s(t / 1000) for t in range(550)) < 0.40  # 15 fps ease: 31 %
 
 
 def test_it_starts_as_a_circle_as_tall_as_the_island():
@@ -65,9 +95,9 @@ def test_it_starts_as_a_circle_as_tall_as_the_island():
 
 def test_it_ends_as_the_full_island_exactly():
     m = entry()
-    assert pose_at(m, T0 + DURATION_S) == m.target
-    assert pose_at(m, T0 + 10 * DURATION_S) == m.target
-    assert settled(m, T0 + DURATION_S) and not settled(m, T0 + DURATION_S / 2)
+    assert pose_at(m, T0 + SETTLE_S + EPS) == m.target
+    assert pose_at(m, T0 + 10 * SETTLE_S) == m.target
+    assert settled(m, T0 + SETTLE_S + EPS) and not settled(m, T0 + SETTLE_S / 2)
 
 
 def test_the_clock_moves_from_the_centre_to_the_margin_and_the_island_stays_beside_it():
@@ -80,45 +110,117 @@ def test_the_clock_moves_from_the_centre_to_the_margin_and_the_island_stays_besi
         gaps.append(pose.island.geometry.x0 - (lefts[-1] + width))
     assert lefts[0] == pytest.approx(FRAME / 2 - slot_width(m.target.clock.text) / 2, abs=40)  # centred as at rest
     assert lefts[-1] == MARGIN
-    assert lefts == sorted(lefts, reverse=True)
+    assert lefts[:4] == sorted(lefts[:4], reverse=True)  # heading for the margin (then it rings a little)
     assert gaps == [pytest.approx(ISLAND_GAP)] * len(gaps)  # the island grows out of the clock's side
 
 
-def test_the_island_grows_monotonically_to_the_right_margin():
+def test_the_island_overshoots_its_right_margin_a_little_and_stays_in_the_frame():
     m = entry()
-    widths = [pose_at(m, t).island.geometry.w for t in progress()]
-    assert widths == sorted(widths) and widths[-1] == pytest.approx(m.target.island.geometry.w)
-    assert pose_at(m, T0 + 0.9 * DURATION_S).island.geometry.x1 <= FRAME - MARGIN + 1e-6
+    x1s = [pose_at(m, t).island.geometry.x1 for t in every_ms()]
+    target = m.target.island.geometry.x1
+    assert max(x1s) > target + 1  # the overshoot is shown, not clamped to the target
+    assert max(x1s) - target <= 0.10 * (target - ISLAND_H)  # at most a tenth of the travel
+    assert max(x1s) <= FRAME and min(x1s) >= ISLAND_H
 
 
-def test_the_content_fades_in_over_the_last_60_percent_only():
+def test_the_island_never_leaves_the_frame_or_the_band_or_gets_thinner_than_its_circle_while_it_moves():
+    for m in (entry(), exit_(), one_to_two(), two_to_one(), HeaderMotion(island(at(9, 59)), island(at(10, 0)), T0)):
+        for t in every_ms():
+            for slot in (pose_at(m, t).island, pose_at(m, t).compact):
+                if slot is None:
+                    continue
+                g = slot.geometry
+                assert g.x0 >= 0 and g.x1 <= FRAME and g.w >= g.h - 1e-9
+                assert g.top >= 0 and g.top + g.h <= RESERVE
+
+
+def test_the_content_fades_in_on_a_springs_progress_after_the_shape_and_stays_between_nothing_and_everything():
     m = entry()
-    alphas = [pose_at(m, t).island.alpha for t in progress()]
-    assert alphas[:4] == [0.0] * 4  # up to 40 % of the time: no content
-    assert alphas == sorted(alphas) and alphas[-1] == 1.0 and 0.0 < alphas[5] < 1.0
+    alphas = [pose_at(m, t).island.alpha for t in every_ms()]
+    assert all(0.0 <= a <= 1.0 for a in alphas)
+    quiet = [a for t, a in zip(every_ms(), alphas) if fade_progress(t - T0) <= 0.4]
+    assert quiet and quiet == [0.0] * len(quiet)  # no content until the fade is 40 % of the way
+    assert alphas == sorted(alphas) and alphas[-1] == 1.0  # and it does not flicker as the spring rings
 
 
-def test_the_exit_is_the_entry_played_backwards():
-    enter, leave = entry(), exit_()
-    for f in (0.0, 0.2, 0.5, 0.8, 0.99):  # at 1.0 the exit has no island at all, the entry's first is a circle
-        a, b = pose_at(enter, T0 + (1 - f) * DURATION_S), pose_at(leave, T0 + f * DURATION_S)
-        ga, gb = a.island.geometry, b.island.geometry
-        assert (ga.x0, ga.x1, ga.h) == pytest.approx((gb.x0, gb.x1, gb.h))
-        assert a.island.alpha == pytest.approx(b.island.alpha)
-        assert clock_left(a.clock) == pytest.approx(clock_left(b.clock))
+def test_the_exit_is_a_forward_spring_that_drops_the_island_at_its_circle_and_never_thins_it_past_that():
+    leave = exit_()
+    before = pose_at(leave, T0 + CROSS_S - 1e-3)
+    assert before.island is not None and before.island.geometry.w == pytest.approx(ISLAND_H, abs=5)
+    for t in every_ms():
+        pose = pose_at(leave, t)
+        if t - T0 >= CROSS_S:
+            assert pose.island is None  # no empty black circle waits for the clock to finish
+        else:
+            assert pose.island.geometry.w >= ISLAND_H - 1e-9
+    alphas = [pose_at(leave, t).island.alpha for t in every_ms(CROSS_S - 1e-3)]
+    assert alphas == sorted(alphas, reverse=True) and alphas[0] == 1.0  # the content goes first
+
+
+def present_ms(m: HeaderMotion, slot: str, start: float = T0):
+    """(t, pose of `slot`) for every millisecond of the move that the slot is there, and the first one it is not."""
+    out = []
+    for t in every_ms(SETTLE_S + 0.01):
+        if t < start:
+            continue
+        pose = getattr(pose_at(m, t), slot)
+        out.append((t, pose))
+        if pose is None:
+            break
+    return out
+
+
+def test_an_exiting_island_fades_whole_to_nothing_before_it_is_dropped_and_is_dropped_at_the_first_crossing():
+    seen = present_ms(exit_(), "island")
+    *shown, (dropped_at, none) = seen
+    assert none is None and dropped_at - T0 == pytest.approx(CROSS_S, abs=2e-3)
+    capsules = [pose.capsule for _, pose in shown]
+    assert capsules[0] == 1.0 and capsules == sorted(capsules, reverse=True)  # the fill, key line and content together
+    assert capsules[-1] == 0.0  # nothing that can be seen is removed
+
+
+def test_a_part_grown_island_closed_in_a_hurry_is_just_as_gone_when_it_is_dropped_however_wide_it_was():
+    m = follow(entry(), idle(at(9)), T0 + 0.05)  # opened 50 ms ago: wide, and still moving
+    assert pose_at(m, m.t0).island.geometry.w > ISLAND_H + 20
+    *shown, (_, none) = present_ms(m, "island", m.t0)
+    assert none is None and shown[-1][1].capsule == 0.0
+
+
+def test_a_compact_that_goes_under_a_staying_primary_fades_whole_before_the_move_ends():
+    *shown, (_, none) = present_ms(two_to_one(), "compact")
+    assert none is None and shown[-1][1].capsule == 0.0
+    assert [pose.capsule for _, pose in shown] == sorted((pose.capsule for _, pose in shown), reverse=True)
+
+
+@pytest.mark.parametrize("closed_for", (0.05, 0.2, 0.5))
+def test_a_reopen_after_a_close_is_a_fresh_appear_from_a_faded_circle_or_a_return_of_the_fading_island(closed_for):
+    closing = follow(entry(), idle(at(9)), T0 + 0.3)
+    now = closing.t0 + closed_for
+    here = pose_at(closing, now).island
+    reopened = follow(closing, island(at(9)), now)
+    first = pose_at(reopened, now).island
+    assert first is not None
+    if here is None:  # it had already been dropped: it comes back as the appear does
+        assert first.geometry.w == pytest.approx(ISLAND_H) and first.alpha == 0.0 and first.capsule == 1.0
+    else:  # still on its way out: it turns round from where it is, and its capsule comes back
+        assert (first.geometry, first.capsule) == (here.geometry, here.capsule)
+        capsules = [pose_at(reopened, now + i / 1000).island.capsule for i in range(0, 480, 10)]
+        assert capsules == sorted(capsules) and capsules[-1] == 1.0
 
 
 def test_the_exit_ends_with_no_island_and_the_clock_centred():
     leave = exit_()
-    assert pose_at(leave, T0 + DURATION_S) == leave.target and leave.target.island is None
+    assert pose_at(leave, T0 + SETTLE_S + EPS) == leave.target and leave.target.island is None
+    mid = pose_at(leave, T0 + CROSS_S + 0.05)
+    assert mid.island is None and mid.clock is not None  # the clock is still settling
 
 
-def test_the_rollover_to_10_oclock_animates_the_island_narrower_over_the_same_time():
+def test_the_rollover_to_10_oclock_springs_the_island_narrower_over_the_same_time():
     start, target = island(at(9, 59)), island(at(10, 0))
     m = HeaderMotion(start, target, T0)
     x0s = [pose_at(m, t).island.geometry.x0 for t in progress()]
     assert x0s[0] == start.island.geometry.x0 and x0s[-1] == target.island.geometry.x0
-    assert x0s[-1] > x0s[0] and x0s == sorted(x0s)  # the 10:xx slot is wider, so the island starts later
+    assert x0s[1] > x0s[0] and x0s[-1] > x0s[0]  # the 10:xx slot is wider, so the island starts later
     assert {pose_at(m, t).island.geometry.x1 for t in progress()} == {FRAME - MARGIN}
     assert all(clock_left(pose_at(m, t).clock) == MARGIN for t in progress())  # the clock stays docked
 
@@ -126,12 +228,12 @@ def test_the_rollover_to_10_oclock_animates_the_island_narrower_over_the_same_ti
 def test_switching_activities_keeps_the_islands_edges_and_cross_fades_the_content():
     start, target = island(at(9), RAIN, "rain"), island(at(9), NOTE, "garage")
     m = HeaderMotion(start, target, T0)
-    for t in progress():
+    for t in every_ms():
         pose = pose_at(m, t)
         assert pose.island.geometry == target.island.geometry
         below = sum(layer.alpha for layer in pose.island.below)
         assert below + pose.island.alpha == pytest.approx(1.0)  # one island's worth of ink throughout
-    first, last = pose_at(m, T0), pose_at(m, T0 + DURATION_S)
+    first, last = pose_at(m, T0), pose_at(m, T0 + SETTLE_S + EPS)
     assert first.island.alpha == 0.0 and first.island.below[0].content is RAIN
     assert last.island == target.island
 
@@ -142,18 +244,84 @@ def test_a_new_target_mid_flight_starts_from_where_it_is():
     here = pose_at(m, now)
     back = follow(m, idle(at(9)), now)
     assert pose_at(back, now) == here  # no jump at the retarget
-    assert back.t0 == now and not back.from_rest
-    ends = [pose_at(back, now + f * DURATION_S) for f in (0.5, 1.0)]
-    assert ends[-1] == back.target and clock_left(ends[0].clock) < clock_left(ends[1].clock)  # on its way back to the centre
+    assert back.t0 == now
+    assert pose_at(back, now + SETTLE_S + EPS) == back.target
+    lefts = [clock_left(pose_at(back, now + dt).clock) for dt in (0.0, 0.03, 0.06, 0.09)]
+    assert lefts[-1] > lefts[-2] > min(lefts)  # it carries on a moment (momentum), then heads back to the centre
 
 
-def test_a_retarget_mid_entry_to_no_island_fades_the_content_out_over_the_first_60_percent():
+def test_a_retarget_mid_entry_to_no_island_fades_the_content_out_on_the_springs_first_stretch():
     m = HeaderMotion(idle(at(9)), island(at(9)), T0)
-    now = T0 + 0.3 * DURATION_S
+    now = T0 + 0.03
     back = follow(m, idle(at(9)), now)
     start_alpha = pose_at(back, now).island.alpha
-    alphas = [pose_at(back, now + f * DURATION_S).island.alpha for f in (0.0, 0.3, 0.6, 0.9)]
-    assert alphas[0] == start_alpha and alphas == sorted(alphas, reverse=True) and alphas[2] == 0.0
+    alphas = [pose_at(back, now + dt).island.alpha for dt in (0.0, 0.02, 0.04, 0.06, 0.08)]
+    assert alphas[0] == start_alpha and alphas == sorted(alphas, reverse=True) and alphas[-1] == 0.0
+
+
+def edge_steps(m: HeaderMotion, now: float, after: HeaderMotion) -> tuple[float, float]:
+    """The island's right edge's movement over the frame before `now` (under `m`) and the frame after (under `after`)."""
+    x1 = lambda motion, t: pose_at(motion, t).island.geometry.x1
+    frame = 1 / 30
+    return x1(m, now) - x1(m, now - frame), x1(after, now + frame) - x1(after, now)
+
+
+@pytest.mark.parametrize("elapsed", (0.03, 0.08, 0.15, 0.30))
+def test_a_retarget_the_same_way_keeps_the_edges_direction_and_does_not_pause_them(elapsed):
+    m = entry()
+    now = T0 + elapsed
+    before, after = edge_steps(m, now, follow(m, m.target, now))
+    assert before * after > 0  # no sign flip in the frame after the retarget
+    assert abs(after) > 0.2 * abs(before)  # and no pause
+
+
+def test_a_retarget_the_other_way_may_turn_the_edge_round():
+    m = entry()
+    now = T0 + 0.08
+    back = follow(m, idle(at(9)), now)
+    _, after = edge_steps(m, now, back)
+    assert after > 0  # the island was growing fast: it does not stop dead ...
+    x1s = [pose_at(back, now + i / 1000).island.geometry.x1 for i in range(int(CROSS_S * 1000) - 1)]
+    assert x1s[-1] < max(x1s)  # ... but it turns round, and heads for its circle
+
+
+STEP_S = 1e-4  # the finite difference's step: 0.1 ms
+CONTINUITY_PX_S = 50.0  # A retarget changes the spring's pull, so the speed either side of it differs by the pull
+#                         (up to ~2e5 px/s² on the longest move) times that step: about 20 px/s. A header that forgot
+#                         its momentum would differ by the speed itself, thousands.
+
+
+def edge_speeds(m: HeaderMotion, now: float, after: HeaderMotion) -> tuple[list[float], list[float]]:
+    """The clock's, the island's left and its right edge's speed (px/s) just before `now` under `m` and just after it
+    under `after`, by finite differences of `pose_at`."""
+    channels = (lambda p: clock_left(p.clock), lambda p: p.island.geometry.x0, lambda p: p.island.geometry.x1)
+    speed = lambda motion, t0, t1, of: (of(pose_at(motion, t1)) - of(pose_at(motion, t0))) / (t1 - t0)
+    return ([speed(m, now - STEP_S, now, of) for of in channels], [speed(after, now, now + STEP_S, of) for of in channels])
+
+
+def test_the_speed_is_zero_from_rest():
+    m = entry()
+    assert all(v == pytest.approx(0.0, abs=1e-6) for v in speeds(velocity_at(m, T0)))
+    assert all(v == pytest.approx(0.0, abs=1e-6) for v in speeds(follow(m, idle(at(9)), T0).velocity))
+
+
+@pytest.mark.parametrize("elapsed", (0.03, 0.08, 0.15, 0.30))
+@pytest.mark.parametrize("target", (lambda: entry().target, lambda: idle(at(9)), lambda: island(at(10))),
+                         ids=("same", "exit", "wider"))
+def test_the_edges_keep_their_speed_across_a_retarget_measured_on_the_poses(elapsed, target):
+    m = entry()
+    now = T0 + elapsed
+    before, after = edge_speeds(m, now, follow(m, target(), now))
+    assert before == pytest.approx(after, abs=CONTINUITY_PX_S)
+    if max(abs(v) for v in before) > 1000:  # moving fast: a retarget that forgot the speed is plain to see
+        _, forgot = edge_speeds(m, now, HeaderMotion(pose_at(m, now), target(), now))
+        assert max(abs(b - f) for b, f in zip(before, forgot)) > 10 * CONTINUITY_PX_S  # so this test can tell
+
+
+def test_pose_at_is_a_pure_function_of_the_motion_and_the_time():
+    m = follow(entry(), idle(at(9)), T0 + 0.08)
+    assert [pose_at(m, T0 + 0.1 + i / 100) for i in range(5)] == [pose_at(m, T0 + 0.1 + i / 100) for i in range(5)]
+    assert pose_at(m, T0 + 0.15) == pose_at(m, T0 + 0.15)
 
 
 class TestTracker:
@@ -166,10 +334,10 @@ class TestTracker:
         tracker.pose(idle(at(9)), T0)
         first = tracker.pose(island(at(9)), T0 + 1)
         assert first.island.alpha == 0.0 and tracker.animating(T0 + 1)
-        assert tracker.animating(T0 + 1 + DURATION_S / 2)
-        assert tracker.animating(T0 + 1 + DURATION_S)  # until the rest pose has been painted, whatever the clock says
-        assert tracker.pose(island(at(9)), T0 + 1 + DURATION_S) == island(at(9))
-        assert not tracker.animating(T0 + 1 + DURATION_S)
+        assert tracker.animating(T0 + 1 + SETTLE_S / 2)
+        assert tracker.animating(T0 + 1 + SETTLE_S + EPS)  # until the rest pose has been painted, whatever the clock says
+        assert tracker.pose(island(at(9)), T0 + 1 + SETTLE_S + EPS) == island(at(9))
+        assert not tracker.animating(T0 + 1 + SETTLE_S + EPS)
 
     def test_a_clock_tick_alone_is_no_motion(self):
         tracker = MotionTracker()
@@ -205,10 +373,27 @@ def test_a_moving_island_paints_no_content_before_the_fade_and_none_outside_its_
         light = layer.convert("L").point(lambda v: 255 if v > 150 else 0)
         return pose.geometry, light.getbbox()
 
-    _, early = bright(T0 + 0.1 * DURATION_S)
+    _, early = bright(T0 + 0.04)
     assert early is None  # the capsule is black: nothing is drawn in it until the content fades in
-    geo, mid = bright(T0 + 0.8 * DURATION_S)
+    geo, mid = bright(T0 + 0.40)
     assert mid is not None and mid[0] >= geo.x0 and mid[2] <= geo.x1
+
+
+def test_a_faded_capsule_is_painted_whole_at_that_alpha_and_not_at_all_at_zero():
+    from director.card.header.island import island_layer
+    from director.card.header.shapes import T
+
+    word = Content(prims=(T(600, 110, 52, 600, "#f3f3f3", "Rain in 12 min", anchor="ls"),), keyline="#0091ff")
+    base = island(at(9), word).island
+
+    def alpha_peak(capsule: float) -> tuple[int, tuple | None]:
+        layer = island_layer(replace(base, capsule=capsule), (FRAME, RESERVE))
+        alpha = layer.getchannel("A")
+        return alpha.getextrema()[1], alpha.getbbox()
+
+    full, half, gone = alpha_peak(1.0), alpha_peak(0.5), alpha_peak(0.0)
+    assert full[0] == 255 and half[0] == pytest.approx(128, abs=1) and gone == (0, None)  # fill, keyline and ink alike
+    assert half[1] == pytest.approx(full[1], abs=1)  # the same shape (its faintest edge pixels round away), fainter
 
 
 async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall_time():
@@ -252,7 +437,7 @@ async def test_a_transition_is_timed_by_the_injected_monotonic_clock_not_by_wall
     stepped = clock.now() - timedelta(hours=1)  # the wall clock jumps back
     renderer.repaint(stepped)
     assert renderer.header_animating(stepped)
-    await clock.advance(0.3)  # 0.5 s of monotonic time in all
+    await clock.advance(0.4)  # 0.6 s of monotonic time in all
     assert renderer.header_animating(clock.now() - timedelta(hours=1))  # the rest pose is still owed
     renderer.repaint(clock.now() - timedelta(hours=1))
     assert not renderer.header_animating(clock.now() - timedelta(hours=1))
@@ -299,15 +484,17 @@ def test_the_compact_starts_as_a_circle_hidden_under_the_primarys_right_end() ->
 
 def test_one_to_two_ends_exactly_on_the_pair_and_grows_the_compact_leftwards() -> None:
     m = one_to_two()
-    assert pose_at(m, T0 + DURATION_S) == m.target
-    x0s = [pose_at(m, t).compact.geometry.x0 for t in progress()[:-1]]
-    assert x0s == sorted(x0s, reverse=True) and {pose_at(m, t).compact.geometry.x1 for t in progress()} == {X1}
+    assert pose_at(m, T0 + SETTLE_S + EPS) == m.target
+    x0s = [pose_at(m, T0 + i / 1000).compact.geometry.x0 for i in range(int(CROSS_S * 1000))]
+    assert x0s == sorted(x0s, reverse=True)  # leftwards until it first reaches its place (then it rings)
+    assert {pose_at(m, t).compact.geometry.x1 for t in progress()} == {X1}
 
 
 def test_the_primary_narrows_as_the_compact_grows() -> None:
     m = one_to_two()
-    x1s = [pose_at(m, t).island.geometry.x1 for t in progress()]
-    assert x1s[0] == X1 and x1s[-1] == m.target.island.geometry.x1 and x1s == sorted(x1s, reverse=True)
+    x1s = [pose_at(m, T0 + i / 1000).island.geometry.x1 for i in range(int(CROSS_S * 1000))]
+    assert x1s[0] == X1 and x1s == sorted(x1s, reverse=True)
+    assert pose_at(m, T0 + SETTLE_S + EPS).island.geometry.x1 == m.target.island.geometry.x1
 
 
 def numbers(pose: HeaderPose) -> list:
@@ -319,30 +506,50 @@ def numbers(pose: HeaderPose) -> list:
     return out
 
 
-def test_two_to_one_is_one_to_two_played_backwards() -> None:
-    for f in (0.0, 0.1, 0.3, 0.5, 0.75, 0.99):
-        back, ahead = pose_at(two_to_one(), T0 + f * DURATION_S), pose_at(one_to_two(), T0 + (1 - f) * DURATION_S)
-        assert numbers(back) == pytest.approx(numbers(ahead), abs=1e-9)
-        assert [lay.content for lay in back.island.layers] == [lay.content for lay in ahead.island.layers]
-    assert pose_at(two_to_one(), T0 + DURATION_S) == island(at(9))
+def test_two_to_one_keeps_the_compact_hidden_under_the_primarys_end_cap_until_the_move_is_over() -> None:
+    m = two_to_one()
+    for i in range(int(CROSS_S * 1000), int(SETTLE_S * 1000), 10):  # from the primary first reaching its place
+        pose = pose_at(m, T0 + i / 1000)
+        assert pose.compact.geometry.x1 <= pose.island.geometry.x1 + 3  # (the primary rings ~1 px short of it, once)
+        assert pose.compact.geometry.x0 >= pose.island.geometry.x0  # inside the primary, so under it
+        assert pose.compact.alpha == 0.0
+    assert pose_at(m, T0 + SETTLE_S + EPS) == island(at(9))
+
+
+def test_closing_everything_drops_the_compact_with_the_island_not_as_a_bare_circle() -> None:
+    m = HeaderMotion(pair(at(9)), idle(at(9)), T0)
+    assert pose_at(m, T0 + CROSS_S - 1e-3).compact is not None
+    assert all(pose_at(m, T0 + CROSS_S + i / 1000) == replace(pose_at(m, T0 + CROSS_S + i / 1000), island=None, compact=None)
+               for i in range(0, 400, 20))
+
+
+def test_a_compact_closed_and_reopened_stays_there_and_never_blinks() -> None:
+    m = two_to_one()
+    for elapsed in (0.05, 0.14, 0.20, 0.35):
+        now = T0 + elapsed
+        assert pose_at(m, now).compact is not None
+        reopened = follow(m, pair(at(9)), now)
+        assert all(pose_at(reopened, now + i / 1000).compact is not None for i in range(int(SETTLE_S * 1000)))
 
 
 def test_a_rotation_keeps_the_compacts_right_end_and_the_gap_on_every_frame() -> None:
     start, target = pair(at(9), 250.0), pair(at(9), 310.0, compact=(WIND, "alert"))
     m = HeaderMotion(start, target, T0)
     assert seen(pose_at(m, T0).compact) == seen(start.compact) and seen(pose_at(m, T0).island) == seen(start.island)
-    for t in progress():
+    for t in every_ms():
         pose = pose_at(m, t)
         assert pose.compact.geometry.x1 == X1
         assert pose.compact.geometry.x0 - pose.island.geometry.x1 == pytest.approx(PAIR_GAP, abs=1e-9)
-    assert pose_at(m, T0 + DURATION_S) == target
+    assert pose_at(m, T0 + SETTLE_S + EPS) == target
 
 
 def test_a_rotation_cross_fades_the_compact_with_its_old_content_following_the_left_edge() -> None:
     start, target = pair(at(9), 250.0), pair(at(9), 310.0, compact=(WIND, "alert"))
-    pose = pose_at(HeaderMotion(start, target, T0), T0 + DURATION_S / 2)
+    pose = pose_at(HeaderMotion(start, target, T0), T0 + 0.05)
     (old,) = pose.compact.below
-    assert old.content == OPEN and 0 < old.alpha < 1 and pose.compact.alpha == pytest.approx(0.5)
+    q = fade_progress(0.05)
+    assert old.content == OPEN and 0 < old.alpha < 1 and pose.compact.alpha == pytest.approx(q)
+    assert old.alpha == pytest.approx(1 - q)
     assert old.dx == pytest.approx(pose.compact.geometry.x0 - start.compact.geometry.x0)
 
 
@@ -350,7 +557,7 @@ def test_a_primary_change_with_three_active_never_empties_a_slot() -> None:
     start = pair(at(9), 250.0, primary=(RAIN, "rain"), compact=(OPEN, "door"))
     target = pair(at(9), 310.0, primary=(OPEN, "door"), compact=(WIND, "alert"))
     m = HeaderMotion(start, target, T0)
-    for t in progress():
+    for t in every_ms():
         pose = pose_at(m, t)
         for slot in (pose.island, pose.compact):
             assert sum(lay.alpha for lay in slot.layers) == pytest.approx(1.0)
@@ -364,7 +571,7 @@ def test_a_retarget_mid_flight_starts_both_islands_from_where_they_are() -> None
     rotated = pair(at(9), 310.0, compact=(WIND, "alert"))
     now = tracker.pose(rotated, T0 + 1.15)
     assert (seen(now.island), seen(now.compact)) == (seen(here.island), seen(here.compact))
-    assert tracker.pose(rotated, T0 + 1.15 + DURATION_S) == rotated
+    assert tracker.pose(rotated, T0 + 1.15 + SETTLE_S + EPS) == rotated
 
 
 def test_a_rotation_is_a_motion_and_a_new_look_of_the_same_pair_is_not() -> None:

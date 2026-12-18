@@ -6,8 +6,9 @@ list. With a crop, the square crop is re-encoded with libx264
 for the 1088x1088 screen. ffmpeg follows the source's cookie 302 itself.
 
 An info card has no URL: the director renders it (director.card.feed) and a feeder task
-writes raw RGB frames to ffmpeg's stdin at ENCODE_FPS, re-encoded like the crop path. The
-feeder keeps frames flowing even when the card is unchanged, so the stall detector holds.
+writes raw RGB frames to ffmpeg's stdin at ENCODE_FPS (15: the cached frame is re-sent at that rate at rest, and
+30 fps measured about 60 points of one core dearer at idle), re-encoded like the crop path. The feeder keeps frames
+flowing even when the card is unchanged, so the stall detector holds.
 
 The composite path (`composite_argv`) re-encodes a camera's MJPEG (piped in on stdin by the
 director, so HA's token never reaches ffmpeg) or a URL's video to the FRAME square, optionally with

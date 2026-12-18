@@ -15,7 +15,7 @@ from director.activities.board import ActivityBoard
 from director.activities.model import Activity
 from director.card.feed import CardFeed, FeedDeps
 from director.card.header.renderer import HeaderedRenderer
-from director.card.header.motion import DURATION_S
+from director.card.header.motion import SETTLE_S
 from director.card.header.watch import BURST_INTERVAL_S
 from director.card.header.source import ActivityHeader
 from director.card.header_feed import HeaderFeed, TransparentOverlay
@@ -28,9 +28,9 @@ from tests.test_np_feed import PLAYING, FakeLive
 
 TZ = ZoneInfo("America/New_York")
 START = datetime(2026, 12, 7, 2, 14, 5, tzinfo=timezone.utc)
-# One transition's repaints: a burst paint every BURST_INTERVAL_S for DURATION_S, plus a few for its start and end.
+# One transition's repaints: a burst paint every BURST_INTERVAL_S for SETTLE_S, plus a few for its start and end.
 # Far below the ~60 a stuck-in-burst feed would make in the test's 2 s, whatever ENCODE_FPS is.
-TRANSITION_REPAINTS = math.ceil(DURATION_S / BURST_INTERVAL_S) + 4
+TRANSITION_REPAINTS = math.ceil(SETTLE_S / BURST_INTERVAL_S) + 4
 
 
 def garage(enabled: bool = True) -> Activity:

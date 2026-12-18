@@ -1,21 +1,28 @@
 """The header never teleports: per-frame traces of scripted scenarios through a real feed, on a fake clock.
 
-Each scenario is played once and held to every invariant: the clock and the island's edges move at most one eased
-step per frame, the island never blinks out and back, and each transition shows at least four distinct frames.
+Each scenario is played once and held to every invariant: the clock and the island's edges move at most one spring
+step per frame, the island never blinks out and back, and each transition shows at least eight distinct frames.
 """
 
 from unittest.mock import patch
 
 import pytest
 
+from director.card import ENCODE_FPS
+from director.card.header.watch import BURST_INTERVAL_S
 from director.card.header.motion import MotionTracker
-from tests.header_trace import (PAIR_SCENARIOS, SCENARIOS, animating_card, off_on_off, play, problems, reorder, rollover,
-                                settles, swap, width_change)
+from tests.header_trace import (PAIR_SCENARIOS, SCENARIOS, animating_card, off_on_off, play, problems, reorder,
+                                rollover, settles, swap, width_change)
 
-CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "gaps": [], "pops": []}
-# What painting really costs: 6-31 ms in production, and more on a busy host; the clock moves while it is done.
-PAINT_COST_S = (0.04,)
+CLEAN = {"jumps": [], "blinks": [], "thin": [], "settles": [], "idle": [], "overlaps": [], "bounds": [], "pops": [], "vanishes": []}
+# What painting really costs: 6-31 ms in production, and more on a busy host (30 ms is the top of that, with a burst
+# interval after it: a new frame about every 47 ms); the clock moves while it is done.
+PAINT_COST_S = (0.03,)
 PAINT_COSTS = pytest.mark.parametrize("paint_cost", ((), PAINT_COST_S), ids=("instant", "costly"))
+
+
+def test_the_header_is_painted_twice_per_encoded_frame_so_every_frame_the_encoder_takes_is_a_fresh_pose():
+    assert BURST_INTERVAL_S == 0.5 / ENCODE_FPS
 
 
 @PAINT_COSTS
@@ -55,27 +62,37 @@ async def test_settles_catches_a_header_frozen_part_way_through_a_width_change()
 
 # ---- the pops invariant catches what it is for --------------------------------------------------------------------
 
-from tests.header_trace import Tick, Trace, pops  # noqa: E402
+from tests.header_trace import Tick, Trace, blinks, pops, vanishes  # noqa: E402
 
 W = 600.0  # a primary's width at rest
 
 
-def tick(t, island=None, compact=None, alpha=1.0, calpha=1.0) -> Tick:
-    """A painted frame: `island` / `compact` are (x0, x1) or None."""
+def tick(t, island=None, compact=None, alpha=1.0, calpha=1.0, capsule=1.0) -> Tick:
+    """A painted frame: `island` / `compact` are (x0, x1) or None; `capsule` is the island's opacity as a whole."""
     x0, x1 = island or (None, None)
     cx0, cx1 = compact or (None, None)
     return Tick(t, 0, None, x0, x1, alpha if island else None, island is not None, True, cx0, cx1,
-                calpha if compact else None, compact is not None)
+                calpha if compact else None, compact is not None, False,
+                capsule if island else None, 1.0 if compact else None)
 
 
-def test_pops_catches_an_island_that_vanishes_at_full_width_even_faded() -> None:
+def test_vanishes_catches_an_island_removed_while_its_capsule_is_opaque_however_faded_its_content() -> None:
     gone = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.1, (300, 300 + W), alpha=0.0), tick(0.2)])
-    assert any("left" in p for p in pops(gone))
+    assert any("vanished" in p for p in vanishes(gone))
+    narrow = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.3, (300, 300 + 200), alpha=0.0), tick(0.4)])
+    assert any("vanished" in p for p in vanishes(narrow))  # a part-grown capsule at full opacity is seen going
 
 
-def test_pops_lets_an_island_go_from_within_one_eased_step_of_its_circle() -> None:
-    shrinking = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.3, (300, 300 + 200), alpha=0.0), tick(0.4)])
-    assert pops(shrinking) == []
+def test_vanishes_lets_an_island_go_once_its_whole_capsule_has_faded() -> None:
+    faded = Trace(painted=[tick(0.0, (300, 300 + W)), tick(0.3, (300, 300 + 200), alpha=0.0, capsule=0.0), tick(0.4)])
+    assert vanishes(faded) == []
+
+
+def test_blinks_catches_an_island_that_goes_while_opaque_and_returns_but_not_one_that_faded_out_first() -> None:
+    def ticks(capsule):
+        return Trace(ticks=[tick(0.0, (300, 900), capsule=capsule), tick(0.5), tick(0.9, (300, 900))])
+
+    assert blinks(ticks(1.0)) and blinks(ticks(0.0)) == []
 
 
 def test_pops_catches_a_compact_that_appears_away_from_the_primarys_end_cap() -> None:

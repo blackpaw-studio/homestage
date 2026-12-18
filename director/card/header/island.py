@@ -86,6 +86,7 @@ class Layer:
 class IslandPose:
     """The capsule and what shows in it. `content` is drawn at `alpha` over the `below` layers (a cross-fade's
     outgoing content, bottom first); `key` is the activity's id, so a motion knows when the activity changed.
+    `capsule` is the opacity of the whole island (fill, key line, washes and content): 1 unless it is on its way out.
     Everything beyond `geometry` and `content` is for motion and is the rest value (a lone, opaque, unshifted
     content) while the island sits still."""
 
@@ -95,6 +96,7 @@ class IslandPose:
     alpha: float = 1.0
     dx: float = 0.0
     below: tuple[Layer, ...] = ()
+    capsule: float = 1.0
 
     @property
     def layers(self) -> tuple[Layer, ...]:
@@ -102,7 +104,7 @@ class IslandPose:
 
     @property
     def at_rest(self) -> bool:
-        return self.alpha == 1.0 and self.dx == 0.0 and not self.below
+        return self.alpha == 1.0 and self.dx == 0.0 and not self.below and self.capsule == 1.0
 
 
 def outline(geo: Geometry, steps: int = 48) -> tuple[tuple[float, float], ...]:
@@ -187,4 +189,6 @@ def island_layer(pose: IslandPose, size: tuple[int, int]) -> Image.Image:
     for lay in pose.layers:
         if lay.alpha > 0:
             layer.alpha_composite(_through(lay, capsule, line, k, geo))
+    if pose.capsule < 1.0:  # on its way out: the whole island fades, not only what is in it
+        layer.putalpha(layer.getchannel("A").point(lambda v: round(v * max(0.0, pose.capsule))))
     return layer

@@ -4,6 +4,8 @@ The pin is what "unchanged" means for a lone island: regenerating it needs the o
 
     uv run --frozen python scripts/header-pin.py --out <file>   # write the digests somewhere to compare
     uv run --frozen python scripts/header-pin.py --write        # overwrite tests/fixtures/header/single-pin.json
+    uv run --frozen python scripts/header-pin.py --trace-only --write   # only the motion sequences, when the motion curve
+                                                                        # changed: refuses if a rest frame did
 
     uv run --frozen python scripts/header-pin.py --bottom --out <file>   # the bottom-position pin, plus <file>.png
     uv run --frozen python scripts/header-pin.py --bottom --write        # write tests/fixtures/header/bottom-pin.json
@@ -54,18 +56,40 @@ def write_now_playing(out: Path | None, write: bool) -> int:
     return 0
 
 
+def write_trace_only(out: Path | None, write: bool) -> int:
+    """Re-pin only the motion sequences. The static frames must be unchanged, and so must the first and last frame of
+    every sequence (the rest frames before and after the motion): only the frames in between may move."""
+    old = json.loads(PIN_PATH.read_text())
+    if static_pins() != old["static"]:
+        print("the static pins changed: this is not a motion-only change", file=sys.stderr)
+        return 1
+    trace = asyncio.run(trace_pins())
+    moved = [key for key, seq in trace.items() if (seq[0], seq[-1]) != (old["trace"][key][0], old["trace"][key][-1])]
+    if set(trace) != set(old["trace"]) or moved:
+        print(f"a rest frame changed in: {moved or 'the set of sequences'}", file=sys.stderr)
+        return 1
+    path = PIN_PATH if write else out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"static": old["static"], "trace": trace}, indent=1, sort_keys=True) + "\n")
+    print(path)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="write the digests to this file")
     target.add_argument("--write", action="store_true", help="overwrite the pinned digests")
     parser.add_argument("--bottom", action="store_true", help="pin the bottom-position header instead")
+    parser.add_argument("--trace-only", action="store_true", help="re-pin only the motion sequences (rest frames must match)")
     parser.add_argument("--now-playing", action="store_true", help="pin the Now Playing island instead")
     args = parser.parse_args(argv)
     if args.now_playing:
         return write_now_playing(args.out, args.write)
     if args.bottom:
         return write_bottom(args.out, args.write)
+    if args.trace_only:
+        return write_trace_only(args.out, args.write)
     pin = {"static": static_pins(), "trace": asyncio.run(trace_pins())}
     path = PIN_PATH if args.write else args.out
     path.parent.mkdir(parents=True, exist_ok=True)
