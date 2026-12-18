@@ -23,6 +23,7 @@ from typing import Protocol
 
 from PIL import Image, ImageChops, ImageDraw
 
+from director.activities.art_tint import Rgb, art_tint
 from director.activities.board import Remove
 from director.activities.model import activity_player
 from director.card.np_layout import SHOWN
@@ -57,6 +58,7 @@ class Art:
 
     key: str
     pixels: Image.Image = field(compare=False, hash=False, repr=False)
+    tint: Rgb | None = field(default=None, compare=False, hash=False, repr=False)  # the cover's accent, if it has one
 
 
 def _rounded() -> Image.Image:
@@ -114,8 +116,9 @@ class NowPlayingEntities:
         if key is None or state is None:
             return None
         attributes = {name: getattr(state, name) for name in ITEM_FIELDS}
+        artwork = None if state.artwork_hash is None else self._art.get(state.artwork_hash)
         attributes.update(friendly_name=self._hub.name(key) or key, artwork_hash=state.artwork_hash,
-                          artwork=None if state.artwork_hash is None else self._art.get(state.artwork_hash),
+                          artwork=artwork, tint=None if artwork is None else artwork.tint,
                           icon=None if state.app_id is None else self._icons.get(state.app_id))
         return EntityData(_state_of(state), MappingProxyType(attributes))
 
@@ -152,7 +155,8 @@ class NowPlayingEntities:
         if state.artwork_hash is not None and self._art.get(state.artwork_hash) is None:
             image = self._hub.artwork(key)
             if image is not None:
-                self._art.put(state.artwork_hash, Art(state.artwork_hash, _square(image)))
+                thumb = _square(image)
+                self._art.put(state.artwork_hash, Art(state.artwork_hash, thumb, art_tint(thumb)))
         if state.app_id is not None and self._icon_for is not None:
             self._warm_icon(state.app_id)
 
