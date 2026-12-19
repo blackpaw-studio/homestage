@@ -1,12 +1,12 @@
 // The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
-import type { Activity, Card, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
+import type { Activity, Card, Expiry, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
 import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
 import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
-import { DELIVERY_ROLES, DELIVERY_STATES, PROGRESS_ROLES, PROGRESS_STATES, cardName, deliveryCard, progressCard, withinOptions } from './galleryCards';
+import { DELIVERY_ROLES, DELIVERY_STATES, PROGRESS_ROLES, PROGRESS_STATES, cardName, deliveryCard, deliveryExpiry, progressCard, withinOptions } from './galleryCards';
 
 /** Which pickers a recipe's card shows. */
 export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity';
@@ -265,6 +265,8 @@ interface CardRecipeDef {
   /** The card's name when the anchor's name gives none. */
   readonly fallback: string;
   readonly card: (title: string, i: GalleryInputs) => Card;
+  /** When the rule ends by the clock rather than the sensor (a delivery ETA), or null to leave it to the sensor. */
+  readonly expires?: (i: GalleryInputs) => Expiry | null;
   readonly mode: NonNullable<Rule['mode']>;
   /** Where the rule goes in the list. */
   readonly place: (s: RulesSettings, rule: Rule) => RulesSettings;
@@ -284,6 +286,7 @@ const cardRecipe = (def: CardRecipeDef): Recipe => {
       const source: Source = { id: null, name, kind: 'card', card: def.card(name, i) };
       const trigger: Rule['trigger'] = {
         type: 'ha_state', entity_id: anchor.entity_id, match: { any_of: recipeStates(self, i) }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null,
+        ...(def.expires ? { expires: def.expires(i) } : {}),
       };
       return def.place(append(s, 'sources', [source]), newRule(name, sourceId, trigger, def.mode));
     },
@@ -377,7 +380,8 @@ export const RECIPES: readonly Recipe[] = [
   }),
   cardRecipe({
     id: 'delivery-card', title: 'Delivery card', blurb: 'Track a food order on the HomeView while it’s on its way.',
-    roles: DELIVERY_ROLES, preset: DELIVERY_STATES, fallback: 'Delivery', card: deliveryCard, mode: 'takeover', place: insertAfterPopUps,
+    roles: DELIVERY_ROLES, preset: DELIVERY_STATES, fallback: 'Delivery', card: deliveryCard, expires: deliveryExpiry, mode: 'takeover',
+    place: insertAfterPopUps,
   }),
   cardRecipe({
     id: 'progress-card', title: 'Progress card', blurb: 'Show a 3D print or an appliance’s progress while it runs.',

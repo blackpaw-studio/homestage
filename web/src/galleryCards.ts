@@ -1,6 +1,6 @@
 // The card topics' parts: their entity roles, preset states and the cards they build. Pure; gallery.ts turns them
 // into recipes (the source, the rule and where the rule goes).
-import type { Card, CardField, DeliveryPhase } from './api';
+import type { Card, CardField, DeliveryPhase, Expiry } from './api';
 import { MAX_CARD_LABEL, MAX_CARD_TITLE } from './cardForm';
 import type { EntityInput, EntityPick, GalleryInputs } from './gallery';
 
@@ -82,6 +82,15 @@ export function deliveryCard(title: string, i: GalleryInputs): Card {
     layout: 'delivery',
     delivery: { roles: { status: at('status') ?? 0, eta: at('eta') ?? 1, origin: at('origin'), pin: at('pin') }, status_phases: phases },
   };
+}
+
+/** The delivery rule ends this long after the ETA the card shows: couriers who never mark the order delivered. */
+export const DELIVERY_EXPIRY_MIN = 5;
+
+/** The card's ETA entity (the same one its `eta` role points at) plus the grace period; null when none is picked. */
+export function deliveryExpiry(i: GalleryInputs): Expiry | null {
+  const eta = pickOf(i, 'eta');
+  return eta ? { entity: eta.entity_id, attribute: null, after_min: DELIVERY_EXPIRY_MIN } : null;
 }
 
 export function progressCard(title: string, i: GalleryInputs): Card {
