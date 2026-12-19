@@ -382,6 +382,20 @@ async def test_an_eta_expiry_ends_the_show_with_no_ha_event_and_wakes_for_it(tmp
         assert h.state == "idle"
 
 
+async def test_an_eta_pushed_later_by_an_attribute_only_change_is_picked_up_at_the_old_wake(tmp_path):
+    """HA reports no state change for it, so nothing wakes the runner early: the old end's wake re-reads the ETA."""
+    async with Harness(tmp_path, value=settings(EXPIRING)) as h:
+        h.ha.entities[ETA_ENTITY] = EntityData("on", {"eta": at(FRI, 12, 10).isoformat()})
+        h.ha.set(NOISE, "on")
+        await settle()
+        h.ha.entities[ETA_ENTITY] = EntityData("on", {"eta": at(FRI, 12, 40).isoformat()})
+        await h.clock.advance_to(at(FRI, 12, 15))
+        assert h.playing == ("order", "sky")
+        assert h.status()["current"]["until"] == at(FRI, 12, 45)
+        await h.clock.advance_to(at(FRI, 12, 45))
+        assert h.state == "idle"
+
+
 async def test_an_eta_that_is_already_past_does_not_start_the_show(tmp_path):
     async with Harness(tmp_path, value=settings(EXPIRING)) as h:
         h.ha.entities[ETA_ENTITY] = EntityData("on", {"eta": at(FRI, 11, 0).isoformat()})
