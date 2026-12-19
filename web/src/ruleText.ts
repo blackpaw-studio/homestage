@@ -172,11 +172,13 @@ function sunReadback(trigger: SunTrigger): TextPart[] {
 const capText = (maxMin: number | null): string =>
   (maxMin === null ? '' : `, and never longer than ${maxMin} min at a time`);
 
-const expiryText = (e: Expiry | null | undefined): string => {
-  if (!e) return '';
+/** "5 min after the eta time in sensor.order_eta", or "when the time in sensor.order_eta passes" at 0 min. */
+export const expiryWhen = (e: Expiry): string => {
   const time = e.attribute ? `the ${e.attribute} time in ${e.entity}` : `the time in ${e.entity}`;
-  return e.after_min === 0 ? `, and ends when ${time} passes` : `, and ends ${e.after_min} min after ${time}`;
+  return e.after_min === 0 ? `when ${time} passes` : `${e.after_min} min after ${time}`;
 };
+
+const expiryText = (e: Expiry | null | undefined): string => (e ? `, and ends ${expiryWhen(e)}` : '');
 
 /** " plays in Apple TV+, Disney+ or Plex" with each app bold, or " plays anything". */
 export function appParts(ids: readonly string[], apps: AppNames): TextPart[] {
