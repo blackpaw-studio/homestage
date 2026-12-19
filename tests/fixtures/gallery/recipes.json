@@ -1115,7 +1115,12 @@
                 ]
               },
               "hold_after_min": 5,
-              "max_min": null
+              "max_min": null,
+              "expires": {
+                "entity": "sensor.food_eta",
+                "attribute": null,
+                "after_min": 5
+              }
             },
             "active_hours": null,
             "mode": "takeover"
@@ -1403,7 +1408,12 @@
                 ]
               },
               "hold_after_min": 5,
-              "max_min": null
+              "max_min": null,
+              "expires": {
+                "entity": "sensor.food_eta",
+                "attribute": null,
+                "after_min": 5
+              }
             },
             "active_hours": null,
             "mode": "takeover"
@@ -1534,7 +1544,12 @@
                 ]
               },
               "hold_after_min": 5,
-              "max_min": null
+              "max_min": null,
+              "expires": {
+                "entity": "sensor.food_eta",
+                "attribute": null,
+                "after_min": 5
+              }
             },
             "active_hours": null,
             "mode": "takeover"
@@ -1728,7 +1743,12 @@
                 ]
               },
               "hold_after_min": 5,
-              "max_min": null
+              "max_min": null,
+              "expires": {
+                "entity": "sensor.food_eta",
+                "attribute": null,
+                "after_min": 5
+              }
             },
             "active_hours": null,
             "mode": "takeover"
@@ -3696,7 +3716,12 @@
                 ]
               },
               "hold_after_min": 5,
-              "max_min": null
+              "max_min": null,
+              "expires": {
+                "entity": "sensor.food_eta",
+                "attribute": null,
+                "after_min": 5
+              }
             },
             "active_hours": null,
             "mode": "takeover"

@@ -17,7 +17,9 @@ from director.evaluator import (
     Suppression,
     Track,
     advance_ha,
+    advance_held,
     desired,
+    held_matches,
     next_fire,
     next_local_midnight,
     next_wake,
@@ -307,6 +309,125 @@ def test_ha_suppression_expiry_uses_the_cap_and_a_pending_hold():
     assert suppression_for(desired(now, i), i, now).expires_at == t0 + timedelta(minutes=15)
 
 
+# ---- ETA expiry ---------------------------------------------------------------------------------------
+
+EXPIRES = {"entity": "sensor.order_eta", "attribute": "eta", "after_min": 5}
+
+
+def expiring(hold=5, max_min=None):
+    return {**ha(hold=hold, max_min=max_min), "expires": EXPIRES}
+
+
+def feed_expiry(rules, steps, history=None):
+    """Run advance_held over [(now, state, end)]: `end` is the live T + after_min the runner would read."""
+    history = {} if history is None else history
+    for now, value, end in steps:
+        history = advance_held(history, rules, held_matches({NOISE: value}, True, {}), now, expiry=lambda _t, e=end: e)
+    return history
+
+
+def test_a_rule_ends_at_the_eta_plus_minutes_with_no_state_change_and_wakes_for_it():
+    rule = mk("order", expiring())
+    t0, end = at(FRI, 20), at(FRI, 20, 35)
+    history = feed_expiry([rule], [(t0, "on", end)])
+    i = inputs(rule, ha_history=history)
+    assert desired(end - timedelta(seconds=1), i).until == end
+    assert next_wake(t0, i) == end
+    assert desired(end, i) is None
+
+
+def test_a_later_eta_postpones_the_end():
+    rule = mk("order", expiring())
+    t0, end, later = at(FRI, 20), at(FRI, 20, 35), at(FRI, 21, 5)
+    history = feed_expiry([rule], [(t0, "on", end), (at(FRI, 20, 30), "on", later)])
+    i = inputs(rule, ha_history=history)
+    assert desired(end, i).until == later
+    assert desired(later, i) is None
+
+
+def test_a_missing_eta_never_expires():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", None), (at(FRI, 23), "on", None)])
+    d = desired(at(FRI, 23), inputs(rule, ha_history=history))
+    assert d.start == at(FRI, 20) and d.until is None
+
+
+def test_an_eta_that_goes_missing_after_it_was_known_stops_expiring():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 20, 35)), (at(FRI, 20, 30), "on", None)])
+    assert desired(at(FRI, 21), inputs(rule, ha_history=history)).until is None
+
+
+def test_after_expiry_it_stays_dismissed_even_if_the_eta_moves_later_until_the_match_clears():
+    rule = mk("order", expiring())
+    t0, end = at(FRI, 20), at(FRI, 20, 35)
+    history = feed_expiry([rule], [(t0, "on", end), (end, "on", end), (at(FRI, 21), "on", at(FRI, 22))])
+    assert desired(at(FRI, 21), inputs(rule, ha_history=history)) is None
+    history = feed_expiry([rule], [(at(FRI, 23), "off", at(FRI, 22)), (at(FRI, 23, 1), "on", at(FRI, 23, 30))], history)
+    assert desired(at(FRI, 23, 1), inputs(rule, ha_history=history)).start == at(FRI, 23, 1)
+
+
+def test_an_eta_already_past_when_the_match_first_holds_does_not_start_the_rule():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 19))])
+    assert desired(at(FRI, 20), inputs(rule, ha_history=history)) is None
+    assert next_wake(at(FRI, 20), inputs(rule, ha_history=history)) is None
+
+
+def test_a_stale_eta_at_the_start_is_re_read_and_the_show_starts_when_the_eta_moves_into_the_future():
+    """The status event can beat the ETA sensor's update, which still holds the previous order's past value."""
+    rule = mk("order", expiring())
+    t0, fresh_eta, later = at(FRI, 20), at(FRI, 21, 5), at(FRI, 20, 2)
+    history = feed_expiry([rule], [(t0, "on", at(FRI, 19))])
+    assert desired(t0, inputs(rule, ha_history=history)) is None
+    history = feed_expiry([rule], [(later, "on", fresh_eta)], history)
+    d = desired(later, inputs(rule, ha_history=history))
+    assert d.start == later and d.until == fresh_eta
+    assert next_wake(later, inputs(rule, ha_history=history)) == fresh_eta
+
+
+def test_an_eta_still_past_after_a_restart_stays_hidden_while_the_match_holds():
+    rule = mk("order", expiring())
+    stale = at(FRI, 19)
+    history = feed_expiry([rule], [(at(FRI, 20), "on", stale), (at(FRI, 20, 30), "on", stale), (at(FRI, 22), "on", stale)])
+    assert desired(at(FRI, 22), inputs(rule, ha_history=history)) is None
+
+
+def test_a_stale_eta_that_goes_unreadable_lets_the_show_start():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 19)), (at(FRI, 20, 1), "on", None)])
+    assert desired(at(FRI, 20, 1), inputs(rule, ha_history=history)).start == at(FRI, 20, 1)
+
+
+def test_a_stale_start_is_dropped_by_a_clear_like_any_other_track():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 19)), (at(FRI, 20, 1), "off", at(FRI, 19))])
+    assert history == {}
+
+
+def test_the_earliest_of_hold_cap_and_expiry_wins():
+    rule = mk("order", expiring(hold=5, max_min=60))
+    t0 = at(FRI, 20)
+    far = feed_expiry([rule], [(t0, "on", t0 + timedelta(minutes=90))])
+    assert desired(t0, inputs(rule, ha_history=far)).until == t0 + timedelta(minutes=60)  # the cap
+    soon = feed_expiry([rule], [(t0, "on", t0 + timedelta(minutes=20))])
+    assert desired(t0, inputs(rule, ha_history=soon)).until == t0 + timedelta(minutes=20)  # the expiry
+    cleared = feed_expiry([rule], [(t0, "on", t0 + timedelta(minutes=20)), (t0 + timedelta(minutes=10), "off", None)])
+    assert desired(t0 + timedelta(minutes=11), inputs(rule, ha_history=cleared)).until == t0 + timedelta(minutes=15)
+
+
+def test_a_dismissal_does_not_lapse_when_the_eta_moves_later():
+    rule = mk("order", expiring())
+    t0, end = at(FRI, 20), at(FRI, 20, 35)
+    history = feed_expiry([rule], [(t0, "on", end)])
+    now = at(FRI, 20, 10)
+    i = inputs(rule, ha_history=history)
+    sup = suppression_for(desired(now, i), i, now)
+    assert sup.expires_at == at(SAT, 0)
+    later = feed_expiry([rule], [(at(FRI, 20, 30), "on", at(FRI, 21, 5))], history)
+    assert desired(at(FRI, 20, 40), replace(inputs(rule, ha_history=later), suppressions=(sup,))) is None
+
+
 def test_manual_play_is_never_suppressed():
     i = inputs(manual=Manual("sky", at(FRI, 18), at(FRI, 19)))
     assert suppression_for(desired(at(FRI, 18, 5), i), i, at(FRI, 18, 5)) is None
@@ -416,7 +537,6 @@ def test_rule_outlook_gives_each_enabled_rule_its_next_start_in_priority_order()
 
 # ---- Now Playing (the shared held-trigger path) -------------------------------------------------------
 
-from director.evaluator import advance_held, held_matches  # noqa: E402
 from director.now_playing_state import NpState  # noqa: E402
 
 LIVING = "living-room"

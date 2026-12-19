@@ -112,10 +112,21 @@ class Suppression:
 class Track:
     """A held trigger's current activation: when it began and when it stopped matching
     (None while it matches). Past its cap a matching track is kept, inactive, until a non-match
-    drops it: that is the re-arm rule."""
+    drops it: that is the re-arm rule.
+
+    `expires_at` is the live ETA-based end (re-read each step; None when the trigger has none or its
+    timestamp is unreadable). Once it passes after the show began, `expired` latches and `expires_at` freezes:
+    the track is kept, inactive, until a non-match drops it, however the ETA moves afterwards.
+
+    A track born with its ETA end already past is `stale` instead: inactive, but it keeps re-reading the ETA
+    (the order's status can beat the ETA sensor's update, which still holds the previous order's time) and
+    starts, from that step, once the ETA is ahead of `now` or unreadable."""
 
     start: datetime
     cleared_at: datetime | None = None
+    expires_at: datetime | None = None
+    expired: bool = False
+    stale: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,14 +288,29 @@ def _first_active(ah: ActiveHours | None, window: Window, tz: tzinfo) -> datetim
 # ---- Home Assistant tracking --------------------------------------------------------------------------
 
 
-def _step(track: Track | None, matching: bool, trigger: HeldTrigger, now: datetime) -> Track | None:
+def _fresh(now: datetime, expires_at: datetime | None) -> Track:
+    """A new activation; stale (inactive, re-reading the ETA) when its ETA end has already passed."""
+    return Track(now, expires_at=expires_at, stale=expires_at is not None and now >= expires_at)
+
+
+def _step(track: Track | None, matching: bool, trigger: HeldTrigger, now: datetime,
+          expires_at: datetime | None = None) -> Track | None:
     if track is None:
-        return Track(now) if matching else None
+        return _fresh(now, expires_at) if matching else None
+    if track.expired:
+        return replace(track, cleared_at=None) if matching else None  # dismissed; a clear re-arms
+    if track.stale:
+        if not matching:
+            return None
+        return _fresh(now, expires_at) if expires_at is None or now < expires_at else replace(track, expires_at=expires_at)
     if trigger.max_min is not None and now >= track.start + timedelta(minutes=trigger.max_min):
         return replace(track, cleared_at=None) if matching else None  # capped; a clear re-arms
+    if expires_at is not None and now >= expires_at:
+        return replace(track, cleared_at=None, expires_at=expires_at, expired=True) if matching else None
     hold = timedelta(minutes=trigger.hold_after_min)
     if track.cleared_at is not None and now >= track.cleared_at + hold:
-        return Track(now) if matching else None
+        return _fresh(now, expires_at) if matching else None
+    track = replace(track, expires_at=expires_at)
     if matching:
         return replace(track, cleared_at=None)
     return track if track.cleared_at is not None else replace(track, cleared_at=now)
@@ -336,13 +362,15 @@ def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
     return matches
 
 
-def advance_held(history: HaHistory, rules: Iterable[Rule], matches: Matches, now: datetime) -> dict[HeldTrigger, Track]:
-    """Next history of every held trigger. Keyed by the whole trigger, so editing it resets tracking."""
+def advance_held(history: HaHistory, rules: Iterable[Rule], matches: Matches, now: datetime,
+                 expiry: Callable[[HeldTrigger], datetime | None] = lambda _trigger: None) -> dict[HeldTrigger, Track]:
+    """Next history of every held trigger. Keyed by the whole trigger, so editing it resets tracking.
+    `expiry` gives a trigger's live ETA-based end (T + after_min), or None when it has none."""
     now = _utc(now)
     triggers = {r.trigger for r in rules if isinstance(r.trigger, HELD)}
     result: dict[HeldTrigger, Track] = {}
     for trigger in triggers:
-        track = _step(history.get(trigger), matches(trigger), trigger, now)
+        track = _step(history.get(trigger), matches(trigger), trigger, now, expiry(trigger))
         if track is not None:
             result[trigger] = track
     return result
@@ -354,9 +382,11 @@ def advance_ha(history: HaHistory, rules: Iterable[Rule], states: Mapping[str, s
     return advance_held(history, rules, held_matches(states, connected, {}), now)
 
 
-def _ha_end(track: Track, trigger: HeldTrigger) -> datetime | None:
-    """When this activation ends if nothing changes: the cap or the hold after a clear."""
+def _ha_end(track: Track, trigger: HeldTrigger, with_expiry: bool = True) -> datetime | None:
+    """When this activation ends if nothing changes: the cap, the ETA expiry or the hold after a clear."""
     ends = []
+    if with_expiry and track.expires_at is not None:
+        ends.append(track.expires_at)
     if trigger.max_min is not None:
         ends.append(track.start + timedelta(minutes=trigger.max_min))
     if track.cleared_at is not None:
@@ -681,10 +711,11 @@ def suppression_for(d: Desired, i: Inputs, now: datetime) -> Suppression | None:
         # Only this window's start is dropped: a re-fire inside it stays dropped, the next window plays.
         return Suppression(rule.id, start, next_local_midnight(_utc(now), i.tz))
     if isinstance(trigger, HELD):
-        # Dismissed for the rest of the local day the user dismissed it on, not the day it began.
+        # Dismissed for the rest of the local day the user dismissed it on, not the day it began. The live ETA end
+        # is left out: if the ETA moves later the dismissal must not lapse under a still-running activation.
         ends = [next_local_midnight(_utc(now), i.tz)]
         track = i.ha_history.get(trigger)
-        if track is not None and track.start == start and (end := _ha_end(track, trigger)) is not None:
+        if track is not None and track.start == start and (end := _ha_end(track, trigger, with_expiry=False)) is not None:
             ends.append(end)
         return Suppression(rule.id, start, min(ends))
     windows = _windows(trigger, _local_day(start, i.tz) - timedelta(days=1), 3, i.sun, i.tz)

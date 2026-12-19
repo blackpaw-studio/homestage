@@ -44,7 +44,7 @@ WEATHER_RAIN = "weather.rain"
 VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})
 Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
 SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
-_HOLD_ERROR = "an activity is active while the condition holds: hold_after_min and max_min are not supported"
+_HOLD_ERROR = "an activity is active while the condition holds: hold_after_min, max_min and expires are not supported"
 
 
 class RainTemplate(_Model):
@@ -98,7 +98,8 @@ class _ActivityFields(_Model):
     @field_validator("active_when")
     @classmethod
     def _no_hold(cls, value: HaStateTrigger | None) -> HaStateTrigger | None:
-        if value is not None and (value.hold_after_min != DEFAULT_HOLD_MIN or value.max_min is not None):
+        if value is not None and (value.hold_after_min != DEFAULT_HOLD_MIN or value.max_min is not None
+                                   or value.expires is not None):
             raise ValueError(_HOLD_ERROR)
         return value
 

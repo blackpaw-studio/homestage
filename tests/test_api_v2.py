@@ -334,6 +334,24 @@ async def test_invalid_put_gets_422_with_a_field_map_and_changes_nothing(client,
     assert env.store.version == 0 and not env.path.exists()
 
 
+EXPIRING = {**HA, "match": {"any_of": ["out_for_delivery"]}, "hold_after_min": 5, "max_min": None,
+            "expires": {"entity": "sensor.order_eta", "attribute": "eta", "after_min": 5}}
+
+
+async def test_a_rule_with_an_expiry_is_saved_and_echoed(client, env):
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Food", trigger=EXPIRING)]))
+    assert resp.status == 200, await resp.text()
+    saved = (await (await client.get("/api/settings")).json())["settings"]["rules"][1]
+    assert saved["trigger"]["expires"] == EXPIRING["expires"]
+
+
+async def test_a_bad_expiry_is_422_at_its_field(client, env):
+    bad = {**EXPIRING, "expires": {**EXPIRING["expires"], "after_min": 1441}}
+    resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Food", trigger=bad)]))
+    assert resp.status == 422
+    assert "rules.1.trigger.expires.after_min" in (await resp.json())["fields"]
+
+
 async def test_an_ha_event_rule_on_another_domain_is_rejected_in_the_invalid_shape(client, env):
     trigger = {"type": "ha_event", "entity_id": "sensor.x", "event_types": None, "show_for_s": 30}
     resp = await put(client, body(0, rules=[rule("golden-hour"), rule(None, name="Bell", trigger=trigger)]))

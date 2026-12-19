@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Activity, Card, Rule, RulesSettings, Source } from './api';
+import type { Activity, Card, HaStateTrigger, Rule, RulesSettings, Source } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import { RECIPES, blockedReason, defaultSource, initialInputs, missingEntity, predictNewId, recipeById, type EntityInput, type GalleryInputs, type Recipe } from './gallery';
 import {
@@ -256,8 +256,16 @@ describe('card recipes', () => {
     expect(out.rules).toEqual([{
       ...NEW_RULE, name: 'Food', source_id: 'food',
       trigger: { type: 'ha_state', entity_id: 'sensor.food_order_status',
-        match: { any_of: ['picking_up_order', 'out_for_delivery', 'arriving_soon', 'dropoff_arrived'] }, hold_after_min: 5, max_min: null },
+        match: { any_of: ['picking_up_order', 'out_for_delivery', 'arriving_soon', 'dropoff_arrived'] }, hold_after_min: 5, max_min: null,
+        expires: { entity: 'sensor.food_eta', attribute: null, after_min: 5 } },
     }]);
+  });
+
+  it('Delivery ends the show 5 min after the same ETA the card shows', () => {
+    const eta = (out: RulesSettings) => (out.rules[0]?.trigger as HaStateTrigger).expires;
+    const card = (built('delivery-card', BASE, DELIVERY_INPUTS).sources[1] as { card: Card }).card;
+    const arrives = card.fields[card.delivery?.roles.eta ?? -1];
+    expect(eta(built('delivery-card', BASE, DELIVERY_INPUTS))).toEqual({ entity: arrives?.entity_id, attribute: arrives?.attribute, after_min: 5 });
   });
 
   it('Delivery leaves out the optional roles not picked', () => {

@@ -42,6 +42,16 @@ describe('scheduleFoot', () => {
 });
 
 describe('sensorFoot', () => {
+  it('adds the expiry, and that it waits for the sensor to clear before it can start again', () => {
+    const expires = { entity: 'sensor.order_eta', attribute: 'eta', after_min: 5 };
+    expect(plain(sensorFoot(sensor({ max_min: null, expires }), ''))).toBe(
+      'Starts when it turns **on**. Ends 5 min after it turns off. It also ends 5 min after the eta time in sensor.order_eta; '
+      + 'after that it waits for the sensor to turn off before it can start again.');
+    expect(plain(sensorFoot(sensor({ max_min: null, hold_after_min: 0, expires: { ...expires, attribute: null, after_min: 0 } }), ''))).toContain(
+      'It also ends when the time in sensor.order_eta passes;');
+    expect(plain(sensorFoot(sensor({ expires: null }), ''))).not.toContain('also ends');
+  });
+
   it('spells out start, end, cap and re-arm for an on/off sensor', () => {
     expect(plain(sensorFoot(sensor({}), ''))).toBe(
       'Starts when it turns **on**. Ends 5 min after it turns off, or 30 min after it started, whichever is first. '

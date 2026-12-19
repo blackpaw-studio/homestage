@@ -43,6 +43,7 @@ from director.evaluator import (
     rule_outlook,
     suppression_for,
 )
+from director.expiry import expiry_instant
 from director.ha import EntityData
 from director.receiver_runtime import ReceiverNotReady
 from director.redact import redact_urls
@@ -126,6 +127,8 @@ class HaStatesLike(Protocol):
     def status(self) -> str: ...
 
     def states(self) -> Mapping[str, str]: ...
+
+    def entity(self, entity_id: str) -> EntityData | None: ...
 
 
 class NowPlayingLike(Protocol):
@@ -452,7 +455,8 @@ class Runner:
         matches = held_matches(self._ha.states(), self._ha.connected, self._now_playing.snapshot(),
                                lambda trigger: weather_matches(trigger, self._weather, now),
                                lambda trigger: sports_matches(trigger, self._sports(trigger.team)))
-        self._ha_history = advance_held(self._ha_history, rules, matches, now)
+        self._ha_history = advance_held(self._ha_history, rules, matches, now,
+                                        lambda trigger: expiry_instant(trigger, self._ha.entity))
         self._prune(now)
         # Stored at the same `now` desired() is evaluated with (see _apply_due), so the cursor is stable.
         self._rotation = rotation_cursor(now, self._inputs())

@@ -113,11 +113,13 @@ class EffectiveSettings:
         Virtual entities (nws, weather.rain) are served in-process, so HA is never asked for them.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, (HaStateTrigger, HaEventTrigger)))
+        expiries = (r.trigger.expires.entity for r in self.rules
+                    if isinstance(r.trigger, HaStateTrigger) and r.trigger.expires is not None)
         cards = (e for s in self.sources if isinstance(s, CardSource) for e in card_entities(s.card))
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
         activities = (e for a in self.activities for e in a.entities)
-        everything = (*rules, *cards, *overlays, *activities, *self.ha_players())
+        everything = (*rules, *expiries, *cards, *overlays, *activities, *self.ha_players())
         return frozenset(e for e in everything if not is_virtual(e))
 
     def ha_players(self) -> frozenset[str]:

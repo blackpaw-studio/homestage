@@ -1,7 +1,7 @@
 // Pure rule-form logic: per-trigger defaults, switching trigger type, and validation mirrored
 // from director/rules.py (each boundary matches the server's 422 boundary).
 import type {
-  ActiveHours, AtvApp, HaEventTrigger, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, TriggerType,
+  ActiveHours, AtvApp, Expiry, HaEventTrigger, HaStateTrigger, Match, NowPlayingTrigger, Rule, ScheduleTrigger, SportsTrigger, SunTrigger, Trigger, TriggerType,
   WeatherCondition, WeatherTrigger,
 } from './api';
 import { parseSportsEntity } from './activitiesForm';
@@ -12,6 +12,8 @@ export const MAX_RULES = 20;
 export const MAX_OFFSET_MIN = 240;
 export const MAX_HOLD_MIN = 120;
 export const MAX_CAP_MIN = 720;
+export const MAX_EXPIRY_MIN = 1440;
+export const DEFAULT_EXPIRY_MIN = 5;
 export const DEFAULT_HOLD_MIN = 5;
 export const MAX_TRIGGER_APPS = 50;
 export const MIN_WITHIN_MIN = 5;
@@ -37,7 +39,7 @@ const INSTANT_EVENTS: ReadonlySet<string> = new Set(['sunrise', 'sunset']);
 export const DEFAULT_TRIGGERS: Readonly<Record<TriggerType, Trigger>> = {
   sun: { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 },
   schedule: { type: 'schedule', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], start: '18:00', end: '19:00' },
-  ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
+  ha_state: { type: 'ha_state', entity_id: '', match: { equals: 'on' }, hold_after_min: DEFAULT_HOLD_MIN, max_min: null, expires: null },
   now_playing: { type: 'now_playing', device_id: '', apps: [], hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   weather: { type: 'weather', condition: 'alert', min_severity: 'severe', hold_after_min: DEFAULT_HOLD_MIN, max_min: null },
   sports: { type: 'sports', team: '' },
@@ -185,13 +187,22 @@ function heldErrors(t: HaStateTrigger | NowPlayingTrigger | WeatherTrigger): Err
   return errors;
 }
 
+function expiryErrors(expires: Expiry | null): Errors {
+  const errors: Errors = {};
+  if (expires === null) return errors;
+  const entity = expires.entity.trim();
+  if (!ENTITY_ID.test(entity) || entity.length > MAX_ENTITY_LENGTH) errors['trigger.expires.entity'] = 'Pick the entity that holds the time.';
+  if (!isWholeIn(expires.after_min, 0, MAX_EXPIRY_MIN)) errors['trigger.expires.after_min'] = `0 to ${MAX_EXPIRY_MIN} minutes.`;
+  return errors;
+}
+
 export function haErrors(t: HaStateTrigger): Errors {
   const errors: Errors = {};
   const entity = t.entity_id.trim();
   if (!ENTITY_ID.test(entity) || entity.length > MAX_ENTITY_LENGTH) errors['trigger.entity_id'] = 'Pick a Home Assistant entity.';
   const match = matchError(t.match);
   if (match) errors['trigger.match'] = match;
-  return { ...errors, ...heldErrors(t) };
+  return { ...errors, ...heldErrors(t), ...expiryErrors(t.expires ?? null) };
 }
 
 function appsError(apps: readonly string[]): string | null {
@@ -271,11 +282,14 @@ export const validateRuleList = (rules: readonly Rule[]): FieldErrors =>
 export const ruleErrorsFromServer = (fields: FieldErrors, index: number): FieldErrors =>
   scopedErrors(fields, 'rules', index);
 
-export const toRulePayload = (rule: Rule): Rule => ({
-  ...rule,
-  name: rule.name.trim(),
-  trigger: rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event' ? { ...rule.trigger, entity_id: rule.trigger.entity_id.trim() } : rule.trigger,
-});
+const expiryPayload = (e: Expiry): Expiry => ({ ...e, entity: e.entity.trim(), attribute: e.attribute?.trim() || null });
+
+const triggerPayload = (t: Trigger): Trigger => {
+  if (t.type === 'ha_state') return { ...t, entity_id: t.entity_id.trim(), ...(t.expires ? { expires: expiryPayload(t.expires) } : {}) };
+  return t.type === 'ha_event' ? { ...t, entity_id: t.entity_id.trim() } : t;
+};
+
+export const toRulePayload = (rule: Rule): Rule => ({ ...rule, name: rule.name.trim(), trigger: triggerPayload(rule.trigger) });
 
 /** Chooses or unchooses one app; at the cap, adding returns the trigger unchanged. */
 export function toggleApp(t: NowPlayingTrigger, bundleId: string): NowPlayingTrigger {

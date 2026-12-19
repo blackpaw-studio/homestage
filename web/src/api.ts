@@ -54,12 +54,22 @@ export type Match =
   | { readonly above: number }
   | { readonly below: number };
 
+/** End the show `after_min` minutes after the moment a timestamp entity (or one of its attributes) holds, read live.
+ * A missing or unreadable timestamp never expires it. */
+export interface Expiry {
+  readonly entity: string;
+  readonly attribute: string | null;
+  readonly after_min: number;
+}
+
 export interface HaStateTrigger {
   readonly type: 'ha_state';
   readonly entity_id: string;
   readonly match: Match;
   readonly hold_after_min: number;
   readonly max_min: number | null;
+  /** Absent on rules saved before it existed; the server leaves it out when unset. */
+  readonly expires?: Expiry | null;
 }
 
 /** Exactly one of an Apple TV (`device_id`) or a Home Assistant media player (`entity_id`). */
