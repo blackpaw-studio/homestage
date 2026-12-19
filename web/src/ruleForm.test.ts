@@ -51,7 +51,7 @@ describe('defaults', () => {
 
   it('defaults an HA trigger’s hold to 5 minutes with no cap', () => {
     const rule = switchTrigger(RULE, 'ha_state');
-    expect(rule.trigger).toMatchObject({ type: 'ha_state', hold_after_min: DEFAULT_HOLD_MIN, max_min: null });
+    expect(rule.trigger).toMatchObject({ type: 'ha_state', hold_after_min: DEFAULT_HOLD_MIN, max_min: null, expires: null });
     expect(DEFAULT_HOLD_MIN).toBe(5);
   });
 });
@@ -129,6 +129,24 @@ describe('validateRule mirrors the server’s 422 boundaries', () => {
     expect(errors(withTrigger({ ...HA, hold_after_min: -1 }))).toHaveProperty('trigger.hold_after_min');
     expect(errors(withTrigger({ ...HA, max_min: 0 }))).toHaveProperty('trigger.max_min');
     expect(errors(withTrigger({ ...HA, max_min: 721 }))).toHaveProperty('trigger.max_min');
+  });
+
+  it('ha_state: an optional expiry needs an entity and whole minutes 0–1440', () => {
+    const expires = { entity: 'sensor.order_eta', attribute: 'eta', after_min: 5 };
+    expect(errors(withTrigger({ ...HA, expires }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, expires: null }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, expires: { ...expires, attribute: null, after_min: 0 } }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, expires: { ...expires, after_min: 1440 } }))).toEqual({});
+    expect(errors(withTrigger({ ...HA, expires: { ...expires, entity: '' } }))).toHaveProperty('trigger.expires.entity');
+    expect(errors(withTrigger({ ...HA, expires: { ...expires, entity: 'eta' } }))).toHaveProperty('trigger.expires.entity');
+    for (const after_min of [-1, 1441, 5.5, Number.NaN]) {
+      expect(errors(withTrigger({ ...HA, expires: { ...expires, after_min } }))).toHaveProperty('trigger.expires.after_min');
+    }
+  });
+
+  it('ha_state: the saved expiry is trimmed and a blank attribute becomes none', () => {
+    const draft = withTrigger({ ...HA, expires: { entity: ' sensor.order_eta ', attribute: '  ', after_min: 5 } });
+    expect((toRulePayload(draft).trigger as HaStateTrigger).expires).toEqual({ entity: 'sensor.order_eta', attribute: null, after_min: 5 });
   });
 
   it('active hours: valid, differing times', () => {
