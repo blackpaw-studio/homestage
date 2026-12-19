@@ -59,6 +59,7 @@ def settings(*rules, enabled=True, retry=RETRY) -> EffectiveSettings:
 class FakeHaStates:
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
+        self.entities: dict[str, EntityData] = {}  # full state + attributes, for the timestamps rules read
         self.connected = True
         self.on_change = lambda: None
 
@@ -72,6 +73,9 @@ class FakeHaStates:
     def set(self, entity_id: str, value: str) -> None:
         self.values[entity_id] = value
         self.on_change()
+
+    def entity(self, entity_id: str) -> EntityData | None:
+        return self.entities.get(entity_id)
 
 
 class FakeNowPlaying:
@@ -356,6 +360,34 @@ async def test_an_ha_flip_wakes_the_loop_at_once_and_hold_after_ends_it(tmp_path
         assert h.playing == ("noise", "sky")
         await h.clock.advance(1)
         assert h.state == "idle"
+
+
+ETA_ENTITY = "sensor.order_eta"
+EXPIRING = rule("order", {"type": "ha_state", "entity_id": NOISE, "match": {"equals": "on"}, "hold_after_min": 5,
+                          "expires": {"entity": ETA_ENTITY, "attribute": "eta", "after_min": 5}}, source_id="sky")
+
+
+async def test_an_eta_expiry_ends_the_show_with_no_ha_event_and_wakes_for_it(tmp_path):
+    async with Harness(tmp_path, value=settings(EXPIRING)) as h:
+        h.ha.entities[ETA_ENTITY] = EntityData("on", {"eta": at(FRI, 12, 10).isoformat()})
+        h.ha.set(NOISE, "on")
+        await settle()
+        assert h.playing == ("order", "sky")
+        assert h.status()["current"]["until"] == at(FRI, 12, 15)
+        await h.clock.advance_to(at(FRI, 12, 15) - timedelta(seconds=1))
+        assert h.playing == ("order", "sky")
+        await h.clock.advance(1)
+        assert h.state == "idle"
+        await h.clock.advance(3600)  # the match is still true: it stays dismissed
+        assert h.state == "idle"
+
+
+async def test_an_eta_that_is_already_past_does_not_start_the_show(tmp_path):
+    async with Harness(tmp_path, value=settings(EXPIRING)) as h:
+        h.ha.entities[ETA_ENTITY] = EntityData("on", {"eta": at(FRI, 11, 0).isoformat()})
+        h.ha.set(NOISE, "on")
+        await settle()
+        assert h.state == "idle" and h.sender.calls == 0
 
 
 async def test_rematching_inside_the_hold_extends_without_a_restart(tmp_path):
