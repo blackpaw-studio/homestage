@@ -115,13 +115,18 @@ class Track:
     drops it: that is the re-arm rule.
 
     `expires_at` is the live ETA-based end (re-read each step; None when the trigger has none or its
-    timestamp is unreadable). Once it passes, `expired` latches and `expires_at` freezes: the track is kept,
-    inactive, until a non-match drops it, however the ETA moves afterwards."""
+    timestamp is unreadable). Once it passes after the show began, `expired` latches and `expires_at` freezes:
+    the track is kept, inactive, until a non-match drops it, however the ETA moves afterwards.
+
+    A track born with its ETA end already past is `stale` instead: inactive, but it keeps re-reading the ETA
+    (the order's status can beat the ETA sensor's update, which still holds the previous order's time) and
+    starts, from that step, once the ETA is ahead of `now` or unreadable."""
 
     start: datetime
     cleared_at: datetime | None = None
     expires_at: datetime | None = None
     expired: bool = False
+    stale: bool = False
 
 
 @dataclass(frozen=True)
@@ -284,8 +289,8 @@ def _first_active(ah: ActiveHours | None, window: Window, tz: tzinfo) -> datetim
 
 
 def _fresh(now: datetime, expires_at: datetime | None) -> Track:
-    """A new activation: already latched when its ETA end has passed (a restart mid-order), so it never shows."""
-    return Track(now, expires_at=expires_at, expired=expires_at is not None and now >= expires_at)
+    """A new activation; stale (inactive, re-reading the ETA) when its ETA end has already passed."""
+    return Track(now, expires_at=expires_at, stale=expires_at is not None and now >= expires_at)
 
 
 def _step(track: Track | None, matching: bool, trigger: HeldTrigger, now: datetime,
@@ -294,6 +299,10 @@ def _step(track: Track | None, matching: bool, trigger: HeldTrigger, now: dateti
         return _fresh(now, expires_at) if matching else None
     if track.expired:
         return replace(track, cleared_at=None) if matching else None  # dismissed; a clear re-arms
+    if track.stale:
+        if not matching:
+            return None
+        return _fresh(now, expires_at) if expires_at is None or now < expires_at else replace(track, expires_at=expires_at)
     if trigger.max_min is not None and now >= track.start + timedelta(minutes=trigger.max_min):
         return replace(track, cleared_at=None) if matching else None  # capped; a clear re-arms
     if expires_at is not None and now >= expires_at:

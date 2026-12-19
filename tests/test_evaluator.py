@@ -374,6 +374,37 @@ def test_an_eta_already_past_when_the_match_first_holds_does_not_start_the_rule(
     assert next_wake(at(FRI, 20), inputs(rule, ha_history=history)) is None
 
 
+def test_a_stale_eta_at_the_start_is_re_read_and_the_show_starts_when_the_eta_moves_into_the_future():
+    """The status event can beat the ETA sensor's update, which still holds the previous order's past value."""
+    rule = mk("order", expiring())
+    t0, fresh_eta, later = at(FRI, 20), at(FRI, 21, 5), at(FRI, 20, 2)
+    history = feed_expiry([rule], [(t0, "on", at(FRI, 19))])
+    assert desired(t0, inputs(rule, ha_history=history)) is None
+    history = feed_expiry([rule], [(later, "on", fresh_eta)], history)
+    d = desired(later, inputs(rule, ha_history=history))
+    assert d.start == later and d.until == fresh_eta
+    assert next_wake(later, inputs(rule, ha_history=history)) == fresh_eta
+
+
+def test_an_eta_still_past_after_a_restart_stays_hidden_while_the_match_holds():
+    rule = mk("order", expiring())
+    stale = at(FRI, 19)
+    history = feed_expiry([rule], [(at(FRI, 20), "on", stale), (at(FRI, 20, 30), "on", stale), (at(FRI, 22), "on", stale)])
+    assert desired(at(FRI, 22), inputs(rule, ha_history=history)) is None
+
+
+def test_a_stale_eta_that_goes_unreadable_lets_the_show_start():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 19)), (at(FRI, 20, 1), "on", None)])
+    assert desired(at(FRI, 20, 1), inputs(rule, ha_history=history)).start == at(FRI, 20, 1)
+
+
+def test_a_stale_start_is_dropped_by_a_clear_like_any_other_track():
+    rule = mk("order", expiring())
+    history = feed_expiry([rule], [(at(FRI, 20), "on", at(FRI, 19)), (at(FRI, 20, 1), "off", at(FRI, 19))])
+    assert history == {}
+
+
 def test_the_earliest_of_hold_cap_and_expiry_wins():
     rule = mk("order", expiring(hold=5, max_min=60))
     t0 = at(FRI, 20)
