@@ -121,6 +121,16 @@ describe('readback', () => {
     );
     expect(parts.filter((p) => p.bold).map((p) => p.text)).toEqual(['Nursery cam', 'Nursery room noise', 'on']);
   });
+
+  it('sensor with an expiry says when the show ends after the time passes', () => {
+    const expires = { entity: 'sensor.order_eta', attribute: 'eta', after_min: 5 };
+    const text = (after_min: number, attribute: string | null = 'eta') => plain(readback(
+      rule({ trigger: { ...HA, max_min: null, expires: { ...expires, attribute, after_min } } }), 'Delivery', 'Order'));
+    expect(text(5)).toBe('Plays Delivery while Order is on. It keeps playing for 5 min after it stops matching, '
+      + 'and ends 5 min after the eta time in sensor.order_eta.');
+    expect(text(0, null)).toBe('Plays Delivery while Order is on. It keeps playing for 5 min after it stops matching, '
+      + 'and ends when the time in sensor.order_eta passes.');
+  });
 });
 
 describe('the Now Playing trigger', () => {

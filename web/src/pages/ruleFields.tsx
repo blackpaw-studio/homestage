@@ -2,7 +2,7 @@
 // slice of the draft and reports a new one; errors are rule-relative paths ("trigger.days").
 import { useState } from 'preact/hooks';
 import type {
-  ActiveHours, Api, Day, HaEntity, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SportsTrigger, SunDay, SunEvent, SunTrigger,
+  ActiveHours, Api, Day, Expiry, HaEntity, HaEventTrigger, HaStateTrigger, NowPlayingTrigger, ScheduleTrigger, SportsTrigger, SunDay, SunEvent, SunTrigger,
   WeatherCondition, WeatherSeverity, WeatherTrigger,
 } from '../api';
 import { SPORTS_LEAGUES, parseSportsEntity, sportsEntity } from '../activitiesForm';
@@ -13,7 +13,7 @@ import { Track } from '../components/Track';
 import { ValueList } from '../components/ValueList';
 import type { FieldErrors } from '../formRules';
 import {
-  DEFAULT_WITHIN_MIN, HA_EVENT_DOMAINS, MAX_CAP_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_SHOW_FOR_S, MAX_WITHIN_MIN, MIN_SHOW_FOR_S,
+  DEFAULT_EXPIRY_MIN, DEFAULT_WITHIN_MIN, HA_EVENT_DOMAINS, MAX_CAP_MIN, MAX_EXPIRY_MIN, MAX_HOLD_MIN, MAX_OFFSET_MIN, MAX_SHOW_FOR_S, MAX_WITHIN_MIN, MIN_SHOW_FOR_S,
   MIN_WITHIN_MIN, matchKind, setAnyOf, setHaEventEntity, setMatch, setWeatherCondition, switchMatch, toggleEventType, type MatchKind,
 } from '../ruleForm';
 import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
@@ -230,9 +230,74 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
         ) : null}
       </li>
       {held ? (
-        <HeldRows trigger={trigger} errors={errors} onChange={onChange}
-          holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
+        <>
+          <HeldRows trigger={trigger} errors={errors} onChange={onChange}
+            holdLabel="Keep playing after" holdHint="once it stops matching" capHint="even if it still matches" />
+          <ExpiryRows api={api} trigger={trigger} errors={errors} onChange={onChange} idPrefix={idPrefix} />
+        </>
       ) : null}
+    </>
+  );
+}
+
+const BLANK_EXPIRY: Expiry = { entity: '', attribute: null, after_min: DEFAULT_EXPIRY_MIN };
+
+export interface ExpiryRowsProps {
+  readonly api: Api;
+  readonly trigger: HaStateTrigger;
+  readonly errors: FieldErrors;
+  readonly onChange: (t: HaStateTrigger) => void;
+  readonly idPrefix?: string;
+}
+
+/** End the show some minutes after a time held in another entity (a delivery ETA), even if the sensor still matches. */
+export function ExpiryRows({ api, trigger, errors, onChange, idPrefix = '' }: ExpiryRowsProps) {
+  const expires = trigger.expires ?? null;
+  // A switched-off expiry remembers its last value for when it comes back on.
+  const [last, setLast] = useState<Expiry>(expires ?? BLANK_EXPIRY);
+  const labelId = `${idPrefix}expires-ent-label`;
+  const set = (next: Expiry) => onChange({ ...trigger, expires: next });
+  return (
+    <>
+      <li>
+        <label class="k" for={`${idPrefix}expires`}>End after a time passes<small>e.g. a delivery ETA</small></label>
+        <span class="ctrl">
+          <span class="switch">
+            <input type="checkbox" role="switch" id={`${idPrefix}expires`} checked={expires !== null} onChange={() => {
+              if (expires !== null) setLast(expires);
+              onChange({ ...trigger, expires: expires !== null ? null : last });
+            }} />
+            <span />
+          </span>
+        </span>
+      </li>
+      {expires === null ? null : (
+        <>
+          <li class="stack">
+            <span class="k" id={labelId}>Entity holding the time</span>
+            <EntityPicker api={api} entity={null} entityId={expires.entity} invalid={has(errors, 'trigger.expires.entity')} labelledBy={labelId}
+              placeholder="Pick the entity with the time" showState={false} onPick={(e) => set({ ...expires, entity: e.entity_id })} />
+          </li>
+          <li>
+            <label class="k" for={`${idPrefix}expires-attr`}>Attribute<small>blank reads its state</small></label>
+            <span class="ctrl">
+              <input id={`${idPrefix}expires-attr`} class="text" style={{ width: '140px' }} type="text" value={expires.attribute ?? ''}
+                aria-invalid={has(errors, 'trigger.expires.attribute') || undefined}
+                onInput={(e) => set({ ...expires, attribute: e.currentTarget.value === '' ? null : e.currentTarget.value })} />
+            </span>
+          </li>
+          <li>
+            <label class="k" for={`${idPrefix}expires-min`}>End</label>
+            <span class="ctrl">
+              <span>
+                <input id={`${idPrefix}expires-min`} type="number" inputmode="numeric" min="0" max={MAX_EXPIRY_MIN} value={shown(expires.after_min)}
+                  aria-invalid={has(errors, 'trigger.expires.after_min') || undefined} onInput={(e) => set({ ...expires, after_min: num(e.currentTarget.value) })} />
+                <span class="unit">min after</span>
+              </span>
+            </span>
+          </li>
+        </>
+      )}
     </>
   );
 }

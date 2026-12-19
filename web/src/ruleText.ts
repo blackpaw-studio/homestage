@@ -1,7 +1,7 @@
 // Plain-language text for rules: summaries, hours, readback, and draft sun windows.
 // Pure; every sentence the UI shows about a rule is generated here, never typed.
 import type {
-  ActiveHours, Day, HaEventTrigger, Match, NowPlayingTrigger, Rule, SunDay, SportsTrigger, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
+  ActiveHours, Day, Expiry, HaEventTrigger, Match, NowPlayingTrigger, Rule, SunDay, SportsTrigger, SunEvent, SunTrigger, Trigger, WeatherSeverity, WeatherTrigger, WindowSpan,
 } from './api';
 import { SPORTS_LEAGUES, parseSportsEntity } from './activitiesForm';
 import { playerKeyOf } from './haPlayerModel';
@@ -172,6 +172,12 @@ function sunReadback(trigger: SunTrigger): TextPart[] {
 const capText = (maxMin: number | null): string =>
   (maxMin === null ? '' : `, and never longer than ${maxMin} min at a time`);
 
+const expiryText = (e: Expiry | null | undefined): string => {
+  if (!e) return '';
+  const time = e.attribute ? `the ${e.attribute} time in ${e.entity}` : `the time in ${e.entity}`;
+  return e.after_min === 0 ? `, and ends when ${time} passes` : `, and ends ${e.after_min} min after ${time}`;
+};
+
 /** " plays in Apple TV+, Disney+ or Plex" with each app bold, or " plays anything". */
 export function appParts(ids: readonly string[], apps: AppNames): TextPart[] {
   if (ids.length === 0) return [t(' plays anything')];
@@ -215,7 +221,7 @@ export function readback(rule: Rule, sourceName: string, subjectName?: string, u
     case 'ha_state':
       return [
         ...head, t(' while '), b(subjectName ?? trig.entity_id), t(' is '), b(matchPhrase(trig.match, unit)), ...hours,
-        t(`. It keeps playing for ${trig.hold_after_min} min after it stops matching${capText(trig.max_min)}.`),
+        t(`. It keeps playing for ${trig.hold_after_min} min after it stops matching${capText(trig.max_min)}${expiryText(trig.expires)}.`),
       ];
     case 'now_playing':
       return [
