@@ -20,7 +20,7 @@ from director.activities.logos import Logos
 from director.activities.model import Activity, NowPlayingTemplate
 from director.activities.now_playing_entities import Art
 from director.card.fonts import SEMIBOLD
-from director.card.header.island import Content, Geometry
+from director.card.header.island import Content, Geometry, Wash
 from director.card.header.pair import CompactTier, PairPrimary
 from director.card.header.shapes import Logo, Prim, R, T
 from director.card.header.templates.forms import COMPACT_KEYLINE_ALPHA, two_lines
@@ -32,8 +32,9 @@ from director.card.layout import GOLD
 from director.card.np_layout import PAUSED_ALPHA, TRACK_ALPHA, WHITE
 from director.ha import EntityData
 
-ACCENT = GOLD
+ACCENT = GOLD  # with no cover tint
 KEYLINE_ALPHA = 0.40
+WASH_STRENGTH, WASH_REACH = 0.16, 0.30  # the tint's soft wash behind the artwork: low, and short of the title
 ART = 96  # the artwork tile: 26 px in from the capsule's top and bottom
 ART_GAP = 22  # artwork → text
 ART_RADIUS = ART * 0.22
@@ -123,11 +124,17 @@ def _stack(geo: Geometry, has_second: bool, has_bar: bool) -> tuple[float, float
     return base, second, bar
 
 
-def _bar(x: float, y: float, w: float, step: int, playing: bool, h: float = BAR_H) -> list[Prim]:
+def _accent(attributes: Mapping[str, Any]) -> str:
+    """The cover's tint as a hex color, else gold."""
+    tint = attributes.get("tint")
+    return ACCENT if tint is None else "#{:02x}{:02x}{:02x}".format(*tint)
+
+
+def _bar(x: float, y: float, w: float, step: int, playing: bool, accent: str, h: float = BAR_H) -> list[Prim]:
     bar = [R(x, y, w, h, h / 2, WHITE, TRACK_ALPHA)]
     if step > 0:
         fill = max(w * step / BAR_STEPS, h)
-        bar.append(R(x, y, fill, h, h / 2, *((GOLD, 1.0) if playing else (WHITE, PAUSED_ALPHA))))
+        bar.append(R(x, y, fill, h, h / 2, *((accent, 1.0) if playing else (WHITE, PAUSED_ALPHA))))
     return bar
 
 
@@ -139,22 +146,25 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     second = second_line(attributes)
     step = progress_step(attributes, entity.state, now)
     b1, b2, bar_top = _stack(geo, second is not None, step is not None)
+    accent = _accent(attributes)
     prims: list[Prim] = [*_art(attributes, geo.x0 + EDGE + ART / 2, geo.cy, ART),
                          T(tx, b1, TITLE_PX, SEMIBOLD, LABEL, ellipsize(_title(attributes), TITLE_PX, SEMIBOLD, width))]
     if second is not None:
         prims.append(T(tx, b2, SECOND_PX, SEMIBOLD, SECONDARY, ellipsize(second, SECOND_PX, SEMIBOLD, width)))
     if step is not None:
-        prims.extend(_bar(tx, bar_top, width, step, entity.state == "playing"))
-    return Content(tuple(prims), ACCENT, KEYLINE_ALPHA)
+        prims.extend(_bar(tx, bar_top, width, step, entity.state == "playing", accent))
+    washes = () if attributes.get("tint") is None else (Wash(accent, "left", WASH_STRENGTH, WASH_REACH),)
+    return Content(tuple(prims), accent, KEYLINE_ALPHA, washes)
 
 
 def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, _logos: Logos) -> PairPrimary:
     """The title over its second line at the pair's type, with no artwork or bar."""
     assert isinstance(activity.template, NowPlayingTemplate)
-    return two_lines(_title(entity.attributes), second_line(entity.attributes) or "", ACCENT, KEYLINE_ALPHA)
+    return two_lines(_title(entity.attributes), second_line(entity.attributes) or "", _accent(entity.attributes), KEYLINE_ALPHA)
 
 
 def _titled_tier(attributes: Mapping[str, Any], title: str, step: int | None, playing: bool) -> CompactTier:
+    accent = _accent(attributes)
     lead = C_LEAD + C_ART + C_GAP
     text_w = measure(title, C_VALUE, SEMIBOLD)
 
@@ -163,19 +173,19 @@ def _titled_tier(attributes: Mapping[str, Any], title: str, step: int | None, pl
         art = _art(attributes, geo.x0 + C_LEAD + C_ART / 2, geo.cy, C_ART)
         if step is None:
             return Content((*art, T(tx, geo.cy + cap(C_VALUE) / 2, C_VALUE, SEMIBOLD, LABEL, title)),
-                           ACCENT, COMPACT_KEYLINE_ALPHA)
+                           accent, COMPACT_KEYLINE_ALPHA)
         block = cap(C_VALUE) + C_BAR_GAP + C_BAR_H  # the title over its bar, centred on the capsule
         base = geo.cy - block / 2 + cap(C_VALUE)
         return Content((*art, T(tx, base, C_VALUE, SEMIBOLD, LABEL, title),
-                        *_bar(tx, base + C_BAR_GAP, text_w, step, playing, C_BAR_H)),
-                       ACCENT, COMPACT_KEYLINE_ALPHA)
+                        *_bar(tx, base + C_BAR_GAP, text_w, step, playing, accent, C_BAR_H)),
+                       accent, COMPACT_KEYLINE_ALPHA)
 
     return CompactTier(lead + text_w + C_TRAIL, True, draw)
 
 
 def _art_only_tier(attributes: Mapping[str, Any]) -> CompactTier:
     def draw(geo: Geometry) -> Content:
-        return Content(_art(attributes, geo.x0 + geo.w / 2, geo.cy, C_ART_ONLY), ACCENT, COMPACT_KEYLINE_ALPHA)
+        return Content(_art(attributes, geo.x0 + geo.w / 2, geo.cy, C_ART_ONLY), _accent(attributes), COMPACT_KEYLINE_ALPHA)
 
     return CompactTier(ISLAND_H, False, draw)
 

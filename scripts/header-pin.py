@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.header_pin import (  # noqa: E402
-    BOTTOM_PIN_PATH, NP_PIN_PATH, NP_STATES, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, np_frame, np_pins,
+    BOTTOM_PIN_PATH, NP_PIN_PATH, NP_STATES, NP_TINT, NP_TINTED, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, np_frame, np_pins,
     static_pins, trace_pins,
 )
 
@@ -53,6 +53,9 @@ def write_now_playing(out: Path | None, write: bool) -> int:
             png = path.with_name(f"{path.stem}-{state}.png")
             np_frame(state).save(png)
             print(png)
+        png = path.with_name(f"{path.stem}-{NP_TINTED}.png")
+        np_frame(tint=NP_TINT).save(png)
+        print(png)
     return 0
 
 

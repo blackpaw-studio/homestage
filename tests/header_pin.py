@@ -100,11 +100,16 @@ def np_artwork() -> Art:
     return Art("gradient", _square(tile))
 
 
-def np_frame(state: str = "playing", clock: bool = True, at: str = "9:14") -> Image.Image:
+NP_TINT = (40, 160, 220)  # the tinted pin's accent (what the artwork's extraction would give, fixed here)
+NP_TINTED = "tinted"
+
+
+def np_frame(state: str = "playing", clock: bool = True, at: str = "9:14",
+             tint: tuple[int, int, int] | None = None) -> Image.Image:
     """The Now Playing island (music, synthetic artwork, a bar part-way along) over the header band at `at`."""
     now = TIMES[at]
     attributes = {"title": "Blue in Green", "artist": "Miles Davis", "position": NP_POSITION_S,
-                  "duration": NP_LENGTH_S, "updated_at": now, "artwork": np_artwork(), "icon": None}
+                  "duration": NP_LENGTH_S, "updated_at": now, "artwork": np_artwork(), "icon": None, "tint": tint}
     activity = Activity(id="np", name="Now playing", enabled=True, entity=NP_ENTITY, template={"type": "now_playing"})
     ha = Ha(**{NP_ENTITY.replace(".", "__"): EntityData(state, MappingProxyType(attributes))})
     pose = header(activity, ha=ha, clock=clock).pose(now, None)
@@ -114,7 +119,9 @@ def np_frame(state: str = "playing", clock: bool = True, at: str = "9:14") -> Im
 
 def np_pins() -> dict[str, int]:
     """Digests of the Now Playing island, playing and paused. Not part of single-pin.json."""
-    return {f"now_playing-{state}-9:14-clock": zlib.crc32(np_frame(state).tobytes()) for state in NP_STATES}
+    pins = {f"now_playing-{state}-9:14-clock": zlib.crc32(np_frame(state).tobytes()) for state in NP_STATES}
+    pins[f"now_playing-{NP_TINTED}-9:14-clock"] = zlib.crc32(np_frame(tint=NP_TINT).tobytes())
+    return pins
 
 
 def coarse_pair_digest() -> int:

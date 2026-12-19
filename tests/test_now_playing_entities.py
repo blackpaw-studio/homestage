@@ -157,3 +157,29 @@ def test_the_router_sends_the_now_playing_domain_here_and_everything_else_to_hom
     router.add_listener(lambda: calls.append(1))
     hub.notify("living-room")
     assert calls == [1]
+
+
+def test_the_thumbnail_carries_its_tint_without_changing_what_it_equals():
+    hub, ha = entities()
+    hub.art["living-room"] = Image.new("RGB", (64, 64), (200, 10, 10))
+    ha.add_listener(lambda: None)
+    attributes = ha.entity("now_playing.atv_living_room").attributes
+    art = attributes["artwork"]
+    assert attributes["tint"] == art.tint and art.tint is not None and art.tint[0] > art.tint[1]
+    assert art == type(art)(art.key, art.pixels, tint=(1, 2, 3))  # equality (so the header key) is by key only
+
+
+def test_the_tint_is_none_until_the_art_arrives_and_for_a_gray_cover():
+    hub, ha = entities()
+    assert ha.entity("now_playing.atv_living_room").attributes["tint"] is None
+    hub.art["living-room"] = Image.new("RGB", (64, 64), (120, 120, 120))
+    ha.add_listener(lambda: None)
+    attributes = ha.entity("now_playing.atv_living_room").attributes
+    assert attributes["artwork"] is not None and attributes["tint"] is None
+
+
+def test_an_app_icon_never_tints():
+    icon = Image.new("RGBA", (512, 512), (0, 128, 0, 255))
+    hub, ha = entities(icon_for=lambda app_id: icon)
+    ha.add_listener(lambda: None)
+    assert ha.entity("now_playing.atv_living_room").attributes["tint"] is None
