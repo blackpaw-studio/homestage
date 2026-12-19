@@ -74,6 +74,12 @@ def test_an_active_when_with_hold_fields_is_rejected():
     assert "activities.0.active_when" in errors(raw(activities=[capped]))
 
 
+def test_an_active_when_with_an_expiry_is_rejected():
+    expiring = {**GARAGE, "active_when": {**GARAGE["active_when"],
+                                          "expires": {"entity": "sensor.eta", "attribute": None, "after_min": 5}}}
+    assert "activities.0.active_when" in errors(raw(activities=[expiring]))
+
+
 def test_the_text_subtitle_is_the_state_an_attribute_or_the_time_since_the_change():
     for good in ("state", "since_change", "attribute:next_service"):
         ok = {**GARAGE, "template": {**GARAGE["template"], "subtitle": good}}

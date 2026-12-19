@@ -212,6 +212,9 @@ def test_invalid_patch_is_rejected_with_a_field_message(overrides, field, fragme
         ({"entity_id": "Light.x"}, "rules.0.trigger.entity_id"),
         ({"hold_after_min": 121}, "rules.0.trigger.hold_after_min"),
         ({"max_min": 0}, "rules.0.trigger.max_min"),
+        ({"expires": {"entity": "sensor.eta", "attribute": None, "after_min": 1441}},
+         "rules.0.trigger.expires.after_min"),
+        ({"expires": {"attribute": None, "after_min": 5}}, "rules.0.trigger.expires.entity"),
         ({"match": {"equals": "on", "below": 3}}, "rules.0.trigger.match"),
         ({"match": {"above": "x"}}, "rules.0.trigger.match.above"),
     ],
@@ -1036,3 +1039,13 @@ def test_ha_entities_include_an_ha_event_triggers_entity():
     trigger = {"type": "ha_event", "entity_id": "event.doorbell", "event_types": None, "show_for_s": 30}
     s = check(raw(sources=[source("camera", crop=dict(CROP))], rules=[rule(None, name="Bell", trigger=trigger)]))
     assert "event.doorbell" in s.ha_entities()
+
+
+def test_an_expiring_rule_round_trips_and_subscribes_to_its_entity():
+    from director.settings import to_dict, to_file_dict
+
+    expires = {"entity": "sensor.order_eta", "attribute": "eta", "after_min": 5}
+    s = check(raw(rules=[rule(None, trigger={**HA, "expires": expires})]))
+    assert to_dict(s)["rules"][0]["trigger"]["expires"] == expires
+    assert check(to_file_dict(s), current=None).rules == s.rules
+    assert "sensor.order_eta" in s.ha_entities()
