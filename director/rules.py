@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 MAX_OFFSET_MIN = 240
 MAX_HOLD_MIN = 120
 MAX_CAP_MIN = 720
+MAX_EXPIRY_MIN = 1440
 DEFAULT_HOLD_MIN = 5
 MAX_NAME_LENGTH = 60
 MAX_URL_LENGTH = 2048
@@ -172,12 +173,22 @@ class Match(_Model):
         return data
 
 
+class Expiry(_Model):
+    """End a trigger `after_min` minutes after the moment a timestamp entity (or one of its attributes) holds,
+    read live: a missing or unparseable value never expires."""
+
+    entity: EntityId
+    attribute: Annotated[StrictStr, StringConstraints(min_length=1, max_length=255)] | None = None
+    after_min: Annotated[StrictInt, Field(ge=0, le=MAX_EXPIRY_MIN)]
+
+
 class HaStateTrigger(_Model):
     type: Literal["ha_state"]
     entity_id: EntityId
     match: Match
     hold_after_min: Annotated[StrictInt, Field(ge=0, le=MAX_HOLD_MIN)] = DEFAULT_HOLD_MIN
     max_min: Annotated[StrictInt, Field(ge=1, le=MAX_CAP_MIN)] | None = None
+    expires: Expiry | None = None
 
 
 class _PlayerKey(_Model):
@@ -623,6 +634,8 @@ def trigger_to_dict(trigger: SunTrigger | ScheduleTrigger | HaStateTrigger | Now
         data["days"] = list(trigger.days)
     if isinstance(trigger, HaStateTrigger):
         data["match"] = trigger.match.to_dict()
+        if trigger.expires is None:
+            del data["expires"]
     return data
 
 

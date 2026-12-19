@@ -97,6 +97,13 @@ def bad_rule(**changes) -> dict:
         bad_rule(t={"hold_after_min": 121}),
         bad_rule(t={"max_min": 0}),
         bad_rule(t={"max_min": 721}),
+        bad_rule(t={"expires": {"entity": "sensor.eta", "attribute": None, "after_min": -1}}),
+        bad_rule(t={"expires": {"entity": "sensor.eta", "attribute": None, "after_min": 1441}}),
+        bad_rule(t={"expires": {"entity": "sensor.eta", "attribute": None, "after_min": "5"}}),
+        bad_rule(t={"expires": {"entity": "sensor.eta", "attribute": None, "after_min": 5.5}}),
+        bad_rule(t={"expires": {"entity": "sensor.eta", "attribute": "", "after_min": 5}}),
+        bad_rule(t={"expires": {"attribute": None, "after_min": 5}}),  # entity is required
+        bad_rule(t={"expires": {"entity": "eta", "attribute": None, "after_min": 5}}),
         bad_rule(trigger={"type": "game", "team": "nyy"}),
         bad_rule(active_hours={"start": "19:00", "end": "19:00"}),
         bad_rule(name="   "),
@@ -935,3 +942,27 @@ def test_an_any_of_trigger_round_trips_as_a_list():
     t = HaStateTrigger.model_validate({**HA, "match": {"any_of": ["a", "b"]}})
     assert t.match.to_dict() == {"any_of": ["a", "b"]}
     assert hash(t)  # frozen and hashable: advance_held keys a dict by the trigger
+
+
+EXPIRES = {"entity": "sensor.order_eta", "attribute": "eta", "after_min": 5}
+
+
+def test_an_expires_trigger_round_trips():
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule({**HA, "expires": EXPIRES})).trigger
+    assert trigger_to_dict(parsed)["expires"] == EXPIRES
+    assert hash(parsed)  # keys advance_held's dict
+
+
+def test_expires_is_left_out_when_unset():
+    from director.rules import trigger_to_dict
+
+    parsed = RulePatch.model_validate(rule(HA)).trigger
+    assert parsed.expires is None and "expires" not in trigger_to_dict(parsed)
+
+
+@pytest.mark.parametrize("after_min", [0, 1440])
+def test_expires_accepts_its_limits(after_min):
+    parsed = RulePatch.model_validate(rule({**HA, "expires": {**EXPIRES, "after_min": after_min}})).trigger
+    assert parsed.expires.after_min == after_min
