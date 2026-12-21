@@ -15,7 +15,7 @@ from director.activities.logos import Logos
 from director.activities.model import Activity
 from director.card.header.island import Content, Geometry
 from director.card.header.pair import CompactTier, PairPrimary
-from director.card.header.templates import alert, now_playing, rain, score, text
+from director.card.header.templates import alert, calendar, now_playing, rain, score, text
 from director.ha import EntityData
 
 Renderer = Callable[[Activity, EntityData, Geometry, datetime, tzinfo, Logos], Content]
@@ -32,6 +32,7 @@ class Template:
 
 TEMPLATES: dict[str, Template] = {
     "alert": Template(alert.content, alert.pair, alert.compact),
+    "calendar": Template(calendar.content, calendar.pair, calendar.compact),
     "now_playing": Template(now_playing.content, now_playing.pair, now_playing.compact),
     "rain": Template(rain.content, rain.pair, rain.compact),
     "score": Template(score.content, score.pair, score.compact),

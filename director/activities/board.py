@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Protocol
 
 from director.activities.model import Activity
+from director.ha import EntityData
 from director.activities.select import EntityView, Inactive, ReasonLog, Selected, select
 
 Remove = Callable[[], None]
@@ -36,6 +37,12 @@ class ActivityBoard:
         result = select(usable, self._ha, now)
         self._reasons.observe(result)
         return result
+
+    def watched(self, template_type: str) -> tuple[tuple[Activity, EntityData | None], ...]:
+        """Every enabled activity of `template_type` with its entity as it is now, shown or not: what the header
+        reads to know when one of them next appears."""
+        return tuple((a, self._ha.entity(a.entity)) for a in self._activities()
+                     if a.enabled and a.template.type == template_type)
 
     def order(self) -> tuple[str, ...]:
         """Every activity's id, in list order (what decides the compact's next candidate)."""

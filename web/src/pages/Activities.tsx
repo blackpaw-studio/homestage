@@ -101,7 +101,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
           const builtInRain = isBuiltInRain(activity); // the built-in weather source, not Home Assistant
           const builtInScore = isBuiltInScore(activity); // a team on ESPN's scoreboard, not a Home Assistant entity
           const builtInPlayer = isBuiltInNowPlaying(activity); // a built-in player, picked in the setup gallery
-          const fixedEntity = activity.template.type === 'alert' || builtInRain || builtInScore || builtInPlayer; // alerts read the National Weather Service
+          const fixedEntity = activity.template.type === 'alert' || activity.template.type === 'calendar' || builtInRain || builtInScore || builtInPlayer; // alerts read the National Weather Service
           const watched = activity.active_when ? known(activity.active_when.entity_id) : null;
           return (
             <section class="group" key={key} aria-labelledby={`${id}-title`}>
@@ -165,6 +165,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
                 {builtInRain ? 'Reads the forecast for your home location from Open-Meteo, or Pirate Weather if you add a key under Settings.'
                   : builtInScore ? 'Reads live scores from ESPN. The score shows while the game is on, then the final for 30 minutes.'
                   : builtInPlayer ? 'Shows what the player is playing while it plays or is paused. Add another from the setup gallery.'
+                  : activity.template.type === 'calendar' ? 'Reads the calendars chosen in Settings: the next timed event today.'
                   : fixedEntity ? 'Reads National Weather Service alerts for your home location.'
                   : entity ? `Reads ${entity.name}.` : 'Pick the entity this activity reads.'}
               </GroupFoot>

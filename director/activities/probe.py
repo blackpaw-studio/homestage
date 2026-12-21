@@ -13,9 +13,10 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from director.activities.alerts import has_qualifying, instant
+from director.activities.calendar import next_up
 from director.activities.model import (
-    DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, NowPlayingTemplate, RainTemplate, ScoreTemplate,
-    TextTemplate,
+    DEFAULT_RAIN_ATTRIBUTE, Activity, AlertTemplate, CalendarTemplate, NowPlayingTemplate, RainTemplate,
+    ScoreTemplate, TextTemplate,
 )
 from director.ha import EntityData
 
@@ -186,12 +187,19 @@ def _now_playing(_: NowPlayingTemplate, entity: EntityData, now: datetime) -> Ve
     return Valid(entity.state in NOW_PLAYING_STATES, drawable=named)
 
 
+def _calendar(template: CalendarTemplate, entity: EntityData, now: datetime) -> Verdict:
+    """Active inside an event's window; with no event in it there is nothing to draw, whatever `active_when` says."""
+    shown = next_up(entity.attributes, now, template.lead_min) is not None
+    return Valid(shown, drawable=shown)
+
+
 def _text(template: TextTemplate, entity: EntityData, now: datetime) -> Verdict:
     return Valid(True)
 
 
 _PROBES: dict[str, Callable[[Any, EntityData, datetime], Verdict]] = {
     "rain": _rain, "score": _score, "text": _text, "alert": _alert, "now_playing": _now_playing,
+    "calendar": _calendar,
 }
 
 

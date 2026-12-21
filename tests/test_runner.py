@@ -134,7 +134,8 @@ class Harness:
     """A runner on fakes. `outcomes` scripts the per-source remuxers in the order they are made:
     None starts at once, an exception fails the start, "hang" waits (see FakeSourceRemuxer)."""
 
-    def __init__(self, tmp_path, sender=None, outcomes=None, start=at(FRI, 12), value=None, configured=True) -> None:
+    def __init__(self, tmp_path, sender=None, outcomes=None, start=at(FRI, 12), value=None, configured=True,
+                 ha_view=lambda ha: ha) -> None:
         self.clock = FakeClock(start)
         self.sender = sender or FakeSender()
         self.factory = FakeRemuxerFactory(outcomes)
@@ -148,7 +149,7 @@ class Harness:
         self.zone = NY  # tests reassign it (and sun.tz) to move the home
         self.sun = FakeSun(NY)
         self.runner = Runner(lambda: self.zone, self.sender, self.factory, self.splicer, self.store, self.clock,
-                             self.settings, self.sun, self.ha, max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
+                             self.settings, self.sun, ha_view(self.ha), max_sleep_s=FAKE_MAX_SLEEP_S, configured=configured,
                              now_playing=self.now_playing, weather=self.weather.readers(),
                              sports=self.sports.entity)
         self.sports.on_change = self.runner.sports_changed

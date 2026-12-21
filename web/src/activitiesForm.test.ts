@@ -5,6 +5,7 @@ import {
   MAX_ACTIVITIES,
   MAX_COMPACT_ROTATE_S,
   MIN_COMPACT_ROTATE_S,
+  AGENDA_TODAY,
   NWS_ALERTS,
   WEATHER_RAIN,
   isBuiltInNowPlaying,
@@ -305,5 +306,41 @@ describe('the built-in now playing source', () => {
     expect(validateActivity({ ...NP, entity: 'now_playing.ha_kitchen_speaker' })).toEqual({});
     expect(validateActivity({ ...NP, entity: '' })).toEqual({ entity: 'Pick a player.' });
     expect(validateActivity({ ...NP, entity: 'media_player.kitchen_speaker' })).toEqual({ entity: 'Pick a player.' });
+  });
+});
+
+describe('the next-up calendar chip', () => {
+  const chip: Activity = { id: null, name: 'Next up', enabled: true, entity: AGENDA_TODAY, template: { type: 'calendar', lead_min: 30 }, active_when: null };
+
+  it('reads the fixed agenda entity with a 30 minute lead when the type becomes calendar', () => {
+    const got = setTemplateType(GARAGE, 'calendar');
+    expect(got.template).toEqual({ type: 'calendar', lead_min: 30 });
+    expect(got.entity).toBe(AGENDA_TODAY);
+  });
+
+  it('clears the fixed entity when the type changes away, so no stale agenda.today is kept', () => {
+    expect(setTemplateType(chip, 'text').entity).toBe('');
+    expect(setTemplateType(chip, 'calendar')).toBe(chip);
+  });
+
+  it('must read the agenda entity', () => {
+    expect(validateActivity(chip)).toEqual({});
+    expect(validateActivity({ ...chip, entity: 'sensor.x' })).toHaveProperty('entity');
+  });
+
+  it.each([5, 30, 120])('accepts a lead of %i minutes', (lead_min) => {
+    expect(validateActivity({ ...chip, template: { type: 'calendar', lead_min } })).toEqual({});
+  });
+
+  it.each([4, 121, 7.5, Number.NaN])('rejects a lead of %s minutes', (lead_min) => {
+    expect(validateActivity({ ...chip, template: { type: 'calendar', lead_min } })).toHaveProperty(['template.lead_min']);
+  });
+
+  it('is sent with its entity and lead', () => {
+    expect(toActivityPayload(chip)).toMatchObject({ entity: AGENDA_TODAY, template: { type: 'calendar', lead_min: 30 } });
+  });
+
+  it('is listed as "Next up"', () => {
+    expect(TEMPLATE_LABELS.calendar).toBe('Next up');
   });
 });

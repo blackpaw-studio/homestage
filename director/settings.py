@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError, field_validator
 
 from director.activities.model import (
-    TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
+    AGENDA_TODAY, TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
 )
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
@@ -52,6 +52,8 @@ MAX_RETRY_COUNT = 10
 MAX_SOURCES = 20
 MAX_RULES = 20
 MAX_ACTIVITIES = 10
+MAX_CALENDARS = 10
+CALENDAR_ENTITY = re.compile(r"calendar\.[a-z0-9_]+")
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
 URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
@@ -99,6 +101,7 @@ class EffectiveSettings:
     compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
     location: LocationConfig | None = None  # the web override of the YAML location; None while unset
     weather: WeatherSettings = WeatherSettings()  # the rain provider and the Pirate Weather key
+    calendars: tuple[str, ...] = ()  # HA calendar entities the agenda and next-up chip read; empty keeps both off
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -110,7 +113,8 @@ class EffectiveSettings:
         """Entity ids the rules and cards reference (what the HA client subscribes to).
 
         Cards count whether or not they are playing, so the editor's preview has live data.
-        Virtual entities (nws, weather.rain) are served in-process, so HA is never asked for them.
+        The listed calendars count too, so the agenda poller can tell when one changes.
+        Virtual entities (nws, weather.rain, agenda.today) are served in-process, so HA is never asked for them.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, (HaStateTrigger, HaEventTrigger)))
         expiries = (r.trigger.expires.entity for r in self.rules
@@ -119,7 +123,7 @@ class EffectiveSettings:
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
         activities = (e for a in self.activities for e in a.entities)
-        everything = (*rules, *expiries, *cards, *overlays, *activities, *self.ha_players())
+        everything = (*rules, *expiries, *cards, *overlays, *activities, *self.ha_players(), *self.calendars)
         return frozenset(e for e in everything if not is_virtual(e))
 
     def ha_players(self) -> frozenset[str]:
@@ -141,6 +145,8 @@ class EffectiveSettings:
 def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
     """Every entity a card reads: its fields, its image and its map tracker. An overlay card's image is
     ignored (the video is its picture), so it is left out with `with_image=False`."""
+    if card.layout == "agenda":
+        return (AGENDA_TODAY,)  # it reads the day, whatever fields, picture or map the card also carries
     image = (card.image_entity,) if card.image_entity and with_image else ()
     tracker = (card.map.tracker_entity,) if card.map else ()
     return (*(f.entity_id for f in card.fields), *image, *tracker)
@@ -241,6 +247,8 @@ class SettingsPatch(_Model):
     location: LocationPatch | None = None
     # Absent or null keeps the current weather settings.
     weather: WeatherPatch | None = None
+    # Absent or null keeps the current list; an empty list clears it.
+    calendars: tuple[StrictStr, ...] | None = None
 
 
 class _WindowV1(_Model):
@@ -314,6 +322,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
     weather_block = {} if weather.is_default else {"weather": {
         "provider": weather.provider, "key_set": weather.pirate_weather_key is not None,
         "key_hint": weather.key_hint}}
+    calendars = {"calendars": list(settings.calendars)} if settings.calendars else {}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -328,6 +337,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **compact,  # and at its default
         **location,  # and while unset
         **weather_block,  # and at its default
+        **calendars,  # and while empty
     }
 
 
@@ -644,6 +654,21 @@ def _check_activities(patch: SettingsPatch, current: EffectiveSettings | None,
                  for a, aid in zip(patch.activities, ids))
 
 
+def _check_calendars(patch: SettingsPatch, current: EffectiveSettings | None,
+                     errors: dict[str, str]) -> tuple[str, ...]:
+    if patch.calendars is None:
+        return () if current is None else current.calendars
+    if len(patch.calendars) > MAX_CALENDARS:
+        errors["calendars"] = f"at most {MAX_CALENDARS} calendars"
+        return ()
+    for i, entity in enumerate(patch.calendars):
+        if not CALENDAR_ENTITY.fullmatch(entity):
+            errors[f"calendars.{i}"] = "must be a calendar entity, like calendar.family"
+        elif entity in patch.calendars[:i]:
+            errors[f"calendars.{i}"] = "already listed"
+    return patch.calendars
+
+
 def validate(
     patch: SettingsPatch,
     cfg: Config,
@@ -680,6 +705,7 @@ def validate(
     compact_rotate_s = _check_compact_rotate(patch, current, errors)
     location = _check_location(patch, current, errors)
     weather = _check_weather(patch, current)
+    calendars = _check_calendars(patch, current, errors)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -702,6 +728,7 @@ def validate(
         compact_rotate_s=compact_rotate_s,
         location=location,
         weather=weather,
+        calendars=calendars,
     )
 
 

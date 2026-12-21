@@ -114,3 +114,19 @@ def test_a_built_in_team_is_answered_by_the_sports_source_and_never_by_ha():
 def test_is_virtual_covers_every_built_in_team_but_no_ha_entity():
     assert is_virtual("sports.nba_18") and is_virtual("sports.wnba_5")
     assert not is_virtual("sensor.sports_nba_18")
+
+
+def test_a_routed_view_serves_virtual_entities_and_carries_ha_s_link_state_and_home():
+    from director.activities.router import RoutedHa
+
+    class Ha(Source):
+        connected, home = False, (1.0, 2.0)
+
+    agenda = Source(agenda__today=data("2"))
+    view = RoutedHa(Ha(sensor__x=data("1")), {"agenda.today": agenda})
+    assert view.entity("agenda.today").state == "2" and view.entity("sensor.x").state == "1"
+    assert view.connected is False and view.home == (1.0, 2.0)
+    heard = []
+    view.add_listener(lambda: heard.append(1))
+    agenda.fire()
+    assert heard == [1]  # a card feed re-renders when the virtual entity changes

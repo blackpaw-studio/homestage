@@ -28,6 +28,7 @@ export const INPUTS: GalleryInputs = {
   source: 'camera',
   start: '07:00',
   end: '09:00',
+  lead_min: 30,
   entities: { camera: FRONT_DOOR_CAMERA, doorbell: FRONT_DOOR_BELL, detection: FRONT_DOOR_DETECTION },
   states: null,
 };

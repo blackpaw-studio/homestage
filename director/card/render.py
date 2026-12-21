@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 from PIL import Image, ImageDraw
 
+from director.activities.model import AGENDA_TODAY
 from director.card.fonts import load_font
 from director.card.format import field_value, is_instant
 from director.card.geo import MAX_ZOOM, TILE, View, fit, tiles_for
@@ -92,6 +93,7 @@ def coords(entity: EntityData | None) -> LatLon | None:
 
 class CardRenderer:
     def __init__(self, size: int, tz: tzinfo) -> None:
+        from director.card.agenda_render import AgendaRenderer
         from director.card.delivery_render import DeliveryRenderer
         from director.card.progress_render import ProgressRenderer
 
@@ -100,6 +102,7 @@ class CardRenderer:
         self._tz = tz
         self._delivery = DeliveryRenderer(size, tz)
         self._progress = ProgressRenderer(size, tz)
+        self._agenda = AgendaRenderer(size)
 
     def render(self, card: Card, ha: HaView, now: datetime, *, image: Image.Image | None, tile: TileLookup,
                map_tiles: MapTiles, api_key: str | None, motion: Any = None,
@@ -107,6 +110,10 @@ class CardRenderer:
         """`motion` is the previous delivery frame's (None: no history, so the camera snaps and
         nothing fades). Info cards, and a delivery card while HA is down, ignore it.
         `image_at` is when a camera still was taken: a progress card's "Snapshot" chip."""
+        if card.layout == "agenda":  # the day is served in-process: it needs no Home Assistant connection
+            from director.card.agenda_state import agenda_content
+
+            return self._agenda.render(agenda_content(ha.entity(AGENDA_TODAY), now, self._tz))
         if card.layout == "delivery" and ha.connected:
             return self._delivery.render(card, ha, now, tile=tile, map_tiles=map_tiles, api_key=api_key,
                                          motion=motion)

@@ -415,3 +415,37 @@ async def test_an_image_card_never_polls(env):
     await feed.start()
     await clock.advance(20)
     assert images.requests == [("image.courier", "t1")]
+
+
+async def test_an_agenda_card_rerenders_when_agenda_today_changes_and_every_minute():
+    from director.activities.router import RoutedHa
+
+    class Agenda:
+        """The poller's face: an entity, and listeners it calls on a change."""
+
+        def __init__(self) -> None:
+            self.value = ent("1", events=[])
+            self.listeners = []
+
+        def entity(self, entity_id):
+            return self.value
+
+        def add_listener(self, listener):
+            self.listeners.append(listener)
+            return lambda: self.listeners.remove(listener)
+
+    clock, ha, renderer, agenda = FakeClock(T0), FakeHa(), FakeRenderer(), Agenda()
+    source = CardSource(id="agenda", name="Agenda", kind="card", card=Card(title="Agenda", layout="agenda"))
+    deps = FeedDeps(renderer=renderer, ha=RoutedHa(ha, {"agenda.today": agenda}), images=FakeImages(),
+                    tiles=FakeTiles(), clock=clock, map_tiles=MapTiles(TEMPLATE, "a"), api_key=None)
+    feed = CardFeed(source, deps)
+    try:
+        await feed.start()
+        assert len(renderer.calls) == 1
+        agenda.value = ent("0", events=[])
+        for listener in list(agenda.listeners):
+            listener()
+        await clock.advance(MIN_RENDER_INTERVAL_S + 1)
+        assert len(renderer.calls) == 2  # the day changed: a new frame
+    finally:
+        await feed.stop()

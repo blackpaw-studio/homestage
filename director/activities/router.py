@@ -5,9 +5,18 @@ never asked of HA. A virtual source is keyed by an entity id or by a domain; the
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from typing import Protocol
 
 from director.activities.board import ListenableHa, Remove
 from director.ha import EntityData
+
+
+class _HaView(ListenableHa, Protocol):
+    @property
+    def connected(self) -> bool: ...
+
+    @property
+    def home(self) -> tuple[float, float] | None: ...
 
 
 class EntityRouter:
@@ -28,3 +37,21 @@ class EntityRouter:
                 detach()
 
         return remove
+
+
+class RoutedHa(EntityRouter):
+    """The router as a whole HA view for the card feeds and renderer: the same entity routing, plus HA's link state
+    and home. A card that reads a virtual entity (the agenda card's `agenda.today`) sees it, and re-renders when it
+    changes."""
+
+    def __init__(self, ha: "_HaView", virtual: Mapping[str, ListenableHa]) -> None:
+        super().__init__(ha, virtual)
+        self._link = ha
+
+    @property
+    def connected(self) -> bool:
+        return self._link.connected
+
+    @property
+    def home(self) -> tuple[float, float] | None:
+        return self._link.home

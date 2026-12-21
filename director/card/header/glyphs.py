@@ -96,6 +96,21 @@ def _shield(at: Callable[[float, float], Pt]) -> tuple[Pt, ...]:
     return tuple(top + right[1:] + left[1:])
 
 
+def calendar_glyph(cx: float, cy: float, s: float, colour: str, cut: str, z: int = 3) -> list[Prim]:
+    """A calendar page: a filled body with its header band, a cut-out date field and five date dots, and two binding
+    tabs above. The field is cut in the island's black."""
+    w, h = s * 0.86, s * 0.80
+    x0, y0 = cx - w / 2, cy - h / 2 + s * 0.04
+    r, t = s * 0.16, s * 0.085
+    prims: list[Prim] = [R(x0, y0, w, h, r, colour, z=z),
+                         R(x0 + t, y0 + s * 0.28, w - 2 * t, h - s * 0.28 - t, r * 0.55, cut, z=z + 1)]
+    for kx in (0.30, 0.70):  # binding tabs
+        prims.append(R(x0 + w * kx - s * 0.055, y0 - s * 0.10, s * 0.11, s * 0.20, s * 0.055, colour, z=z + 2))
+    for i, j in ((0, 0), (1, 0), (2, 0), (0, 1), (1, 1)):  # date dots
+        prims.append(D(x0 + w * (0.27 + 0.23 * i), y0 + s * (0.46 + 0.20 * j), s * 0.11, colour, z=z + 2))
+    return prims
+
+
 def crest(cx: float, cy: float, s: float, colour: str, ink: str = "#ffffff", z: int = 3) -> list[Prim]:
     """A team's mark when its logo isn't available: a shield in the team's colour with a white peak. It spans
     0.08–0.92 of its box wide, so a box `s / 0.84` wide puts its ink exactly `s` wide."""
@@ -104,7 +119,7 @@ def crest(cx: float, cy: float, s: float, colour: str, ink: str = "#ffffff", z: 
     return [P(_shield(at), colour, z=z), peak]
 
 
-# The text template's symbols by name (and the alert template's warning). `accent` is the activity's colour; the garage's doorway is cut in the island's
+# The text template's symbols by name (and the alert template's warning, and the calendar template's page). `accent` is the activity's colour; the garage's doorway is cut in the island's
 # black, and the rain symbol is palette-rendered (cloud in label, drops in the rain hue).
 def symbol_prims(name: str, cx: float, cy: float, s: float, accent: str, island: str, label: str,
                  rain_hue: str) -> list[Prim]:
@@ -114,4 +129,6 @@ def symbol_prims(name: str, cx: float, cy: float, s: float, accent: str, island:
         return cloud_rain(cx, cy, s, label, rain_hue)
     if name == "warning":
         return warning_triangle(cx, cy, s, accent, island)
+    if name == "calendar":
+        return calendar_glyph(cx, cy, s, accent, island)
     return bell(cx, cy, s, accent)

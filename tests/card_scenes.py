@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw
 
 from director.ha import EntityData
 from director.map_tiles import MapTiles
+from director.agenda.events import Event, to_attr
 from director.rules import Card, CardField, CardMap, CropPatch, DeliveryCard, DeliveryRoles, ProgressRoles
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cards"
@@ -227,6 +228,37 @@ def delivery_scene(key: str, status: str, courier: tuple[float, float] | None, *
                  fade_from=fade_from)
 
 
+# ---- the agenda card (the approved "Up Next" mock): Monday morning, 9:42 in New York ----------------------------
+
+AGENDA_NOW = datetime(2026, 12, 21, 14, 42, tzinfo=timezone.utc)
+AGENDA_CARD = Card(title="Agenda", layout="agenda")
+
+
+def _agenda_event(summary: str, start: float, end: float) -> Event:
+    def at(hours: float) -> datetime:
+        return datetime(2026, 12, 21, int(hours), round(hours % 1 * 60), tzinfo=TZ)
+
+    return Event(summary, at(start), at(end), False)
+
+
+def _agenda_all_day(summary: str) -> Event:
+    return Event(summary, datetime(2026, 12, 21, tzinfo=TZ), datetime(2026, 12, 22, tzinfo=TZ), True)
+
+
+def agenda_scene(*events: Event) -> Scene:
+    day = EntityData(str(len(events)), MappingProxyType({"events": [to_attr(e) for e in events]}))
+    return Scene(AGENDA_CARD, FakeHaView(entities={"agenda.today": day}), image=False, now=AGENDA_NOW)
+
+
+AGENDA_DAY = (_agenda_all_day("Mom's birthday"), _agenda_event("School drop-off", 8.5, 9),
+              _agenda_event("Standup", 9.5, 10), _agenda_event("Lunch with Alex", 12, 13),
+              _agenda_event("Dentist", 15.25, 16), _agenda_event("Dinner reservation", 19, 21))
+AGENDA_BUSY = (_agenda_all_day("Mom's birthday"), _agenda_all_day("Trash day"), _agenda_event("Gym", 7, 8),
+               _agenda_event("School drop-off", 8.5, 9), _agenda_event("Standup", 9.5, 10),
+               _agenda_event("Design review", 11, 12), _agenda_event("Lunch with Alex", 12, 13),
+               _agenda_event("1:1 with Jordan", 13.5, 14), _agenda_event("Dentist", 15.25, 16),
+               _agenda_event("Pick up dry cleaning", 17.5, 18), _agenda_event("Dinner reservation", 19, 21))
+
 SCENES: dict[str, Scene] = {
     "map-highlight-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES)),
     "map-no-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), image=False),
@@ -258,6 +290,9 @@ SCENES: dict[str, Scene] = {
     "progress-long-detail": progress_scene(progress_card(start=1), {
         **PROGRESS_ENTITIES, "sensor.washer_program": ent("Delicates, Wool & Hand Wash, Extra Rinse and Gentle Spin")}),
     "progress-plain": progress_scene(progress_card("Dishwasher", percent=2)),
+    "agenda-day": agenda_scene(*AGENDA_DAY),
+    "agenda-busy": agenda_scene(*AGENDA_BUSY),
+    "agenda-single": agenda_scene(_agenda_event("Dentist", 15.25, 16)),
     "progress-image": print_scene("image.printer_snapshot", None),
     "progress-camera": print_scene("camera.printer", NOW - timedelta(minutes=1)),
     # A bottom-anchored 400 px square of the 960x540 chamber, centred on the part: the print shows above the block.

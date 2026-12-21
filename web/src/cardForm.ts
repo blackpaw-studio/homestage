@@ -66,7 +66,7 @@ export function removeField(card: Card, index: number): Card {
  *  (a progress card's picture or camera is its backdrop, so it is kept); a new one starts with no roles. Switching away keeps the other layouts' blocks on the draft (never saved for
  *  another layout, see toCardPayload), so switching back restores their roles. */
 export function setLayout(card: Card, layout: CardLayout): Card {
-  if (layout === 'info') return { ...card, layout: 'info' };
+  if (layout === 'info' || layout === 'agenda') return { ...card, layout };
   if (layout === 'delivery') {
     if (card.layout === 'delivery' && card.delivery) return card;
     const delivery = card.delivery ?? { roles: noRoles(), status_phases: {} };
@@ -160,6 +160,7 @@ export function validateCard(card: Card): FieldErrors {
   const title = card.title.trim();
   if (!title) out['card.title'] = 'Give the card a title.';
   else if (title.length > MAX_CARD_TITLE) out['card.title'] = `Keep the title to ${MAX_CARD_TITLE} characters.`;
+  if (card.layout === 'agenda') return out; // it reads the calendars in the settings, not fields of its own
   if (card.fields.length > MAX_CARD_FIELDS) out['card.fields'] = `Up to ${MAX_CARD_FIELDS} fields.`;
   card.fields.forEach((f, i) => Object.assign(out, fieldErrors(f, i)));
   const h = card.highlight_field;
@@ -222,6 +223,9 @@ export const cropApplies = (card: Card): boolean => card.layout === 'progress' &
 /** Trimmed, blank rows dropped, the roles re-pointed at their fields (or null if a row was blank). Only the
  *  active layout's block is sent; an info card keeps the shape it had before layouts existed. */
 export function toCardPayload(card: Card): Card {
+  if (card.layout === 'agenda') {
+    return { title: card.title.trim(), fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' };
+  }
   const kept = card.fields.map((f, i) => ({ f, i })).filter(({ f }) => !isBlankField(f));
   const repointed = remapIndices(card, (old) => {
     const at = kept.findIndex(({ i }) => i === old);
@@ -244,6 +248,7 @@ export function toCardPayload(card: Card): Card {
 
 /** The Sources list line for a card, e.g. "Card · 3 fields · picture · map". */
 export function cardSummary(card: Card): string {
+  if (card.layout === 'agenda') return 'Agenda';
   const n = card.fields.length;
   const parts = ['Card', n === 1 ? '1 field' : String(n) + ' fields'];
   if (card.image_entity) parts.push('picture');
@@ -253,6 +258,7 @@ export function cardSummary(card: Card): string {
 
 /** Every entity the card reads (fields, picture, map), each once, in form order. */
 export function cardEntityIds(card: Card): string[] {
+  if (card.layout === 'agenda') return [];
   const ids = [...card.fields.map((f) => f.entity_id.trim()), card.image_entity ?? '', card.map?.tracker_entity ?? ''];
   return [...new Set(ids.filter((id) => ENTITY_ID.test(id)))];
 }

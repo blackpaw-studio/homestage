@@ -2,14 +2,14 @@
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
 import type { Activity, Card, Expiry, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
-import { DEFAULT_TEMPLATES, MAX_ACTIVITIES, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
+import { AGENDA_TODAY, DEFAULT_LEAD_MIN, DEFAULT_TEMPLATES, MAX_ACTIVITIES, MAX_LEAD_MIN, MIN_LEAD_MIN, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
 import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 import { DELIVERY_ROLES, DELIVERY_STATES, PROGRESS_ROLES, PROGRESS_STATES, cardName, deliveryCard, deliveryExpiry, progressCard, withinOptions } from './galleryCards';
 
-/** Which pickers a recipe's card shows. */
-export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity';
+/** Which pickers a recipe's card shows. `calendar` has none: it only needs a calendar in the settings. `lead` is a number of minutes. */
+export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity' | 'calendar' | 'lead';
 export type RecipeGroup = 'Cards' | 'Rules';
 
 export interface TeamPick { readonly league: SportsLeague; readonly id: string; readonly name: string }
@@ -41,6 +41,8 @@ export interface GalleryInputs {
   /** 24-hour "HH:MM". */
   readonly start: string;
   readonly end: string;
+  /** How many minutes before an event the next-up chip appears: `MIN_LEAD_MIN` to `MAX_LEAD_MIN`. */
+  readonly lead_min: number;
   /** The entities an `entity` recipe asks for, by `EntityInput.key`. */
   readonly entities: Readonly<Record<string, EntityPick | null>>;
   /** The states a card recipe's rule plays in; null: its preset, narrowed to the anchor's options. */
@@ -96,6 +98,7 @@ const LIST_ORDER: readonly ListName[] = ['activities', 'sources', 'rules'];
 const listOf = (s: RulesSettings, name: ListName): readonly unknown[] => s[name] ?? [];
 const NO_SOURCE = 'Add a source first: a rule needs something to play.';
 const NO_HA = 'Home Assistant isn’t connected.'; // api.ts ERROR_TEXT.ha_unavailable
+const NO_CALENDAR = 'Add a calendar first: the agenda reads your calendars (Settings).';
 const NO_PLAYER = 'Pair an Apple TV in Settings or connect Home Assistant to use this.';
 
 /** The id the server will give a new item named `name` (director/rules.py slugify), for ASCII names. */
@@ -124,7 +127,7 @@ const hasNowPlayingActivity = (s: RulesSettings, player: PlayerKey): boolean => 
 /** The first player without a Now Playing rule yet, else the first without its pill, else the first. */
 export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
   team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players.find((p) => !hasNowPlayingActivity(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
-  entities: {}, states: null,
+  lead_min: DEFAULT_LEAD_MIN, entities: {}, states: null,
 });
 
 const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
@@ -140,6 +143,7 @@ export function blockedFor(s: RulesSettings, adds: Recipe['adds'], inputs: reado
   const reason = full(s, adds);
   if (reason) return reason;
   if (inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
+  if (inputs.includes('calendar') && (s.calendars ?? []).length === 0) return NO_CALENDAR;
   if (inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
   if (inputs.includes('entity') && !ctx.haConnected) return NO_HA;
   return null;
@@ -164,6 +168,7 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   const reason = full(s, recipe.adds);
   if (reason) return reason;
   if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
+  if (recipe.inputs.includes('calendar') && (s.calendars ?? []).length === 0) return NO_CALENDAR;
   if (recipe.inputs.includes('team') && inputs.team === null) return 'Pick a team.';
   if (recipe.inputs.includes('player') && inputs.player === null) return 'Pick a player.';
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
@@ -173,6 +178,9 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   if (recipe.inputs.includes('window')) {
     if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';
     if (inputs.start === inputs.end) return 'Start and end must differ.';
+  }
+  if (recipe.inputs.includes('lead') && !(Number.isInteger(inputs.lead_min) && inputs.lead_min >= MIN_LEAD_MIN && inputs.lead_min <= MAX_LEAD_MIN)) {
+    return `Pick a lead time from ${MIN_LEAD_MIN} to ${MAX_LEAD_MIN} minutes.`;
   }
   return null;
 }
@@ -186,8 +194,14 @@ const prepend = (s: RulesSettings, key: 'rules', items: readonly Rule[]): RulesS
 const newActivity = (name: string, entity: string, template: Activity['template']): Activity =>
   ({ id: null, name, enabled: true, entity, template, active_when: null });
 
-const newRule = (name: string, source_id: string, trigger: Rule['trigger'], mode: Rule['mode'] = 'takeover'): Rule =>
-  ({ id: null, name, enabled: true, source_id, trigger, active_hours: null, mode });
+const newRule = (name: string, source_id: string, trigger: Rule['trigger'], mode: Rule['mode'] = 'takeover', active_hours: Rule['active_hours'] = null): Rule =>
+  ({ id: null, name, enabled: true, source_id, trigger, active_hours, mode });
+
+const AGENDA_NAME = 'Today’s agenda';
+const AGENDA_CARD: Card = { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' };
+/** Plays while the agenda has events left: the poller's state is the count of those, so "above 0" is the whole condition. */
+const AGENDA_TRIGGER: Rule['trigger'] = { type: 'ha_state', entity_id: AGENDA_TODAY, match: { above: 0 }, hold_after_min: 0, max_min: null };
+const isAgendaRule = (r: Rule): boolean => r.trigger.type === 'ha_state' && r.trigger.entity_id === AGENDA_TODAY;
 
 /** Goes right after the leading camera pop-ups, so a pop-up still outranks it and it outranks everything else. */
 function insertAfterPopUps(s: RulesSettings, rule: Rule): RulesSettings {
@@ -377,6 +391,23 @@ export const RECIPES: readonly Recipe[] = [
     blurb: 'Show a source while your team’s game is on.',
     added: () => false,
     make: (s, i) => append(s, 'rules', [newRule(`${clip(teamOf(i).name, 5)} game`, sourceOf(i), { type: 'sports', team: sportsId(teamOf(i)) })]),
+  }),
+  recipe({
+    id: 'agenda-today', title: AGENDA_NAME, group: 'Cards', inputs: ['calendar', 'window'], repeatable: false, adds: { sources: 1, rules: 1 },
+    blurb: 'What is left on your calendars today, on the HomeView between two times, until the last event ends.',
+    added: (s) => s.rules.some(isAgendaRule),
+    make: (s, i) => {
+      const sourceId = predictNewId(AGENDA_NAME, sourceIds(s));
+      const source: Source = { id: null, name: AGENDA_NAME, kind: 'card', card: AGENDA_CARD };
+      const rule = newRule(AGENDA_NAME, sourceId, AGENDA_TRIGGER, 'rotate', { start: i.start, end: i.end });
+      return append(append(s, 'sources', [source]), 'rules', [rule]);
+    },
+  }),
+  recipe({
+    id: 'next-up', title: 'Next up', group: 'Cards', inputs: ['calendar', 'lead'], repeatable: false, adds: { activities: 1 },
+    blurb: 'A small chip beside the clock that counts down to your next event, and says Now while it is on.',
+    added: hasActivity(AGENDA_TODAY),
+    make: (s, i) => append(s, 'activities', [newActivity('Next up', AGENDA_TODAY, { type: 'calendar', lead_min: i.lead_min })]),
   }),
   cardRecipe({
     id: 'delivery-card', title: 'Delivery card', blurb: 'Track a food order on the HomeView while it’s on its way.',

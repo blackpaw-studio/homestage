@@ -966,3 +966,31 @@ def test_expires_is_left_out_when_unset():
 def test_expires_accepts_its_limits(after_min):
     parsed = RulePatch.model_validate(rule({**HA, "expires": {**EXPIRES, "after_min": after_min}})).trigger
     assert parsed.expires.after_min == after_min
+
+
+# ---- agenda layout -----------------------------------------------------------------------------
+
+
+def agenda_source(**overrides) -> dict:
+    return card_source(**{"fields": (), "highlight_field": None, "layout": "agenda", **overrides})
+
+
+def test_an_agenda_card_takes_no_role_blocks_and_serializes_only_its_layout():
+    card = SOURCE_PATCH.validate_python(agenda_source()).card
+    assert card.layout == "agenda" and card.delivery is None and card.progress is None
+    out = source_to_dict(SOURCE.validate_python({**agenda_source(), "id": "agenda"}))["card"]
+    assert out["layout"] == "agenda" and "delivery" not in out and "progress" not in out
+
+
+@pytest.mark.parametrize("extra", [{"progress": {"end": 0}}, {"delivery": DELIVERY},
+                                   {"image_entity": "camera.printer", "image_crop": {"x": 0, "y": 0, "size": 100}}])
+def test_an_agenda_card_rejects_other_layouts_blocks_and_an_image_crop(extra):
+    with pytest.raises(ValidationError):
+        SOURCE_PATCH.validate_python(agenda_source(**extra))
+
+
+def test_an_agenda_card_reads_agenda_today_and_no_fields():
+    from director.settings import card_entities
+
+    card = SOURCE_PATCH.validate_python(agenda_source()).card
+    assert card_entities(card) == ("agenda.today",)

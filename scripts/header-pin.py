@@ -12,6 +12,9 @@ The pin is what "unchanged" means for a lone island: regenerating it needs the o
 
     uv run --frozen python scripts/header-pin.py --now-playing --out <file>   # the Now Playing island pin, plus pngs
     uv run --frozen python scripts/header-pin.py --now-playing --write        # write tests/fixtures/header/np-island-pin.json
+
+    uv run --frozen python scripts/header-pin.py --calendar --out <file>   # the calendar chip pin, plus pngs
+    uv run --frozen python scripts/header-pin.py --calendar --write        # write tests/fixtures/header/calendar-pin.json
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.header_pin import (  # noqa: E402
-    BOTTOM_PIN_PATH, NP_PIN_PATH, NP_STATES, NP_TINT, NP_TINTED, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, np_frame, np_pins,
+    BOTTOM_PIN_PATH, CALENDAR_KINDS, CALENDAR_PIN_PATH, CALENDAR_STATES, NP_PIN_PATH, calendar_frame, calendar_key, calendar_pins, NP_STATES, NP_TINT, NP_TINTED, PIN_PATH, STATIC_TIMES, bottom_frame, bottom_pins, np_frame, np_pins,
     static_pins, trace_pins,
 )
 
@@ -59,6 +62,20 @@ def write_now_playing(out: Path | None, write: bool) -> int:
     return 0
 
 
+def write_calendar(out: Path | None, write: bool) -> int:
+    path = CALENDAR_PIN_PATH if write else out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"static": calendar_pins()}, indent=1, sort_keys=True) + "\n")
+    print(path)
+    if not write:  # pictures to look at before anyone signs the pin off
+        for kind in CALENDAR_KINDS:
+            for state in CALENDAR_STATES:
+                png = path.with_name(f"{path.stem}-{kind}-{state}.png")
+                calendar_frame(state, kind).save(png)
+                print(png)
+    return 0
+
+
 def write_trace_only(out: Path | None, write: bool) -> int:
     """Re-pin only the motion sequences. The static frames must be unchanged, and so must the first and last frame of
     every sequence (the rest frames before and after the motion): only the frames in between may move."""
@@ -86,7 +103,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--bottom", action="store_true", help="pin the bottom-position header instead")
     parser.add_argument("--trace-only", action="store_true", help="re-pin only the motion sequences (rest frames must match)")
     parser.add_argument("--now-playing", action="store_true", help="pin the Now Playing island instead")
+    parser.add_argument("--calendar", action="store_true", help="pin the calendar chip instead")
     args = parser.parse_args(argv)
+    if args.calendar:
+        return write_calendar(args.out, args.write)
     if args.now_playing:
         return write_now_playing(args.out, args.write)
     if args.bottom:

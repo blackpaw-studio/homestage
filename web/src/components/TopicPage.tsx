@@ -2,11 +2,11 @@
 // wiring, so a TDD exception; the logic is in gallery.ts and galleryTopics.ts.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { Api, PlayerKey, RulesSettings } from '../api';
-import { SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
+import { MAX_LEAD_MIN, MIN_LEAD_MIN, SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
 import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { applyPrefill, findSiblings, prefixOf, withoutPrefill } from '../galleryPrefill';
 import { ValueList } from './ValueList';
-import { buildTopic, planTopic, topicBlocked, topicLede, type Topic } from '../galleryTopics';
+import { buildTopic, planTopic, topicBlocked, topicInputs, topicLede, type Topic } from '../galleryTopics';
 import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
@@ -54,7 +54,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   }, []);
 
   const sources = settings.sources.flatMap((s) => (s.id === null ? [] : [{ id: s.id, name: s.name }]));
-  const base = initialInputs(settings, players.map((p) => p.key));
+  const base = topicInputs(topic, initialInputs(settings, players.map((p) => p.key)));
   const inputs: GalleryInputs = {
     ...base,
     ...choice,
@@ -132,6 +132,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   const asksTeam = plan.inputs.includes('team');
   const asksPlayer = plan.inputs.includes('player');
   const asksWindow = plan.inputs.includes('window');
+  const asksLead = plan.inputs.includes('lead');
   // The camera is the topic's own subject on a rule-only topic; it sits with the switch when the switch offers it.
   const sourceInMain = plan.inputs.includes('source') && plan.toggle === null;
   const sourceInSwitch = plan.inputs.includes('source') && plan.toggle !== null;
@@ -157,7 +158,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
       </li>
     );
   };
-  const mainRows = asksTeam || asksPlayer || asksWindow || sourceInMain || asksEntity;
+  const mainRows = asksTeam || asksPlayer || asksWindow || asksLead || sourceInMain || asksEntity;
 
   return (
     <div class="topic" ref={page} tabIndex={-1}>
@@ -202,6 +203,16 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
                 <span><input id={`${uid}-end`} type="time" value={inputs.end} onInput={(e) => set({ end: e.currentTarget.value })} /></span>
               </li>
             </>
+          ) : null}
+          {asksLead ? (
+            <li>
+              <label class="k" for={`${uid}-lead`}>Show it</label>
+              <span>
+                <input id={`${uid}-lead`} type="number" inputMode="numeric" min={MIN_LEAD_MIN} max={MAX_LEAD_MIN}
+                  value={Number.isFinite(inputs.lead_min) ? inputs.lead_min : ''}
+                  onInput={(e) => set({ lead_min: e.currentTarget.value.trim() === '' ? Number.NaN : Number(e.currentTarget.value) })} /> min before it starts
+              </span>
+            </li>
           ) : null}
         </ul>
       ) : null}

@@ -5,6 +5,8 @@ import type { HaLink, ReceiverInfo } from '../api';
 import { countChanges } from '../changes';
 import { storefrontError } from '../appIconsModel';
 import { AppIconsGroup } from '../components/AppIconsGroup';
+import { CalendarsGroup } from '../components/CalendarsGroup';
+import { calendarsDraft, toCalendarsPayload, validateCalendars } from '../calendarsForm';
 import { LocationGroup } from '../components/LocationGroup';
 import { MapTilesGroup } from '../components/MapTilesGroup';
 import { WeatherGroup } from '../components/WeatherGroup';
@@ -29,6 +31,7 @@ interface Draft {
   readonly rotate_interval_s: number;
   readonly location: LocationDraft;
   readonly weather: WeatherDraft;
+  readonly calendars: readonly string[];
 }
 
 const retryError = (n: number): string | null => (isWholeIn(n, 0, MAX_RETRIES) ? null : `Retries must be 0 to ${MAX_RETRIES}.`);
@@ -48,7 +51,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const pick = (r: typeof loaded): Draft => ({
     enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles),
     icon_storefront: r.settings.icon_storefront, rotate_interval_s: r.settings.rotate_interval_s ?? DEFAULT_ROTATE_S,
-    location: locationDraft(r.info), weather: weatherDraft(r.settings.weather),
+    location: locationDraft(r.info), weather: weatherDraft(r.settings.weather), calendars: calendarsDraft(r.settings),
   });
   const [original, setOriginal] = useState<Draft>(() => pick(loaded));
   const [draft, setDraft] = useState<Draft>(original);
@@ -76,20 +79,23 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const weatherClient = validateWeather(draft.weather);
   const weatherShown = { ...save.fields, ...(tried ? weatherClient : {}) };
   const weatherCount = Object.keys(weatherShown).filter((k) => k.startsWith('weather.')).length;
+  const calendarsClient = validateCalendars(draft.calendars);
+  const calendarsShown = { ...save.fields, ...(tried ? calendarsClient : {}) };
+  const calendarCount = Object.keys(calendarsShown).filter((k) => k === 'calendars' || k.startsWith('calendars.')).length;
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
   const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
-  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0) + (interval ? 1 : 0) + locationCount + weatherCount;
+  const errorCount = (retries ? 1 : 0) + (save.fields.enabled ? 1 : 0) + tileCount + (storefront ? 1 : 0) + (interval ? 1 : 0) + locationCount + weatherCount + calendarCount;
 
   const submit = async (e?: Event) => {
     e?.preventDefault();
     setTried(true);
-    if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length || Object.keys(locationClient).length || Object.keys(weatherClient).length) return;
+    if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length || Object.keys(locationClient).length || Object.keys(weatherClient).length || Object.keys(calendarsClient).length) return;
     const location = toLocationPayload(draft.location, original.location); // undefined: the saved one stays
     const weather = toWeatherPayload(draft.weather, original.weather); // undefined: the saved one stays
     const res = await save.save((base) => ({
       ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
-      icon_storefront: draft.icon_storefront, rotate_interval_s: draft.rotate_interval_s,
+      icon_storefront: draft.icon_storefront, rotate_interval_s: draft.rotate_interval_s, calendars: toCalendarsPayload(draft.calendars),
       ...(location === undefined ? {} : { location }),
       ...(weather === undefined ? {} : { weather }),
     }));
@@ -185,6 +191,9 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
 
           <WeatherGroup draft={draft.weather} original={original.weather} errors={weatherShown} keyCheck={keyCheck}
             onChange={(weather) => setDraft({ ...draft, weather })} />
+
+          <CalendarsGroup api={api} draft={draft.calendars} original={original.calendars} errors={calendarsShown}
+            onChange={(calendars) => setDraft({ ...draft, calendars })} />
 
           <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
             errors={tilesShown} onChange={(tiles) => setDraft({ ...draft, tiles })} />

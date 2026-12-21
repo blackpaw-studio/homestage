@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal, Union
 
-from pydantic import Field, StrictBool, StrictStr, StringConstraints, field_validator, model_validator
+from pydantic import Field, StrictBool, StrictInt, StrictStr, StringConstraints, field_validator, model_validator
 
 from director.rules import (
     DEFAULT_HOLD_MIN,
@@ -41,7 +41,10 @@ NWS_ALERTS = "nws.alerts"
 VIRTUAL_DOMAINS = frozenset({"nws", SPORTS_DOMAIN, NOW_PLAYING_DOMAIN})
 # The built-in rain nowcast. Home Assistant has real `weather.*` entities, so it is reserved by exact id, not domain.
 WEATHER_RAIN = "weather.rain"
-VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})
+# Today's calendar events: reserved by exact id, because Home Assistant has no `agenda` domain to collide with but
+# the id is the one thing a rule or activity names.
+AGENDA_TODAY = "agenda.today"
+VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN, AGENDA_TODAY})
 Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
 SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
 _HOLD_ERROR = "an activity is active while the condition holds: hold_after_min, max_min and expires are not supported"
@@ -83,9 +86,21 @@ class NowPlayingTemplate(_Model):
     type: Literal["now_playing"]
 
 
-Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate, AlertTemplate, NowPlayingTemplate],
+MIN_LEAD_MIN, MAX_LEAD_MIN, DEFAULT_LEAD_MIN = 5, 120, 30
+
+
+class CalendarTemplate(_Model):
+    """The next timed calendar event: appears `lead_min` minutes before it starts, counts down, reads "Now" for five
+    minutes after the start. Reads the built-in `agenda.today`."""
+
+    type: Literal["calendar"]
+    lead_min: Annotated[StrictInt, Field(ge=MIN_LEAD_MIN, le=MAX_LEAD_MIN)] = DEFAULT_LEAD_MIN
+
+
+Template = Annotated[Union[RainTemplate, TextTemplate, ScoreTemplate, AlertTemplate, NowPlayingTemplate,
+                           CalendarTemplate],
                      Field(discriminator="type")]
-TEMPLATE_TYPES = ("rain", "text", "score", "alert", "now_playing")
+TEMPLATE_TYPES = ("rain", "text", "score", "alert", "now_playing", "calendar")
 
 
 class _ActivityFields(_Model):
@@ -132,6 +147,12 @@ class _ActivityFields(_Model):
     def _alert_reads_nws(self) -> "_ActivityFields":
         if self.template.type == "alert" and self.entity != NWS_ALERTS:
             raise ValueError(f"an alert activity reads {NWS_ALERTS}")
+        return self
+
+    @model_validator(mode="after")
+    def _calendar_reads_the_agenda(self) -> "_ActivityFields":
+        if self.template.type == "calendar" and self.entity != AGENDA_TODAY:
+            raise ValueError(f"a calendar activity reads {AGENDA_TODAY}")
         return self
 
 

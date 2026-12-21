@@ -21,8 +21,8 @@ from aiohttp import web
 
 from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
-from director.activities.model import NWS_ALERTS, WEATHER_RAIN
-from director.activities.router import EntityRouter
+from director.activities.model import AGENDA_TODAY, NWS_ALERTS, WEATHER_RAIN
+from director.activities.router import EntityRouter, RoutedHa
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
@@ -73,6 +73,10 @@ from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
 from director.geocode import GeocodeFetch, http_geocode_fetch
 from director.location import LiveLocation, LocationSource
+from director.agenda.fetch import calendar_fetch
+from director.agenda.poller import AgendaPoller, Fetch as CalendarFetch
+from director.agenda.view import WithVirtualStates
+from director.agenda.wanted import wants_agenda
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -203,6 +207,7 @@ class Services:
     alerts: NwsAlerts | None = None
     rain: RainNowcast | None = None
     sports: SportsScores | None = None
+    agenda: AgendaPoller | None = None
     seed: Callable[[], Awaitable[None]] | None = None  # offers the default Weather alerts activity, once
 
     async def close(self) -> None:
@@ -312,7 +317,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                                      NO_NOW_PLAYING_ISLAND),
         preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
         icons=icons)
-    return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
+    return CardKit(renderer=renderer, ha=RoutedHa(ha, virtual or {}), images=images, camera=camera, tiles=tiles,
                    panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
                    new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,
@@ -383,6 +388,7 @@ def build_services(
     cfg: Config, boot: ReceiverBoot, clock: Clock, web_root: Path | None, version: str,
     environ: Mapping[str, str] | None = None, start_site: StartSite | None = None,
     icon_fetch: CappedFetch | None = None, nws_fetch: NwsFetch | None = None,
+    agenda_fetch: CalendarFetch | None = None,
     geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
     sports_fetch: ScoreboardFetch | None = None, teams_fetch: TeamsFetch | None = None,
     pool: RenderPool | None = None,
@@ -423,8 +429,11 @@ def build_services(
                        lambda: wants(settings.current(), WEATHER_RAIN))
     sports = SportsScores(sports_fetch or scoreboard_fetch(sports_get(http, version, SCOREBOARD_MAX_BYTES)), clock,
                           lambda: wanted_sports(settings.current()))
+    agenda = AgendaPoller(agenda_fetch or calendar_fetch(ha), clock, lambda: location().zone,
+                          lambda: settings.current().calendars, lambda: wants_agenda(settings.current()),
+                          ha.entity)
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports,
+                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
                                   NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
                          location=location, pool=pool)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
@@ -441,7 +450,7 @@ def build_services(
         clock=clock,
         settings=settings.current,
         sun=AstralSun(location),
-        ha=ha,
+        ha=WithVirtualStates(ha, {AGENDA_TODAY: agenda}),  # a rule on agenda.today reads it like any entity
         configured=boot.runtime is not None,
         now_playing=hub,
         weather=WeatherReaders(lambda: alerts.entity(NWS_ALERTS), lambda: rain.entity(WEATHER_RAIN),
@@ -462,6 +471,8 @@ def build_services(
 
     alerts.add_listener(lambda: runner.weather_changed())  # a new alert or rain forecast starts a rule at once
     rain.add_listener(lambda: runner.weather_changed())
+    agenda.add_listener(lambda: runner.agenda_changed())  # an event ending starts or ends the agenda rule at once
+    ha.add_listener(agenda.ha_changed)  # a listed calendar changing refetches
     sports.add_listener(runner.sports_changed)  # a wanted team going live (or not) starts or ends a rule at once
     location.add_listener(alerts.location_changed)
     location.add_listener(rain.location_changed)
@@ -473,6 +484,7 @@ def build_services(
         alerts.wake()  # an activity may now want the alerts, or no longer
         rain.settings_changed()  # likewise the rain, whose provider or key may have changed too
         sports.wake()  # and the built-in scores: a team may now be wanted, or not
+        agenda.wake()  # and the calendars: listed, unlisted or wanted by a new rule
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
@@ -486,7 +498,7 @@ def build_services(
         seed_rain(settings, after_save)  # after the alerts: a Weather alerts activity added later still goes first
 
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, seed)
+                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -521,13 +533,14 @@ async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version
     alerts_task = asyncio.create_task(services.alerts.run())
     rain_task = asyncio.create_task(services.rain.run())
     sports_task = asyncio.create_task(services.sports.run())
+    agenda_task = asyncio.create_task(services.agenda.run())
     seed_task = asyncio.create_task(services.seed())  # once: the default Weather alerts activity
     monitor_task = asyncio.create_task(monitor.run())
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
-        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, sports_task, seed_task, monitor_task)
+        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, sports_task, agenda_task, seed_task, monitor_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
