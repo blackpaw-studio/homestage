@@ -328,11 +328,11 @@ describe('the next-up calendar chip', () => {
     expect(validateActivity({ ...chip, entity: 'sensor.x' })).toHaveProperty('entity');
   });
 
-  it.each([5, 30, 120])('accepts a lead of %i minutes', (lead_min) => {
+  it.each([5, 30, 180])('accepts a lead of %i minutes', (lead_min) => {
     expect(validateActivity({ ...chip, template: { type: 'calendar', lead_min } })).toEqual({});
   });
 
-  it.each([4, 121, 7.5, Number.NaN])('rejects a lead of %s minutes', (lead_min) => {
+  it.each([4, 181, 7.5, Number.NaN])('rejects a lead of %s minutes', (lead_min) => {
     expect(validateActivity({ ...chip, template: { type: 'calendar', lead_min } })).toHaveProperty(['template.lead_min']);
   });
 

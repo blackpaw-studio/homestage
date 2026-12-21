@@ -21,7 +21,7 @@ export const WEATHER_RAIN = 'weather.rain';
 export const AGENDA_TODAY = 'agenda.today';
 /** The next-up chip's lead: whole minutes before the event it appears (director/activities/model.py). */
 export const MIN_LEAD_MIN = 5;
-export const MAX_LEAD_MIN = 120;
+export const MAX_LEAD_MIN = 180;
 export const DEFAULT_LEAD_MIN = 30;
 /** The most calendars the settings take (director/settings.py MAX_CALENDARS). */
 export const MAX_CALENDARS = 10;

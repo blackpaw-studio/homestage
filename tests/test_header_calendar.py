@@ -59,12 +59,12 @@ def shown(entity: EntityData | None, now: datetime, a: Activity | None = None):
 # ---- the model ------------------------------------------------------------------------------------
 
 
-def test_the_lead_defaults_to_thirty_minutes_and_stays_between_five_and_a_hundred_twenty():
+def test_the_lead_defaults_to_thirty_minutes_and_stays_between_five_and_a_hundred_eighty():
     assert Activity(id="n", name="N", enabled=True, entity=AGENDA_TODAY, template={"type": "calendar"}
                     ).template.lead_min == 30
-    for ok in (5, 120):
+    for ok in (5, 180):
         assert activity(ok).template.lead_min == ok
-    for bad in (4, 121, 0, -5, 30.5, "30"):
+    for bad in (4, 181, 0, -5, 30.5, "30"):
         with pytest.raises(ValidationError):
             activity(bad)
 
@@ -219,6 +219,11 @@ def test_at_the_start_it_reads_now_in_gold_until_the_end_time():
 def test_a_long_countdown_reads_hours_and_minutes():
     h = header(activity(120), ha=IslandHa(agenda__today=agenda(timed("Flight", at(15, 15))))).pose(at(14, 0), None)
     assert [p.s for p in h.island.content.prims if isinstance(p, T)][1] == "in 1 h 15 min"
+
+
+def test_a_three_hour_lead_reads_hours_and_minutes():
+    h = header(activity(180), ha=IslandHa(agenda__today=agenda(timed("Flight", at(15, 15))))).pose(at(12, 30), None)
+    assert [p.s for p in h.island.content.prims if isinstance(p, T)][1] == "in 2 h 45 min"
 
 
 def test_a_long_title_is_ellipsized_and_the_ink_keeps_its_padding():

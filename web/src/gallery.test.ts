@@ -565,11 +565,11 @@ describe('the agenda and next-up recipes', () => {
       }]);
     });
 
-    it.each([4, 121, 7.5, Number.NaN])('refuses a lead of %s minutes', (lead_min) => {
-      expect(recipe('next-up').build(WITH_CALENDAR, { ...INPUTS, lead_min })).toEqual({ blocked: 'Pick a lead time from 5 to 120 minutes.' });
+    it.each([4, 181, 7.5, Number.NaN])('refuses a lead of %s minutes', (lead_min) => {
+      expect(recipe('next-up').build(WITH_CALENDAR, { ...INPUTS, lead_min })).toEqual({ blocked: 'Pick a lead time from 5 to 180 minutes.' });
     });
 
-    it.each([5, 120])('takes a lead of %i minutes', (lead_min) => {
+    it.each([5, 180])('takes a lead of %i minutes', (lead_min) => {
       expect(recipe('next-up').build(WITH_CALENDAR, { ...INPUTS, lead_min })).toHaveProperty('settings');
     });
 

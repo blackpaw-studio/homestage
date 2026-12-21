@@ -270,7 +270,7 @@ export type ActivityTemplate =
   | { readonly type: 'alert'; readonly min_severity: AlertSeverity }
   /** What a built-in player (an Apple TV or an HA media player) is playing; the entity is `now_playing.atv_<id>` or `now_playing.ha_<player>`. */
   | { readonly type: 'now_playing' }
-  /** The next timed calendar event, `lead_min` (5 to 120) minutes ahead; the entity is always `agenda.today`. */
+  /** The next timed calendar event, `lead_min` (5 to 180) minutes ahead; the entity is always `agenda.today`. */
   | { readonly type: 'calendar'; readonly lead_min: number };
 
 export type ActivityTemplateType = ActivityTemplate['type'];
