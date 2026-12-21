@@ -47,7 +47,7 @@ def agenda_content(entity: EntityData | None, now: datetime, tz: tzinfo) -> Agen
     all_day = tuple(e.summary for e in live if e.all_day)
     running, ahead = in_progress(live, now), upcoming_timed(live, now)
     focus = (running or ahead or (None,))[0]
-    others = tuple(e for e in (*running, *ahead) if e is not focus)
+    others = tuple(e for e in ahead if e is not focus)  # only what is still ahead: a second running event is not listed
     rows = tuple(AgendaRow(e.summary, clock_time(e.start, tz)) for e in others)
     if focus is not None:
         return AgendaContent(date, _hero(focus, now, tz), all_day, rows)

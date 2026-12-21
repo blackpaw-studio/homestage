@@ -87,6 +87,13 @@ def test_past_events_are_never_listed_and_the_hero_is_not_repeated_in_the_rows()
     assert [(r.title, r.when) for r in c.rows][1] == ("Dentist", "3:15 PM")
 
 
+def test_a_second_event_in_progress_is_not_listed_with_its_past_start():
+    overlap = (timed("Review", at(9, 0), 90), timed("Standup", at(9, 30), 30), timed("Lunch", at(12)))  # by start, as polled
+    c = agenda_content(entity(*overlap), NOW, NY)
+    assert c.hero.title == "Review"  # the one that started first
+    assert [r.title for r in c.rows] == ["Lunch"]  # only what is still ahead
+
+
 def test_all_day_events_are_one_row_unless_they_are_all_there_is():
     assert agenda_content(entity(*DAY), NOW, NY).all_day == ("Holiday",)
     only = agenda_content(entity(all_day("Holiday"), all_day("Trash day")), NOW, NY)

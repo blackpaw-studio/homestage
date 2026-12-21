@@ -86,6 +86,9 @@ class AgendaPoller:
 
     async def run(self) -> None:
         while True:
+            # Cleared before the poll reads state, so a wake from here on (mid-fetch included) makes the next pause
+            # return at once; one from before it is covered by this poll.
+            self._wake.clear()
             if self._wanted():
                 await self._poll()
             self._announce()
@@ -121,7 +124,6 @@ class AgendaPoller:
             for task in (woken, timer):
                 task.cancel()
             await asyncio.gather(woken, timer, return_exceptions=True)
-        self._wake.clear()
 
     def _sleep_s(self) -> float:
         now = self._clock.now()
@@ -129,7 +131,12 @@ class AgendaPoller:
         snapshot = self._snapshot
         ends = () if snapshot is None else (next_end(self._current(snapshot), now),)
         edges = (e for e in (midnight, *ends) if e is not None)
-        return max(0.0, min(POLL_S, *((e - now).total_seconds() for e in edges)))
+        until = [(e - now).total_seconds() for e in edges]
+        if snapshot is not None:  # the last good list turning stale changes what is announced, so wake for it too
+            stale_in = snapshot.at + STALE_S - self._clock.monotonic()
+            if stale_in > 0:  # once stale it is no longer an edge
+                until.append(stale_in)
+        return max(0.0, min(POLL_S, *until))
 
     async def _poll(self) -> None:
         calendars = self._calendars()
@@ -139,7 +146,9 @@ class AgendaPoller:
             return
         day = self._today()
         start, end = day_bounds(day, self._local())
-        signature = self._signature()
+        # Seen before the fetch, whatever its outcome: a refused fetch must not be retried by every later HA push of the
+        # same state (the next poll retries it).
+        self._seen = self._signature()
         try:
             response = await self._fetch(known, start, end)
         except HaUnavailable as exc:
@@ -150,7 +159,6 @@ class AgendaPoller:
         if self._failing:
             _LOGGER.info("Calendar fetch recovered")
         self._failing = False
-        self._seen = signature
         self._snapshot = _Snapshot(parse(response, self._local(), day), day, calendars, self._clock.monotonic())
 
     def _log_missing(self, calendars: tuple[str, ...], known: tuple[str, ...]) -> None:

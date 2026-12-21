@@ -254,3 +254,43 @@ async def test_the_entity_data_is_an_immutable_snapshot(rig_for):
     data = rig.read()
     with pytest.raises(TypeError):
         data.attributes["events"] = []  # type: ignore[index]
+
+
+async def test_a_refused_fetch_is_not_retried_by_every_unrelated_ha_change(rig_for):
+    script = Script(DAY, HaUnavailable("calendar unavailable"))
+    rig = await rig_for(script)
+    rig.states[FAMILY] = EntityData("on", {})  # the calendar changes: one refetch, which HA refuses
+    rig.poller.ha_changed()
+    await settle()
+    assert len(script.calls) == 2
+    for _ in range(5):  # HA pushes of the same calendar state, as it does for any other entity's change
+        rig.poller.ha_changed()
+        await settle()
+    assert len(script.calls) == 2
+
+
+async def test_the_poller_announces_when_the_last_good_list_goes_stale(rig_for):
+    # Fetched at 9:56; the 10:00 event end re-times the polls to 10:00, 10:05, 10:10, 10:15, none of them at the
+    # 10:11 mark where the list turns stale.
+    rig = await rig_for(Script(DAY, HaUnavailable("down")), start=datetime(2026, 12, 21, 9, 56, tzinfo=NY))
+    await rig.clock.advance_to(datetime(2026, 12, 21, 10, 10, 59, tzinfo=NY))
+    assert rig.read().state == "2" and rig.titles()
+    heard = rig.heard
+    await rig.clock.advance(1)  # 15 minutes since the last good fetch
+    assert rig.read().state == "0" and rig.heard > heard
+
+
+async def test_a_wake_during_a_fetch_is_not_lost(rig_for):
+    gate = asyncio.Event()
+
+    class Slow(Script):
+        async def __call__(self, calendars, start, end):
+            await gate.wait()
+            return await super().__call__(calendars, start, end)
+
+    script = Slow(DAY)
+    rig = await rig_for(script)  # the first fetch is parked on the gate
+    rig.poller.wake()  # something changed while it was in flight
+    gate.set()
+    await settle()
+    assert len(script.calls) == 2
