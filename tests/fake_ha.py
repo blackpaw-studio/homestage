@@ -32,6 +32,10 @@ class FakeHa:
         self.history: dict[str, list[dict[str, Any]]] = {}
         self.answer_history = True
         self.refuse_history = False
+        # call_service replies, keyed by (domain, service): the `response` HA returns for return_response calls.
+        self.service_responses: dict[tuple[str, str], Any] = {}
+        self.answer_services = True
+        self.refuse_services = False
         self._sockets: list[web.WebSocketResponse] = []
         self._subscriptions: dict[web.WebSocketResponse, tuple[int, list[str]]] = {}
 
@@ -126,6 +130,14 @@ class FakeHa:
                 ids = list(msg.get("entity_ids") or [])
                 await ws.send_json({"id": msg_id, "type": "result", "success": True,
                                     "result": {i: self.history[i] for i in ids if i in self.history}})
+        elif kind == "call_service":
+            if self.refuse_services:
+                await ws.send_json({"id": msg_id, "type": "result", "success": False,
+                                    "error": {"code": "home_assistant_error", "message": "Service failed"}})
+            elif self.answer_services:
+                key = (msg.get("domain"), msg.get("service"))
+                await ws.send_json({"id": msg_id, "type": "result", "success": True,
+                                    "result": {"context": {"id": "ctx"}, "response": self.service_responses.get(key)}})
         elif kind == "unsubscribe_events":
             if self._subscriptions.get(ws, (None,))[0] == msg.get("subscription"):
                 self._subscriptions.pop(ws, None)

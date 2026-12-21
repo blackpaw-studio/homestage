@@ -34,6 +34,9 @@ BACKOFF_MAX_S = 60.0
 PICKER_REFRESH_S = 30.0
 REFRESH_TIMEOUT_S = 5.0
 HISTORY_TIMEOUT_S = 15.0
+SERVICE_TIMEOUT_S = 15.0
+# The only service calls the director makes, both reads: HA answers with data and changes nothing.
+READ_ONLY_SERVICES = frozenset({("calendar", "get_events")})
 SEARCH_LIMIT = 50
 MAX_ATTRIBUTE_NAMES = 64
 MAX_EVENT_TYPES_LISTED = 64
@@ -182,8 +185,15 @@ class HaHistory(Protocol):
                       attributes: bool, timeout: float = HISTORY_TIMEOUT_S) -> dict[str, tuple[HistoryRecord, ...]]: ...
 
 
-class HaService(HaStates, HaHistory, Protocol):
-    """Everything the director asks of Home Assistant: live state, the picker and recorded history."""
+class HaServices(Protocol):
+    """Read-only service calls that return data (calendar.get_events); anything else is refused."""
+
+    async def call_service(self, domain: str, service: str, data: Mapping[str, Any] | None = None,
+                           target: Mapping[str, Any] | None = None, *, timeout: float = SERVICE_TIMEOUT_S) -> Any: ...
+
+
+class HaService(HaStates, HaHistory, HaServices, Protocol):
+    """Everything the director asks of Home Assistant: live state, the picker, recorded history and reads."""
 
 
 class NullHa:
@@ -211,6 +221,10 @@ class NullHa:
 
     async def history(self, entity_ids: Sequence[str], start: datetime, end: datetime, *,
                       attributes: bool, timeout: float = HISTORY_TIMEOUT_S) -> dict[str, tuple[HistoryRecord, ...]]:
+        raise HaUnavailable("Home Assistant is not configured")
+
+    async def call_service(self, domain: str, service: str, data: Mapping[str, Any] | None = None,
+                           target: Mapping[str, Any] | None = None, *, timeout: float = SERVICE_TIMEOUT_S) -> Any:
         raise HaUnavailable("Home Assistant is not configured")
 
     async def run(self) -> None:
@@ -388,6 +402,33 @@ class HaClient:
                    "start_time": start.isoformat(), "end_time": end.isoformat(),
                    "include_start_time_state": True, "significant_changes_only": False,
                    "minimal_response": not attributes, "no_attributes": not attributes}
+        raw = await self._bounded_call(payload, timeout, slow="Home Assistant took too long to return its history",
+                                       refused="Home Assistant refused the history request",
+                                       dropped="Home Assistant disconnected while reading its history")
+        return parse_history(raw)
+
+    async def call_service(self, domain: str, service: str, data: Mapping[str, Any] | None = None,
+                           target: Mapping[str, Any] | None = None, *,
+                           timeout: float = SERVICE_TIMEOUT_S) -> Any:
+        """The `response` of a read-only service call (see READ_ONLY_SERVICES); anything else is refused unsent.
+
+        Raises HaUnavailable when the service isn't allowed, HA is disconnected, refuses, drops mid-call or is
+        slower than `timeout`.
+        """
+        if (domain, service) not in READ_ONLY_SERVICES:
+            raise HaUnavailable(f"The {domain}.{service} service is not allowed")
+        if not self._connected:
+            raise HaUnavailable("Home Assistant isn't connected")
+        payload = {"type": "call_service", "domain": domain, "service": service, "return_response": True,
+                   "service_data": dict(data or {}), "target": dict(target or {})}
+        what = f"{domain}.{service}"
+        raw = await self._bounded_call(payload, timeout, slow=f"Home Assistant took too long to answer {what}",
+                                       refused=f"Home Assistant refused {what}",
+                                       dropped=f"Home Assistant disconnected during {what}")
+        return raw.get("response") if isinstance(raw, dict) else None
+
+    async def _bounded_call(self, payload: dict, timeout: float, *, slow: str, refused: str, dropped: str) -> Any:
+        """`_call`, raced against `timeout` on the injected clock; every failure becomes HaUnavailable."""
         call = asyncio.create_task(self._call(payload))
         timer = asyncio.create_task(self._clock.sleep(timeout))
         try:
@@ -398,13 +439,13 @@ class HaClient:
                 call.cancel()
                 await asyncio.gather(call, return_exceptions=True)
         if call.cancelled():
-            raise HaUnavailable("Home Assistant took too long to return its history")
+            raise HaUnavailable(slow)
         try:
-            return parse_history(call.result())
+            return call.result()
         except _Refused:
-            raise HaUnavailable("Home Assistant refused the history request") from None
+            raise HaUnavailable(refused) from None
         except (_Closed, aiohttp.ClientError, OSError):
-            raise HaUnavailable("Home Assistant disconnected while reading its history") from None
+            raise HaUnavailable(dropped) from None
 
     def set_entities(self, entity_ids: Iterable[str]) -> None:
         """Track exactly these entities; resubscribes now if connected and the set changed."""
