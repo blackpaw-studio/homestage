@@ -86,7 +86,7 @@ class NowPlayingTemplate(_Model):
     type: Literal["now_playing"]
 
 
-MIN_LEAD_MIN, MAX_LEAD_MIN, DEFAULT_LEAD_MIN = 5, 120, 30
+MIN_LEAD_MIN, MAX_LEAD_MIN, DEFAULT_LEAD_MIN = 5, 180, 30
 
 
 class CalendarTemplate(_Model):
