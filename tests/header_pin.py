@@ -38,6 +38,7 @@ from tests.test_rain_coarse import coarse_entity
 PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "single-pin.json"
 BOTTOM_PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "bottom-pin.json"
 NP_PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "np-island-pin.json"
+CALENDAR_PIN_PATH = Path(__file__).parent / "fixtures" / "header" / "calendar-pin.json"
 TRACE_SCENARIOS = (off_on_off, rollover, retarget, animating_card, width_change)
 PAINT_COSTS = {"instant": (), "costly": (0.04,)}
 STATIC_TIMES = ("9:14", "10:30")
@@ -124,6 +125,41 @@ def np_pins() -> dict[str, int]:
     return pins
 
 
+CALENDAR_STATES = {"countdown": 25, "soon": 2, "now": 0}  # minutes to the event's start; 0: it has begun
+CALENDAR_KINDS = ("lone", "compact")
+
+
+def calendar_frame(state: str, kind: str = "lone", clock: bool = True, at: str = "9:14") -> Image.Image:
+    """The next-up chip, alone or as the compact beside the garage island, over the header band at `at`: the event
+    (a dentist visit, 45 min) starts `CALENDAR_STATES[state]` minutes after `at`, or a minute before it for "now"."""
+    from tests.test_header_calendar import activity as calendar_activity
+    from tests.test_header_calendar import agenda, timed
+
+    now = TIMES[at]
+    minutes = CALENDAR_STATES[state]
+    visit = timed("Dentist", now + timedelta(minutes=minutes) if minutes else now - timedelta(minutes=1))
+    ha = Ha(agenda__today=agenda(visit), cover__garage=cover())
+    activities = (calendar_activity(),) if kind == "lone" else (garage(), calendar_activity())
+    pose = header(*activities, ha=ha, clock=clock).pose(now, None)
+    assert pose.island is not None, "the calendar chip drew no island"
+    assert (pose.compact is not None) == (kind == "compact"), f"unexpected pair shape for {kind}"
+    return paint_header(Image.new("RGB", (FRAME, RESERVE), BACKDROP), pose)
+
+
+def calendar_key(state: str, kind: str, clock: bool = True) -> str:
+    return f"calendar-{kind}-{state}-9:14-{'clock' if clock else 'noclock'}"
+
+
+def calendar_pins() -> dict[str, int]:
+    """Digests of the calendar chip: the lone island and the compact, at each countdown state, with the clock on; the
+    lone island also with it off. Not part of single-pin.json."""
+    pins = {calendar_key(state, kind): zlib.crc32(calendar_frame(state, kind).tobytes())
+            for kind in CALENDAR_KINDS for state in CALENDAR_STATES}
+    pins[calendar_key("countdown", "lone", clock=False)] = zlib.crc32(
+        calendar_frame("countdown", "lone", clock=False).tobytes())
+    return pins
+
+
 def coarse_pair_digest() -> int:
     """The coarse rain as the primary island with a compact beside it."""
     now = TIMES["9:14"]
@@ -146,6 +182,10 @@ async def trace_pin(scenario, cost: str) -> list[int]:
 
 async def trace_pins() -> dict[str, list[int]]:
     return {f"{s.__name__}-{cost}": await trace_pin(s, cost) for s in TRACE_SCENARIOS for cost in PAINT_COSTS}
+
+
+def load_calendar() -> dict:
+    return json.loads(CALENDAR_PIN_PATH.read_text())
 
 
 def load_np() -> dict:
