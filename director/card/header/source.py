@@ -10,7 +10,8 @@ from typing import Any, Protocol
 
 from director.activities.board import ActivityBoard
 from director.activities.logos import NO_LOGOS, Logos
-from director.activities.model import ScoreTemplate
+from director.activities.calendar import countdown_step, next_change_in
+from director.activities.model import CalendarTemplate, ScoreTemplate
 from director.activities.rotation import CompactRotation
 from director.activities.select import Inactive, Selected
 from director.card.header.clock import Slot, clock_pose, clock_slot
@@ -93,6 +94,7 @@ class HeaderKey:
     logos: int = 0
     compact: Selected | None = None
     progress: tuple[int | None, ...] = ()  # a now playing bar's fill, quantised: it moves with time alone
+    countdown: tuple[int | None, ...] = ()  # a calendar chip's minutes (0 for Now): it counts down with time alone
 
 
 def _progress(*shown: Selected | None, now: datetime) -> tuple[int | None, ...]:
@@ -106,6 +108,12 @@ def _bar_due(*shown: Selected | None, now: datetime) -> float | None:
     dues = [next_step_in(s.entity.attributes, s.entity.state, now) for s in shown
             if s is not None and s.activity.template.type == "now_playing"]
     return max(BAR_REPAINT_S, min(d for d in dues if d is not None)) if any(d is not None for d in dues) else None
+
+
+def _countdown(*shown: Selected | None, now: datetime) -> tuple[int | None, ...]:
+    """What each calendar island among `shown` reads: minutes to the start, 0 for "Now"."""
+    return tuple(countdown_step(s.entity.attributes, now, s.activity.template.lead_min) for s in shown
+                 if s is not None and isinstance(s.activity.template, CalendarTemplate))
 
 
 def _scored(chosen: Selected | None) -> bool:
@@ -140,7 +148,8 @@ class ActivityHeader:
         compact = None if entry is None else Selected(entry.activity, entry.entity)
         primary = Selected(chosen.activity, chosen.entity, chosen.skipped)
         scored = _scored(primary) or _scored(compact)
-        return HeaderKey(primary, self._logos.version if scored else 0, compact, _progress(primary, compact, now=now))
+        return HeaderKey(primary, self._logos.version if scored else 0, compact, _progress(primary, compact, now=now),
+                         _countdown(primary, compact, now=now))
 
     def shown(self, key: object) -> object:
         if not isinstance(key, HeaderKey) or not isinstance(key.chosen, Selected):
@@ -152,15 +161,24 @@ class ActivityHeader:
         return self._board.add_listener(listener)
 
     def next_change(self, now: datetime) -> float | None:
+        dues = [self._calendar_due(now)]
         chosen = self._board.select(now, self._templates)
-        if not isinstance(chosen, Selected):
+        if isinstance(chosen, Selected):
+            candidates = tuple(e.activity.id for e in chosen.rest)
+            self._rotation.pick(candidates, self._board.order(), now)
+            key = self.key(now)
+            dues += [self._rotation.due(candidates, now),
+                     _bar_due(key.chosen if isinstance(key.chosen, Selected) else None, key.compact, now=now)]
+        return min((d for d in dues if d is not None), default=None)
+
+    def _calendar_due(self, now: datetime) -> float | None:
+        """Seconds until a calendar chip appears, turns its countdown over or hides: the earliest over every one,
+        shown or not (an unshown chip has no event to wake the header for)."""
+        if "calendar" not in self._templates:
             return None
-        candidates = tuple(e.activity.id for e in chosen.rest)
-        self._rotation.pick(candidates, self._board.order(), now)
-        rotation = self._rotation.due(candidates, now)
-        key = self.key(now)
-        bar = _bar_due(key.chosen if isinstance(key.chosen, Selected) else None, key.compact, now=now)
-        return rotation if bar is None else bar if rotation is None else min(rotation, bar)
+        dues = [next_change_in(entity.attributes, now, activity.template.lead_min)
+                for activity, entity in self._board.watched("calendar") if entity is not None]
+        return min((d for d in dues if d is not None), default=None)
 
     def pose(self, now: datetime, content: Any) -> HeaderPose:
         shown = self._clock and not isinstance(content, NpIdle)  # the idle face is the clock, at 322 px
