@@ -1049,3 +1049,48 @@ def test_an_expiring_rule_round_trips_and_subscribes_to_its_entity():
     assert to_dict(s)["rules"][0]["trigger"]["expires"] == expires
     assert check(to_file_dict(s), current=None).rules == s.rules
     assert "sensor.order_eta" in s.ha_entities()
+
+
+# ---- calendars --------------------------------------------------------------------------------
+
+
+def test_calendars_default_to_none_and_are_left_out_of_the_dicts():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    assert s.calendars == ()
+    for data in (to_dict(s), to_file_dict(s)):
+        assert "calendars" not in data
+
+
+def test_calendars_are_saved_and_survive_the_file_round_trip():
+    from director.settings import to_dict, to_file_dict
+
+    s = check(raw(calendars=["calendar.family", "calendar.work"]))
+    assert s.calendars == ("calendar.family", "calendar.work")
+    assert to_dict(s)["calendars"] == ["calendar.family", "calendar.work"]
+    assert check(to_file_dict(s), current=None).calendars == s.calendars
+
+
+def test_a_save_without_calendars_keeps_the_current_list_and_an_empty_list_clears_it():
+    cur = check(raw(calendars=["calendar.family"]))
+    assert check(raw(), current=cur).calendars == ("calendar.family",)
+    assert check(raw(calendars=[]), current=cur).calendars == ()
+    assert check(raw(), current=None).calendars == ()
+
+
+@pytest.mark.parametrize("entity", ["light.kitchen", "family", "calendar", "calendar."])
+def test_a_calendar_outside_the_calendar_domain_is_a_field_error(entity):
+    assert "calendars.0" in errors(raw(calendars=[entity]))
+
+
+def test_a_duplicate_calendar_is_a_field_error():
+    assert "calendars.1" in errors(raw(calendars=["calendar.family", "calendar.family"]))
+
+
+def test_more_than_the_maximum_calendars_is_a_field_error():
+    from director.settings import MAX_CALENDARS
+
+    assert check(raw(calendars=[f"calendar.c{i}" for i in range(MAX_CALENDARS)])).calendars
+    too_many = [f"calendar.c{i}" for i in range(MAX_CALENDARS + 1)]
+    assert errors(raw(calendars=too_many))["calendars"] == f"at most {MAX_CALENDARS} calendars"

@@ -52,6 +52,8 @@ MAX_RETRY_COUNT = 10
 MAX_SOURCES = 20
 MAX_RULES = 20
 MAX_ACTIVITIES = 10
+MAX_CALENDARS = 10
+CALENDAR_ENTITY = re.compile(r"calendar\.[a-z0-9_]+")
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
 URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
@@ -99,6 +101,7 @@ class EffectiveSettings:
     compact_rotate_s: int = DEFAULT_COMPACT_ROTATE_S  # the compact's rotation through the later activities
     location: LocationConfig | None = None  # the web override of the YAML location; None while unset
     weather: WeatherSettings = WeatherSettings()  # the rain provider and the Pirate Weather key
+    calendars: tuple[str, ...] = ()  # HA calendar entities the agenda and next-up chip read; empty keeps both off
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -241,6 +244,8 @@ class SettingsPatch(_Model):
     location: LocationPatch | None = None
     # Absent or null keeps the current weather settings.
     weather: WeatherPatch | None = None
+    # Absent or null keeps the current list; an empty list clears it.
+    calendars: tuple[StrictStr, ...] | None = None
 
 
 class _WindowV1(_Model):
@@ -314,6 +319,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
     weather_block = {} if weather.is_default else {"weather": {
         "provider": weather.provider, "key_set": weather.pirate_weather_key is not None,
         "key_hint": weather.key_hint}}
+    calendars = {"calendars": list(settings.calendars)} if settings.calendars else {}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -328,6 +334,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **compact,  # and at its default
         **location,  # and while unset
         **weather_block,  # and at its default
+        **calendars,  # and while empty
     }
 
 
@@ -644,6 +651,21 @@ def _check_activities(patch: SettingsPatch, current: EffectiveSettings | None,
                  for a, aid in zip(patch.activities, ids))
 
 
+def _check_calendars(patch: SettingsPatch, current: EffectiveSettings | None,
+                     errors: dict[str, str]) -> tuple[str, ...]:
+    if patch.calendars is None:
+        return () if current is None else current.calendars
+    if len(patch.calendars) > MAX_CALENDARS:
+        errors["calendars"] = f"at most {MAX_CALENDARS} calendars"
+        return ()
+    for i, entity in enumerate(patch.calendars):
+        if not CALENDAR_ENTITY.fullmatch(entity):
+            errors[f"calendars.{i}"] = "must be a calendar entity, like calendar.family"
+        elif entity in patch.calendars[:i]:
+            errors[f"calendars.{i}"] = "already listed"
+    return patch.calendars
+
+
 def validate(
     patch: SettingsPatch,
     cfg: Config,
@@ -680,6 +702,7 @@ def validate(
     compact_rotate_s = _check_compact_rotate(patch, current, errors)
     location = _check_location(patch, current, errors)
     weather = _check_weather(patch, current)
+    calendars = _check_calendars(patch, current, errors)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -702,6 +725,7 @@ def validate(
         compact_rotate_s=compact_rotate_s,
         location=location,
         weather=weather,
+        calendars=calendars,
     )
 
 
