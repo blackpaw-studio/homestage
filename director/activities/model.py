@@ -41,7 +41,10 @@ NWS_ALERTS = "nws.alerts"
 VIRTUAL_DOMAINS = frozenset({"nws", SPORTS_DOMAIN, NOW_PLAYING_DOMAIN})
 # The built-in rain nowcast. Home Assistant has real `weather.*` entities, so it is reserved by exact id, not domain.
 WEATHER_RAIN = "weather.rain"
-VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN})
+# Today's calendar events: reserved by exact id, because Home Assistant has no `agenda` domain to collide with but
+# the id is the one thing a rule or activity names.
+AGENDA_TODAY = "agenda.today"
+VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN, AGENDA_TODAY})
 Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
 SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
 _HOLD_ERROR = "an activity is active while the condition holds: hold_after_min, max_min and expires are not supported"
