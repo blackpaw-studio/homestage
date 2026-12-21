@@ -1094,3 +1094,11 @@ def test_more_than_the_maximum_calendars_is_a_field_error():
     assert check(raw(calendars=[f"calendar.c{i}" for i in range(MAX_CALENDARS)])).calendars
     too_many = [f"calendar.c{i}" for i in range(MAX_CALENDARS + 1)]
     assert errors(raw(calendars=too_many))["calendars"] == f"at most {MAX_CALENDARS} calendars"
+
+
+def test_ha_entities_track_the_listed_calendars_and_never_the_virtual_agenda():
+    trigger = {"type": "ha_state", "entity_id": "agenda.today", "match": {"above": 0}, "hold_after_min": 0,
+               "max_min": None}
+    s = check(raw(calendars=["calendar.family"], rules=[rule(None, name="Agenda", trigger=trigger)]))
+    assert "calendar.family" in s.ha_entities()
+    assert "agenda.today" not in s.ha_entities()  # served in-process: HA is never asked for it

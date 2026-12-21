@@ -113,7 +113,8 @@ class EffectiveSettings:
         """Entity ids the rules and cards reference (what the HA client subscribes to).
 
         Cards count whether or not they are playing, so the editor's preview has live data.
-        Virtual entities (nws, weather.rain) are served in-process, so HA is never asked for them.
+        The listed calendars count too, so the agenda poller can tell when one changes.
+        Virtual entities (nws, weather.rain, agenda.today) are served in-process, so HA is never asked for them.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, (HaStateTrigger, HaEventTrigger)))
         expiries = (r.trigger.expires.entity for r in self.rules
@@ -122,7 +123,7 @@ class EffectiveSettings:
         overlays = (e for s in self.sources if isinstance(s, StreamSource) and s.overlay is not None
                     for e in card_entities(s.overlay.card, with_image=False))
         activities = (e for a in self.activities for e in a.entities)
-        everything = (*rules, *expiries, *cards, *overlays, *activities, *self.ha_players())
+        everything = (*rules, *expiries, *cards, *overlays, *activities, *self.ha_players(), *self.calendars)
         return frozenset(e for e in everything if not is_virtual(e))
 
     def ha_players(self) -> frozenset[str]:

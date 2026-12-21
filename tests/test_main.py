@@ -619,6 +619,60 @@ async def test_saving_an_alert_activity_wakes_the_poller_and_the_board_then_show
     await services.close()
 
 
+# ---- the calendar agenda wiring ---------------------------------------------------------
+
+AGENDA_RULE = {"id": None, "name": "Agenda", "enabled": True, "source_id": "camera", "active_hours": None,
+               "trigger": {"type": "ha_state", "entity_id": "agenda.today", "match": {"above": 0},
+                           "hold_after_min": 0, "max_min": None}}
+
+
+async def _put_settings(client, **fields):
+    import json
+
+    current = await (await client.get("/api/settings")).json()
+    body = {"settings_version": current["settings_version"], "settings": {**current["settings"], **fields}}
+    return await client.put("/api/settings", data=json.dumps(body), headers={"Content-Type": "application/json"})
+
+
+async def test_saving_calendars_and_an_agenda_rule_starts_the_poller_and_serves_agenda_today(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+
+    from director.__main__ import build_services
+    from director.clock import SystemClock
+    from director.ha import EntityData
+    from tests.fakes import settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    calls = []
+
+    async def fetch(calendars, start, end):
+        calls.append(tuple(calendars))
+        return {"calendar.family": {"events": [{"summary": "Dentist", "start": start.isoformat(),
+                                                "end": end.isoformat()}]}}
+
+    from director.ha import NullHa
+
+    monkeypatch.setattr(NullHa, "entity",  # HA knows the calendar (the poller skips one it has never heard of)
+                        lambda _self, eid: EntityData("off", {}) if eid.startswith("calendar.") else None)
+    cfg = _cfg(tmp_path)
+    services = build_services(cfg, _boot(cfg), SystemClock(), None, "1", environ={}, agenda_fetch=fetch)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.agenda.run())
+    await settle()
+    assert calls == []  # nothing reads the agenda yet
+    assert (await _put_settings(client, calendars=["calendar.family"])).status == 200
+    await settle()
+    assert calls == []  # calendars alone do not want it
+    assert (await _put_settings(client, calendars=["calendar.family"], rules=[AGENDA_RULE])).status == 200
+    await settle()
+    assert calls == [("calendar.family",)]
+    assert services.agenda.entity("agenda.today").state == "1"
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
+
+
 # ---- the built-in sports scores wiring --------------------------------------------------
 
 KNICKS_ACTIVITY = {"id": None, "name": "Knicks", "enabled": True, "entity": "sports.nba_18",

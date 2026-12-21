@@ -236,6 +236,10 @@ class Runner:
         """A built-in weather source (NWS alerts, the rain nowcast) has new data: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
 
+    def agenda_changed(self) -> None:
+        """`agenda.today` changed (an event ended, a calendar fetch landed): re-evaluate now."""
+        self._queue.put_nowait(_Queued(None))
+
     def sports_changed(self) -> None:
         """A wanted team's built-in score changed, went stale or stopped lingering: re-evaluate now."""
         self._queue.put_nowait(_Queued(None))
