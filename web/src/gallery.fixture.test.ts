@@ -55,7 +55,7 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic delivery', topic: 'delivery', camera: false, base: BASE, inputs: DELIVERY_INPUTS },
   { name: 'topic progress', topic: 'progress', camera: false, base: BASE, inputs: PROGRESS_INPUTS },
   { name: 'topic agenda', topic: 'agenda', camera: false, base: CALENDARS, inputs: { ...INPUTS, start: '06:30', end: '10:00' } },
-  { name: 'topic agenda, rule goes after a pop-up', topic: 'agenda', camera: false, base: { ...CALENDARS, rules: [BELL_RULE, GOLDEN_RULE] }, inputs: INPUTS },
+  { name: 'topic agenda, rule goes after a pop-up', topic: 'agenda', camera: false, base: { ...CALENDARS, rules: [BELL_RULE, GOLDEN_RULE] }, inputs: { ...INPUTS, start: '07:00', end: '10:00' } },
   { name: 'topic next-up', topic: 'next-up', camera: false, base: CALENDARS, inputs: { ...INPUTS, lead_min: 45 } },
 ];
 const cases: readonly Case[] = [

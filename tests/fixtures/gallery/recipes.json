@@ -1083,7 +1083,7 @@
               "start": "07:00",
               "end": "09:00"
             },
-            "mode": "takeover"
+            "mode": "rotate"
           }
         ],
         "map_tiles": {
@@ -4229,7 +4229,7 @@
               "start": "06:30",
               "end": "10:00"
             },
-            "mode": "takeover"
+            "mode": "rotate"
           }
         ],
         "map_tiles": {
@@ -4306,7 +4306,7 @@
         },
         "source": "camera",
         "start": "07:00",
-        "end": "09:00",
+        "end": "10:00",
         "lead_min": 30,
         "entities": {
           "camera": {
@@ -4364,6 +4364,19 @@
             }
           },
           {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          },
+          {
             "id": null,
             "name": "Today’s agenda",
             "enabled": true,
@@ -4379,22 +4392,9 @@
             },
             "active_hours": {
               "start": "07:00",
-              "end": "09:00"
+              "end": "10:00"
             },
-            "mode": "takeover"
-          },
-          {
-            "id": "golden-hour",
-            "name": "Golden hour",
-            "enabled": true,
-            "source_id": "camera",
-            "active_hours": null,
-            "trigger": {
-              "type": "sun",
-              "event": "sunset",
-              "start_offset_min": -45,
-              "end_offset_min": 15
-            }
+            "mode": "rotate"
           }
         ],
         "map_tiles": {

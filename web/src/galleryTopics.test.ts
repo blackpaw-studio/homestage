@@ -3,7 +3,7 @@ import type { Activity, Rule, RulesSettings } from './api';
 import { MAX_ACTIVITIES } from './activitiesForm';
 import type { GalleryContext, GalleryInputs } from './gallery';
 import { BASE, CAMERA, DELIVERY_INPUTS, INPUTS, KITCHEN_SPEAKER, LIVING_ROOM, deepFreeze } from './galleryBase';
-import { TOPICS, buildTopic, orderEntityInputs, planTopic, topicApply, topicBlocked, topicLede, type Topic } from './galleryTopics';
+import { TOPICS, buildTopic, orderEntityInputs, topicInputs, planTopic, topicApply, topicBlocked, topicLede, type Topic } from './galleryTopics';
 
 const CTX: GalleryContext = { players: [LIVING_ROOM], haConnected: false };
 const frozen = <T>(v: T): T => deepFreeze(structuredClone(v));
@@ -306,5 +306,16 @@ describe('calendar topics', () => {
   it('are each added once', () => {
     expect(planTopic(built('agenda', WITH_CALENDAR), topic('agenda'), INPUTS, false, CTX).added).toBe(true);
     expect(planTopic(built('next-up', WITH_CALENDAR), topic('next-up'), INPUTS, false, CTX).added).toBe(true);
+  });
+});
+
+describe('topicInputs', () => {
+  it('starts the agenda on its own 07:00 to 10:00 window', () => {
+    expect(topicInputs(topic('agenda'), INPUTS)).toEqual({ ...INPUTS, start: '07:00', end: '10:00' });
+  });
+
+  it('leaves every other topic on the shared inputs, Mornings at 07:00 to 09:00', () => {
+    for (const t of TOPICS.filter((x) => x.id !== 'agenda')) expect(topicInputs(t, INPUTS)).toBe(INPUTS);
+    expect(INPUTS).toMatchObject({ start: '07:00', end: '09:00' });
   });
 });

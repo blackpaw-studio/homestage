@@ -520,17 +520,17 @@ describe('the agenda and next-up recipes', () => {
       const out = built('agenda-today', WITH_CALENDAR, { ...INPUTS, start: '06:30', end: '10:00' });
       expect(out.sources.slice(-1)[0]).toEqual({ id: null, name: 'Today’s agenda', kind: 'card', card: { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' } });
       expect(out.rules).toEqual([{
-        id: null, name: 'Today’s agenda', enabled: true, source_id: 'today-s-agenda', mode: 'takeover',
+        id: null, name: 'Today’s agenda', enabled: true, source_id: 'today-s-agenda', mode: 'rotate',
         active_hours: { start: '06:30', end: '10:00' },
         trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
       }]);
     });
 
-    it('goes after the camera pop-ups, before the other rules', () => {
+    it('goes at the end of the rules: it rotates in, so it outranks nothing', () => {
       const popUp = rule('Bell', { type: 'ha_event', entity_id: 'event.bell', event_types: null, show_for_s: 30 });
       const sun = rule('Sun', { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 });
       const out = built('agenda-today', { ...WITH_CALENDAR, rules: [popUp, sun] });
-      expect(out.rules.map((r) => r.name)).toEqual(['Bell', 'Today’s agenda', 'Sun']);
+      expect(out.rules.map((r) => r.name)).toEqual(['Bell', 'Sun', 'Today’s agenda']);
     });
 
     it('needs a calendar', () => {

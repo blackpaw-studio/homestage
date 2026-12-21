@@ -6,7 +6,7 @@ import { MAX_LEAD_MIN, MIN_LEAD_MIN, SPORTS_LEAGUES, type SportsLeague } from '.
 import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { applyPrefill, findSiblings, prefixOf, withoutPrefill } from '../galleryPrefill';
 import { ValueList } from './ValueList';
-import { buildTopic, planTopic, topicBlocked, topicLede, type Topic } from '../galleryTopics';
+import { buildTopic, planTopic, topicBlocked, topicInputs, topicLede, type Topic } from '../galleryTopics';
 import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
@@ -54,7 +54,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   }, []);
 
   const sources = settings.sources.flatMap((s) => (s.id === null ? [] : [{ id: s.id, name: s.name }]));
-  const base = initialInputs(settings, players.map((p) => p.key));
+  const base = topicInputs(topic, initialInputs(settings, players.map((p) => p.key)));
   const inputs: GalleryInputs = {
     ...base,
     ...choice,

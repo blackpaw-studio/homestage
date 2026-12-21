@@ -21,6 +21,8 @@ export interface Topic {
   readonly parts: readonly TopicPart[];
   /** The lede when only the part behind the switch is left; default: the rule-for-the-camera wording. */
   readonly lockedLede?: string;
+  /** Inputs this topic starts on instead of the shared ones (the agenda's morning window). */
+  readonly defaults?: Partial<GalleryInputs>;
 }
 
 export const TOPICS: readonly Topic[] = [
@@ -79,6 +81,7 @@ export const TOPICS: readonly Topic[] = [
     id: 'agenda', title: 'Today’s agenda', repeatable: false,
     blurb: 'What is left on your calendars today, on the HomeView between two times.',
     parts: [{ recipe: 'agenda-today' }],
+    defaults: { start: '07:00', end: '10:00' },
   },
   {
     id: 'next-up', title: 'Next up', repeatable: false,
@@ -86,6 +89,10 @@ export const TOPICS: readonly Topic[] = [
     parts: [{ recipe: 'next-up' }],
   },
 ];
+
+/** The inputs a topic's page starts on: the shared ones, with the topic's own defaults over them. */
+export const topicInputs = (topic: Topic, base: GalleryInputs): GalleryInputs =>
+  topic.defaults === undefined ? base : { ...base, ...topic.defaults };
 
 export interface TopicPlan {
   /** Everything the topic can create is already there. */

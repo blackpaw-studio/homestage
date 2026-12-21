@@ -399,8 +399,8 @@ export const RECIPES: readonly Recipe[] = [
     make: (s, i) => {
       const sourceId = predictNewId(AGENDA_NAME, sourceIds(s));
       const source: Source = { id: null, name: AGENDA_NAME, kind: 'card', card: AGENDA_CARD };
-      const rule = newRule(AGENDA_NAME, sourceId, AGENDA_TRIGGER, 'takeover', { start: i.start, end: i.end });
-      return insertAfterPopUps(append(s, 'sources', [source]), rule);
+      const rule = newRule(AGENDA_NAME, sourceId, AGENDA_TRIGGER, 'rotate', { start: i.start, end: i.end });
+      return append(append(s, 'sources', [source]), 'rules', [rule]);
     },
   }),
   recipe({
