@@ -27,10 +27,10 @@ const npRule = (device_id: string): Rule => ({
   trigger: { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null },
 });
 
-describe('the ten topics', () => {
-  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell, Someone at the camera, Delivery and Progress, in that order', () => {
+describe('the twelve topics', () => {
+  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell, Someone at the camera, Delivery, Progress, Today’s agenda and Next up, in that order', () => {
     expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings', 'Doorbell',
-      'Someone at the camera', 'Delivery', 'Progress']);
+      'Someone at the camera', 'Delivery', 'Progress', 'Today’s agenda', 'Next up']);
   });
 });
 
@@ -273,5 +273,38 @@ describe('the lede', () => {
   it('keeps the camera wording for the other topics whose rule is left', () => {
     const plan = planTopic({ ...BASE, activities: [rainCard] }, topic('rain'), INPUTS, false, CTX);
     expect(topicLede(topic('rain'), plan)).toBe('Rain is already on the header. Add a rule to play the camera when it’s needed.');
+  });
+});
+
+describe('calendar topics', () => {
+  const WITH_CALENDAR: RulesSettings = { ...BASE, calendars: ['calendar.family'] };
+
+  it.each([
+    ['agenda', ['calendar', 'window']],
+    ['next-up', ['calendar', 'lead']],
+  ])('%s asks for what it needs: the calendar check, then its own picker', (id, kinds) => {
+    expect(planTopic(WITH_CALENDAR, topic(id), INPUTS, false, CTX).inputs).toEqual(kinds);
+  });
+
+  it.each([['agenda'], ['next-up']])('%s is blocked until a calendar is added, with or without Home Assistant', (id) => {
+    for (const ctx of [CTX, { ...CTX, haConnected: true }]) {
+      expect(topicBlocked(BASE, planTopic(BASE, topic(id), INPUTS, false, ctx), ctx)).toBe('Add a calendar first: the agenda reads your calendars (Settings).');
+      expect(topicBlocked(WITH_CALENDAR, planTopic(WITH_CALENDAR, topic(id), INPUTS, false, ctx), ctx)).toBeNull();
+    }
+  });
+
+  it('agenda builds its card and rule in one result', () => {
+    const out = built('agenda', WITH_CALENDAR);
+    expect(out.sources.map((x) => x.kind)).toEqual(['stream', 'card']);
+    expect(out.rules.map((r) => r.trigger.type)).toEqual(['ha_state']);
+  });
+
+  it('next-up builds its activity', () => {
+    expect(built('next-up', WITH_CALENDAR).activities?.map((a) => a.template.type)).toEqual(['calendar']);
+  });
+
+  it('are each added once', () => {
+    expect(planTopic(built('agenda', WITH_CALENDAR), topic('agenda'), INPUTS, false, CTX).added).toBe(true);
+    expect(planTopic(built('next-up', WITH_CALENDAR), topic('next-up'), INPUTS, false, CTX).added).toBe(true);
   });
 });

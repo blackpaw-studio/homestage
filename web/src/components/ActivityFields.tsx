@@ -2,7 +2,7 @@
 // Each part takes its slice of the draft and reports a new one; errors are activity-relative paths ("template.title").
 import type { Activity, ActivitySymbol, AlertSeverity, ActivityTemplate, Api, HaEntity, HaStateTrigger } from '../api';
 import {
-  ALERT_SEVERITIES, SPORTS_LEAGUES, TEXT_SYMBOLS, emptyCondition, isBuiltInRain, isBuiltInScore, parseSportsEntity, setRainSource,
+  ALERT_SEVERITIES, MAX_LEAD_MIN, MIN_LEAD_MIN, SPORTS_LEAGUES, TEXT_SYMBOLS, emptyCondition, isBuiltInRain, isBuiltInScore, parseSportsEntity, setRainSource,
   setScoreSource, sportsEntity, subtitleAttribute,
 } from '../activitiesForm';
 import type { FieldErrors } from '../formRules';
@@ -116,6 +116,21 @@ export function TemplateFields({ id, template, builtIn = false, errors, onChange
       </li>
     );
   }
+  if (template.type === 'calendar') {
+    return (
+      <li>
+        <label class="k" for={`${id}-lead_min`}>Show it</label>
+        <span>
+          <input id={`${id}-lead_min`} type="number" inputMode="numeric" min={MIN_LEAD_MIN} max={MAX_LEAD_MIN}
+            value={Number.isFinite(template.lead_min) ? template.lead_min : ''} aria-invalid={has(errors, 'template.lead_min')}
+            onInput={(e) => {
+              const raw = e.currentTarget.value;
+              onChange({ ...template, lead_min: raw.trim() === '' ? Number.NaN : Number(raw) });
+            }} /> min before it starts
+        </span>
+      </li>
+    );
+  }
   if (template.type === 'now_playing') return null; // the artwork, title and progress need no options
   if (template.type === 'score') {
     return field('note_attribute', 'Note attribute', template.note_attribute ?? '', (v) => onChange({ ...template, note_attribute: v }), 'optional, e.g. power_play');
@@ -170,6 +185,7 @@ const DEFAULTS: Readonly<Record<Activity['template']['type'], string>> = {
   score: 'Active while the game is in progress. A built-in game also shows its final score for 30 minutes.',
   alert: 'Active while an alert at or above the minimum is in effect.',
   now_playing: 'Active while the player plays or is paused.',
+  calendar: 'Active from the lead time before your next timed event until five minutes after it starts.',
 };
 
 /** The default condition, or a custom one on any entity (matched by state only: no hold, no time limit). */

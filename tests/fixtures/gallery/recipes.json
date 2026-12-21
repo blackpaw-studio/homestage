@@ -50,6 +50,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -143,6 +144,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -238,6 +240,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -321,6 +324,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -404,6 +408,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -487,6 +492,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -581,6 +587,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -663,6 +670,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -749,6 +757,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -834,6 +843,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -925,6 +935,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -975,6 +986,207 @@
       }
     },
     {
+      "name": "agenda-today",
+      "recipe": "agenda-today",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "enabled": true,
+            "source_id": "today-s-agenda",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            },
+            "active_hours": {
+              "start": "07:00",
+              "end": "09:00"
+            },
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      }
+    },
+    {
+      "name": "next-up",
+      "recipe": "next-up",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ],
+        "activities": [
+          {
+            "id": null,
+            "name": "Next up",
+            "enabled": true,
+            "entity": "agenda.today",
+            "template": {
+              "type": "calendar",
+              "lead_min": 30
+            },
+            "active_when": null
+          }
+        ]
+      }
+    },
+    {
       "name": "delivery-card",
       "recipe": "delivery-card",
       "base": {
@@ -1008,6 +1220,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.food_order_status",
@@ -1167,6 +1380,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.printer_print_status",
@@ -1325,6 +1539,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.food_order_status",
@@ -1460,6 +1675,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "eta": {
             "entity_id": "sensor.food_eta",
@@ -1623,6 +1839,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.food_order_status",
@@ -1808,6 +2025,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.printer_print_status",
@@ -1931,6 +2149,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2033,6 +2252,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2127,6 +2347,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2209,6 +2430,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2293,6 +2515,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2377,6 +2600,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2474,6 +2698,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2587,6 +2812,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2695,6 +2921,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2798,6 +3025,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -2905,6 +3133,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3012,6 +3241,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3104,6 +3334,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3212,6 +3443,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3326,6 +3558,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3419,6 +3652,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3513,6 +3747,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "camera": {
             "entity_id": "camera.front_door",
@@ -3609,6 +3844,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.food_order_status",
@@ -3769,6 +4005,7 @@
         "source": "camera",
         "start": "07:00",
         "end": "09:00",
+        "lead_min": 30,
         "entities": {
           "status": {
             "entity_id": "sensor.printer_print_status",
@@ -3891,6 +4128,374 @@
           "attribution": "Example"
         },
         "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic agenda",
+      "topic": "agenda",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "06:30",
+        "end": "10:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "enabled": true,
+            "source_id": "today-s-agenda",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            },
+            "active_hours": {
+              "start": "06:30",
+              "end": "10:00"
+            },
+            "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      }
+    },
+    {
+      "name": "topic agenda, rule goes after a pop-up",
+      "topic": "agenda",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [
+          {
+            "id": "front-door-doorbell",
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            }
+          },
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": "front-door-doorbell",
+            "name": "Front door doorbell",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "ha_event",
+              "entity_id": "event.front_door_doorbell",
+              "event_types": null,
+              "show_for_s": 30
+            }
+          },
+          {
+            "id": null,
+            "name": "Today’s agenda",
+            "enabled": true,
+            "source_id": "today-s-agenda",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            },
+            "active_hours": {
+              "start": "07:00",
+              "end": "09:00"
+            },
+            "mode": "takeover"
+          },
+          {
+            "id": "golden-hour",
+            "name": "Golden hour",
+            "enabled": true,
+            "source_id": "camera",
+            "active_hours": null,
+            "trigger": {
+              "type": "sun",
+              "event": "sunset",
+              "start_offset_min": -45,
+              "end_offset_min": 15
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      }
+    },
+    {
+      "name": "topic next-up",
+      "topic": "next-up",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ]
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 45,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us",
+        "calendars": [
+          "calendar.family"
+        ],
+        "activities": [
+          {
+            "id": null,
+            "name": "Next up",
+            "enabled": true,
+            "entity": "agenda.today",
+            "template": {
+              "type": "calendar",
+              "lead_min": 45
+            },
+            "active_when": null
+          }
+        ]
       }
     }
   ]

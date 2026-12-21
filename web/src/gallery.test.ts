@@ -510,3 +510,78 @@ describe('helpers', () => {
     expect(defaultSource({ ...BASE, sources: [] })).toBeNull();
   });
 });
+
+describe('the agenda and next-up recipes', () => {
+  const WITH_CALENDAR: RulesSettings = { ...BASE, calendars: ['calendar.family'] };
+  const NO_CALENDAR = 'Add a calendar first: the agenda reads your calendars (Settings).';
+
+  describe('Today’s agenda', () => {
+    it('adds an agenda card and a rule that plays it inside the window while events remain', () => {
+      const out = built('agenda-today', WITH_CALENDAR, { ...INPUTS, start: '06:30', end: '10:00' });
+      expect(out.sources.slice(-1)[0]).toEqual({ id: null, name: 'Today’s agenda', kind: 'card', card: { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' } });
+      expect(out.rules).toEqual([{
+        id: null, name: 'Today’s agenda', enabled: true, source_id: 'today-s-agenda', mode: 'takeover',
+        active_hours: { start: '06:30', end: '10:00' },
+        trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+      }]);
+    });
+
+    it('goes after the camera pop-ups, before the other rules', () => {
+      const popUp = rule('Bell', { type: 'ha_event', entity_id: 'event.bell', event_types: null, show_for_s: 30 });
+      const sun = rule('Sun', { type: 'sun', event: 'sunset', start_offset_min: -45, end_offset_min: 15 });
+      const out = built('agenda-today', { ...WITH_CALENDAR, rules: [popUp, sun] });
+      expect(out.rules.map((r) => r.name)).toEqual(['Bell', 'Today’s agenda', 'Sun']);
+    });
+
+    it('needs a calendar', () => {
+      expect(blockedReason(BASE, recipe('agenda-today'), ATV_CTX)).toBe(NO_CALENDAR);
+      expect(blockedReason({ ...BASE, calendars: [] }, recipe('agenda-today'), ATV_CTX)).toBe(NO_CALENDAR);
+      expect(blockedReason(WITH_CALENDAR, recipe('agenda-today'), ATV_CTX)).toBeNull();
+      expect(recipe('agenda-today').build(BASE, INPUTS)).toEqual({ blocked: NO_CALENDAR });
+    });
+
+    it('needs a start and an end that differ, like any window', () => {
+      expect(recipe('agenda-today').build(WITH_CALENDAR, { ...INPUTS, start: '09:00', end: '09:00' })).toEqual({ blocked: 'Start and end must differ.' });
+      expect(recipe('agenda-today').build(WITH_CALENDAR, { ...INPUTS, start: '', end: '09:00' })).toEqual({ blocked: 'Pick a start and end time.' });
+    });
+
+    it('is added once: a rule on the agenda is already there', () => {
+      const once = built('agenda-today', WITH_CALENDAR);
+      expect(recipe('agenda-today').added(once)).toBe(true);
+      expect(recipe('agenda-today').added(WITH_CALENDAR)).toBe(false);
+      expect(recipe('agenda-today').build(once, INPUTS)).toEqual({ blocked: 'Today’s agenda is already added.' });
+    });
+
+    it('needs room for a source and a rule', () => {
+      expect(blockedReason({ ...withRules(MAX_RULES), calendars: ['calendar.family'] }, recipe('agenda-today'), ATV_CTX)).toBe('Rules are full (20). Remove one to add this.');
+    });
+  });
+
+  describe('Next up', () => {
+    it('adds the calendar activity with the picked lead', () => {
+      const out = built('next-up', WITH_CALENDAR, { ...INPUTS, lead_min: 45 });
+      expect(out.activities).toEqual([{
+        id: null, name: 'Next up', enabled: true, entity: 'agenda.today', template: { type: 'calendar', lead_min: 45 }, active_when: null,
+      }]);
+    });
+
+    it.each([4, 121, 7.5, Number.NaN])('refuses a lead of %s minutes', (lead_min) => {
+      expect(recipe('next-up').build(WITH_CALENDAR, { ...INPUTS, lead_min })).toEqual({ blocked: 'Pick a lead time from 5 to 120 minutes.' });
+    });
+
+    it.each([5, 120])('takes a lead of %i minutes', (lead_min) => {
+      expect(recipe('next-up').build(WITH_CALENDAR, { ...INPUTS, lead_min })).toHaveProperty('settings');
+    });
+
+    it('needs a calendar and room for an activity', () => {
+      expect(blockedReason(BASE, recipe('next-up'), ATV_CTX)).toBe(NO_CALENDAR);
+      expect(blockedReason({ ...withActivities(MAX_ACTIVITIES), calendars: ['calendar.family'] }, recipe('next-up'), ATV_CTX)).toBe('Activities are full (10). Remove one to add this.');
+    });
+
+    it('is added once', () => {
+      const once = built('next-up', WITH_CALENDAR);
+      expect(recipe('next-up').added(once)).toBe(true);
+      expect(recipe('next-up').done(once, INPUTS, ATV_CTX)).toBe(true);
+    });
+  });
+});

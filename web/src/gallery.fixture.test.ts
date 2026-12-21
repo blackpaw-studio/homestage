@@ -13,6 +13,9 @@ import { MAX_SOURCES } from './sourceForm';
 
 const FIXTURE = new URL('../../tests/fixtures/gallery/recipes.json', import.meta.url);
 const APPLE_TV_IDS = ['living-room', 'bedroom'];
+/** The recipes that read the saved calendars need one. */
+const CALENDARS: RulesSettings = { ...BASE, calendars: ['calendar.family'] };
+const baseFor = (recipe: string): RulesSettings => (recipe === 'agenda-today' || recipe === 'next-up' ? CALENDARS : BASE);
 const TAKEN: RulesSettings = { ...BASE, sources: [...BASE.sources, NOW_PLAYING_SOURCE] };
 
 const CTX: GalleryContext = { players: [{ device_id: 'living-room' }, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
@@ -51,9 +54,12 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic someone-at-camera', topic: 'someone-at-camera', camera: false, base: BASE, inputs: INPUTS },
   { name: 'topic delivery', topic: 'delivery', camera: false, base: BASE, inputs: DELIVERY_INPUTS },
   { name: 'topic progress', topic: 'progress', camera: false, base: BASE, inputs: PROGRESS_INPUTS },
+  { name: 'topic agenda', topic: 'agenda', camera: false, base: CALENDARS, inputs: { ...INPUTS, start: '06:30', end: '10:00' } },
+  { name: 'topic agenda, rule goes after a pop-up', topic: 'agenda', camera: false, base: { ...CALENDARS, rules: [BELL_RULE, GOLDEN_RULE] }, inputs: INPUTS },
+  { name: 'topic next-up', topic: 'next-up', camera: false, base: CALENDARS, inputs: { ...INPUTS, lead_min: 45 } },
 ];
 const cases: readonly Case[] = [
-  ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: BASE, inputs: FULL_INPUTS[r.id] ?? INPUTS })),
+  ...RECIPES.map((r) => ({ name: r.id, recipe: r.id, base: baseFor(r.id), inputs: FULL_INPUTS[r.id] ?? INPUTS })),
   { name: 'delivery-card, minimal', recipe: 'delivery-card', base: BASE, inputs: only(DELIVERY_INPUTS, 'status', 'eta') },
   { name: 'delivery-card, options and chosen states', recipe: 'delivery-card', base: BASE,
     inputs: { ...only(DELIVERY_INPUTS, 'status', 'eta'), entities: { ...only(DELIVERY_INPUTS, 'eta').entities, status: FOOD_ORDER_WITH_OPTIONS },

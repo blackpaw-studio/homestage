@@ -147,7 +147,7 @@ export interface CardField {
 
 export interface CardMap { readonly tracker_entity: string }
 
-export type CardLayout = 'info' | 'delivery' | 'progress';
+export type CardLayout = 'info' | 'delivery' | 'progress' | 'agenda';
 export type DeliveryPhase = 'preparing' | 'picking_up' | 'on_the_way' | 'nearby' | 'at_door';
 export type DeliveryRole = 'status' | 'eta' | 'origin' | 'pin';
 
@@ -269,7 +269,9 @@ export type ActivityTemplate =
   /** NWS alerts for the home location; the entity is always `nws.alerts`. */
   | { readonly type: 'alert'; readonly min_severity: AlertSeverity }
   /** What a built-in player (an Apple TV or an HA media player) is playing; the entity is `now_playing.atv_<id>` or `now_playing.ha_<player>`. */
-  | { readonly type: 'now_playing' };
+  | { readonly type: 'now_playing' }
+  /** The next timed calendar event, `lead_min` (5 to 120) minutes ahead; the entity is always `agenda.today`. */
+  | { readonly type: 'calendar'; readonly lead_min: number };
 
 export type ActivityTemplateType = ActivityTemplate['type'];
 
@@ -335,6 +337,8 @@ export interface RulesSettings {
   readonly location?: Location | null;
   /** The rain provider and key. The server omits it at the default (automatic, no key); absent keeps it on a save. */
   readonly weather?: WeatherSettings;
+  /** The calendar entities the agenda and the next-up chip read, at most 10. The server omits the list while it is empty. */
+  readonly calendars?: readonly string[];
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */

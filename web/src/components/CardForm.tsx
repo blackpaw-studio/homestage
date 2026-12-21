@@ -55,6 +55,7 @@ const PROGRESS_ROWS: readonly { role: ProgressRole; label: string; none: string 
 const LAYOUT_FOOT: Readonly<Record<CardLayout, string>> = {
   info: 'Info shows the fields, largest first.',
   delivery: 'Delivery follows the order through its phases: the countdown, the map, then the PIN at the door.',
+  agenda: 'Agenda lists what is left on your calendars today, the next event first. Pick the calendars in Settings.',
   progress: 'Progress is for a timer: when it ends, a bar for how far along it is and the time left. A washer, an oven, a print job.',
 };
 
@@ -89,6 +90,7 @@ export function CardForm(props: CardFormProps) {
               <option value="info">Info</option>
               <option value="delivery">Delivery</option>
               <option value="progress">Progress</option>
+              <option value="agenda">Agenda</option>
             </select>
           </li>}
         </ul>
@@ -96,7 +98,7 @@ export function CardForm(props: CardFormProps) {
           : <GroupFoot>{props.panel ? PANEL_FOOT : LAYOUT_FOOT[layout]}</GroupFoot>}
       </section>
 
-      <CardFields {...props} />
+      {layout === 'agenda' ? null : <CardFields {...props} />}
 
       {delivery ? (
         <section class="group" aria-labelledby="g-roles">

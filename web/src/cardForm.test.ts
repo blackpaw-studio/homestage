@@ -434,3 +434,31 @@ describe('toCardPayload, one block per layout', () => {
     expect(toCardPayload(DELIVERY)).toEqual({ ...DELIVERY, title: DELIVERY.title });
   });
 });
+
+describe('an agenda card', () => {
+  const FULL: Card = { ...CARD, highlight_field: 0, image_entity: 'camera.porch', map: { tracker_entity: 'device_tracker.car' } };
+
+  it('keeps the draft’s fields while the layout is Agenda, so switching back restores them', () => {
+    expect(setLayout(setLayout(FULL, 'agenda'), 'info')).toEqual({ ...FULL, layout: 'info' });
+  });
+
+  it('checks the title and nothing it does not show', () => {
+    const blank = { ...setLayout(FULL, 'agenda'), fields: [emptyField()], highlight_field: 0, image_entity: 'nope' };
+    expect(validateCard({ ...blank, title: '  ' })).toEqual({ 'card.title': 'Give the card a title.' });
+    expect(validateCard({ ...blank, title: 'Up Next' })).toEqual({});
+  });
+
+  it('is sent as its layout and a title alone', () => {
+    expect(toCardPayload({ ...setLayout(FULL, 'agenda'), title: ' Up Next ' })).toEqual({
+      title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda',
+    });
+  });
+
+  it('is listed as an agenda, not as a card of fields', () => {
+    expect(cardSummary(setLayout(FULL, 'agenda'))).toBe('Agenda');
+  });
+
+  it('reads no entities of its own', () => {
+    expect(cardEntityIds(setLayout(FULL, 'agenda'))).toEqual([]);
+  });
+});

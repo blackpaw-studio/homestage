@@ -13,7 +13,7 @@ import { Icon, Notice } from './ui';
 type IconName = keyof typeof Icon;
 const TOPIC_ICON: Readonly<Record<string, IconName>> = {
   'my-team': 'ball', rain: 'cloudRain', alerts: 'alert', 'now-playing': 'nowPlaying', 'golden-hour': 'sun', mornings: 'calendar',
-  doorbell: 'doorbell', 'someone-at-camera': 'video',
+  doorbell: 'doorbell', 'someone-at-camera': 'video', agenda: 'calendar', 'next-up': 'calendar',
 };
 const MEDIA_PLAYER_DOMAIN = 'media_player';
 const GRID_TITLE = 'Add from gallery';

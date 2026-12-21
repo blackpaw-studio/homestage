@@ -17,6 +17,14 @@ export const TEXT_SYMBOLS: readonly ActivitySymbol[] = ['bell', 'garage', 'cloud
 export const NWS_ALERTS = 'nws.alerts';
 /** The virtual entity the built-in rain poller serves (Open-Meteo or Pirate Weather): no Home Assistant entity needed. */
 export const WEATHER_RAIN = 'weather.rain';
+/** The virtual entity the agenda poller serves (today's events from the saved calendars): a calendar activity always reads it. */
+export const AGENDA_TODAY = 'agenda.today';
+/** The next-up chip's lead: whole minutes before the event it appears (director/activities/model.py). */
+export const MIN_LEAD_MIN = 5;
+export const MAX_LEAD_MIN = 120;
+export const DEFAULT_LEAD_MIN = 30;
+/** The most calendars the settings take (director/settings.py MAX_CALENDARS). */
+export const MAX_CALENDARS = 10;
 /** The leagues the built-in scores cover, in the order the League dropdown lists them (director/sports/ids.py). */
 export const SPORTS_LEAGUES = [
   { id: 'nba', label: 'NBA' }, { id: 'nfl', label: 'NFL' }, { id: 'mlb', label: 'MLB' }, { id: 'nhl', label: 'NHL' }, { id: 'wnba', label: 'WNBA' },
@@ -29,6 +37,7 @@ export const TEMPLATE_LABELS: Readonly<Record<ActivityTemplateType, string>> = {
   score: 'Live score',
   alert: 'Weather alerts',
   now_playing: 'Now playing',
+  calendar: 'Next up',
 };
 
 const SPORTS_PREFIX = 'sports.';
@@ -45,6 +54,7 @@ export const DEFAULT_TEMPLATES: Readonly<Record<ActivityTemplateType, ActivityTe
   score: { type: 'score', note_attribute: null },
   alert: { type: 'alert', min_severity: 'Moderate' },
   now_playing: { type: 'now_playing' },
+  calendar: { type: 'calendar', lead_min: DEFAULT_LEAD_MIN },
 };
 
 /** A condition to start from when "Active when" moves from the template's default to a custom one. */
@@ -104,8 +114,8 @@ export const setTemplateType = (activity: Activity, type: ActivityTemplateType):
   // The alert type, now playing, built-in rain and built-in scores own their entity; leaving them must not carry
   // `nws.alerts`, `now_playing.*`, `weather.rain` or a `sports.*` id into a template that would read it as HA's, and
   // arriving at now playing must not carry an HA entity into one that reads a player.
-  const owned = activity.template.type === 'alert' || isBuiltInNowPlaying(activity) || isBuiltInRain(activity) || isBuiltInScore(activity);
-  const entity = type === 'alert' ? NWS_ALERTS : type === 'now_playing' || owned ? '' : activity.entity;
+  const owned = activity.template.type === 'alert' || activity.template.type === 'calendar' || isBuiltInNowPlaying(activity) || isBuiltInRain(activity) || isBuiltInScore(activity);
+  const entity = type === 'alert' ? NWS_ALERTS : type === 'calendar' ? AGENDA_TODAY : type === 'now_playing' || owned ? '' : activity.entity;
   return { ...activity, entity, template: DEFAULT_TEMPLATES[type] };
 };
 
@@ -133,6 +143,10 @@ function templateErrors(t: ActivityTemplate): Errors {
   const attribute = 'Use lowercase letters, digits and underscores.';
   if (t.type === 'rain') return ATTRIBUTE.test(t.attribute) ? {} : { 'template.attribute': attribute };
   if (t.type === 'alert' || t.type === 'now_playing') return {};
+  if (t.type === 'calendar') {
+    return Number.isInteger(t.lead_min) && t.lead_min >= MIN_LEAD_MIN && t.lead_min <= MAX_LEAD_MIN
+      ? {} : { 'template.lead_min': `Use ${MIN_LEAD_MIN} to ${MAX_LEAD_MIN} minutes.` };
+  }
   if (t.type === 'score') {
     return t.note_attribute === null || t.note_attribute.trim() === '' || ATTRIBUTE.test(t.note_attribute)
       ? {} : { 'template.note_attribute': attribute };
@@ -163,6 +177,8 @@ export function validateActivity(activity: Activity): FieldErrors {
   if (name) errors.name = name;
   if (activity.template.type === 'alert') {
     if (activity.entity !== NWS_ALERTS) errors.entity = 'Weather alerts read the National Weather Service.';
+  } else if (activity.template.type === 'calendar') {
+    if (activity.entity !== AGENDA_TODAY) errors.entity = 'The next-up chip reads your calendars.';
   } else if (activity.template.type === 'now_playing') {
     if (!NOW_PLAYING_ENTITY.test(activity.entity.trim())) errors.entity = 'Pick a player.';
   } else if (isBuiltInScore(activity)) {

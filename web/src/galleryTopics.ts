@@ -75,6 +75,16 @@ export const TOPICS: readonly Topic[] = [
     blurb: 'Show a 3D print or an appliance’s progress while it runs.',
     parts: [{ recipe: 'progress-card' }],
   },
+  {
+    id: 'agenda', title: 'Today’s agenda', repeatable: false,
+    blurb: 'What is left on your calendars today, on the HomeView between two times.',
+    parts: [{ recipe: 'agenda-today' }],
+  },
+  {
+    id: 'next-up', title: 'Next up', repeatable: false,
+    blurb: 'A chip beside the clock counting down to your next event.',
+    parts: [{ recipe: 'next-up' }],
+  },
 ];
 
 export interface TopicPlan {
@@ -90,7 +100,7 @@ export interface TopicPlan {
   readonly entityInputs: readonly EntityInput[];
 }
 
-const INPUT_KINDS = ['team', 'player', 'source', 'window', 'entity'] as const;
+const INPUT_KINDS = ['team', 'player', 'source', 'calendar', 'window', 'lead', 'entity'] as const;
 
 /** Required pickers first, then the optional ones, each group in declared order. */
 export const orderEntityInputs = (inputs: readonly EntityInput[]): readonly EntityInput[] =>
