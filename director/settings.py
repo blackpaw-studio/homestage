@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError, field_validator
 
 from director.activities.model import (
-    TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
+    AGENDA_TODAY, TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
 )
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
@@ -145,6 +145,8 @@ class EffectiveSettings:
 def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
     """Every entity a card reads: its fields, its image and its map tracker. An overlay card's image is
     ignored (the video is its picture), so it is left out with `with_image=False`."""
+    if card.layout == "agenda":
+        return (AGENDA_TODAY,)  # it reads the day, whatever fields, picture or map the card also carries
     image = (card.image_entity,) if card.image_entity and with_image else ()
     tracker = (card.map.tracker_entity,) if card.map else ()
     return (*(f.entity_id for f in card.fields), *image, *tracker)

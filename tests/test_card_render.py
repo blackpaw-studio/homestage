@@ -350,3 +350,28 @@ def test_an_image_crop_does_nothing_while_there_is_no_picture():
 
     cropped = _photo_card("camera.printer", image_crop=CropPatch(x=0, y=0, size=100))
     assert _with_picture(cropped, None).tobytes() == _with_picture(_photo_card(None), None).tobytes()
+
+
+# ---- the agenda layout -----------------------------------------------------------------------------
+
+
+def test_an_agenda_card_renders_without_a_home_assistant_connection():
+    from dataclasses import replace
+
+    from tests.card_scenes import ent, render_scene
+
+    scene = SCENES["agenda-day"]
+    down = replace(scene, ha=replace(scene.ha, connected=False))
+    assert render_scene(down).content.hero is None  # the in-process day is not what HA's link is about
+    live = render_scene(scene).content
+    assert live.hero.title == "Standup"
+
+
+def test_an_agenda_card_with_no_day_yet_is_the_date_alone():
+    from dataclasses import replace
+
+    from tests.card_scenes import FakeHaView, render_scene
+
+    blank = replace(SCENES["agenda-day"], ha=FakeHaView(entities={}))
+    content = render_scene(blank).content
+    assert content.date == "Monday, December 21" and content.hero is None and content.rows == ()

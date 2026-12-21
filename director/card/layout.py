@@ -469,3 +469,19 @@ def ellipsize(s: str, size: float, weight: int, w: float, measure: Measure) -> s
     while n > 1 and measure(s[:n].rstrip() + ELLIPSIS, size, weight) > w:
         n -= 1
     return s[:n].rstrip() + ELLIPSIS
+
+
+def wrap_lines(s: str, size: float, weight: int, w: float, measure: Measure, max_lines: int) -> list[str]:
+    """Greedy word wrap into at most `max_lines` lines inside `w`; what doesn't fit ends the last line with '…'."""
+    words = s.split()
+    lines: list[str] = []
+    i = 0
+    while i < len(words) and len(lines) < max_lines - 1:
+        j = i + 1
+        while j < len(words) and measure(" ".join(words[i:j + 1]), size, weight) <= w:
+            j += 1
+        lines.append(" ".join(words[i:j]))
+        i = j
+    if i < len(words):
+        lines.append(" ".join(words[i:]))
+    return [ellipsize(line, size, weight, w, measure) for line in lines] or [""]

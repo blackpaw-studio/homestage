@@ -22,7 +22,7 @@ from aiohttp import web
 from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
 from director.activities.model import AGENDA_TODAY, NWS_ALERTS, WEATHER_RAIN
-from director.activities.router import EntityRouter
+from director.activities.router import EntityRouter, RoutedHa
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
@@ -317,7 +317,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                                      NO_NOW_PLAYING_ISLAND),
         preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
         icons=icons)
-    return CardKit(renderer=renderer, ha=ha, images=images, camera=camera, tiles=tiles,
+    return CardKit(renderer=renderer, ha=RoutedHa(ha, virtual or {}), images=images, camera=camera, tiles=tiles,
                    panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
                    new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,

@@ -452,7 +452,7 @@ class Card(_Model):
     # None: the centred cover crop.
     image_crop: CropPatch | None = None
     map: CardMap | None = None
-    layout: Literal["info", "delivery", "progress"] = "info"
+    layout: Literal["info", "delivery", "progress", "agenda"] = "info"
     delivery: DeliveryCard | None = None
     progress: ProgressRoles | None = None
 

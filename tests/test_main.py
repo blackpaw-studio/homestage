@@ -257,7 +257,8 @@ async def test_cards_are_wired_with_tiles_under_the_state_dir_and_the_yaml_key_e
                map_tiles={"key_env": "TILE_KEY"})
     services = _build(cfg, environ={"HA_TOKEN": "SENTINEL-TOKEN", "TILE_KEY": "SENTINEL-TILE-KEY"})
     kit = services.card_kit
-    assert kit.images is not None and kit.camera is not None and kit.ha is services.ha
+    assert kit.images is not None and kit.camera is not None
+    assert kit.ha.connected is services.ha.connected and kit.ha.home == services.ha.home  # the routed view over HA
     assert kit.key_env == "TILE_KEY" and kit.api_key() == "SENTINEL-TILE-KEY"
     assert kit.tiles._root == tmp_path / "data" / "tiles"
     assert _show_remuxer(services)._card_feeds == kit.feed
