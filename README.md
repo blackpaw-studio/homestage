@@ -24,6 +24,14 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   washer, an oven or a print job with its end time and a bar, optionally over a camera snapshot.
 - **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
   artwork, title, series and episode, an app icon and progress.
+- **Shows live activities beside the clock:** rain, National Weather Service alerts, live scores,
+  Now Playing, your next calendar event, or a Home Assistant value such as an open garage door.
+- **Reads your calendars** from Home Assistant: a morning agenda card and a countdown to the next event.
+- **Follows your team** (NBA, NFL, MLB, NHL, WNBA), with scores from ESPN, and can play a camera while
+  the game is on.
+- **Knows the weather** without Home Assistant: rain nowcasts, and NWS alerts in the US.
+- **Pops up a camera** when the doorbell rings or someone is seen.
+- **Has a setup gallery** that adds ready-made cards, rules and activities in a few taps.
 - **Runs on rules.** Rules can follow the sun, a weekly schedule, a Home Assistant state, what the
   Apple TV or a Home Assistant media player is playing, weather alerts and rain, a team's live game,
   or a Home Assistant event such as a doorbell press. They run in priority order, and the top rule that matches plays.
