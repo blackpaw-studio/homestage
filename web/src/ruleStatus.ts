@@ -1,6 +1,6 @@
 // The one-line status under each rule on the Rules page").
 import type { Rule, Status, WeatherStatus, WeatherTrigger } from './api';
-import { AGENDA_TODAY } from './activitiesForm';
+import { CALENDARS_WAIT, isAgenda } from './needsHa';
 import { SEVERITY_NAME } from './ruleText';
 import { dayOffset, fmtAtDay, fmtTime } from './format';
 import { clock12, inHours } from './ruleText';
@@ -46,7 +46,7 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     return w.tone === 'error' ? w : { ...w, text: `${w.text}${hours}` };
   }
   // The agenda is the director's own: Home Assistant being down doesn't stop it.
-  if (rule.trigger.type === 'ha_state' && rule.trigger.entity_id === AGENDA_TODAY) return { text: `Waiting on your calendars${hours}`, tone: '' };
+  if (isAgenda(rule.trigger)) return { text: `${CALENDARS_WAIT}${hours}`, tone: '' };
   if (rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event') {
     if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
     if (s.ha === 'unconfigured') return { text: 'Can’t match until Home Assistant is configured', tone: 'error' };

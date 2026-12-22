@@ -14,7 +14,7 @@ import { NEW_ID } from '../navigation';
 import { haEventFoot, nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
-import { AGENDA_TODAY } from '../activitiesForm';
+import { needsHa } from '../needsHa';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -322,9 +322,6 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
     </>
   );
 }
-
-/** Whether only Home Assistant can answer the trigger: the agenda is the director's own. */
-const needsHa = (t: Trigger): boolean => t.type === 'ha_event' || (t.type === 'ha_state' && t.entity_id !== AGENDA_TODAY);
 
 /** A fact, and its tone: wait (gray, it changes on its own) or live (gold, something plays). */
 type Fact = readonly [string, string, ('wait' | 'live')?];
