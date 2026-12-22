@@ -85,7 +85,20 @@ def _write_config(path: Path, text: str, force: bool, deps: Deps) -> tuple[bool,
     return True, backup
 
 
+def _same_file(first: str, second: str) -> bool:
+    """True when both names reach one file: one path once links are followed, or one inode."""
+    if os.path.realpath(first) == os.path.realpath(second):
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:  # one of them does not exist yet
+        return False
+
+
 async def run(args: argparse.Namespace, deps: Deps) -> Result:
+    if _same_file(args.config, args.env_file):
+        raise UserError("same_file", "--config and --env-file are the same file",
+                        "give the config and the env file two different paths, then run init again")
     if args.bind_ip not in {address.ip for address in deps.host_addresses()}:
         raise UserError("bad_bind_ip", "--bind-ip is not a LAN address of this host",
                         "pick an address from `director setup interfaces`")

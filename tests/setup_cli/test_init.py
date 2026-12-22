@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,32 @@ async def test_a_config_path_that_is_a_directory_is_reported(init):
     run = await init("--force")
 
     assert run.code == 2 and run.json["error"]["code"] == "cannot_write"
+
+
+@pytest.mark.parametrize("alias", [
+    lambda shared: shared,
+    lambda shared: f"config/../{shared}",
+    lambda shared: _linked(shared, Path.symlink_to),
+    lambda shared: _linked(shared, Path.hardlink_to),
+], ids=["same path", "another spelling", "symlink", "hardlink"])
+async def test_config_and_env_file_naming_one_file_is_refused_before_any_write(init, alias):
+    Path("config").mkdir()
+    Path(".env").write_text(f"HOMEVIEW_HA_TOKEN={TOKEN}\n")
+
+    run = await init("--config", alias(".env"), "--env-file", ".env", "--force")
+
+    assert run.code == 2 and run.json["error"]["code"] == "same_file" and run.json["error"]["fix"]
+    assert Path(".env").read_text() == f"HOMEVIEW_HA_TOKEN={TOKEN}\n"
+    assert not list(Path().glob("**/*.bak-*"))
+
+
+async def test_one_new_file_for_both_is_refused_and_not_created(init):
+    run = await init("--config", "new", "--env-file", "./new")
+
+    assert run.code == 2 and run.json["error"]["code"] == "same_file"
+    assert not Path("new").exists()
+
+
+def _linked(target: str, link: Callable[[Path, Path], None]) -> str:
+    link(Path("alias"), Path(target).resolve())
+    return "alias"
