@@ -21,11 +21,13 @@ NATIVE_REASONS = frozenset({
 
 
 class CalendarFailed(Exception):
-    """A calendar could not be read. ``reason`` is safe to show to the user and to log."""
+    """A calendar could not be read. ``reason`` is safe to show to the user and to log. With ``drop``, the
+    calendar's last good events are no longer true and are removed rather than kept."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, drop: bool = False) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.drop = drop
 
 
 class CalendarSource(Protocol):

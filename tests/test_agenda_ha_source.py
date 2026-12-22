@@ -31,6 +31,8 @@ class Ha:
 
     async def fetch(self, calendars, start, end) -> object:
         self.asked.append((tuple(calendars), start, end))
+        if self.current is not None and self.current.state == "unavailable":  # HA leaves it out, then refuses
+            raise HaUnavailable("Service call did not match any entities")
         if isinstance(self.reply, Exception):
             raise self.reply
         return self.reply
@@ -64,9 +66,28 @@ async def test_a_refused_call_keeps_home_assistants_reason():
     assert await failure(Ha(HaUnavailable("Home Assistant disconnected"))) == "Home Assistant disconnected"
 
 
-async def test_an_unavailable_calendar_is_a_failure_even_if_the_call_answers():
+async def test_an_unavailable_calendar_loses_its_events_without_being_asked_for():
     ha = Ha({CAL: {"events": []}}, state=EntityData("unavailable", {}))
-    assert await failure(ha) == "unavailable"
+    with pytest.raises(CalendarFailed) as raised:
+        await ha.source().fetch(START, END, NY)
+    assert (raised.value.reason, raised.value.drop) == ("unavailable", True)
+    assert ha.asked == []
+
+
+@pytest.mark.parametrize("refused", [True, False])
+async def test_a_calendar_turning_unavailable_during_the_call_loses_its_events(refused):
+    ha = Ha({CAL: {"events": []}})
+
+    async def fetch(calendars, start, end):
+        ha.current = EntityData("unavailable", {})
+        if refused:
+            raise HaUnavailable("Service call did not match any entities")
+        return ha.reply
+
+    ha.fetch = fetch
+    with pytest.raises(CalendarFailed) as raised:
+        await ha.source().fetch(START, END, NY)
+    assert (raised.value.reason, raised.value.drop) == ("unavailable", True)
 
 
 @pytest.mark.parametrize("reply", [{}, None, {"calendar.other": {"events": []}}])

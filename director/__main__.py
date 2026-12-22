@@ -73,10 +73,10 @@ from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
 from director.geocode import GeocodeFetch, http_geocode_fetch
 from director.location import LiveLocation, LocationSource
+from director.agenda.build import build_agenda
 from director.agenda.fetch import calendar_fetch
 from director.agenda.poller import AgendaPoller, Fetch as CalendarFetch
 from director.agenda.view import WithVirtualStates
-from director.agenda.wanted import wants_agenda
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -430,9 +430,8 @@ def build_services(
                        lambda: wants(settings.current(), WEATHER_RAIN))
     sports = SportsScores(sports_fetch or scoreboard_fetch(sports_get(http, version, SCOREBOARD_MAX_BYTES)), clock,
                           lambda: wanted_sports(settings.current()))
-    agenda = AgendaPoller(agenda_fetch or calendar_fetch(ha), clock, lambda: location().zone,
-                          lambda: settings.current().calendars, lambda: wants_agenda(settings.current()),
-                          ha.entity)
+    agenda = build_agenda(settings.current, agenda_fetch or calendar_fetch(ha), ha.entity, clock,
+                          lambda: location().zone)
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
                                   NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
