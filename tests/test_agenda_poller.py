@@ -294,3 +294,25 @@ async def test_a_wake_during_a_fetch_is_not_lost(rig_for):
     gate.set()
     await settle()
     assert len(script.calls) == 2
+
+
+async def test_a_failed_fetch_is_reported_per_calendar_until_one_succeeds(rig_for):
+    rig = await rig_for(Script(HaUnavailable("no response"), DAY))
+    assert rig.poller.errors() == {FAMILY: "no response", WORK: "no response"}
+    await rig.clock.advance(POLL_S)
+    await settle()
+    assert rig.poller.errors() == {}
+
+
+async def test_a_calendar_home_assistant_lacks_is_reported_as_not_found(rig_for):
+    rig = await rig_for(Script(DAY))
+    rig.calendars = (FAMILY, "calendar.gone")
+    assert rig.poller.errors() == {"calendar.gone": "not found"}
+
+
+async def test_fetch_errors_are_dropped_once_nothing_wants_the_agenda(rig_for):
+    rig = await rig_for(Script(HaUnavailable("no response")))
+    rig.wanted = False
+    rig.poller.wake()
+    await settle()
+    assert rig.poller.errors() == {}

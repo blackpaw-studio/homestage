@@ -39,6 +39,13 @@ class WithVirtualStates:
     def status(self) -> str:
         return self._ha.status
 
+    def calendar_errors(self) -> Mapping[str, str]:
+        """What the virtual entities couldn't load. Nothing while HA is down: that is reported on its own."""
+        if not self._ha.connected:
+            return {}
+        return {key: message for source in self._virtual.values()
+                for key, message in getattr(source, "errors", dict)().items()}
+
     def states(self) -> Mapping[str, str]:
         overlay = {entity_id: data.state for entity_id, source in self._virtual.items()
                    if (data := source.entity(entity_id)) is not None}

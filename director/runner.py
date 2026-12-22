@@ -311,6 +311,8 @@ class Runner:
             "next": None if upcoming is None else
             {"rule_id": upcoming.rule_id, "rule_name": upcoming.rule_name, "at": upcoming.at},
             "ha": self._ha.status,
+            # Only the overlay with virtual entities (the agenda) has any; plain HA states don't.
+            "calendar_errors": getattr(self._ha, "calendar_errors", dict)(),
             "weather": weather_status(self._weather, now),
             "skip_until": skip,
             "rules": [{"rule_id": o.rule_id, "at": o.at} for o in rule_outlook(now, inputs)],

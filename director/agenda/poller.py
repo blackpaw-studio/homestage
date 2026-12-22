@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from types import MappingProxyType
@@ -55,6 +55,7 @@ class AgendaPoller:
         self._seen: tuple = ()  # the listed calendars' states when the snapshot was fetched
         self._failing = False
         self._missing: frozenset[str] = frozenset()  # calendars already logged as missing this streak
+        self._fetch_errors: Mapping[str, str] = MappingProxyType({})  # by calendar, from the last fetch
         self._listeners: dict[int, Listener] = {}
         self._listener_ids = 0
         self._wake = asyncio.Event()
@@ -67,6 +68,12 @@ class AgendaPoller:
         events = self._current(snapshot)
         return EntityData(str(len(unended(events, self._clock.now()))),
                           MappingProxyType({"events": [to_attr(e) for e in events]}))
+
+    def errors(self) -> Mapping[str, str]:
+        """Why each listed calendar couldn't be loaded; empty when all are fine."""
+        failed = self._fetch_errors
+        return {c: "not found" if self._calendar_state(c) is None else failed[c]
+                for c in self._calendars() if self._calendar_state(c) is None or c in failed}
 
     def add_listener(self, listener: Listener) -> Callable[[], None]:
         """Call `listener` when `entity()` would answer differently. Returns a function that removes it."""
@@ -91,6 +98,8 @@ class AgendaPoller:
             self._wake.clear()
             if self._wanted():
                 await self._poll()
+            else:
+                self._fetch_errors = MappingProxyType({})
             self._announce()
             await self._pause()
 
@@ -155,10 +164,12 @@ class AgendaPoller:
             if not self._failing:
                 _LOGGER.warning("Calendar fetch failed: %s", exc)
             self._failing = True
+            self._fetch_errors = MappingProxyType(dict.fromkeys(known, str(exc)))
             return
         if self._failing:
             _LOGGER.info("Calendar fetch recovered")
         self._failing = False
+        self._fetch_errors = MappingProxyType({})
         self._snapshot = _Snapshot(parse(response, self._local(), day), day, calendars, self._clock.monotonic())
 
     def _log_missing(self, calendars: tuple[str, ...], known: tuple[str, ...]) -> None:
