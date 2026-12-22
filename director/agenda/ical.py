@@ -66,7 +66,7 @@ def _occurrences(calendar: Component, components: list[Component], start: dateti
     if not adapters:
         return []
     found = (_event(o.as_component(False), tz) for o in Series(adapters).between(start, end))
-    return [e for e in found if e is not None and e.start < end and (e.end > start or e.start == start)]
+    return [e for e in found if e is not None and e.start < end and e.end > start]
 
 
 def _is_runaway(event: Component) -> bool:
@@ -107,8 +107,10 @@ def _event(component: Component, tz: tzinfo) -> Event | None:
     all_day = not isinstance(first, datetime)
     if all_day and last <= first:
         last = first + timedelta(days=1)
-    return Event(_text(component, "SUMMARY") or BUSY, _local(first, tz), _local(last, tz), all_day,
-                 _text(component, "LOCATION") or None)
+    begins, ends = _local(first, tz), _local(last, tz)
+    if ends <= begins:  # lasts no time: Home Assistant's events drop these too (events.py)
+        return None
+    return Event(_text(component, "SUMMARY") or BUSY, begins, ends, all_day, _text(component, "LOCATION") or None)
 
 
 def _text(component: Component, name: str) -> str:
