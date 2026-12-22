@@ -19,6 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 from director.activities.model import (
     AGENDA_TODAY, TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
 )
+from director.agenda.config import (
+    CALENDAR_TAGS, LIMIT_HELP, MAX_CALENDARS, CalendarSourceConfig, CalendarSourcePatch, check_calendar_sources,
+    count_calendars, source_to_file, source_to_wire,
+)
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
 from director.redact import holds_mask, mask_url
@@ -53,7 +57,6 @@ MAX_RETRY_COUNT = 10
 MAX_SOURCES = 20
 MAX_RULES = 20
 MAX_ACTIVITIES = 10
-MAX_CALENDARS = 10
 CALENDAR_ENTITY = re.compile(r"calendar\.[a-z0-9_]+")
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
@@ -103,6 +106,7 @@ class EffectiveSettings:
     location: LocationConfig | None = None  # the web override of the YAML location; None while unset
     weather: WeatherSettings = WeatherSettings()  # the rain provider and the Pirate Weather key
     calendars: tuple[str, ...] = ()  # HA calendar entities the agenda and next-up chip read; empty keeps both off
+    calendar_sources: tuple[CalendarSourceConfig, ...] = ()  # native calendars: ICS links and CalDAV accounts
 
     def source(self, source_id: str) -> Source | None:
         return next((s for s in self.sources if s.id == source_id), None)
@@ -250,6 +254,8 @@ class SettingsPatch(_Model):
     weather: WeatherPatch | None = None
     # Absent or null keeps the current list; an empty list clears it.
     calendars: tuple[StrictStr, ...] | None = None
+    # Absent or null keeps the current list; an empty list clears it.
+    calendar_sources: tuple[CalendarSourcePatch, ...] | None = None
 
 
 class _WindowV1(_Model):
@@ -278,6 +284,8 @@ def _path(loc: tuple) -> str:
         if i and loc[i - 1] == "trigger" and text in _TRIGGER_TAGS:
             continue
         if i >= 2 and loc[i - 2] == "sources" and isinstance(loc[i - 1], int) and text in _SOURCE_TAGS:
+            continue
+        if i >= 2 and loc[i - 2] == "calendar_sources" and isinstance(loc[i - 1], int) and text in CALENDAR_TAGS:
             continue
         if i and loc[i - 1] == "template" and text in TEMPLATE_TYPES:
             continue
@@ -350,6 +358,8 @@ def to_dict(settings: EffectiveSettings) -> dict:
         "provider": weather.provider, "key_set": weather.pirate_weather_key is not None,
         "key_hint": weather.key_hint}}
     calendars = {"calendars": list(settings.calendars)} if settings.calendars else {}
+    native = {} if not settings.calendar_sources else {
+        "calendar_sources": [source_to_wire(s) for s in settings.calendar_sources]}
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
@@ -365,6 +375,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
         **location,  # and while unset
         **weather_block,  # and at its default
         **calendars,  # and while empty
+        **native,  # likewise, so 0.2.0 can read the file until a native calendar is saved
     }
 
 
@@ -383,6 +394,8 @@ def to_file_dict(settings: EffectiveSettings) -> dict:
     weather = settings.weather
     if not weather.is_default:
         data["weather"] = {"provider": weather.provider, "pirate_weather_key": weather.pirate_weather_key}
+    if settings.calendar_sources:
+        data["calendar_sources"] = [source_to_file(s) for s in settings.calendar_sources]
     return data
 
 
@@ -506,6 +519,7 @@ def _assign_ids(
     reserved: frozenset[str],
     prefix: str,
     errors: dict[str, str],
+    fallback: str | None = None,
 ) -> list[str]:
     """Keep given ids (checked against `known` when editing), slug new ones from their names."""
     given = [item.id for item in items if item.id is not None]
@@ -514,7 +528,7 @@ def _assign_ids(
     ids: list[str] = []
     for i, item in enumerate(items):
         if item.id is None:
-            new_id = slugify(item.name, frozenset(taken), fallback=prefix.rstrip("s"))
+            new_id = slugify(item.name, frozenset(taken), fallback=fallback or prefix.rstrip("s"))
             taken.add(new_id)
             ids.append(new_id)
             continue
@@ -692,7 +706,7 @@ def _check_calendars(patch: SettingsPatch, current: EffectiveSettings | None,
     if patch.calendars is None:
         return () if current is None else current.calendars
     if len(patch.calendars) > MAX_CALENDARS:
-        errors["calendars"] = f"at most {MAX_CALENDARS} calendars"
+        errors["calendars"] = LIMIT_HELP
         return ()
     for i, entity in enumerate(patch.calendars):
         if not CALENDAR_ENTITY.fullmatch(entity):
@@ -700,6 +714,20 @@ def _check_calendars(patch: SettingsPatch, current: EffectiveSettings | None,
         elif entity in patch.calendars[:i]:
             errors[f"calendars.{i}"] = "already listed"
     return patch.calendars
+
+
+def _check_calendar_sources(patch: SettingsPatch, current: EffectiveSettings | None,
+                            errors: dict[str, str]) -> tuple[CalendarSourceConfig, ...]:
+    saved = () if current is None else current.calendar_sources
+    if patch.calendar_sources is None:
+        return saved
+    if len(patch.calendar_sources) > MAX_CALENDARS:
+        errors["calendar_sources"] = LIMIT_HELP
+        return ()
+    known = None if current is None else frozenset(s.id for s in saved)
+    ids = _assign_ids(patch.calendar_sources, known, frozenset({NEW_ID}), "calendar_sources", errors,
+                      fallback="calendar")
+    return check_calendar_sources(patch.calendar_sources, ids, saved, errors)
 
 
 def validate(
@@ -739,6 +767,9 @@ def validate(
     location = _check_location(patch, current, errors)
     weather = _check_weather(patch, current)
     calendars = _check_calendars(patch, current, errors)
+    calendar_sources = _check_calendar_sources(patch, current, errors)
+    if len(calendars) + count_calendars(calendar_sources) > MAX_CALENDARS:  # one limit across every kind
+        errors.setdefault("calendars" if patch.calendar_sources is None else "calendar_sources", LIMIT_HELP)
     seeded = current.weather_alerts_seeded if current is not None else False
     if patch.weather_alerts_seeded is not None:
         seeded = patch.weather_alerts_seeded
@@ -762,6 +793,7 @@ def validate(
         location=location,
         weather=weather,
         calendars=calendars,
+        calendar_sources=calendar_sources,
     )
 
 
