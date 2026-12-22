@@ -138,7 +138,7 @@ async def _start_site(app: web.Application, host: str, port: int) -> web.AppRunn
 
 
 def resolve_version() -> str:
-    """The image's git sha (HOMEVIEW_VERSION), else the installed package version."""
+    """The image's release version or git sha (HOMEVIEW_VERSION), else the installed package version."""
     env = os.environ.get(VERSION_ENV, "").strip()
     if env:
         return env
