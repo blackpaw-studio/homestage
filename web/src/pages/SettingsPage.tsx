@@ -11,7 +11,7 @@ import { LocationGroup } from '../components/LocationGroup';
 import { MapTilesGroup } from '../components/MapTilesGroup';
 import { WeatherGroup } from '../components/WeatherGroup';
 import { isWholeIn } from '../formRules';
-import { fmtTime } from '../format';
+import { fmtTime, fmtVersion } from '../format';
 import { AppleTvsGroup } from '../components/AppleTvsGroup';
 import { ReceiverGroup } from '../components/ReceiverGroup';
 import type { AppleTvsState } from '../hooks';
@@ -228,7 +228,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
           <ul class="list surface">
             <li><span class="k">Output</span><span class="v">{info.output_size ? `${info.output_size.w} × ${info.output_size.h}` : '—'}</span></li>
             <li><span class="k">Home Assistant</span><span class="v"><HaValue link={status.ha} host={info.ha_host} /></span></li>
-            <li><span class="k">Version</span><span class="v mono">{status.version}</span></li>
+            <li><span class="k">Version</span><span class="v mono">{fmtVersion(status.version)}</span></li>
           </ul>
           <p class="group__foot">These come from the config file. Change them there and restart the director. The location is set under Location.</p>
         </aside>
