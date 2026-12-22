@@ -105,6 +105,7 @@ from director.settings_store import SettingsStore
 from director.snapshot import FrameGrabber, SnapshotCache
 from director.state_store import StateStore
 from director.sun import AstralSun
+from director.supervisor import supervise
 
 _LOGGER = logging.getLogger("director")
 EXIT_CONFIG = 2
@@ -527,20 +528,22 @@ async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version
     api_site = await _start_site(services.api_app, cfg.api.bind_ip, cfg.api.port)
     _log_receiver(boot)
     _LOGGER.info("serving the API on %s:%d", cfg.api.bind_ip, cfg.api.port)
-    ha_task = asyncio.create_task(services.ha.run())
-    np_task = asyncio.create_task(services.now_playing.run())
-    ha_np_task = asyncio.create_task(services.ha_now_playing.run())
-    alerts_task = asyncio.create_task(services.alerts.run())
-    rain_task = asyncio.create_task(services.rain.run())
-    sports_task = asyncio.create_task(services.sports.run())
-    agenda_task = asyncio.create_task(services.agenda.run())
-    seed_task = asyncio.create_task(services.seed())  # once: the default Weather alerts activity
-    monitor_task = asyncio.create_task(monitor.run())
+    background = {
+        "home-assistant": services.ha.run,
+        "now-playing": services.now_playing.run,
+        "ha-now-playing": services.ha_now_playing.run,
+        "weather-alerts": services.alerts.run,
+        "rain": services.rain.run,
+        "sports": services.sports.run,
+        "agenda": services.agenda.run,
+        "seed": services.seed,  # returns once the default activities have been offered
+        "render-monitor": monitor.run,
+    }
+    tasks = tuple(asyncio.create_task(supervise(name, run, clock)) for name, run in background.items())
     services.icons.start()  # prefetch the icons of the apps the Apple TVs have reported
     try:
         await runner.run()
     finally:
-        tasks = (ha_task, np_task, ha_np_task, alerts_task, rain_task, sports_task, agenda_task, seed_task, monitor_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
