@@ -223,8 +223,8 @@ def test_user_and_dependency_failures_require_a_fix(exit_code):
 def test_director_dispatches_setup_before_requiring_a_config(make_deps, capsys):
     code = director_main(["setup", "ha", "check", "--json"], setup_deps=make_deps())
 
-    assert code == 1
-    assert json.loads(capsys.readouterr().out)["step"] == "ha.check"
+    body = json.loads(capsys.readouterr().out)
+    assert (code, body["step"]) == (2, "ha.check")  # the command ran: it asked for the config itself
 
 
 # ---- director --env-file -------------------------------------------------------
