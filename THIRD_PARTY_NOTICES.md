@@ -62,6 +62,44 @@ The MediaRemote registration the HomeView expects before URL playback
 (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). The full license text is in
 `director/card/fonts/OFL.txt`.
 
+## FFmpeg (GPL)
+
+The container image installs Debian's `ffmpeg` package, unmodified, and HomeStage runs it as a separate
+program. Debian builds it with `--enable-gpl`, so that build is under the GNU GPL,
+version 2 or later, with many components under the LGPL and other licences. The licence texts are in
+`/usr/share/doc/ffmpeg/copyright` in the image, and the source is at
+<https://sources.debian.org/src/ffmpeg/>. A run from source uses whichever FFmpeg you install.
+
+## Python dependencies
+
+Installed from PyPI at the versions in `uv.lock`. Licences as each package declares them; this is a
+summary, and each package's own files govern.
+
+| Licence | Packages |
+| --- | --- |
+| MIT, MIT-0, MIT-CMU | pyatv, pydantic, pydantic-core, PyYAML, Pillow, ifaddr, miniaudio, attrs, cffi, charset-normalizer, urllib3, tabulate, tinytag, six, annotated-types, typing-inspection |
+| Apache-2.0 | astral, tzdata, requests, multidict, yarl, frozenlist, propcache, aiosignal |
+| Apache-2.0 and MIT | aiohttp |
+| Apache-2.0 or BSD-3-Clause | cryptography, chacha20poly1305-reuseable |
+| BSD-3-Clause | srptools, protobuf, pycparser, idna |
+| PSF-2.0 | aiohappyeyeballs, typing-extensions |
+| LGPL-2.1-or-later | [zeroconf](https://github.com/python-zeroconf/python-zeroconf) |
+| MPL-2.0 | [certifi](https://github.com/certifi/python-certifi) |
+
+The image also contains the Python base image and Debian packages, and
+[uv](https://github.com/astral-sh/uv) (MIT or Apache-2.0), each under its own licence.
+
+## Web UI dependencies
+
+The built web UI bundles [Preact](https://github.com/preactjs/preact) (MIT). Build and test tools are
+not shipped.
+
+## ESPN
+
+Sports scores and team logos come from ESPN's unofficial, undocumented API, which can change or stop at
+any time. HomeStage is not affiliated with or endorsed by ESPN. Team and league names and logos are
+trademarks of their owners.
+
 ## Map tiles
 
 The optional map card fetches tiles from a provider you choose in the config. Tiles, attribution

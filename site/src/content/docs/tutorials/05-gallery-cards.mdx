@@ -78,7 +78,7 @@ HomeStage named the card after the status entity, minus a trailing "order status
 status" becomes **Food**; with no usable name it is **Delivery**). It created:
 
 - a card source of that name with the **Delivery** layout; and
-- a rule of the same name, using the **Sensor** trigger. The rule is a take-over rule, goes after any camera pop-ups at the top of the list, and keeps playing for 5 minutes after the status stops matching.
+- a rule of the same name, using the **Sensor** trigger. The rule is a take-over rule, goes after any camera pop-ups at the top of the list, and keeps playing for 5 minutes after the status stops matching. It also [ends 5 minutes after the arrival time passes](/homestage/reference/rules/#end-after-a-time-passes), in case the status never changes.
 
 ### How the card moves through its phases
 

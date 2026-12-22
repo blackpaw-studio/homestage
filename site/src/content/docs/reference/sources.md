@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-A source is what plays. There are three kinds:
+A source is what plays. A stream source can also move the clock and live activities to the bottom of the video: see [Header position](/homestage/reference/live-activities/#header-position). There are three kinds:
 
 | Kind | What it shows |
 | --- | --- |

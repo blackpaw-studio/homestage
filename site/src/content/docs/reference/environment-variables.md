@@ -6,7 +6,8 @@ sidebar:
 ---
 
 HomeStage reads these environment variables. Compose passes the first group through from your
-shell or a `.env` file, and only when they are set.
+shell or a `.env` file, and only when they are set. If `ha.token_env` or `map_tiles.key_env` names another
+variable, define it in `.env`.
 
 ## Set by you
 
@@ -20,7 +21,7 @@ shell or a `.env` file, and only when they are set.
 
 | Variable | Purpose |
 | --- | --- |
-| `HOMEVIEW_VERSION` | The build's git sha, shown as the version. Falls back to the installed package version, then `dev`. |
+| `HOMEVIEW_VERSION` | The version shown in the UI and API: the release (such as `v0.2.0`), or a short git SHA for a build from `main`. Falls back to the installed package version, then `dev`. |
 
 ## Set by HomeStage
 

@@ -6,8 +6,19 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Fixed
 
+- A background task that fails (Home Assistant, Now Playing, weather, sports, agenda and the rest) is
+  logged and restarted with backoff, where it used to stay stopped until the director restarted.
+- The Home Assistant link keeps reconnecting after an unexpected error. The reconnect backoff now
+  starts over only after a connection has stayed up for a minute.
+- An HLS directory that can't be written when a session starts is a start failure that is retried.
+- When the dashboard stops getting status, it says that what is on screen may be out of date and since
+  when. Web errors are worded more plainly.
+- A calendar that can't be loaded is named in Settings › Calendars (and in `calendar_errors` on
+  `GET /api/status`) without hiding the others, and is fetched again after Home Assistant reconnects.
 - A run from source starts without exporting any environment variable for MediaRemote
   registration: the director turns it on itself.
 - `source_url` is optional. Without it, first start seeds no Camera source and no Golden hour rule
@@ -21,6 +32,17 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Changed
 
+- `GET /api/settings` masks credentials in stream URLs (user info and secret query values) as `***`.
+  Saving a masked URL unchanged keeps the stored one; an edited URL needs the password or token typed
+  again. Credentials in URL path segments are not masked.
+- Per-request HLS log lines are at DEBUG.
+- Images are published from version tags: `X.Y.Z`, `vX.Y.Z` and `X.Y`, with `latest` on the newest
+  stable release. Builds of `main` are tagged `main` and no longer move `latest`.
+- `docker-compose.yml` pins the `0.1` release line, caps container logs at three 10 MB files and passes
+  an optional `.env` file to the container.
+- The web UI shows a release version as `vX.Y.Z`.
+- Header islands move with a damped spring (a slight overshoot, and motion that carries through when a
+  change interrupts it) in place of the fixed ease-out.
 - Seamless switching is always on. `hls.seamless_switch` is deprecated and ignored: a config that
   still sets it loads (`true` logs a deprecation note, `false` logs a warning that it is ignored).
   The restart-per-switch path is removed, so the 60 s floor on the rotation interval is gone too:
@@ -32,6 +54,24 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
+- Releases: pushing a `vX.Y.Z` tag publishes the images and a GitHub Release with that version's notes
+  from this file (`docs/RELEASING.md`).
+- Today's agenda from Home Assistant calendars: an **Up Next** card (a new **Agenda** card layout) that
+  rotates in during a morning window while today still has events, set up from the gallery. Pick up to
+  10 calendars in Settings › Calendars.
+- **Next up** live activity: a chip beside the clock that counts down to the next timed event, from 5 to
+  180 minutes ahead (30 by default).
+- Sensor rules can **End after a time passes**: the rule ends a set number of minutes (0 to 1440) after
+  the time in an entity or attribute, such as a delivery ETA. The gallery's Delivery rule sets it to 5
+  minutes after arrival. Existing rules are unchanged.
+- **Now Playing** live activity: artwork, title, artist or episode and a progress bar beside the clock
+  while a player plays or is paused, with its accent taken from the cover art. Turn it on in the
+  gallery's Now Playing topic.
+- Stream sources can put the header (clock and live activities) at the top or the bottom of the video
+  (`header_position`).
+- A **Picking up** delivery phase between Preparing and On the way. `picking_up_order` maps to it by
+  default. Saved cards keep their own `status_phases`, so an existing Delivery card stays on Preparing
+  until you edit it.
 - Camera pop-up: a rule trigger, `ha_event`, shows a source for 10 to 600 seconds (30 by default) when a
   Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, then returns to what was
   playing. The setup gallery adds *Doorbell* and *Someone at the camera* topics that use it.
@@ -121,5 +161,6 @@ First public alpha.
 - The pyatv patch is applied to the installed package, so installs from source go through
   `./setup.sh`.
 
-[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...HEAD
+[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...v0.2.0
 [0.1.0]: https://github.com/blackpaw-studio/homestage/releases/tag/v0.1.0-alpha

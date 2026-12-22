@@ -1,6 +1,6 @@
 [project]
 name = "homestage"
-version = "0.1.0"
+version = "0.2.0"
 description = "Plays a camera stream on an Apple HomeView display on a schedule."
 license = "MIT"
 requires-python = ">=3.12,<3.13"
