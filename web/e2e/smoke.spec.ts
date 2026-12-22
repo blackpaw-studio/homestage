@@ -413,3 +413,25 @@ test('a Team game is live rule needs a team, then saves it from the League and T
   await expect(page).toHaveURL(/#\/rules$/);
   expect(saved().rules.find((r) => r.name === 'Hawks game')?.trigger).toEqual({ type: 'sports', team: 'sports.nba_1' });
 });
+
+// ---- calendars ------------------------------------------------------------------------------
+
+test('a saved calendar link is renamed without pasting the link again', async ({ page }) => {
+  await page.goto('/#/settings');
+  await page.getByRole('button', { name: 'Add a calendar' }).click();
+  await page.getByRole('menuitem', { name: /^Link/ }).click();
+  await page.getByLabel('Link', { exact: true }).fill('https://cal.example.com/secret.ics');
+  await page.getByLabel('Name (optional)').fill('Family');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('cal.example.com · Family')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('Name (optional)').fill('School');
+  await expect(page.getByLabel('Link', { exact: true })).toHaveCount(0);
+  const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/settings'));
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  const [link] = (await put).postDataJSON().settings.calendar_sources;
+  expect(link).toMatchObject({ kind: 'ics', name: 'School' });
+  expect(link).not.toHaveProperty('url');
+  await expect(page.getByText('cal.example.com · School')).toBeVisible();
+});
