@@ -107,6 +107,9 @@ function LinkRow({ link, index, errors, loadErrors, onChange, onRemove }: {
   const loadError = sourceErrorText(link, loadErrors).account;
   const label = linkLabel(link);
   const replacing = link.url !== undefined;
+  // The name alone can change: the director keeps a saved link that isn't sent.
+  const [renaming, setRenaming] = useState(false);
+  const editing = replacing || Boolean(error);
   return (
     <li class="stack">
       <span class="label-line">
@@ -116,6 +119,9 @@ function LinkRow({ link, index, errors, loadErrors, onChange, onRemove }: {
           {loadError ? <small class="v--error">{loadError}</small> : null}
         </span>
         <span class="cal-actions">
+          {link.id !== null && !editing && !renaming ? (
+            <button class="btn btn--small" type="button" onClick={() => setRenaming(true)}>Rename</button>
+          ) : null}
           {link.id !== null ? (
             <button class="btn btn--small" type="button" onClick={() => onChange({ ...link, url: replacing ? undefined : '' })}>
               {replacing ? 'Keep saved link' : 'Replace link'}
@@ -124,12 +130,16 @@ function LinkRow({ link, index, errors, loadErrors, onChange, onRemove }: {
           <button class="btn btn--icon" type="button" aria-label={`Remove ${label}`} onClick={onRemove}>{Icon.trash()}</button>
         </span>
       </span>
-      {replacing || error ? (
+      {editing ? (
         <>
           <label class="hint hint--flush" for={`${id}-url`}>Link</label>
           <input class="wide" id={`${id}-url`} type="url" spellcheck={false} autocomplete="off" placeholder="https://… or webcal://…"
             value={link.url ?? ''} aria-invalid={error ? true : undefined} onInput={(e) => onChange({ ...link, url: e.currentTarget.value })} />
           {error ? <small class="v--error">{error}</small> : null}
+        </>
+      ) : null}
+      {editing || renaming ? (
+        <>
           <label class="hint hint--flush" for={`${id}-name`}>Name (optional)</label>
           <input class="wide" id={`${id}-name`} type="text" maxLength={60} autocomplete="off" value={link.name}
             onInput={(e) => onChange({ ...link, name: e.currentTarget.value })} />

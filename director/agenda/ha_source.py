@@ -16,6 +16,7 @@ class HaCalendar:
 
     poll_s = POLL_S
     stale_s = STALE_S
+    native = False
 
     def __init__(self, entity_id: str, fetch: Fetch, calendar_state: CalendarState,
                  listed: Callable[[], tuple[str, ...]] = lambda: ()) -> None:

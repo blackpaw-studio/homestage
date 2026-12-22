@@ -187,6 +187,7 @@ class CalDavCalendar:
 
     poll_s = POLL_S
     stale_s = STALE_S
+    native = True
 
     def __init__(self, http: UserHttp, *, id: str, server: str, username: str, password: str, url: str,
                  offload: Offload) -> None:

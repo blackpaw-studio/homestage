@@ -18,6 +18,7 @@ import {
 } from '../ruleForm';
 import { crossesMidnight, isInstant, sunWindow } from '../ruleText';
 import { NIGHT, nightWindows, onRail, sunTrack } from '../track';
+import { isAgenda } from '../needsHa';
 
 const DEFAULT_CAP_MIN = 30;
 const DAYS: ReadonlyArray<readonly [Day, string, string]> = [
@@ -194,14 +195,22 @@ export function SensorFields({ api, trigger, entity, unit, errors, onChange, onP
   const value = 'equals' in m ? m.equals : 'any_of' in m ? '' : shown('above' in m ? m.above : m.below);
   return (
     <>
-      <li class="stack">
-        <span class="k" id={entId}>Home Assistant entity</span>
-        <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy={entId}
-          onPick={(e) => {
-            onPick(e);
-            onChange({ ...trigger, entity_id: e.entity_id });
-          }} />
-      </li>
+      {isAgenda(trigger) ? (
+        // The director's own count of today's events: nothing to search Home Assistant for.
+        <li>
+          <span class="k">Calendar agenda<small>Today’s events still to end, from your calendars</small></span>
+          <button class="btn btn--small" type="button" onClick={() => onChange({ ...trigger, entity_id: '' })}>Use an entity instead</button>
+        </li>
+      ) : (
+        <li class="stack">
+          <span class="k" id={entId}>Home Assistant entity</span>
+          <EntityPicker api={api} entity={entity} entityId={trigger.entity_id} invalid={has(errors, 'trigger.entity_id')} labelledBy={entId}
+            onPick={(e) => {
+              onPick(e);
+              onChange({ ...trigger, entity_id: e.entity_id });
+            }} />
+        </li>
+      )}
       <li class="stack-sm">
         <span class="k" id={condId}>Matches when it’s</span>
         <span class="ctrl">

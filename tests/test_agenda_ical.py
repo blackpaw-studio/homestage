@@ -154,7 +154,7 @@ def test_a_bad_override_leaves_the_series_in_place():
 
 
 def test_events_without_a_uid_are_separate():
-    body = calendar(*(f"BEGIN:VEVENT\nDTSTART:20261221T1{h}0000Z\nSUMMARY:{h}\nEND:VEVENT" for h in (4, 5)))
+    body = calendar(*(f"BEGIN:VEVENT\nDTSTART:20261221T1{h}0000Z\nDURATION:PT1H\nSUMMARY:{h}\nEND:VEVENT" for h in (4, 5)))
     assert [e.summary for e in on(body)] == ["4", "5"]
 
 
@@ -190,3 +190,11 @@ def test_an_icloud_export():
         ("Change the filter", at(0), at(0, day=date(2026, 12, 22))),
         ("Piano lesson (moved)", at(19), at(20)),
     ]
+
+
+@pytest.mark.parametrize("end", [["DTEND;TZID=America/New_York:20261221T090000"],
+                                 ["DURATION:PT0S"], []])
+def test_a_timed_event_that_lasts_no_time_is_left_out_as_home_assistant_events_are(end):
+    body = calendar(vevent("DTSTART;TZID=America/New_York:20261221T090000", *end, "SUMMARY:Instant"),
+                    timed("20261221T100000", "20261221T110000", uid="b"))
+    assert [e.summary for e in on(body)] == ["Thing"]

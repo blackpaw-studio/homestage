@@ -10,6 +10,9 @@ and at local midnight. A calendar's last good events last for its `stale_s`, the
 it has none for today, a failed fetch is retried after RETRY_S, doubling up to the poll interval. Each calendar's
 record is frozen and the whole mapping is swapped by reference, so a render on another thread never sees a
 half-written list.
+
+While nothing wants the agenda there is no polling, except that a new or changed link or CalDAV calendar is
+tried once, so a mistyped one shows its error.
 """
 
 from __future__ import annotations
@@ -131,6 +134,7 @@ class AgendaPoller:
                     self._launch_due()
                 else:
                     self._stand_down()
+                    self._launch(self._untried)
                 self._announce()
                 await self._pause()
         finally:
@@ -186,11 +190,22 @@ class AgendaPoller:
             task.cancel()
 
     def _stand_down(self) -> None:
-        """Nothing reads the agenda: stop fetching and forget the errors, keeping the last good lists."""
+        """Nothing reads the agenda: stop polling and forget the errors, keeping the last good lists. A native
+        calendar that has never loaded is left to finish its try, and keeps that try's error."""
         for key in tuple(self._running):
-            self._cancel(key)
+            if not self._unproven(self._calendars[key]):
+                self._cancel(key)
         self._calendars = MappingProxyType(
-            {key: replace(c, asked=True, error=None) for key, c in self._calendars.items()})
+            {key: replace(c, asked=True, error=c.error if self._unproven(c) else None)
+             for key, c in self._calendars.items()})
+
+    @staticmethod
+    def _unproven(record: _Calendar) -> bool:
+        """A link or CalDAV calendar, typed by the user, that has not loaded yet."""
+        return record.source.native and record.good is None
+
+    def _untried(self, record: _Calendar) -> bool:
+        return self._unproven(record) and record.error is None
 
     def _busy(self, key: str) -> bool:
         task = self._running.get(key)
@@ -198,8 +213,11 @@ class AgendaPoller:
 
     def _launch_due(self) -> None:
         now = self._clock.monotonic()
+        self._launch(lambda c: c.asked or now >= c.due)
+
+    def _launch(self, which: Callable[[_Calendar], bool]) -> None:
         for key, record in self._calendars.items():
-            if self._busy(key) or not (record.asked or now >= record.due):
+            if self._busy(key) or not which(record):
                 continue
             source = record.source
             # Seen before the fetch, whatever its outcome: a refused fetch must not be retried by every later

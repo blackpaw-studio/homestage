@@ -2,6 +2,7 @@
 import type { Rule, Status, TriggerType } from './api';
 import { dayOffset, fmtDay, fmtTime } from './format';
 import { playingSummary } from './atvModel';
+import { CALENDARS_WAIT, isAgenda, needsHa } from './needsHa';
 import { clock12, hoursText, inHours, triggerSummary } from './ruleText';
 import { appNamesOf, appleTvOf, dismissedToday, playerName, sourceName, type DashContext } from './dashContext';
 
@@ -28,14 +29,15 @@ type When = Pick<UpNextRow, 'when' | 'whenSub' | 'tone' | 'dim'>;
 
 function sensorWhen(rule: Rule, s: Status, c: DashContext, skipped: boolean): When {
   if (skipped) return { when: 'Skipped today', whenSub: 'Back at midnight', tone: 'wait', dim: true };
-  if (s.ha !== 'connected') {
+  if (needsHa(rule.trigger) && s.ha !== 'connected') {
     const why = s.ha === 'disconnected' ? 'Home Assistant disconnected' : 'Home Assistant not configured';
     return { when: 'Can’t match', whenSub: why, tone: 'error', dim: false };
   }
   const h = rule.active_hours;
   const whenSub = !h ? 'Any time'
     : inHours(h, c.now.toISOString(), c.tz) ? `Until ${clock12(h.end)}` : `From ${clock12(h.start)}`;
-  return { when: rule.trigger.type === 'ha_event' ? 'Waiting on event' : 'Waiting on sensor', whenSub, tone: 'wait', dim: false };
+  const when = isAgenda(rule.trigger) ? CALENDARS_WAIT : rule.trigger.type === 'ha_event' ? 'Waiting on event' : 'Waiting on sensor';
+  return { when, whenSub, tone: 'wait', dim: false };
 }
 
 function nowPlayingWhen(rule: Rule, deviceId: string, c: DashContext, skipped: boolean): When {

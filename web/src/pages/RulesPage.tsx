@@ -6,7 +6,7 @@ import { Icon, Notice } from '../components/ui';
 import { GalleryButton, ListHead, RouteLine, Tile } from '../components/v3';
 import { MAX_RULES, isRotate } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
-import { AGENDA_TODAY } from '../activitiesForm';
+import { needsHa } from '../needsHa';
 import { hoursText, triggerSummary } from '../ruleText';
 import { createRulesQueue, moveRule, moveRuleTo, setEnabled, type RulesChange } from '../rulesQueue';
 import type { PageCommon } from './common';
@@ -137,7 +137,7 @@ export function RulesPage({ api, status, now, loaded, entities, onSaved, openGal
     </div>
   );
   const sourceName = (id: string) => loaded.settings.sources.find((s) => s.id === id)?.name ?? id;
-  const haRules = rules.filter((r) => (r.trigger.type === 'ha_event' || (r.trigger.type === 'ha_state' && r.trigger.entity_id !== AGENDA_TODAY)) && r.enabled);
+  const haRules = rules.filter((r) => needsHa(r.trigger) && r.enabled);
 
   return (
     <>

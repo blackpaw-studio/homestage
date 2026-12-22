@@ -55,8 +55,10 @@ def event(summary: str, start: int = 15, end: int = 16) -> Event:
 
 
 class Link:
-    """A fake native source: replies in order (events, an exception to raise, or an Event to wait on for ever);
-    the last one repeats."""
+    """A fake native source: replies in order (events, an exception to raise, or an Event to wait on until it
+    is set); the last one repeats."""
+
+    native = True
 
     def __init__(self, id: str, *replies, poll_s: float = ICS_POLL_S, stale_s: float = ICS_STALE_S) -> None:
         self.id, self.poll_s, self.stale_s = id, poll_s, stale_s
@@ -488,12 +490,53 @@ async def test_removing_a_calendar_drops_its_events_and_cancels_its_fetch(rig_fo
 
 
 async def test_fetches_are_cancelled_once_nothing_wants_the_agenda(rig_for):
-    hung = Link("slow", asyncio.Event())
+    hung = Link("slow", (event("Once"),), asyncio.Event())
     rig = await rig_for(Script(DAY), links=(hung,))
+    await rig.clock.advance(ICS_POLL_S)
     rig.wanted = False
     rig.poller.wake()
     await settle()
-    assert hung.cancelled == 1 and hung.calls == 1
+    assert hung.cancelled == 1 and hung.calls == 2
+
+
+async def test_a_new_link_is_tried_once_while_unwanted_and_keeps_its_error(rig_for):
+    script, link = Script(DAY), Link("typo", CalendarFailed("not found"))
+    rig = await rig_for(script, wanted=False, links=(link,))
+    assert rig.poller.errors() == {"typo": "not found"}
+    rig.poller.wake()  # a later settings save
+    await rig.clock.advance(ICS_POLL_S * 3)
+    assert (link.calls, script.calls, rig.poller.errors()) == (1, [], {"typo": "not found"})
+
+
+async def test_a_changed_link_is_tried_again_while_unwanted(rig_for):
+    rig = await rig_for(Script(DAY), wanted=False, links=(Link("feed", CalendarFailed("not found")),))
+    fixed = Link("feed", (event("Now it works"),))
+    rig.links = (fixed,)
+    rig.poller.wake()
+    await settle()
+    assert (fixed.calls, rig.poller.errors()) == (1, {})
+
+
+async def test_a_first_try_in_flight_outlasts_standing_down(rig_for):
+    gate = asyncio.Event()
+    link = Link("slow", gate)
+    rig = await rig_for(Script(DAY), wanted=False, links=(link,))
+    rig.poller.wake()
+    await settle()
+    gate.set()
+    await settle()
+    assert (link.calls, link.cancelled, rig.titles()[-1]) == (1, 0, "Late")
+
+
+async def test_a_link_that_had_worked_drops_its_error_once_unwanted(rig_for):
+    link = Link("flaky", (event("Fine"),), CalendarFailed("unreachable"))
+    rig = await rig_for(Script(DAY), links=(link,))
+    await rig.clock.advance(ICS_POLL_S)
+    assert rig.poller.errors() == {"flaky": "unreachable"}
+    rig.wanted = False
+    rig.poller.wake()
+    await settle()
+    assert (rig.poller.errors(), link.calls) == ({}, 2)
 
 
 async def test_stopping_the_poller_cancels_its_fetches():
