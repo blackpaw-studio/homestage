@@ -150,6 +150,24 @@ async def test_the_token_env_named_by_the_config_is_a_secret(setup_cli, make_dep
     assert result.json["data"] == {"echo": "***"}
 
 
+@pytest.mark.parametrize("config", [
+    {"ha": None, "map_tiles": {"key_env": "HOUSE"}},
+    {"ha": {"url": "http://ha.lan:8123", "token_env": "HOUSE"}, "map_tiles": None},
+    {"ha": "not a section", "map_tiles": {"key_env": "HOUSE"}},
+])
+async def test_an_empty_config_section_does_not_hide_the_others_secret(setup_cli, make_deps, command, tmp_path,
+                                                                      config):
+    async def run(args, deps):
+        return Result.success({"echo": deps.environ["HOUSE"]})
+
+    command(run)
+    (tmp_path / "d.yaml").write_text(yaml.safe_dump(config))
+    result = await setup_cli("interfaces", "--json", "--config", "d.yaml",
+                             deps=make_deps(environ={"HOUSE": TOKEN}))
+
+    assert result.json["data"] == {"echo": "***"}
+
+
 async def test_env_file_values_reach_the_command_and_the_environment_wins(setup_cli, make_deps, command, tmp_path):
     seen = {}
 
