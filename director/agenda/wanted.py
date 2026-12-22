@@ -9,7 +9,7 @@ from director.settings import EffectiveSettings, card_entities
 
 def wants_agenda(settings: EffectiveSettings) -> bool:
     """Calendars are listed and an enabled rule reads `agenda.today`, an enabled activity does, or a card does."""
-    if not settings.calendars:
+    if not (settings.calendars or settings.calendar_sources):
         return False
     rules = any(r.enabled and isinstance(r.trigger, HaStateTrigger) and r.trigger.entity_id == AGENDA_TODAY
                 for r in settings.rules)

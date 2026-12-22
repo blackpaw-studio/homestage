@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from director.agenda.events import (
-    BUSY, Event, day_bounds, from_attr, in_progress, next_end, parse, to_attr, unended, upcoming_timed,
+    BUSY, Event, day_bounds, from_attr, in_progress, merge, next_end, parse, to_attr, unended, upcoming_timed,
 )
 
 NY = ZoneInfo("America/New_York")
@@ -95,6 +95,14 @@ def test_malformed_rows_and_calendars_are_skipped():
                                      timed("Fine", "09:00", "10:00")]}}
     assert [e.summary for e in parse(raw, NY, DAY)] == ["Fine"]
     assert parse(None, NY, DAY) == () and parse({}, NY, DAY) == ()
+
+
+def test_merge_keeps_the_days_events_once_each_all_day_first():
+    lunch = Event("Lunch", at(12), at(13), False)
+    holiday = Event("Holiday", at(0), at(0, day=date(2026, 12, 22)), True)
+    tomorrow = Event("Later", at(9, day=date(2026, 12, 22)), at(10, day=date(2026, 12, 22)), False)
+    longer = Event("Lunch", at(12), at(14), False)  # the same event from a second calendar
+    assert merge((longer, tomorrow, lunch, holiday), NY, DAY) == (holiday, lunch)
 
 
 def test_day_bounds_are_local_midnights_even_on_a_dst_day():

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from director.activities.model import AGENDA_TODAY
 from director.config import RetryConfig
 from director.evaluator import (
     MANUAL,
@@ -221,6 +222,16 @@ def test_after_the_cap_the_rule_waits_for_a_clear_before_it_can_activate_again()
                    history)
     d = desired(t0 + timedelta(hours=3, minutes=1), inputs(rule, ha_history=history))
     assert d.start == t0 + timedelta(hours=3, minutes=1)
+
+
+def test_a_disconnected_client_still_matches_the_directors_own_agenda_entity():
+    agenda = mk("agenda", {"type": "ha_state", "entity_id": AGENDA_TODAY, "match": {"above": 0},
+                           "hold_after_min": 0, "max_min": None})
+    matches = held_matches({AGENDA_TODAY: "2", NOISE: "on"}, False, {})
+    assert matches(agenda.trigger)
+    assert not matches(mk("noise", ha()).trigger)
+    assert not held_matches({AGENDA_TODAY: "0"}, False, {})(agenda.trigger)
+    assert not held_matches({}, False, {})(agenda.trigger)  # nothing fetched yet
 
 
 def test_a_disconnected_client_counts_as_not_matching():
