@@ -527,7 +527,6 @@ export class SourceInUseError extends Error {
   }
 }
 
-/** 415/5xx/other non-2xx; 504 on snapshot is a timeout. `code` is the server's error code, when it sent one. */
 export const UNREACHABLE = 'Can’t reach the director. Check that it’s running.';
 /** A status request left unanswered this long counts as a failed poll: a powered-off host never refuses it. */
 const STATUS_TIMEOUT_MS = 10_000;
@@ -536,6 +535,7 @@ const STATUS_TIMEOUT_MS = 10_000;
 const isUnreachable = (e: unknown): boolean =>
   e instanceof TypeError || (e instanceof DOMException && e.name === 'TimeoutError');
 
+/** 415/5xx/other non-2xx; 504 on snapshot is a timeout. `code` is the server's error code, when it sent one. */
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code: string | null = null) {
     super(message);

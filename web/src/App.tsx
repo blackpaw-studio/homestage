@@ -1,7 +1,6 @@
 import { Fragment } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createApi, UNREACHABLE } from './api';
-import { fmtTime } from './format';
 import { GallerySheet } from './components/GallerySheet';
 import { SetupBanner } from './components/ReceiverGroup';
 import { TopBar, sectionOf } from './components/TopBar';
@@ -19,6 +18,7 @@ import { SetupWizard } from './pages/SetupWizard';
 import { SourceEditor } from './pages/SourceEditor';
 import { SourcesPage } from './pages/SourcesPage';
 import { DEFAULT_CLIENT_NAME } from './setupModel';
+import { staleNotice } from './staleNotice';
 
 const api = createApi();
 
@@ -116,6 +116,8 @@ export function App() {
   }, []);
 
   const data = store.data;
+  const stale = staleSince !== null && data
+    ? staleNotice(statusError, new Date(staleSince).toISOString(), now, data.info.location.tz) : null;
   const page = () => {
     if (statusError && !status) return <Notice tone="error" title="Can’t reach the director">{statusError === UNREACHABLE ? 'Check that it’s running.' : statusError}</Notice>;
     if (!status || !data) return <p class="secondary" role="status">{store.error ?? 'Loading…'}</p>;
@@ -174,11 +176,9 @@ export function App() {
             You have edits that haven’t been saved.
           </Notice>
         ) : null}
-        {staleSince !== null && data ? (
+        {stale ? (
           <div style={{ marginBottom: 'var(--s-6)' }}>
-            <Notice tone="error" title="Can’t reach the director">
-              What you see is from {fmtTime(new Date(staleSince).toISOString(), data.info.location.tz)} and may be out of date.
-            </Notice>
+            <Notice tone="error" title={stale.title}>{stale.body}</Notice>
           </div>
         ) : null}
         <Fragment key={refreshKey}>{page()}</Fragment>

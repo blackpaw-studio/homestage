@@ -5,6 +5,7 @@ import type { Api, HaEntity } from '../api';
 import { MAX_CALENDARS, addCalendar, removeCalendar } from '../calendarsForm';
 import type { FieldErrors } from '../formRules';
 import { GroupFoot } from '../pages/common';
+import { calendarProblem } from '../staleNotice';
 import { EntityPicker } from './EntityPicker';
 import { Icon } from './ui';
 
@@ -29,14 +30,13 @@ export function CalendarsGroup({ api, draft, original, errors, loadErrors = {}, 
       <ul class={changed ? 'list surface is-changed' : 'list surface'}>
         {draft.map((id, i) => {
           const loadError = loadErrors[id];
-          const error = errors[`calendars.${i}`] ?? (loadError ? `Couldn’t load ${id}: ${loadError}` : null);
+          const error = errors[`calendars.${i}`] ?? (loadError ? calendarProblem(loadError) : null);
           const label = names[id] ?? id;
           return (
             <li key={id}>
-              <span class="k">{label}</span>
+              <span class="k">{label}{error ? <small class="v--error">{error}</small> : null}</span>
               <span class="v">
                 {names[id] ? <span class="v__line mono">{id}</span> : null}
-                {error ? <span class="v__line v--error">{error}</span> : null}
               </span>
               <button class="btn btn--icon" type="button" aria-label={`Remove ${label}`} onClick={() => onChange(removeCalendar(draft, i))}>{Icon.trash()}</button>
             </li>

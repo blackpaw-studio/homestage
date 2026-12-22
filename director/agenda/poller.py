@@ -56,6 +56,7 @@ class AgendaPoller:
         self._failing = False
         self._missing: frozenset[str] = frozenset()  # calendars already logged as missing this streak
         self._fetch_errors: Mapping[str, str] = MappingProxyType({})  # by calendar, from the last fetch
+        self._was_down = False  # none of the listed calendars was known at HA's last report
         self._listeners: dict[int, Listener] = {}
         self._listener_ids = 0
         self._wake = asyncio.Event()
@@ -87,8 +88,14 @@ class AgendaPoller:
         self._wake.set()
 
     def ha_changed(self) -> None:
-        """HA reported a change somewhere: refetch if a listed calendar's state or attributes differ."""
-        if self._snapshot is not None and self._signature() != self._seen:
+        """HA reported a change somewhere: refetch if a listed calendar's state or attributes differ, or if HA is
+        back after being away and the last fetch failed."""
+        calendars = self._calendars()
+        down = bool(calendars) and all(self._calendar_state(c) is None for c in calendars)
+        reconnected, self._was_down = self._was_down and not down, down
+        if reconnected and self._fetch_errors:
+            self.wake()
+        elif self._snapshot is not None and self._signature() != self._seen:
             self.wake()
 
     async def run(self) -> None:
@@ -158,19 +165,49 @@ class AgendaPoller:
         # Seen before the fetch, whatever its outcome: a refused fetch must not be retried by every later HA push of the
         # same state (the next poll retries it).
         self._seen = self._signature()
-        try:
-            response = await self._fetch(known, start, end)
-        except HaUnavailable as exc:
+        response, refused = await self._fetch_each(known, start, end)
+        if refused:
             if not self._failing:
-                _LOGGER.warning("Calendar fetch failed: %s", exc)
+                _LOGGER.warning("Calendar fetch failed: %s", "; ".join(sorted(set(refused.values()))))
             self._failing = True
-            self._fetch_errors = MappingProxyType(dict.fromkeys(known, str(exc)))
+        if len(refused) == len(known):  # nothing answered: keep the last good list
+            self._fetch_errors = MappingProxyType(refused)
             return
-        if self._failing:
-            _LOGGER.info("Calendar fetch recovered")
-        self._failing = False
-        self._fetch_errors = MappingProxyType({})
+        if not refused:
+            if self._failing:
+                _LOGGER.info("Calendar fetch recovered")
+            self._failing = False
+        self._fetch_errors = MappingProxyType({**self._unanswered(known, response), **refused})
         self._snapshot = _Snapshot(parse(response, self._local(), day), day, calendars, self._clock.monotonic())
+
+    async def _fetch_each(self, known: tuple[str, ...], start: datetime,
+                          end: datetime) -> tuple[object, dict[str, str]]:
+        """One call for all of them; if HA refuses it, one each, so only the calendar at fault is blamed.
+        Returns the response and why each refused calendar failed."""
+        try:
+            return await self._fetch(known, start, end), {}
+        except HaUnavailable as exc:
+            if len(known) == 1:
+                return {}, {known[0]: str(exc)}
+        replies = await asyncio.gather(*(self._fetch((c,), start, end) for c in known), return_exceptions=True)
+        merged: dict = {}
+        refused: dict[str, str] = {}
+        for calendar, reply in zip(known, replies):
+            if isinstance(reply, HaUnavailable):
+                refused[calendar] = str(reply)
+            elif isinstance(reply, BaseException):
+                raise reply
+            elif isinstance(reply, Mapping):
+                merged.update(reply)
+        return merged, refused
+
+    def _unanswered(self, known: tuple[str, ...], response: object) -> dict[str, str]:
+        """The calendars a successful call still said nothing useful about."""
+        answered = response if isinstance(response, Mapping) else {}
+        unavailable = {c for c in known
+                       if (data := self._calendar_state(c)) is not None and data.state == "unavailable"}
+        return {c: "unavailable" if c in unavailable else "no events returned"
+                for c in known if c in unavailable or c not in answered}
 
     def _log_missing(self, calendars: tuple[str, ...], known: tuple[str, ...]) -> None:
         missing = frozenset(calendars) - frozenset(known)
