@@ -6,9 +6,10 @@ The state is the count of events that haven't ended (computed when read, so it f
 Each calendar (`CalendarSource`) is fetched on its own schedule and keeps its own last good events and error, so
 a slow or failing one never holds up or blanks the others. A calendar is fetched again when its poll interval
 passes, when its signature changes on an HA push, and with all the others on a settings save, at an event's end
-and at local midnight. A calendar's last good events last for its `stale_s`, then it contributes nothing. Each
-calendar's record is frozen and the whole mapping is swapped by reference, so a render on another thread never
-sees a half-written list.
+and at local midnight. A calendar's last good events last for its `stale_s`, then it contributes nothing; while
+it has none for today, a failed fetch is retried after RETRY_S, doubling up to the poll interval. Each calendar's
+record is frozen and the whole mapping is swapped by reference, so a render on another thread never sees a
+half-written list.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ _LOGGER = logging.getLogger(__name__)
 
 POLL_S = 300.0  # also the longest the poller sleeps
 STALE_S = 900.0
+RETRY_S = 60.0  # the first retry of a calendar with nothing to show for today
+MAX_DOUBLINGS = 10  # far past any poll interval; keeps a long streak's backoff from overflowing
 
 Listener = Callable[[], None]
 # (calendar entity ids, local day start, local day end) -> HA's get_events response. Raises HaUnavailable.
@@ -43,6 +46,7 @@ class _Good:
     events: tuple[Event, ...]
     day: date  # the local day they are for
     at: float  # the clock's monotonic time of the fetch that brought them
+    read: bool = True  # False for the empty list left when a failure drops the events
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,7 @@ class _Calendar:
     good: _Good | None = None
     error: str | None = None
     failing: bool = False  # this streak of failures is already logged
+    retries: int = 0  # failures in a row with nothing to show for today
 
 
 class AgendaPoller:
@@ -148,8 +153,12 @@ class AgendaPoller:
     def _merged(self, goods: Sequence[tuple[CalendarSource, _Good]]) -> tuple[Event, ...]:
         """Today's events from every list that is still for today and not yet stale."""
         today, now = self._today(), self._clock.monotonic()
-        current = (good.events for source, good in goods if good.day == today and now - good.at < source.stale_s)
+        current = (good.events for source, good in goods if self._current(source, good, today, now))
         return merge(chain.from_iterable(current), self._local(), today)
+
+    @staticmethod
+    def _current(source: CalendarSource, good: _Good, today: date, now: float) -> bool:
+        return good.day == today and now - good.at < source.stale_s
 
     def _ask(self, which: Callable[[_Calendar], bool]) -> None:
         self._calendars = MappingProxyType(
@@ -220,7 +229,8 @@ class AgendaPoller:
         if record is not None and record.failing:
             _LOGGER.info("Calendar %s fetch recovered", source.id)
         now = self._clock.monotonic()
-        self._record(source, good=_Good(events, day, now), due=now + source.poll_s, error=None, failing=False)
+        self._record(source, good=_Good(events, day, now), due=now + source.poll_s, error=None, failing=False,
+                     retries=0)
 
     def _failed(self, source: CalendarSource, failed: CalendarFailed, day: date, detail: str = "") -> None:
         record = self._calendars.get(source.id)
@@ -229,8 +239,11 @@ class AgendaPoller:
         if not record.failing:
             _LOGGER.warning("Calendar %s fetch failed: %s%s", source.id, failed.reason, detail)
         now = self._clock.monotonic()
-        good = _Good((), day, now) if failed.drop else record.good
-        self._record(source, good=good, due=now + source.poll_s, error=failed.reason, failing=True)
+        good = _Good((), day, now, read=False) if failed.drop else record.good
+        shown = good is not None and good.read and self._current(source, good, self._today(), now)
+        retries = 0 if shown else record.retries + 1
+        wait = source.poll_s if shown else min(source.poll_s, RETRY_S * 2 ** min(retries - 1, MAX_DOUBLINGS))
+        self._record(source, good=good, due=now + wait, error=failed.reason, failing=True, retries=retries)
 
     async def _pause(self) -> None:
         """Wait for the next poll, event end, midnight or staleness, or a stir: whichever is first."""

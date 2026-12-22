@@ -13,7 +13,7 @@ from director.agenda.build import CalendarSources, NativeFactories
 from director.agenda.config import CalDavAccount, IcsLink, PickedCalendar
 from director.agenda.events import Event, from_attr
 from director.agenda.ha_source import HaCalendar
-from director.agenda.poller import POLL_S, STALE_S, AgendaPoller
+from director.agenda.poller import POLL_S, RETRY_S, STALE_S, AgendaPoller
 from director.agenda.source import CalendarFailed
 from director.ha import EntityData, HaUnavailable
 from tests.fakes import FakeClock, settle
@@ -89,7 +89,13 @@ class Rig:
         self.calendars = tuple(calendars)
         self.states: dict[str, EntityData] = {c: EntityData("off", {}) for c in self.calendars}
         self.links = tuple(links)
-        built = CalendarSources(lambda: SimpleNamespace(calendars=self.calendars, calendar_sources=()), fetch,
+
+        async def as_ha(asked, start, end):  # HA leaves unavailable entities out of the call, then refuses it
+            if any((s := self.states.get(c)) is not None and s.state == "unavailable" for c in asked):
+                raise HaUnavailable("Service call did not match any entities")
+            return await fetch(asked, start, end)
+
+        built = CalendarSources(lambda: SimpleNamespace(calendars=self.calendars, calendar_sources=()), as_ha,
                                 self.states.get, NativeFactories())
         self.poller = AgendaPoller(lambda: built() + self.links, self.clock, NY, lambda: self.wanted)
         self.heard = 0
@@ -511,6 +517,51 @@ async def test_a_calendar_gone_from_home_assistant_loses_its_events_while_others
     rig.poller.ha_changed()
     await settle()
     assert rig.titles() == ["Holiday"]
+
+
+# ---- retrying a calendar with nothing to show ---------------------------------------------------
+
+
+async def test_a_calendar_with_nothing_for_today_is_retried_soon_and_backs_off_to_its_poll(rig_for):
+    link = Link("link", CalendarFailed("unreachable"))
+    rig = await rig_for(Script(DAY), calendars=(), links=(link,))
+    calls = 1
+    for wait in (RETRY_S, 2 * RETRY_S, 4 * RETRY_S, 8 * RETRY_S, ICS_POLL_S, ICS_POLL_S):
+        await rig.clock.advance(wait - 1)
+        assert link.calls == calls
+        await rig.clock.advance(1)
+        calls += 1
+        assert link.calls == calls
+
+
+async def test_one_failed_fetch_at_midnight_is_made_up_within_a_retry(rig_for):
+    tomorrow = Event("Breakfast", datetime(2026, 12, 22, 8, tzinfo=NY), datetime(2026, 12, 22, 9, tzinfo=NY), False)
+    link = Link("link", (event("Recital"),), CalendarFailed("unreachable"), (tomorrow,))
+    rig = await rig_for(Script(DAY), start=datetime(2026, 12, 21, 23, 58, tzinfo=NY), calendars=(), links=(link,))
+    await rig.clock.advance_to(datetime(2026, 12, 22, 0, 0, tzinfo=NY))
+    assert rig.titles() == []
+    await rig.clock.advance(RETRY_S)
+    assert rig.titles() == ["Breakfast"]
+
+
+async def test_a_calendar_still_showing_todays_list_waits_for_its_poll(rig_for):
+    link = Link("link", (event("Recital"),), CalendarFailed("unreachable"))
+    rig = await rig_for(Script(DAY), calendars=(), links=(link,))
+    await rig.clock.advance(ICS_POLL_S)
+    assert link.calls == 2
+    await rig.clock.advance(ICS_POLL_S - 1)
+    assert link.calls == 2
+
+
+async def test_a_success_starts_the_backoff_over(rig_for):
+    failed = CalendarFailed("unreachable")
+    link = Link("link", failed, failed, (), failed, poll_s=POLL_S, stale_s=POLL_S)
+    rig = await rig_for(Script(DAY), calendars=(), links=(link,))
+    await rig.clock.advance(3 * RETRY_S)  # fails, fails, then succeeds
+    assert link.calls == 3
+    await rig.clock.advance(POLL_S)  # fails again, with that list now stale
+    await rig.clock.advance(RETRY_S)
+    assert link.calls == 5
 
 
 # ---- sources built from settings ---------------------------------------------------------------

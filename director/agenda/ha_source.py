@@ -33,16 +33,23 @@ class HaCalendar:
             # With another listed calendar known, this one is really gone; with none, HA may just be reconnecting.
             raise CalendarFailed("not found",
                                  drop=any(self._calendar_state(c) is not None for c in self._listed()))
+        # HA leaves an unavailable entity out of the call and then refuses it, so look before asking, and again
+        # afterwards in case it became unavailable while the call was in flight.
+        self._check_available()
         try:
             response = await self._fetch((self.id,), start, end)
         except HaUnavailable as exc:
+            self._check_available()
             raise CalendarFailed(str(exc)) from None
-        state = self._calendar_state(self.id)
-        if state is not None and state.state == "unavailable":
-            raise CalendarFailed("unavailable", drop=True)
+        self._check_available()
         if not isinstance(response, Mapping) or self.id not in response:
             raise CalendarFailed("no events returned", drop=True)
         return tuple(e for e in read({self.id: response[self.id]}, tz) if e.start < end and e.end > start)
+
+    def _check_available(self) -> None:
+        state = self._calendar_state(self.id)
+        if state is not None and state.state == "unavailable":
+            raise CalendarFailed("unavailable", drop=True)
 
     def signature(self) -> Hashable:
         data = self._calendar_state(self.id)
