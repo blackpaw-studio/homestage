@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The fixed part of the LaunchAgent. `director setup service install` adds the paths
+	     (ProgramArguments, WorkingDirectory, PATH, logs) and writes it to ~/Library/LaunchAgents. -->
+	<key>Label</key>
+	<string>studio.blackpaw.homestage</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+</dict>
+</plist>
