@@ -1178,6 +1178,7 @@ def test_a_calendar_url_the_credentials_may_not_reach_is_refused(server, calenda
     (ICLOUD, ICLOUD_HOME),
     (ICLOUD, "https://p42-caldav.icloud.com:443/123/calendars/home/"),
     (NEXTCLOUD, "https://CLOUD.example.com/c/"),
+    (NEXTCLOUD, "https://cloud.example.com./c/"),  # the same host to the HTTP client
 ])
 def test_a_calendar_url_the_credentials_may_reach_is_saved(server, calendar_url):
     (saved,) = saved_sources(account(server=server, calendars=[picked(calendar_url)])).calendar_sources
@@ -1353,3 +1354,26 @@ def test_the_calendar_limit_counts_the_kept_list_when_only_one_side_is_sent():
 def test_more_than_the_maximum_calendar_sources_is_a_field_error():
     accounts = [account(name=f"a{i}", calendars=[]) for i in range(11)]
     assert errors(raw(calendar_sources=accounts))["calendar_sources"] == "at most 10 calendars"
+
+
+# A native id shaped like an HA entity would be hidden with HA's errors while HA is down.
+@pytest.mark.parametrize("name", ["calendar.family", "Calendar.Family", "calendar.", "calendar"])
+def test_a_native_source_id_never_looks_like_an_ha_calendar(name):
+    s = saved_sources(link(name=name), account(name=name))
+    assert not any(c.id.startswith("calendar.") for c in s.calendar_sources)
+
+
+@pytest.mark.parametrize("current", [None, "saved"])
+def test_a_client_id_that_looks_like_an_ha_calendar_is_refused(current):
+    cur = None if current is None else saved_sources(link())
+    assert "calendar_sources.0.id" in errors(raw(calendar_sources=[link("calendar.family")]), current=cur)
+
+
+def test_id_assignment_refuses_an_ha_shaped_id_whatever_the_patch_allows():
+    from types import SimpleNamespace
+
+    from director.settings import _assign_ids
+
+    found: dict[str, str] = {}
+    _assign_ids((SimpleNamespace(id="calendar.family", name="x"),), None, frozenset(), "calendar_sources", found)
+    assert "calendar_sources.0.id" in found

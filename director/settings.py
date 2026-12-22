@@ -60,6 +60,7 @@ MAX_ACTIVITIES = 10
 CALENDAR_ENTITY = re.compile(r"calendar\.[a-z0-9_]+")
 MANUAL_RULE_ID = "manual"  # Play now's pseudo-rule; never a saved rule's id
 NEW_ID = "new"  # the web UI's create routes (#/sources/new, #/rules/new); never a saved id
+HA_CALENDAR_PREFIX = "calendar."  # HA calendar errors are hidden while HA is down; no saved id may look like one
 URL_SCHEMES = ("http", "https", "rtsp", "rtsps")
 _TRIGGER_TAGS = frozenset({"sun", "schedule", "ha_state", "now_playing", "weather", "sports"})
 _SOURCE_TAGS = frozenset({"stream", "card", "now_playing"})
@@ -534,7 +535,8 @@ def _assign_ids(
             continue
         if item.id in seen:
             errors[f"{prefix}.{i}.id"] = "duplicate id"
-        elif item.id in reserved or (known is not None and item.id not in known):
+        elif (item.id in reserved or item.id.startswith(HA_CALENDAR_PREFIX)
+              or (known is not None and item.id not in known)):
             errors[f"{prefix}.{i}.id"] = "unknown id: send null for a new item"
         seen.add(item.id)
         ids.append(item.id)

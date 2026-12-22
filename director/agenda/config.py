@@ -16,14 +16,13 @@ from urllib.parse import SplitResult, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, StringConstraints
 
+from director.net_policy import credential_hosts_for, credentials_may_reach
 from director.rules import MAX_NAME_LENGTH, MAX_URL_LENGTH, SlugId
 
 MAX_CALENDARS = 10  # across Home Assistant entities, links and ticked CalDAV calendars
 LIMIT_HELP = f"at most {MAX_CALENDARS} calendars"
 CALENDAR_ID_CHARS = 12
 MAX_USERNAME_LENGTH = 255
-ICLOUD_SERVER_HOST = "caldav.icloud.com"
-ICLOUD_HOST_SUFFIX = ".icloud.com"
 _COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 
@@ -145,15 +144,6 @@ def _https_host(url: str) -> str | None:
     return parts.hostname
 
 
-def _credentials_may_reach(host: str, server_host: str) -> bool:
-    """Whether an account on `server_host` may send its password to `host`: that host only, except that
-    iCloud serves calendars from partition hosts."""
-    # TODO(integrator): use director.net_policy.credential_hosts_for(server) once Step 1 is merged.
-    if server_host == ICLOUD_SERVER_HOST and host.endswith(ICLOUD_HOST_SUFFIX):
-        return True
-    return host == server_host
-
-
 def _check_link(patch: IcsLinkPatch, source_id: str, saved: CalendarSourceConfig | None, prefix: str,
                 errors: dict[str, str]) -> IcsLink | None:
     if patch.url is None and isinstance(saved, IcsLink):
@@ -182,14 +172,13 @@ def _check_password(patch: CalDavAccountPatch, saved: CalendarSourceConfig | Non
     return None
 
 
-def _check_picks(picks: tuple[PickedCalendarPatch, ...], server_host: str | None, prefix: str,
+def _check_picks(picks: tuple[PickedCalendarPatch, ...], allowed_hosts: frozenset[str] | None, prefix: str,
                  errors: dict[str, str]) -> tuple[PickedCalendar, ...]:
     urls = tuple(p.url for p in picks)
     for i, url in enumerate(urls):
-        host = _https_host(url)
-        if host is None:
+        if _https_host(url) is None:
             errors[f"{prefix}.{i}.url"] = "must be an https URL"
-        elif server_host is not None and not _credentials_may_reach(host, server_host):
+        elif allowed_hosts is not None and not credentials_may_reach(url, allowed_hosts):
             errors[f"{prefix}.{i}.url"] = "is on a different host than the server"
         elif url in urls[:i]:
             errors[f"{prefix}.{i}.url"] = "already listed"
@@ -201,12 +190,13 @@ def _check_picks(picks: tuple[PickedCalendarPatch, ...], server_host: str | None
 
 def _check_account(patch: CalDavAccountPatch, source_id: str, saved: CalendarSourceConfig | None, prefix: str,
                    errors: dict[str, str]) -> CalDavAccount | None:
-    server_host = _https_host(patch.server)
-    if server_host is None:
+    server_ok = _https_host(patch.server) is not None
+    if not server_ok:
         errors[f"{prefix}.server"] = "must be an https URL, without a username or password in it"
     password = _check_password(patch, saved, prefix, errors)
-    calendars = _check_picks(patch.calendars, server_host, f"{prefix}.calendars", errors)
-    if server_host is None or password is None:
+    allowed_hosts = credential_hosts_for(patch.server) if server_ok else None
+    calendars = _check_picks(patch.calendars, allowed_hosts, f"{prefix}.calendars", errors)
+    if not server_ok or password is None:
         return None
     return CalDavAccount(id=source_id, name=patch.name, server=patch.server, username=patch.username,
                          password=password, calendars=calendars)
