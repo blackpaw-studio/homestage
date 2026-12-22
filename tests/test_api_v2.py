@@ -1425,3 +1425,20 @@ async def test_a_masked_url_cannot_be_copied_to_a_new_source(client, env):
     copies = [data["settings"]["sources"][0], source(None, "Copy", url=MASKED_URL)]
     res = await put(client, body(1, sources=copies))
     assert res.status == 422 and "sources.1.url" in (await res.json())["fields"]
+
+
+@pytest.mark.parametrize("edited", [
+    "rtsp://root:***@cam.lan:554/live",
+    "rtsp://***:hunter3@cam.lan:554/live",
+    "rtsp://admin:%2A%2A%2A@cam.lan:554/live",
+    "rtsp://%2a%2a%2a@cam.lan:554/live",
+    "rtsp://cam.lan:554/live?token=%2A%2A%2A",
+    "rtsp://cam.lan:554/live?token=abc***",
+    "rtsp://cam.lan:554/live?channel=***",
+], ids=["new-user", "new-password", "encoded-password", "encoded-userinfo", "encoded-token", "partial-token",
+        "plain-param"])
+async def test_a_leftover_placeholder_is_never_saved(client, env, edited):
+    await save_secret_source(client)
+    res = await put(client, body(1, sources=[source("camera", url=edited)]))
+    assert res.status == 422 and "sources.0.url" in (await res.json())["fields"]
+    assert stored_url(env) == SECRET_URL

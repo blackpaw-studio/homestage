@@ -70,10 +70,10 @@ def mask_url(url: str) -> str:
 
 
 def holds_mask(url: str) -> bool:
-    """True when a userinfo or secret query value of `url` is the placeholder `mask_url` puts there."""
+    """True when the placeholder `mask_url` puts in a URL is anywhere in its userinfo or a query value,
+    percent-encoded or not: a partly edited masked URL, which must not be saved."""
     _, _, rest = url.partition("://")
-    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    userinfo = re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[0]
     query = rest.partition("#")[0].partition("?")[2]
-    params = (p.partition("=") for p in query.split("&"))
-    return authority.startswith(f"{MASK}@") or any(
-        value == MASK and _SECRET_PARAM.search(unquote(name)) for name, _, value in params)
+    values = (param.partition("=")[2] for param in query.split("&"))
+    return any(MASK in unquote(part) for part in (userinfo, *values))

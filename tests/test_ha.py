@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import aiohttp
 import pytest
 
-from director.ha import HaClient, HaUnavailable
+from director.ha import HEALTHY_AFTER_S, HaClient, HaUnavailable
 from tests.fake_ha import TOKEN, FakeHa, state, until
 from tests.fakes import FakeClock
 
@@ -159,7 +159,7 @@ async def test_a_drop_during_the_initial_load_reconnects_instead_of_hanging(env)
     assert env.fake.connections == 2 and env.client.states() == {NOISE: "off"}
 
 
-async def test_backoff_is_capped_at_60_seconds_and_resets_after_auth(env):
+async def test_backoff_is_capped_at_60_seconds_and_resets_after_a_healthy_connection(env):
     env.fail_connects = 9
     env.start()
     seen = []
@@ -170,6 +170,7 @@ async def test_backoff_is_capped_at_60_seconds_and_resets_after_auth(env):
         await env.clock.advance(delay)
     assert seen == [1, 2, 4, 8, 16, 32, 60, 60, 60]
     await env.connected()
+    await env.clock.advance(HEALTHY_AFTER_S)
     await env.fake.drop()
     await until(lambda: env.clock.sleeps)
     assert env.clock.sleeps == [1]
@@ -568,3 +569,27 @@ async def test_a_malformed_event_backs_off_and_reconnects(env):
     await until(lambda: not env.client.connected)
     await reconnects(env)
     assert env.fake.connections == 2 and env.client.states() == {NOISE: "off"}
+
+
+async def drop_and_reconnect(env, delay):
+    env.clock.sleeps.clear()
+    await env.fake.drop()
+    await until(lambda: not env.client.connected)
+    await reconnects(env, delay)
+
+
+async def test_connections_that_keep_failing_soon_after_auth_keep_backing_off(env):
+    env.start()
+    await env.connected()
+    for delay in (1, 2, 4, 8):
+        await drop_and_reconnect(env, delay)
+
+
+@pytest.mark.parametrize(("up_for", "delay"), [(HEALTHY_AFTER_S - 1, 2), (HEALTHY_AFTER_S, 1)],
+                         ids=["not-long-enough", "healthy"])
+async def test_only_a_sustained_connection_starts_the_backoff_over(env, up_for, delay):
+    env.start()
+    await env.connected()
+    await drop_and_reconnect(env, 1)
+    await env.clock.advance(up_for)
+    await drop_and_reconnect(env, delay)
