@@ -224,7 +224,7 @@ async def test_an_ha_rule_saves_without_ha_config_but_never_matches(aiohttp_clie
 async def test_the_ha_connector_accepts_a_get_states_reply_larger_than_aiohttps_4mb_default(aiohttp_server):
     from aiohttp import WSMsgType, web
 
-    from director.__main__ import WsConnector
+    from director.ha_connect import WsConnector
 
     big = "x" * (5 * 1024 * 1024)
 
