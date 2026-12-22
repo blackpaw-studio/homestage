@@ -347,3 +347,14 @@ li.is-drag-origin { background: rgb(0 0 0 / 0.25); }
   .icon-btn, .day, .seg span { transition: none; }
   .rule-row.is-dragging { transform: translateY(-58px); }
 }
+
+/* Settings › Calendars */
+.list.list--menus { overflow: visible; } /* the Add menu opens past the list's edge */
+.list .cal-actions { display: flex; align-items: center; gap: var(--s-2); flex: none; }
+.cal-picks { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; }
+.cal-picks legend { margin-bottom: var(--s-2); }
+.cal-pick { display: flex; align-items: center; gap: var(--s-3); }
+.cal-pick small { display: block; }
+.list .cal-pick input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--gold); }
+.cal-swatch { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--fill-2); }
+.menu__item[disabled] { opacity: 0.45; cursor: not-allowed; }

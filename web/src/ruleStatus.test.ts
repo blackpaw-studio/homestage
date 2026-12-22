@@ -40,6 +40,13 @@ describe('ruleStatusLine', () => {
     expect(line(HA, { ha: 'unconfigured' })).toEqual({ text: 'Can’t match until Home Assistant is configured', tone: 'error' });
   });
 
+  it('an agenda rule is not blocked while Home Assistant is unconfigured', () => {
+    const agenda: Rule = { ...HA, trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null } };
+    for (const ha of ['unconfigured', 'disconnected'] as const) {
+      expect(line(agenda, { ha })).toEqual({ text: 'Waiting on your calendars · from 7:00 PM', tone: '' });
+    }
+  });
+
   it('pop-up rules: waiting on the event with their hours, red while HA is down, playing until the window ends', () => {
     const bell: Rule = {
       ...HA, id: 'bell', trigger: { type: 'ha_event', entity_id: 'event.doorbell', event_types: null, show_for_s: 30 },

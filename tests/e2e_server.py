@@ -22,12 +22,15 @@ the player's state is read when settings are saved (the provider's reconcile).
 
 App icons are looked up in a fake App Store: Example+ has a synthetic icon there, every other app
 is a miss. Uploads and the lookup cache start empty on every boot.
+
+Native calendars (ICS links and CalDAV accounts) are mocked: see `mock_native_calendars`.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import io
 import json
 import shutil
@@ -330,6 +333,78 @@ class FakeHa:
         """Nothing to connect to."""
 
 
+# The calendars the mocked CalDAV account offers. Birthdays always fails to load, so the error row shows.
+CALDAV_FOUND = (("home", "Home", "#1badf8"), ("work", "Work", "#ff9500"), ("birthdays", "Birthdays", None))
+
+
+def mock_native_calendars():
+    """ICS links and CalDAV accounts as the specs' contracts describe them, held in memory: `calendar_sources`
+    in the settings, the account check and the status errors. Nothing is fetched. A check with the password
+    `wrong` is refused, and a link containing `broken` fails to load."""
+    saved: list[dict[str, Any]] = []
+
+    def wire(source: dict[str, Any]) -> dict[str, Any]:
+        if source["kind"] == "ics":
+            rest = {k: v for k, v in source.items() if k != "url"}
+            return {**rest, "host": urlsplit(source["url"]).hostname, "url_set": True}
+        return {**{k: v for k, v in source.items() if k != "password"}, "password_set": True}
+
+    def store(patches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        by_id = {s["id"]: s for s in saved}
+        out = []
+        for i, patch in enumerate(patches):
+            old = by_id.get(patch.get("id"), {})
+            source = {k: v for k, v in patch.items() if k not in ("host", "url_set", "password_set")}
+            source["id"] = patch.get("id") or f"calendar-{len(saved) + i + 1}"
+            secret = "url" if source["kind"] == "ics" else "password"
+            source[secret] = patch.get(secret) or old.get(secret, "")
+            if source["kind"] == "caldav":
+                source["calendars"] = [{**c, "id": hashlib.sha256(c["url"].encode()).hexdigest()[:12]}
+                                       for c in source["calendars"]]
+            out.append(source)
+        return out
+
+    def errors() -> dict[str, str]:
+        links = {s["id"]: "not found" for s in saved if s["kind"] == "ics" and "broken" in s["url"]}
+        picks = {f"{s['id']}/{c['id']}": "not found" for s in saved if s["kind"] == "caldav"
+                 for c in s["calendars"] if c["name"] == "Birthdays"}
+        return {**links, **picks}
+
+    def with_sources(settings: dict[str, Any]) -> None:
+        if saved:
+            settings["calendar_sources"] = [wire(s) for s in saved]
+
+    @web.middleware
+    async def middleware(request: web.Request, handler: Any) -> web.StreamResponse:
+        if request.path == "/api/calendar-sources/caldav/check":
+            body = await request.json()
+            if body.get("password") == "wrong":
+                return web.json_response({"error": "auth failed"}, status=502)
+            return web.json_response({"calendars": [
+                {"url": f"{body['server'].rstrip('/')}/calendars/{slug}/", "name": name, "color": color}
+                for slug, name, color in CALDAV_FOUND]})
+        patches = None
+        if request.path == "/api/settings" and request.method == "PUT":
+            body = await request.json()
+            patches = body["settings"].pop("calendar_sources", None)
+            request._read_bytes = json.dumps(body).encode()  # the real API doesn't see the mocked key
+        response = await handler(request)
+        if request.path not in ("/api/settings", "/api/status") or not isinstance(response, web.Response):
+            return response
+        data = json.loads(response.body)
+        if request.path == "/api/status":
+            data["calendar_errors"] = {**data.get("calendar_errors", {}), **errors()}
+        elif response.status == 200:
+            if patches is not None:
+                saved[:] = store(patches)
+            with_sources(data["settings"])
+        elif "current" in data:
+            with_sources(data["current"]["settings"])
+        return web.json_response(data, status=response.status)
+
+    return middleware
+
+
 class Unused:
     """Sender and remuxer stand-ins: the e2e runner never starts a show."""
 
@@ -467,6 +542,7 @@ async def build_app(cfg: Config, web_root: Path, jpeg: bytes, clock: Clock | Non
                                    receiver=setup.committed, apple_tvs=lambda: apple_tvs.library.ids,
                                    after_save=after_save))
     install_app_icons(app, icons, lambda: reported_apps(apple_tvs, ha_now_playing.players))
+    app.middlewares.append(mock_native_calendars())
 
     async def apple_tv_links(_app: web.Application):
         now_playing.start()

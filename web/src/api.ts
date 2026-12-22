@@ -241,6 +241,46 @@ export interface WeatherSettings {
   readonly pirate_weather_key?: string;
 }
 
+/** A ticked CalDAV calendar. `id` is derived from the URL by the director; a calendar just ticked has none yet. */
+export interface PickedCalendar {
+  readonly id?: string;
+  readonly url: string;
+  readonly name: string;
+  readonly color: string | null;
+}
+
+/** An ICS link. The link is write-only: GET gives its `host`; a PUT sets `url` or, omitted, keeps the stored one. */
+export interface IcsCalendar {
+  readonly id: string | null;
+  readonly kind: 'ics';
+  readonly name: string;
+  readonly host?: string;
+  readonly url_set?: boolean;
+  readonly url?: string;
+}
+
+/** A CalDAV account. The password is write-only, like the link above. */
+export interface CalDavCalendarSource {
+  readonly id: string | null;
+  readonly kind: 'caldav';
+  readonly name: string;
+  readonly server: string;
+  readonly username: string;
+  readonly password_set?: boolean;
+  readonly password?: string;
+  readonly calendars: readonly PickedCalendar[];
+}
+
+export type CalendarSource = IcsCalendar | CalDavCalendarSource;
+
+/** Without a password the director uses the stored one of `source_id`, for the same server and username only. */
+export interface CalDavCheck {
+  readonly server: string;
+  readonly username: string;
+  readonly password?: string;
+  readonly source_id?: string;
+}
+
 export interface Rule {
   readonly id: string | null;
   readonly name: string;
@@ -339,6 +379,8 @@ export interface RulesSettings {
   readonly weather?: WeatherSettings;
   /** The calendar entities the agenda and the next-up chip read, at most 10. The server omits the list while it is empty. */
   readonly calendars?: readonly string[];
+  /** ICS links and CalDAV accounts. Omitted while empty; absent keeps them on a save, [] clears them. */
+  readonly calendar_sources?: readonly CalendarSource[];
 }
 
 /** Where an app's shown icon comes from: an upload wins over the App Store; null shows the name alone. */
@@ -453,7 +495,7 @@ export interface WeatherStatus {
 }
 
 export interface Status {
-  /** Why each listed calendar couldn't be loaded, by entity id. */
+  /** Why each listed calendar couldn't be loaded, by entity id, link id or `<account id>/<calendar id>`. */
   calendar_errors?: Readonly<Record<string, string>>;
   state: DirectorState;
   current_window: WindowSpan | null;
@@ -739,6 +781,8 @@ export interface Api {
   haEntities(q: string, signal?: AbortSignal, domain?: string): Promise<HaEntity[]>;
   /** Without a source the director plays the first rule's source. */
   playNow(sourceId?: string): Promise<void>;
+  /** Signs in to a CalDAV server and lists its calendars. Saves nothing. */
+  checkCalDav(check: CalDavCheck): Promise<readonly PickedCalendar[]>;
   stop(): Promise<void>;
   skipToday(): Promise<void>;
   /** Clears the global skip and every suppression. */
@@ -871,6 +915,16 @@ export function createApi(transport: Fetch = (...args) => fetch(...args)): Api {
       return readJson<HaEntity[]>(await fetchFn(`/api/ha/entities?q=${encodeURIComponent(q)}${filter}`, { signal }));
     },
 
+    async checkCalDav(check) {
+      const res = await fetchFn('/api/calendar-sources/caldav/check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(check),
+      });
+      if (res.status === 422) {
+        const body = (await res.json()) as { fields?: Record<string, string> };
+        throw new InvalidSettingsError(body.fields ?? {});
+      }
+      return (await readJson<{ calendars: PickedCalendar[] }>(res)).calendars;
+    },
     playNow: (sourceId) => command('/play-now', sourceId === undefined ? undefined : { source_id: sourceId }),
     stop: () => command('/stop'),
     skipToday: () => command('/skip-today'),

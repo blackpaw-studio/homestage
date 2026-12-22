@@ -533,6 +533,11 @@ describe('the agenda and next-up recipes', () => {
       expect(out.rules.map((r) => r.name)).toEqual(['Bell', 'Sun', 'Today’s agenda']);
     });
 
+    it('is satisfied by a calendar that isn’t from Home Assistant', () => {
+      const link = { id: 'family', kind: 'ics' as const, name: 'Family', host: 'example.com', url_set: true };
+      expect(blockedReason({ ...BASE, calendar_sources: [link] }, recipe('agenda-today'), ATV_CTX)).toBeNull();
+    });
+
     it('needs a calendar', () => {
       expect(blockedReason(BASE, recipe('agenda-today'), ATV_CTX)).toBe(NO_CALENDAR);
       expect(blockedReason({ ...BASE, calendars: [] }, recipe('agenda-today'), ATV_CTX)).toBe(NO_CALENDAR);
