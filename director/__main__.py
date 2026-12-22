@@ -1,4 +1,4 @@
-"""Entrypoint: python -m director --config director.yaml [--check-config]."""
+"""Entrypoint: python -m director --config director.yaml [--check-config], or python -m director setup <step>."""
 
 from __future__ import annotations
 
@@ -63,6 +63,7 @@ from director.config import DEFAULT_CLIENT_NAME, Config, ConfigError, SizeConfig
 from director.hls_server import HlsEndpoint, StartSite, build_hls_app
 from director.ha import HaClient, HaService, HaStates, NullHa
 from director.ha_camera import HaCamera
+from director.ha_connect import WsConnector
 from director.ha_image import HaImages, HaMediaArt
 from director.ha_now_playing import HaNowPlaying, NowPlayingHub
 from director.interfaces import host_addresses
@@ -104,6 +105,9 @@ from director.weather_rules import WeatherReaders, wants
 from director.sender import CLIENT_NAME_ENV, Sender, SenderConfigError, check_environment, ensure_mr_register
 from director.settings_store import SettingsStore
 from director.snapshot import FrameGrabber, SnapshotCache
+from director.setup_cli import cli as setup_cli
+from director.setup_cli.deps import Deps as SetupDeps
+from director.setup_cli.env_file import merge_env, read_env_file
 from director.state_store import StateStore
 from director.sun import AstralSun
 from director.supervisor import supervise
@@ -117,11 +121,13 @@ RENDER_WORKERS = 2  # card renders in parallel: two feeds at once, or a feed and
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="director", description=__doc__)
+    parser = argparse.ArgumentParser(prog="director", description=__doc__,
+                                     epilog="`director setup --help` lists the install steps.")
     parser.add_argument("--config", required=True, help="path to the YAML config")
     parser.add_argument("--check-config", action="store_true", help="validate the config and exit")
     parser.add_argument("--web-root", default=DEFAULT_WEB_ROOT,
                         help="built web UI directory (default %(default)s); the API works without it")
+    parser.add_argument("--env-file", help="read KEY=value lines into the environment; existing variables win")
     parser.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
     return parser
 
@@ -148,29 +154,6 @@ def resolve_version() -> str:
         return metadata.version("homestage")
     except metadata.PackageNotFoundError:
         return "dev"
-
-
-HA_HEARTBEAT_S = 30.0
-HA_CONNECT_TIMEOUT_S = 15.0
-# A big install's get_states reply passes aiohttp's 4 MB default; above it the frame reads as a close.
-HA_MAX_MSG_BYTES = 64 * 1024 * 1024
-
-
-class WsConnector:
-    """Opens HA websockets on one lazily created aiohttp session; close() at shutdown."""
-
-    def __init__(self) -> None:
-        self._session: aiohttp.ClientSession | None = None
-
-    async def __call__(self, url: str) -> aiohttp.ClientWebSocketResponse:
-        if self._session is None:
-            timeout = aiohttp.ClientTimeout(total=None, connect=HA_CONNECT_TIMEOUT_S)
-            self._session = aiohttp.ClientSession(timeout=timeout)
-        return await self._session.ws_connect(url, heartbeat=HA_HEARTBEAT_S, max_msg_size=HA_MAX_MSG_BYTES)
-
-    async def close(self) -> None:
-        if self._session is not None:
-            await self._session.close()
 
 
 class LazyHttp:
@@ -577,8 +560,19 @@ def _log_receiver(boot: ReceiverBoot) -> None:
     _LOGGER.info("receiver %s (from %s); serving HLS on %s", runtime.device.ip, source, runtime.bind_ip)
 
 
+def _load_env_file(path: str) -> None:
+    """Named on the command line, so it must exist."""
+    if not Path(path).exists():
+        raise ConfigError(f"env file {path} does not exist")
+    os.environ.update(merge_env(read_env_file(path), os.environ))
+
+
 def main(argv: list[str] | None = None,
-         host_ips: Callable[[], Iterable[str]] = lambda: [a.ip for a in host_addresses()]) -> int:
+         host_ips: Callable[[], Iterable[str]] = lambda: [a.ip for a in host_addresses()],
+         setup_deps: SetupDeps | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["setup"]:  # its own parser: most steps run before there is a config
+        return setup_cli.main(argv[1:], setup_deps)
     parser = _parser()
     args = parser.parse_args(argv)
     if args.debug:
@@ -586,6 +580,8 @@ def main(argv: list[str] | None = None,
     _configure_logging()
     ensure_mr_register()
     try:
+        if args.env_file is not None:
+            _load_env_file(args.env_file)
         cfg = load_config(args.config)
         problems = check_runtime(cfg, host_ips())
         if problems:

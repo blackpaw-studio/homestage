@@ -25,6 +25,7 @@ from pydantic import (
 )
 
 from director.map_tiles import check_attribution, check_template
+from director.redact import redact_urls
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -404,20 +405,48 @@ def _field_errors(exc: ValidationError) -> str:
     return "; ".join(parts)
 
 
-def load_config(path: str | Path) -> Config:
-    """Load and validate the YAML config. Raises ConfigError naming bad fields."""
+_QUOTED = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""")
+# What the parser quotes of its own: a single character, or a token name such as '<scalar>'.
+_PARSER_WORD = re.compile(r"""(['"])(?:\\.|[^\\]|<[a-z ]+>)\1""")
+
+
+def _unquote_source(match: re.Match[str]) -> str:
+    """Drop a quoted span that may be a piece of the file (an alias, a tag)."""
+    return match[0] if _PARSER_WORD.fullmatch(match[0]) else "'...'"
+
+
+def _yaml_problem(exc: Exception) -> str:
+    """What is wrong and where, never the line itself: any line may hold a password."""
+    if not isinstance(exc, yaml.MarkedYAMLError) or exc.problem_mark is None:
+        position = getattr(exc, "position", None)
+        return "unreadable value" if position is None else f"unreadable character at position {position}"
+    mark = exc.problem_mark
+    problem = _QUOTED.sub(_unquote_source, exc.problem or "syntax error")
+    return f"{problem} at line {mark.line + 1}, column {mark.column + 1}"
+
+
+def parse_config(text: str, label: str | Path) -> Config:
+    """Validate YAML `text` as the config; `label` names it in errors. Raises ConfigError naming bad fields."""
     try:
-        raw = yaml.safe_load(Path(path).read_text())
-    except OSError as exc:
-        raise ConfigError(f"cannot read config {path}: {exc.strerror}") from exc
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"config {path} is not valid YAML: {exc}") from exc
+        raw = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: a tag such as !!int on a non-number
+        raise ConfigError(f"config {label} is not valid YAML: {_yaml_problem(exc)}") from None
     if not isinstance(raw, dict):
-        raise ConfigError(f"config {path} must be a mapping")
+        raise ConfigError(f"config {label} must be a mapping")
     try:
         return Config.model_validate(raw)
     except ValidationError as exc:
-        raise ConfigError(f"invalid config: {_field_errors(exc)}") from None
+        # A rejected value or key is repeated in the message, and may be a URL with a password.
+        raise ConfigError(f"invalid config: {redact_urls(_field_errors(exc))}") from None
+
+
+def load_config(path: str | Path) -> Config:
+    """Load and validate the YAML config. Raises ConfigError naming bad fields."""
+    try:
+        text = Path(path).read_text()
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror}") from exc
+    return parse_config(text, path)
 
 
 class Credentials:
