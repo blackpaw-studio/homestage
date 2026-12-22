@@ -19,18 +19,20 @@ Shows what a paired Apple TV or a Home Assistant `media_player` is playing over 
 title, artist (or season and episode) and a progress bar, while the player plays or is paused.
 
 - The island's outline and bar take their colour from the cover art. Grey or single-tone art keeps the
-  default gold, and a paused player dims the bar.
+  default gold. While paused, the bar dims and its fill turns white.
 - Without artwork it shows the app icon, or a plain tile.
 - The bar is left out when the length isn't known.
 - A [Now Playing source](/homestage/tutorials/02-now-playing/) never shows it on itself.
 
 To add it, open the gallery, choose **Now Playing**, turn on **Also show it as a pill over other scenes**
-and pick the player. The player is chosen in the gallery, so add this activity from there rather than
+and pick the player. If every player already has a Now Playing rule, there is no switch: pick the player
+and **Add** adds the pill. The player is chosen in the gallery, so add this activity from there rather than
 from **Add activity**.
 
 ## Next up
 
-A countdown to your next calendar event. See [Calendar](/homestage/reference/calendar/).
+A countdown to your next calendar event today (an event just after midnight doesn't appear before
+midnight). See [Calendar](/homestage/reference/calendar/).
 
 ## Header position
 

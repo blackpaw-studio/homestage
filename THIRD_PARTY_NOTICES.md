@@ -65,8 +65,8 @@ The MediaRemote registration the HomeView expects before URL playback
 ## FFmpeg (GPL)
 
 The container image installs Debian's `ffmpeg` package, unmodified, and HomeStage runs it as a separate
-program. Debian builds it with `--enable-gpl` and `--enable-version3`, so that build is under the GNU GPL,
-version 3 or later, with many components under the LGPL and other licences. The licence texts are in
+program. Debian builds it with `--enable-gpl`, so that build is under the GNU GPL,
+version 2 or later, with many components under the LGPL and other licences. The licence texts are in
 `/usr/share/doc/ffmpeg/copyright` in the image, and the source is at
 <https://sources.debian.org/src/ffmpeg/>. A run from source uses whichever FFmpeg you install.
 

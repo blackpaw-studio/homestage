@@ -17,7 +17,7 @@ The token goes in the `HOMEVIEW_HA_TOKEN` environment variable:
 
 - **Docker Compose:** add `HOMEVIEW_HA_TOKEN=<token>` to a `.env` file next to `docker-compose.yml`.
 - **`docker run`:** add `-e HOMEVIEW_HA_TOKEN` to the command, with the variable set in your shell (or
-  use `--env-file`).
+  use `--env-file`). With a custom name, pass `-e <that name>` instead.
 - **From source:** `export HOMEVIEW_HA_TOKEN=<token>` before you start HomeStage.
 
 To use another name, set `ha.token_env` and define that variable the same way. With Compose, put a custom

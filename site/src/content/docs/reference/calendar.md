@@ -33,12 +33,15 @@ You can change it later on the **Activities** page.
 
 The chip shows the title, the countdown and the start time. It turns gold at 5 minutes or less, reads
 **Now** for the first 5 minutes of the event (or until it ends, if sooner), then hides. All-day events
-never show.
+never show. Only today's events are read, so an event just after midnight doesn't appear before
+midnight, even within the lead time.
 
 ## Good to know
 
 - Events are refreshed every 5 minutes, at midnight, as events end and when a calendar entity changes.
 - "Today" and the times shown use your configured location's time zone.
 - An event with no title reads **Busy**.
-- If Home Assistant stops answering, the last list is kept for 15 minutes, then the day reads as empty.
+- If only the calendar fetch fails, the last list is kept for 15 minutes, then the day reads as empty.
+  If the connection to Home Assistant drops, the agenda card leaves at once; the Next up chip keeps the
+  last list for those 15 minutes.
 - A card replay of the agenda is empty, because Home Assistant history has no `agenda.today`.

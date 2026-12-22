@@ -66,7 +66,8 @@ docker run -d --name homestage --restart unless-stopped --network host \
   ghcr.io/blackpaw-studio/homestage:0.1 --config /config/director.yaml
 ```
 
-The `0.1` tag stays on the 0.1 releases; `latest` tracks the newest release.
+Image tags: `0.1` is the newest 0.1.x release, `latest` the newest stable release, and `main` the newest
+build of `main`.
 
 For Home Assistant, `export HOMEVIEW_HA_TOKEN=your-token` first and add `-e HOMEVIEW_HA_TOKEN` before
 the image name.
