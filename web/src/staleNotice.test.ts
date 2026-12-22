@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UNREACHABLE } from './api';
-import { calendarProblem, staleNotice } from './staleNotice';
+import { calendarProblem, nativeCalendarProblem, staleNotice } from './staleNotice';
 
 const TZ = 'America/New_York';
 const NOW = new Date('2026-12-21T20:00:00-05:00');
@@ -30,5 +30,18 @@ describe('calendar problem', () => {
     ['refused', 'Couldn’t load: refused'],
   ])('words %s', (raw, shown) => {
     expect(calendarProblem(raw)).toBe(shown);
+  });
+});
+
+describe('native calendar problem', () => {
+  it.each([
+    ['auth failed', 'caldav', 'Sign-in failed: check the password'],
+    ['auth failed', 'ics', 'The link was refused: paste a fresh one'],
+    ['not found', 'caldav', 'Calendar not found'],
+    ['not found', 'ics', 'The link wasn’t found'],
+    ['unreachable', 'ics', 'Couldn’t reach the server'],
+    ['something new', 'ics', 'Couldn’t load: something new'],
+  ] as const)('words %s for %s without blaming Home Assistant', (raw, kind, shown) => {
+    expect(nativeCalendarProblem(raw, kind)).toBe(shown);
   });
 });

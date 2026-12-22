@@ -32,7 +32,8 @@ from **Add activity**.
 ## Next up
 
 A countdown to your next calendar event today (an event just after midnight doesn't appear before
-midnight). See [Calendar](/homestage/reference/calendar/).
+midnight). It reads calendar links, CalDAV accounts and Home Assistant calendars. See
+[Calendar](/homestage/reference/calendar/).
 
 ## Header position
 

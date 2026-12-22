@@ -1,5 +1,6 @@
 // The one-line status under each rule on the Rules page").
 import type { Rule, Status, WeatherStatus, WeatherTrigger } from './api';
+import { CALENDARS_WAIT, isAgenda } from './needsHa';
 import { SEVERITY_NAME } from './ruleText';
 import { dayOffset, fmtAtDay, fmtTime } from './format';
 import { clock12, inHours } from './ruleText';
@@ -28,7 +29,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     }
     const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays'
       : rule.trigger.type === 'weather' ? ' while the weather matches'
-        : rule.trigger.type === 'sports' ? ' while the game is live' : ' while the sensor matches';
+        : rule.trigger.type === 'sports' ? ' while the game is live'
+          : isAgenda(rule.trigger) ? ' while the agenda matches' : ' while the sensor matches';
     const until = cur.until_kind === 'sensor' ? held
       : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';
     return { text: `Playing${until}`, tone: 'live' };
@@ -44,6 +46,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     const w = weatherWaiting(rule.trigger, s.weather);
     return w.tone === 'error' ? w : { ...w, text: `${w.text}${hours}` };
   }
+  // The agenda is the director's own: Home Assistant being down doesn't stop it.
+  if (isAgenda(rule.trigger)) return { text: `${CALENDARS_WAIT}${hours}`, tone: '' };
   if (rule.trigger.type === 'ha_state' || rule.trigger.type === 'ha_event') {
     if (s.ha === 'disconnected') return { text: 'Can’t match while Home Assistant is disconnected', tone: 'error' };
     if (s.ha === 'unconfigured') return { text: 'Can’t match until Home Assistant is configured', tone: 'error' };

@@ -34,6 +34,22 @@ These are in scope:
 - **The bind and host guards.** A way around `api.bind_ip` / `hls.bind_ip` validation or the
   `allowed_hosts` check (DNS rebinding).
 - **The map key.** Anything that returns the write-only tile key.
+- **Calendar links and passwords.** Anything that returns them through the API or puts them in a log
+  or error message, sends a password to a host it wasn't saved for, or gets a fetch past the address
+  rules below.
+
+## Calendar secrets and outbound requests
+
+Calendar links (which grant read access by themselves) and CalDAV passwords are stored **in plain
+text** in the settings file, which HomeStage writes with mode `0600`. Anyone who can read the data
+volume, or a backup of it, can read them. Use app passwords you can revoke.
+
+For addresses you type in, HomeStage never connects to loopback, link-local (cloud metadata
+included), unspecified, multicast or reserved addresses, checked on what a name resolves to and on
+every redirect. Plain `http` is limited to private LAN addresses. Credentials travel only over
+`https` and only to the server they were saved for (a `caldav.icloud.com` account may also send them
+to other `icloud.com` hosts). Private LAN addresses are reachable on purpose, for self-hosted
+calendars.
 
 Out of scope: vulnerabilities in pyatv, Home Assistant, ffmpeg or your map provider (report those
 upstream), and anything that needs access to the host or the data volume already.

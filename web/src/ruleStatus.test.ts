@@ -40,6 +40,13 @@ describe('ruleStatusLine', () => {
     expect(line(HA, { ha: 'unconfigured' })).toEqual({ text: 'Can’t match until Home Assistant is configured', tone: 'error' });
   });
 
+  it('an agenda rule is not blocked while Home Assistant is unconfigured', () => {
+    const agenda: Rule = { ...HA, trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null } };
+    for (const ha of ['unconfigured', 'disconnected'] as const) {
+      expect(line(agenda, { ha })).toEqual({ text: 'Waiting on your calendars · from 7:00 PM', tone: '' });
+    }
+  });
+
   it('pop-up rules: waiting on the event with their hours, red while HA is down, playing until the window ends', () => {
     const bell: Rule = {
       ...HA, id: 'bell', trigger: { type: 'ha_event', entity_id: 'event.doorbell', event_types: null, show_for_s: 30 },
@@ -130,5 +137,19 @@ describe('sports rules', () => {
   it('play while the game is live', () => {
     const current = { rule_id: 'game', until: null, until_kind: 'sensor' };
     expect(line(game, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the game is live', tone: 'live' });
+  });
+});
+
+describe('a playing agenda rule', () => {
+  it('is held by the agenda, not a sensor', () => {
+    const rule: Rule = {
+      id: 'agenda', name: 'Agenda', enabled: true, source_id: 'camera', active_hours: null,
+      trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+    };
+    const s = {
+      state: 'playing', enabled: true, rules: [],
+      current: { rule_id: 'agenda', until_kind: 'sensor', until: null },
+    } as unknown as Status;
+    expect(ruleStatusLine(rule, s, new Date('2026-12-05T17:00:00Z'), 'America/New_York').text).toBe('Playing while the agenda matches');
   });
 });

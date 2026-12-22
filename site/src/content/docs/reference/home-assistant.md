@@ -23,6 +23,7 @@ The token goes in the `HOMEVIEW_HA_TOKEN` environment variable:
 To use another name, set `ha.token_env` and define that variable the same way. With Compose, put a custom
 name in `.env`. Restart HomeStage after changing the token.
 
-This turns on state rules, cards, card replay, camera streams, [calendars](/homestage/reference/calendar/)
+This turns on state rules, cards, card replay, camera streams, Home Assistant [calendars](/homestage/reference/calendar/)
 and Now Playing from a media player. Without it, state rules never match, camera streams can't start,
-calendars stay empty and Home Assistant media players draw nothing.
+Home Assistant calendars stay empty and Home Assistant media players draw nothing. [Calendar links and
+CalDAV accounts](/homestage/reference/calendar/) don't need it.

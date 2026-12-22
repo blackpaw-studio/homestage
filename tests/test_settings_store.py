@@ -10,7 +10,7 @@ import pytest
 from director.config import Config
 from director.rules import SunTrigger
 from director.scheduler import Scheduler
-from director.settings import from_config, to_dict, to_file_dict
+from director.settings import from_config, parse_patch, to_dict, to_file_dict, validate
 from director.settings_store import SettingsReadOnly, SettingsStore, StaleVersion
 from tests.test_config import VALID
 from tests.test_settings import CROP, CAM_URL, make_cfg, raw, rule, source
@@ -220,3 +220,34 @@ def test_the_read_only_store_refuses_a_location_save(tmp_path):
     store = store_at(tmp_path)
     with pytest.raises(SettingsReadOnly):
         store.save(0, edited(location=LocationConfig(lat=41.2, lon=-122.6, tz="America/Denver")))
+
+
+def test_calendar_secrets_are_stored_in_the_file_and_reload(tmp_path, caplog):
+    body = raw(calendar_sources=[
+        {"id": None, "kind": "ics", "name": "Family", "url": "https://example.com/private-SECRET.ics"},
+        {"id": None, "kind": "caldav", "name": "Cloud", "server": "https://cloud.example.com", "username": "me",
+         "password": "SECRET-pw", "calendars": [{"url": "https://cloud.example.com/c/", "name": "C"}]}])
+    saved = validate(parse_patch(body), CFG, {CAM_URL: (2560, 1440)}, DEFAULTS)
+    with caplog.at_level(logging.DEBUG):
+        store_at(tmp_path).save(0, saved)
+        reloaded = store_at(tmp_path)
+    assert not reloaded.read_only and reloaded.current() == saved
+    link, cloud = reloaded.current().calendar_sources
+    assert (link.url, cloud.password) == ("https://example.com/private-SECRET.ics", "SECRET-pw")
+    assert "SECRET" not in caplog.text
+
+
+def test_a_file_with_an_unusable_calendar_source_logs_no_secret(tmp_path, caplog):
+    body = raw(calendar_sources=[
+        {"id": "a", "kind": "ics", "name": "A", "url": "ftp://x/private-SECRET.ics"},
+        {"id": "b", "kind": "caldav", "name": "B", "server": "http://x", "username": "me", "password": ["SECRET-pw"],
+         "calendars": []}])
+    (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "schema": 2, "settings": body}))
+    with caplog.at_level(logging.DEBUG):
+        assert store_at(tmp_path).read_only
+    assert "SECRET" not in caplog.text
+
+
+def test_settings_without_native_calendars_keep_the_older_file_shape(tmp_path):
+    store_at(tmp_path).save(0, edited(enabled=False))
+    assert "calendar_sources" not in json.loads((tmp_path / "settings.json").read_text())["settings"]

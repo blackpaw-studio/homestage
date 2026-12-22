@@ -5,6 +5,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from director.activities.model import AGENDA_TODAY
+from director.agenda.config import IcsLink
+from director.agenda.ha_source import HaCalendar
 from director.agenda.poller import AgendaPoller
 from director.agenda.view import WithVirtualStates
 from director.agenda.wanted import wants_agenda
@@ -41,7 +43,8 @@ class Rig:
         self.script = Script(response(*events))
         self.h = Harness(tmp_path, start=start, value=settings(AGENDA_RULE),
                          ha_view=lambda ha: WithVirtualStates(ha, {AGENDA_TODAY: self}))
-        self.poller = AgendaPoller(self.script, self.h.clock, NY, lambda: (CAL,), lambda: True, self.h.ha.entity)
+        calendar = HaCalendar(CAL, self.script, self.h.ha.entity)
+        self.poller = AgendaPoller(lambda: (calendar,), self.h.clock, NY, lambda: True)
         self.h.ha.entities[CAL] = EntityData("off", {})
         self.poller.add_listener(self.h.runner.agenda_changed)
         self.task: asyncio.Task | None = None
@@ -100,6 +103,25 @@ async def test_the_card_never_starts_on_a_day_without_events(tmp_path):
         assert rig.h.playing is None
 
 
+NOISE_RULE = rule("noise", {"type": "ha_state", "entity_id": "binary_sensor.noise", "match": {"equals": "on"},
+                            "hold_after_min": 0}, source_id="sky")
+
+
+async def test_an_agenda_rule_matches_with_home_assistant_disconnected(tmp_path):
+    async with Rig(tmp_path, [row("Dentist", "08:00", "08:30")], at(MON, 6, 30)) as rig:
+        rig.h.ha.connected = False
+        await rig.advance_to(7, 0)
+        assert rig.h.playing == ("agenda", "sky")
+
+
+async def test_an_ordinary_ha_rule_does_not_match_with_home_assistant_disconnected(tmp_path):
+    async with Harness(tmp_path, value=settings(NOISE_RULE)) as h:
+        h.ha.connected = False
+        h.ha.set("binary_sensor.noise", "on")
+        await settle()
+        assert h.playing is None
+
+
 # ---- wants_agenda -----------------------------------------------------------------------------
 
 
@@ -117,6 +139,11 @@ def test_the_agenda_is_wanted_by_an_enabled_rule_reading_it_when_calendars_are_l
     assert not wants_agenda(with_())
     off = AGENDA_RULE.model_copy(update={"enabled": False})
     assert not wants_agenda(with_(off))
+
+
+def test_native_calendars_alone_are_enough_to_want_it():
+    link = IcsLink(id="family", name="Family", url="https://example.com/family.ics")
+    assert wants_agenda(with_(AGENDA_RULE, calendars=(), calendar_sources=(link,)))
 
 
 def test_a_rule_reading_some_other_entity_does_not_want_it():
@@ -172,3 +199,15 @@ async def test_status_says_which_calendar_could_not_be_loaded(tmp_path):
         assert rig.h.status()["calendar_errors"] == {CAL: "not found"}
         rig.h.ha.connected = False  # HA being down is reported on its own
         assert rig.h.status()["calendar_errors"] == {}
+
+
+def test_native_calendar_errors_still_show_while_home_assistant_is_down():
+    class Ha:
+        connected, status = False, "disconnected"
+
+    class Source:
+        def errors(self):
+            return {CAL: "no events returned", "family": "unreachable", "icloud/ab12": "auth failed"}
+
+    assert WithVirtualStates(Ha(), {AGENDA_TODAY: Source()}).calendar_errors() == {
+        "family": "unreachable", "icloud/ab12": "auth failed"}

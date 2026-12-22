@@ -1,11 +1,13 @@
 """Settings v2 (sources + rules): YAML defaults via migration, and server-side validation."""
 
 import copy
+import hashlib
 
 import pytest
 
 from director.config import Config, CropConfig
 from director.map_tiles import DEFAULT_ATTRIBUTION, DEFAULT_URL_TEMPLATE
+from director.settings import SettingsInvalid
 from tests.test_config import VALID
 
 OUT = {"w": 1088, "h": 1088}
@@ -1102,3 +1104,281 @@ def test_ha_entities_track_the_listed_calendars_and_never_the_virtual_agenda():
     s = check(raw(calendars=["calendar.family"], rules=[rule(None, name="Agenda", trigger=trigger)]))
     assert "calendar.family" in s.ha_entities()
     assert "agenda.today" not in s.ha_entities()  # served in-process: HA is never asked for it
+
+
+# ---- native calendar sources ------------------------------------------------------------------
+
+FEED_URL = "https://calendar.google.com/calendar/ical/me/private-SECRETFEED/basic.ics"
+PASSWORD = "SECRET-app-password"
+ICLOUD = "https://caldav.icloud.com"
+ICLOUD_HOME = "https://p42-caldav.icloud.com/123/calendars/home/"
+NEXTCLOUD = "https://cloud.example.com/remote.php/dav"
+NEXTCLOUD_CAL = "https://cloud.example.com/remote.php/dav/calendars/me/personal/"
+
+
+def link(id=None, name="Family", url=FEED_URL, **extra) -> dict:
+    body = {"id": id, "kind": "ics", "name": name, **extra}
+    return body if url is None else {**body, "url": url}
+
+
+def picked(url=NEXTCLOUD_CAL, name="Personal", color="#ff0000") -> dict:
+    return {"url": url, "name": name, "color": color}
+
+
+def account(id=None, name="Cloud", server=NEXTCLOUD, username="me", password=PASSWORD, calendars=None,
+            **extra) -> dict:
+    body = {"id": id, "kind": "caldav", "name": name, "server": server, "username": username,
+            "calendars": [picked()] if calendars is None else calendars, **extra}
+    return body if password is None else {**body, "password": password}
+
+
+def saved_sources(*sources):
+    return check(raw(calendar_sources=list(sources)))
+
+
+def test_a_stored_password_never_follows_a_changed_server():
+    cur = saved_sources(account())
+    moved = account("cloud", server="https://attacker.example.net/dav", password=None,
+                    calendars=[picked("https://attacker.example.net/dav/c/")])
+    assert "calendar_sources.0.password" in errors(raw(calendar_sources=[moved]), current=cur)
+
+
+def test_a_stored_password_never_follows_a_changed_username():
+    cur = saved_sources(account())
+    renamed = account("cloud", username="someone-else", password=None)
+    assert "calendar_sources.0.password" in errors(raw(calendar_sources=[renamed]), current=cur)
+
+
+def test_a_changed_server_with_a_new_password_is_accepted():
+    cur = saved_sources(account())
+    moved = account("cloud", server="https://other.example.net/dav", password="new-password",
+                    calendars=[picked("https://other.example.net/dav/c/")])
+    (saved,) = check(raw(calendar_sources=[moved]), current=cur).calendar_sources
+    assert (saved.server, saved.password) == ("https://other.example.net/dav", "new-password")
+
+
+@pytest.mark.parametrize(("server", "calendar_url"), [
+    (NEXTCLOUD, "https://attacker.example.net/c/"),
+    (NEXTCLOUD, "https://sub.cloud.example.com/c/"),
+    (NEXTCLOUD, "https://p42-caldav.icloud.com/c/"),  # the iCloud exception is for the iCloud server only
+    (ICLOUD, "https://evilicloud.com/c/"),
+    (ICLOUD, "https://p42-caldav.icloud.com.evil.example/c/"),
+    (ICLOUD, "http://p42-caldav.icloud.com/c/"),
+    (NEXTCLOUD, "http://cloud.example.com/c/"),
+    (NEXTCLOUD, "https://me:pw@cloud.example.com/c/"),
+    (NEXTCLOUD, "https://attacker.example.net\\@cloud.example.com/c/"),
+    (NEXTCLOUD, "https://cloud.example.com:abc/c/"),
+])
+def test_a_calendar_url_the_credentials_may_not_reach_is_refused(server, calendar_url):
+    patch = raw(calendar_sources=[account(server=server, calendars=[picked(calendar_url)])])
+    assert "calendar_sources.0.calendars.0.url" in errors(patch)
+
+
+@pytest.mark.parametrize(("server", "calendar_url"), [
+    (ICLOUD, ICLOUD_HOME),
+    (ICLOUD, "https://p42-caldav.icloud.com:443/123/calendars/home/"),
+    (NEXTCLOUD, "https://CLOUD.example.com/c/"),
+    (NEXTCLOUD, "https://cloud.example.com./c/"),  # the same host to the HTTP client
+])
+def test_a_calendar_url_the_credentials_may_reach_is_saved(server, calendar_url):
+    (saved,) = saved_sources(account(server=server, calendars=[picked(calendar_url)])).calendar_sources
+    assert saved.calendars[0].url == calendar_url
+
+
+@pytest.mark.parametrize("server", [
+    "http://cloud.example.com/dav", "cloud.example.com", "ftp://cloud.example.com",
+    "https://me:pw@cloud.example.com", "https://", "https://cloud.example.com/a b",
+])
+def test_a_caldav_server_must_be_a_plain_https_url(server):
+    assert "calendar_sources.0.server" in errors(raw(calendar_sources=[account(server=server)]))
+
+
+@pytest.mark.parametrize(("url", "stored"), [
+    ("webcal://p42-caldav.icloud.com/published/x", "https://p42-caldav.icloud.com/published/x"),
+    ("WEBCAL://example.com/a.ics?key=1", "https://example.com/a.ics?key=1"),
+    ("http://nas.lan/a.ics", "http://nas.lan/a.ics"),
+])
+def test_a_link_is_stored_with_webcal_as_https(url, stored):
+    (saved,) = saved_sources(link(url=url)).calendar_sources
+    assert saved.url == stored
+
+
+@pytest.mark.parametrize("url", ["ftp://x/a.ics", "a.ics", "https://", "https://x/a b.ics", "https://[::1/a.ics",
+                                 "https://x:abc/a.ics", "https://x/" + "a" * 3000])
+def test_an_unusable_link_is_a_field_error(url):
+    assert "calendar_sources.0.url" in errors(raw(calendar_sources=[link(url=url)]))
+
+
+@pytest.mark.parametrize("secret", [None, ""])
+def test_a_new_calendar_source_needs_its_secret(secret):
+    found = errors(raw(calendar_sources=[link(url=secret), account(password=secret)]))
+    assert {"calendar_sources.0.url", "calendar_sources.1.password"} <= found.keys()
+
+
+def test_an_absent_secret_keeps_the_stored_one_and_a_given_one_replaces_it():
+    cur = saved_sources(link(), account())
+    kept = check(raw(calendar_sources=[link("family", url=None), account("cloud", password=None)]), current=cur)
+    assert (kept.calendar_sources[0].url, kept.calendar_sources[1].password) == (FEED_URL, PASSWORD)
+    new = check(raw(calendar_sources=[link("family", url="https://example.com/new.ics"),
+                                      account("cloud", password="rotated")]), current=cur)
+    assert (new.calendar_sources[0].url, new.calendar_sources[1].password) == (
+        "https://example.com/new.ics", "rotated")
+
+
+def test_an_empty_secret_never_clears_a_stored_one():
+    cur = saved_sources(link(), account())
+    patch = raw(calendar_sources=[link("family", url=""), account("cloud", password="")])
+    assert {"calendar_sources.0.url", "calendar_sources.1.password"} <= errors(patch, current=cur).keys()
+
+
+def test_a_secret_is_not_carried_to_a_source_of_another_kind():
+    cur = saved_sources(link())
+    assert "calendar_sources.0.password" in errors(
+        raw(calendar_sources=[account("family", password=None)]), current=cur)
+
+
+def test_calendar_source_ids_come_from_the_name_and_picked_ids_from_the_url():
+    s = saved_sources(link(), link(name="Family", url="https://example.com/b.ics"), link(name="", url=FEED_URL),
+                      account())
+    assert [c.id for c in s.calendar_sources] == ["family", "family-2", "calendar", "cloud"]
+    (cal,) = s.calendar_sources[3].calendars
+    assert cal.id == hashlib.sha256(NEXTCLOUD_CAL.encode()).hexdigest()[:12]
+    assert check(to_file(s), current=None) == s
+
+
+def to_file(settings) -> dict:
+    from director.settings import to_file_dict
+
+    return to_file_dict(settings)
+
+
+def test_an_unknown_or_duplicate_calendar_source_id_is_a_field_error():
+    cur = saved_sources(link())
+    patch = raw(calendar_sources=[link("family", url=None), link("family", url=None), link("nope")])
+    assert {"calendar_sources.1.id", "calendar_sources.2.id"} <= errors(patch, current=cur).keys()
+
+
+def test_the_same_calendar_picked_twice_is_a_field_error():
+    patch = raw(calendar_sources=[account(calendars=[picked(), picked()])])
+    assert "calendar_sources.0.calendars.1.url" in errors(patch)
+
+
+def test_calendar_sources_never_put_secrets_on_the_wire():
+    from director.settings import to_dict
+
+    s = saved_sources(link(url="https://me:SECRETFEED@nas.lan:8443/a.ics?k=SECRETFEED"), account())
+    wire = to_dict(s)["calendar_sources"]
+    assert wire[0] == {"id": "family", "kind": "ics", "name": "Family", "host": "nas.lan", "url_set": True}
+    assert wire[1] == {
+        "id": "cloud", "kind": "caldav", "name": "Cloud", "server": NEXTCLOUD, "username": "me",
+        "password_set": True,
+        "calendars": [{"id": s.calendar_sources[1].calendars[0].id, "url": NEXTCLOUD_CAL, "name": "Personal",
+                       "color": "#ff0000"}]}
+    assert "SECRET" not in str(to_dict(s))
+
+
+def test_a_get_body_sent_straight_back_changes_nothing():
+    from director.settings import to_dict
+
+    s = saved_sources(link(), account(), account(name="iCloud", server=ICLOUD, calendars=[picked(ICLOUD_HOME)]))
+    assert check(to_dict(s), current=s) == s
+
+
+def test_calendar_secrets_are_absent_from_reprs_and_errors():
+    from director.settings import parse_patch
+
+    patch = raw(calendar_sources=[link(), account()])
+    s = check(patch)
+    assert "SECRET" not in repr(s) and "SECRET" not in repr(parse_patch(patch))
+    bad = [
+        raw(calendar_sources=[link(url=FEED_URL + " x"), account(password=PASSWORD, server="http://x")]),
+        raw(calendar_sources=[link(url="https://x:SECRET/a.ics"), account(password=[PASSWORD])]),
+        raw(calendar_sources=[link(url=[FEED_URL]), account(calendars="nope")]),
+        raw(calendar_sources=[link(), account()], retry_count=99),
+    ]
+    for body in bad:
+        with pytest.raises(SettingsInvalid) as exc:
+            check(body)
+        assert "SECRET" not in str(exc.value) + repr(exc.value) + str(exc.value.fields)
+        assert exc.value.__suppress_context__ or exc.value.__context__ is None
+
+
+def test_calendar_source_field_errors_drop_the_kind_from_the_path():
+    found = errors(raw(calendar_sources=[{**account(), "username": 5}]))
+    assert "calendar_sources.0.username" in found
+
+
+@pytest.mark.parametrize(("color", "stored"), [
+    ("#FF2968FF", "#FF2968FF"), ("#abc", "#abc"), (None, None), ("red; x", None),
+])
+def test_an_unrecognised_calendar_colour_is_dropped(color, stored):
+    (saved,) = saved_sources(account(calendars=[picked(color=color)])).calendar_sources
+    assert saved.calendars[0].color == stored
+
+
+def test_a_save_without_calendar_sources_keeps_them_and_an_empty_list_clears_them():
+    cur = saved_sources(link())
+    assert check(raw(), current=cur).calendar_sources == cur.calendar_sources
+    assert check(raw(calendar_sources=None), current=cur).calendar_sources == cur.calendar_sources
+    assert check(raw(calendar_sources=[]), current=cur).calendar_sources == ()
+
+
+def test_calendar_sources_are_left_out_of_the_dicts_while_empty():
+    from director.settings import from_config, to_dict, to_file_dict
+
+    s = from_config(make_cfg())
+    for data in (to_dict(s), to_file_dict(s)):
+        assert "calendar_sources" not in data
+
+
+def picks(n: int) -> list[dict]:
+    return [picked(f"{NEXTCLOUD_CAL}{i}/") for i in range(n)]
+
+
+def test_the_calendar_limit_counts_every_kind_together():
+    ha = [f"calendar.c{i}" for i in range(4)]
+    at_limit = raw(calendars=ha, calendar_sources=[link(), account(calendars=picks(5))])
+    assert check(at_limit).calendar_sources
+    over = raw(calendars=ha, calendar_sources=[link(), account(calendars=picks(6))])
+    assert errors(over)["calendar_sources"] == "at most 10 calendars"
+
+
+def test_the_calendar_limit_counts_the_kept_list_when_only_one_side_is_sent():
+    cur = saved_sources(account(calendars=picks(9)))
+    two = ["calendar.a", "calendar.b"]
+    assert errors(raw(calendars=two), current=cur)["calendars"] == "at most 10 calendars"
+    ha = check(raw(calendars=two))
+    assert errors(raw(calendar_sources=[account(calendars=picks(9))]), current=ha)["calendar_sources"]
+
+
+def test_more_than_the_maximum_calendar_sources_is_a_field_error():
+    accounts = [account(name=f"a{i}", calendars=[]) for i in range(11)]
+    assert errors(raw(calendar_sources=accounts))["calendar_sources"] == "at most 10 calendars"
+
+
+# A native id shaped like an HA entity would be hidden with HA's errors while HA is down.
+@pytest.mark.parametrize("name", ["calendar.family", "Calendar.Family", "calendar.", "calendar"])
+def test_a_native_source_id_never_looks_like_an_ha_calendar(name):
+    s = saved_sources(link(name=name), account(name=name))
+    assert not any(c.id.startswith("calendar.") for c in s.calendar_sources)
+
+
+@pytest.mark.parametrize("current", [None, "saved"])
+def test_a_client_id_that_looks_like_an_ha_calendar_is_refused(current):
+    cur = None if current is None else saved_sources(link())
+    assert "calendar_sources.0.id" in errors(raw(calendar_sources=[link("calendar.family")]), current=cur)
+
+
+def test_id_assignment_refuses_an_ha_shaped_id_whatever_the_patch_allows():
+    from types import SimpleNamespace
+
+    from director.settings import _assign_ids
+
+    found: dict[str, str] = {}
+    _assign_ids((SimpleNamespace(id="calendar.family", name="x"),), None, frozenset(), "calendar_sources", found)
+    assert "calendar_sources.0.id" in found
+
+
+def test_an_oversized_pick_list_is_refused_without_examining_the_picks():
+    patch = raw(calendar_sources=[account(calendars=[picked("not a url")] * 11)])
+    assert errors(patch) == {"calendar_sources.0.calendars": "at most 10 calendars"}

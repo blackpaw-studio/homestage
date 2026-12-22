@@ -78,13 +78,21 @@ summary, and each package's own files govern.
 | Licence | Packages |
 | --- | --- |
 | MIT, MIT-0, MIT-CMU | pyatv, pydantic, pydantic-core, PyYAML, Pillow, ifaddr, miniaudio, attrs, cffi, charset-normalizer, urllib3, tabulate, tinytag, six, annotated-types, typing-inspection |
+| BSD-2-Clause | [icalendar](https://github.com/collective/icalendar) |
 | Apache-2.0 | astral, tzdata, requests, multidict, yarl, frozenlist, propcache, aiosignal |
 | Apache-2.0 and MIT | aiohttp |
 | Apache-2.0 or BSD-3-Clause | cryptography, chacha20poly1305-reuseable |
-| BSD-3-Clause | srptools, protobuf, pycparser, idna |
+| BSD-3-Clause | srptools, protobuf, pycparser, idna, python-dateutil |
 | PSF-2.0 | aiohappyeyeballs, typing-extensions |
 | LGPL-2.1-or-later | [zeroconf](https://github.com/python-zeroconf/python-zeroconf) |
+| LGPL-3.0-or-later | [recurring-ical-events](https://github.com/niccokunzmann/python-recurring-ical-events), [x-wr-timezone](https://github.com/niccokunzmann/x-wr-timezone) |
 | MPL-2.0 | [certifi](https://github.com/certifi/python-certifi) |
+
+recurring-ical-events and x-wr-timezone are used unmodified, as separate packages imported at run time,
+under the [GNU LGPL](https://www.gnu.org/licenses/lgpl-3.0.html), version 3 or later, which adds permissions
+to the [GNU GPL version 3](https://www.gnu.org/licenses/gpl-3.0.html). Each installed package carries its
+licence text in its `.dist-info/licenses/` directory, the source is at the links above and on PyPI, and you
+may replace either package with your own build of it.
 
 The image also contains the Python base image and Debian packages, and
 [uv](https://github.com/astral-sh/uv) (MIT or Apache-2.0), each under its own licence.

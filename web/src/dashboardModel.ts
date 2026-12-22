@@ -2,6 +2,7 @@
 import type { CurrentShow, LastShow, NowPlayingTrigger, Rule, SportsTrigger, Status, TriggerType, WeatherTrigger } from './api';
 import { dashboardLines } from './atvModel';
 import { dayOffset, fmtAtDay, fmtDay, fmtFromNow, fmtTime, fmtWhen } from './format';
+import { CALENDARS_WAIT, isAgenda, needsHa } from './needsHa';
 import { SEVERITY_NAME, appsText, clock12, inHours, matchPhrase, possessive, sportsTeamLabel } from './ruleText';
 import {
   DISMISSALS, MANUAL, appNamesOf, appleTvOf, dismissedToday, findRule, playerName, sourceName, type DashContext,
@@ -77,8 +78,8 @@ const routeOfCurrent = (cur: CurrentShow, c: DashContext): RouteView => ({
   trigger: cur.rule_id === MANUAL ? 'manual' : findRule(c.settings, cur.rule_id)?.trigger.type ?? null,
 });
 
-/** A rule that waits on Home Assistant: a sensor state or a pop-up event. */
-const isHaRule = (rule: Rule | undefined): boolean => rule?.trigger.type === 'ha_state' || rule?.trigger.type === 'ha_event';
+/** A rule that waits on Home Assistant. */
+const isHaRule = (rule: Rule | undefined): boolean => rule !== undefined && needsHa(rule.trigger);
 
 const entityOf = (rule: Rule | undefined, c: DashContext): string =>
   rule?.trigger.type === 'ha_state' || rule?.trigger.type === 'ha_event' ? c.entityNames[rule.trigger.entity_id] ?? rule.trigger.entity_id : 'the sensor';
@@ -93,6 +94,11 @@ function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
     return { text: 'While it plays', small: `· then ${rule.trigger.hold_after_min} min after it pauses or stops${cap}` };
   }
   if (cur.until_kind === 'sensor' && rule?.trigger.type === 'ha_state') {
+    if (isAgenda(rule.trigger)) {
+      const cap = cur.max_until ? ` · ${clockOrDay(cur.max_until, c)} at the latest` : '';
+      const hold = rule.trigger.hold_after_min;
+      return { text: 'While the agenda matches', small: hold > 0 ? `· then ${hold} min hold${cap}` : cap.trim() || null };
+    }
     const cap = cur.max_until ? `· ${clockOrDay(cur.max_until, c)} at the latest` : null;
     return { text: `Until it’s quiet for ${rule.trigger.hold_after_min} min`, small: cap };
   }
@@ -133,10 +139,11 @@ const HA_DETAIL: Readonly<Record<Status['ha'], DashboardView['details']['ha']>> 
   unconfigured: { text: 'Not configured', tone: 'off' },
 };
 
-/** Whether a rule waits on something outside: an HA rule while HA is connected, or a Now Playing
- * rule whose Apple TV can still match. */
+/** Whether a rule waits on something outside: an HA rule while HA is connected, an agenda rule, or a
+ * Now Playing rule whose Apple TV can still match. */
 function canWait(r: Rule, s: Status, c: DashContext): boolean {
-  if (r.trigger.type === 'ha_state' || r.trigger.type === 'ha_event') return s.ha === 'connected';
+  if (needsHa(r.trigger)) return s.ha === 'connected';
+  if (isAgenda(r.trigger)) return true;
   if (r.trigger.type === 'weather') {
     return r.trigger.condition === 'alert' ? s.weather.alerts !== 'not_covered' : s.weather.rain === 'ok';
   }
@@ -167,6 +174,10 @@ function weatherWhen(t: WeatherTrigger): string {
 
 function sensorWhen(rule: Rule, c: DashContext): string {
   if (rule.trigger.type === 'weather') return weatherWhen(rule.trigger);
+  if (rule.trigger.type === 'ha_state' && isAgenda(rule.trigger)) {
+    const m = rule.trigger.match;
+    return 'above' in m && m.above === 0 ? 'there’s an event left today' : 'today’s events match';
+  }
   if (rule.trigger.type === 'sports') return `${gameOf(rule.trigger, c)} goes live`;
   if (rule.trigger.type === 'ha_event') {
     const types = rule.trigger.event_types?.join(', ');
@@ -236,10 +247,11 @@ function idleBody(s: Status, c: DashContext): Body {
     }
     const weather = armed.trigger.type === 'weather';
     const sports = armed.trigger.type === 'sports';
+    const agenda = isAgenda(armed.trigger);
     return {
-      pill: PILL.idle, headline: text(sports ? 'Waiting for the game' : `Waiting on ${weather ? 'the weather' : entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
+      pill: PILL.idle, headline: text(sports ? 'Waiting for the game' : agenda ? CALENDARS_WAIT : `Waiting on ${weather ? 'the weather' : entityOf(armed, c)}`), until: null, line: routeOfRule(armed, armed.id ?? '', c),
       meta: `Plays when ${sensorWhen(armed, c)}${until}.${timedPhrase ? ` After that, ${timedPhrase}.` : ''}`,
-      notice, heroSub: sports ? 'Waiting for the game' : weather ? 'Waiting on the weather' : 'Waiting on sensor', heroSource: armed.source_id,
+      notice, heroSub: sports ? 'Waiting for the game' : weather ? 'Waiting on the weather' : agenda ? CALENDARS_WAIT : 'Waiting on sensor', heroSource: armed.source_id,
     };
   }
   if (timed?.at && timedRule) {
@@ -288,7 +300,8 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
       : `Started at ${fmtTime(started, c.tz)} · ${retries > 0 ? `after ${retries} ${retries === 1 ? 'retry' : 'retries'}` : 'no retries needed'}`;
   const heroSub = cur.until_kind === 'sensor'
     ? `${cur.rule_name} · ${rule?.trigger.type === 'now_playing' ? 'while it plays' : rule?.trigger.type === 'weather' ? 'while the weather matches'
-      : rule?.trigger.type === 'sports' ? 'while the game is live' : 'while the sensor is on'}`
+      : rule?.trigger.type === 'sports' ? 'while the game is live'
+        : rule && isAgenda(rule.trigger) ? 'while the agenda matches' : 'while the sensor is on'}`
     : cur.until_kind === 'rotation' && cur.rotation
       ? `${cur.rule_name} · rotating, ${cur.rotation.index} of ${cur.rotation.count}`
     : `${cur.rule_name}${cur.until ? ` · until ${clockOrDay(cur.until, c)}` : ''}`;
@@ -334,6 +347,11 @@ function heldMeta(cur: CurrentShow, rule: Rule | undefined, c: DashContext): str
     return cur.until_kind === 'sensor'
       ? `The weather matched at ${fmtTime(cur.start, c.tz)} and still does.`
       : 'The weather stopped matching. The show plays out its hold.';
+  }
+  if (rule && isAgenda(rule.trigger)) {
+    return cur.until_kind === 'sensor'
+      ? `The calendar agenda matched at ${fmtTime(cur.start, c.tz)} and still does.`
+      : 'The calendar agenda stopped matching. The show plays out its hold.';
   }
   return cur.until_kind === 'sensor'
     ? `${entityOf(rule, c)} turned on at ${fmtTime(cur.start, c.tz)} and is still on.`

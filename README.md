@@ -26,7 +26,8 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   artwork, title, series and episode, an app icon and progress.
 - **Shows live activities beside the clock:** rain, National Weather Service alerts, live scores,
   Now Playing, your next calendar event, or a Home Assistant value such as an open garage door.
-- **Reads your calendars** from Home Assistant: a morning agenda card and a countdown to the next event (today's events only).
+- **Reads your calendars** from ICS/webcal links (including Google's secret iCal address), CalDAV accounts (iCloud,
+  Fastmail and others) or Home Assistant: a morning agenda card and a countdown to the next event (today's events only).
 - **Follows your team** (NBA, NFL, MLB, NHL, WNBA), with scores from ESPN, and can play a camera while
   the game is on.
 - **Knows the weather** without Home Assistant: rain nowcasts, and NWS alerts in the US.

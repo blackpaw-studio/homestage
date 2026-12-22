@@ -413,3 +413,43 @@ test('a Team game is live rule needs a team, then saves it from the League and T
   await expect(page).toHaveURL(/#\/rules$/);
   expect(saved().rules.find((r) => r.name === 'Hawks game')?.trigger).toEqual({ type: 'sports', team: 'sports.nba_1' });
 });
+
+// ---- calendars ------------------------------------------------------------------------------
+
+test('a saved calendar link is renamed without pasting the link again', async ({ page }) => {
+  await page.goto('/#/settings');
+  await page.getByRole('button', { name: 'Add a calendar' }).click();
+  await page.getByRole('menuitem', { name: /^Link/ }).click();
+  await page.getByLabel('Link', { exact: true }).fill('https://cal.example.com/secret.ics');
+  await page.getByLabel('Name (optional)').fill('Family');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('cal.example.com · Family')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByLabel('Name (optional)').fill('School');
+  await expect(page.getByLabel('Link', { exact: true })).toHaveCount(0);
+  const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/settings'));
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  const [link] = (await put).postDataJSON().settings.calendar_sources;
+  expect(link).toMatchObject({ kind: 'ics', name: 'School' });
+  expect(link).not.toHaveProperty('url');
+  await expect(page.getByText('cal.example.com · School')).toBeVisible();
+});
+
+test('an agenda rule’s editor names the calendar agenda instead of a Home Assistant entity', async ({ page }) => {
+  await page.goto('/#/rules/new');
+  await page.getByRole('radio', { name: 'Sensor' }).check();
+  await page.getByRole('button', { name: /Pick an entity/ }).click();
+  const search = page.getByRole('combobox', { name: 'Search Home Assistant entities' });
+  await search.fill('agenda.today');
+  await expect(page.getByText('Press Enter to use agenda.today')).toBeVisible();
+  await search.press('Enter');
+
+  await expect(page.locator('.k', { hasText: /^Calendar agenda/ })).toBeVisible();
+  await expect(page.getByText('Home Assistant entity')).toHaveCount(0);
+  await expect(page.locator('.combo__picked')).toHaveCount(0);
+  await expect(page.locator('.readback__text')).toContainText('while the calendar agenda is');
+
+  await page.getByRole('button', { name: 'Use an entity instead' }).click();
+  await expect(page.getByRole('button', { name: /Pick an entity/ })).toBeVisible();
+});

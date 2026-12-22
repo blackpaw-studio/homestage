@@ -104,6 +104,48 @@ describe('idle', () => {
   });
 });
 
+describe('agenda rules need no Home Assistant', () => {
+  const AGENDA: Rule = {
+    id: 'agenda', name: 'Today’s agenda', enabled: true, source_id: 'camera', active_hours: null,
+    trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+  };
+  const over = { settings: { ...SETTINGS, rules: [AGENDA] } };
+  const idle = { rules: [{ rule_id: 'agenda', at: null }], next: null };
+
+  it.each(['unconfigured', 'disconnected'] as const)('Home Assistant %s: it waits on the calendars', (ha) => {
+    const v = derive({ ...idle, ha }, at('19:40'), over);
+    expect(v.upNext[0]).toMatchObject({ when: 'Waiting on your calendars', whenSub: 'Any time', tone: 'wait' });
+    expect(v.headline).toEqual({ kind: 'text', text: 'Waiting on your calendars' });
+    expect(v.meta).toBe('Plays when there’s an event left today.');
+    expect(v.hero).toMatchObject({ sourceId: 'camera', sub: 'Waiting on your calendars' });
+    expect(v.notice).toBeNull();
+    expect(v.controls.skip).toBe(true);
+  });
+
+  it('its row summary names the calendar agenda, not the entity', () => {
+    const v = derive(idle, at('19:40'), over);
+    expect(v.upNext[0]?.sub).toBe('While Calendar agenda is above 0');
+  });
+
+  it.each(['sensor', 'hold'] as const)('playing (%s): no sensor wording', (kind) => {
+    const current: CurrentShow = {
+      rule_id: 'agenda', rule_name: 'Today’s agenda', source_id: 'camera', source_name: 'Camera',
+      start: at('20:43'), until: null, until_kind: kind, max_until: null,
+    };
+    const v = derive({ state: 'playing', current, ha: 'unconfigured', rules: [{ rule_id: 'agenda', at: null }] }, at('21:00'), over);
+    expect(JSON.stringify([v.until, v.meta, v.hero.sub, v.upNext])).not.toMatch(/sensor|quiet|turned on|agenda\.today/i);
+    expect(v.meta).toBe(kind === 'sensor'
+      ? 'The calendar agenda matched at 3:43 PM and still does.'
+      : 'The calendar agenda stopped matching. The show plays out its hold.');
+  });
+
+  it('a disconnected notice names only the rules that need Home Assistant', () => {
+    const v = derive({ ha: 'disconnected', rules: [{ rule_id: 'agenda', at: null }, { rule_id: 'nursery-noise', at: null }], next: null },
+      at('19:40'), { settings: { ...SETTINGS, rules: [AGENDA, NOISE] } });
+    expect(v.notice?.body).toBe('Nursery noise can’t start until it reconnects. The director retries on its own.');
+  });
+});
+
 describe('playing', () => {
   it('sun rule: route headline, until the window end, Stop', () => {
     const v = derive({ state: 'playing', current: GOLDEN_NOW, session_started_at: at('20:43') }, at('21:12'));

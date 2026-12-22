@@ -34,13 +34,16 @@ def day_bounds(day: date, tz: tzinfo) -> tuple[datetime, datetime]:
 
 
 def parse(response: object, tz: tzinfo, day: date) -> tuple[Event, ...]:
-    """The events of `day` across every calendar in `response`: all-day first, then timed by start.
+    """The events of `day` across every calendar in `response`, merged. Rows that don't parse and calendars that
+    didn't answer are skipped."""
+    return merge(read(response, tz), tz, day)
 
-    Rows that don't parse and calendars that didn't answer are skipped. The same summary and start on two
-    calendars is one event.
-    """
+
+def merge(events: Iterable[Event], tz: tzinfo, day: date) -> tuple[Event, ...]:
+    """The events of `day` from any number of calendars: all-day first, then timed by start. The same summary
+    and start on two calendars is one event."""
     start, end = day_bounds(day, tz)
-    found = (e for e in _events(response, tz) if e.start < end and e.end > start)
+    found = (e for e in events if e.start < end and e.end > start)
     unique = {(e.summary, e.start): e for e in reversed(sorted(found, key=_order))}
     return tuple(sorted(unique.values(), key=_order))
 
@@ -49,7 +52,8 @@ def _order(event: Event) -> tuple:
     return (not event.all_day, event.start, event.end, event.summary)
 
 
-def _events(response: object, tz: tzinfo) -> Iterable[Event]:
+def read(response: object, tz: tzinfo) -> Iterable[Event]:
+    """Every readable event in a `calendar.get_events` response, in `tz`."""
     if not isinstance(response, Mapping):
         return
     for calendar in response.values():

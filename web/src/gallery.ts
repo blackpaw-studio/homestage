@@ -1,6 +1,7 @@
 // The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
 // New items carry `id: null` and are appended, so nothing already saved is touched.
+import { calendarCount } from './calendarSourcesForm';
 import type { Activity, Card, Expiry, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
 import { AGENDA_TODAY, DEFAULT_LEAD_MIN, DEFAULT_TEMPLATES, MAX_ACTIVITIES, MAX_LEAD_MIN, MIN_LEAD_MIN, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
@@ -143,7 +144,7 @@ export function blockedFor(s: RulesSettings, adds: Recipe['adds'], inputs: reado
   const reason = full(s, adds);
   if (reason) return reason;
   if (inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
-  if (inputs.includes('calendar') && (s.calendars ?? []).length === 0) return NO_CALENDAR;
+  if (inputs.includes('calendar') && calendarCount((s.calendars ?? []).length, s.calendar_sources ?? []) === 0) return NO_CALENDAR;
   if (inputs.includes('player') && ctx.players.length === 0 && !ctx.haConnected) return NO_PLAYER;
   if (inputs.includes('entity') && !ctx.haConnected) return NO_HA;
   return null;
@@ -168,7 +169,7 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   const reason = full(s, recipe.adds);
   if (reason) return reason;
   if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
-  if (recipe.inputs.includes('calendar') && (s.calendars ?? []).length === 0) return NO_CALENDAR;
+  if (recipe.inputs.includes('calendar') && calendarCount((s.calendars ?? []).length, s.calendar_sources ?? []) === 0) return NO_CALENDAR;
   if (recipe.inputs.includes('team') && inputs.team === null) return 'Pick a team.';
   if (recipe.inputs.includes('player') && inputs.player === null) return 'Pick a player.';
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';

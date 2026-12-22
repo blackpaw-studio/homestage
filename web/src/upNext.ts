@@ -2,6 +2,7 @@
 import type { Rule, Status, TriggerType } from './api';
 import { dayOffset, fmtDay, fmtTime } from './format';
 import { playingSummary } from './atvModel';
+import { CALENDARS_WAIT, isAgenda, needsHa } from './needsHa';
 import { clock12, hoursText, inHours, triggerSummary } from './ruleText';
 import { appNamesOf, appleTvOf, dismissedToday, playerName, sourceName, type DashContext } from './dashContext';
 
@@ -28,14 +29,15 @@ type When = Pick<UpNextRow, 'when' | 'whenSub' | 'tone' | 'dim'>;
 
 function sensorWhen(rule: Rule, s: Status, c: DashContext, skipped: boolean): When {
   if (skipped) return { when: 'Skipped today', whenSub: 'Back at midnight', tone: 'wait', dim: true };
-  if (s.ha !== 'connected') {
+  if (needsHa(rule.trigger) && s.ha !== 'connected') {
     const why = s.ha === 'disconnected' ? 'Home Assistant disconnected' : 'Home Assistant not configured';
     return { when: 'Can’t match', whenSub: why, tone: 'error', dim: false };
   }
   const h = rule.active_hours;
   const whenSub = !h ? 'Any time'
     : inHours(h, c.now.toISOString(), c.tz) ? `Until ${clock12(h.end)}` : `From ${clock12(h.start)}`;
-  return { when: rule.trigger.type === 'ha_event' ? 'Waiting on event' : 'Waiting on sensor', whenSub, tone: 'wait', dim: false };
+  const when = isAgenda(rule.trigger) ? CALENDARS_WAIT : rule.trigger.type === 'ha_event' ? 'Waiting on event' : 'Waiting on sensor';
+  return { when, whenSub, tone: 'wait', dim: false };
 }
 
 function nowPlayingWhen(rule: Rule, deviceId: string, c: DashContext, skipped: boolean): When {
@@ -67,7 +69,7 @@ function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When
   if (s.state === 'unconfigured' || s.state === 'setup') return { when: 'Waiting for setup', whenSub: '', tone: 'wait', dim: true };
   if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
     const since = rule.trigger.type === 'now_playing' ? 'Since' : rule.trigger.type === 'weather' ? 'Weather since'
-      : rule.trigger.type === 'sports' ? 'Game on since' : 'Sensor on since';
+      : rule.trigger.type === 'sports' ? 'Game on since' : isAgenda(rule.trigger) ? 'Matching since' : 'Sensor on since';
     const whenSub = cur.until_kind === 'sensor' ? `${since} ${fmtTime(cur.start, c.tz)}`
       : cur.until ? `Until ${fmtTime(cur.until, c.tz)}` : '';
     return { when: 'Playing', whenSub, tone: 'live', dim: false };

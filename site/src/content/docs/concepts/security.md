@@ -14,6 +14,10 @@ sidebar:
   and never commit them.
 - The map key and the Home Assistant token come from the environment, or from Settings for the map
   key. They are never returned by the API.
-- Outbound requests: the map provider you configure, Home Assistant, and, for app icons,
+- Calendar links and CalDAV passwords are stored in plain text in the settings file (mode `0600`) and
+  are never returned by the API. Outbound calendar requests follow the
+  [address rules](/homestage/reference/calendar/#address-rules).
+- Outbound requests: the map provider you configure, Home Assistant, your calendar links and CalDAV
+  servers, and, for app icons,
   `itunes.apple.com` (the bundle id of an app that is playing, plus the App Store country) and its
   image host `mzstatic.com`. Uploaded icons never leave the machine.
