@@ -1,6 +1,8 @@
 services:
   director:
-    image: ghcr.io/blackpaw-studio/homestage:latest
+    # A release line (0.1 follows its patch releases). Use `latest` for the newest
+    # stable release, or `main` for the newest build of main.
+    image: ghcr.io/blackpaw-studio/homestage:0.1
     restart: unless-stopped
     # Host networking: the HomeView fetches the HLS stream from the director's own LAN
     # address (hls.bind_ip), so the container must listen on the host's interfaces.
@@ -10,7 +12,17 @@ services:
       - director-data:/data
       - director-hls:/hls
     command: ["--config", "/config/director.yaml"]
-    # Variables are passed through from your shell or a .env file, and only when set.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    # Everything in .env (optional) reaches the container, so custom names set by `ha.token_env`
+    # or `map_tiles.key_env` belong there.
+    env_file:
+      - path: .env
+        required: false
+    # These are also passed through from your shell, and only when set.
     environment:
       # Pairing credentials, only when `device` is set in the config (docs: https://blackpaw-studio.github.io/homestage/reference/receiver-from-config/): a file path inside the container, or the value.
       - HOMEVIEW_CREDS_FILE

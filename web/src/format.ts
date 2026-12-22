@@ -87,3 +87,6 @@ export function fromZonedLocal(text: string, tz: string): Date | null {
   const result = new Date(instant);
   return Number.isNaN(result.getTime()) || toZonedLocal(result, tz) !== text ? null : result;
 }
+
+/** A release version reads "v0.2.0"; a main build's short sha stays bare. */
+export const fmtVersion = (version: string): string => (/^\d+\.\d+\.\d+/.test(version) ? `v${version}` : version);

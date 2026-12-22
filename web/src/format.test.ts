@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromZonedLocal, toZonedLocal } from './format';
+import { fmtVersion, fromZonedLocal, toZonedLocal } from './format';
 
 const TZ = 'America/New_York';
 
@@ -19,5 +19,18 @@ describe('zoned local time inputs', () => {
     expect(fromZonedLocal('', TZ)).toBeNull();
     expect(fromZonedLocal('2026-13-45T99:99', TZ)).toBeNull();
     expect(fromZonedLocal('soon', TZ)).toBeNull();
+  });
+});
+
+describe('fmtVersion', () => {
+  it('marks a release version with a v', () => {
+    expect(fmtVersion('0.2.0')).toBe('v0.2.0');
+    expect(fmtVersion('0.2.0-alpha.1')).toBe('v0.2.0-alpha.1');
+  });
+
+  it('leaves a commit sha or dev build as it is', () => {
+    expect(fmtVersion('3a74a09')).toBe('3a74a09');
+    expect(fmtVersion('1234567')).toBe('1234567');
+    expect(fmtVersion('dev')).toBe('dev');
   });
 });

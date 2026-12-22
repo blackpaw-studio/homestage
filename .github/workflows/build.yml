@@ -3,6 +3,8 @@ name: build
 on:
   push:
     branches: [main]
+    # Releases (docs/RELEASING.md). Path filters don't apply to tag pushes.
+    tags: ['v*.*.*']
     # Docs-only pushes would build an identical image and open a redundant version-bump PR.
     paths-ignore:
       - '**.md'
@@ -10,6 +12,9 @@ on:
       - 'site/**'
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -25,8 +30,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ffmpeg patch git ca-certificates
           ffmpeg -hide_banner -version | head -1
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.0"
       - name: Build patched venv
@@ -41,8 +46,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -51,7 +56,7 @@ jobs:
       - run: npm run typecheck
       - run: npx vitest run
       - run: npm run build
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.0"
       # The e2e server imports the real Runner, which needs the locally patched pyatv.
@@ -63,7 +68,7 @@ jobs:
       # Starts tests/e2e_server.py (real API, fake director) via uv and serves web/dist.
       - name: Browser smoke test
         run: npx playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: playwright-results
@@ -73,7 +78,9 @@ jobs:
   image:
     needs: [test, web]
     # PRs build the image (no push) so Dockerfile breakage shows up before merge.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -81,27 +88,83 @@ jobs:
     env:
       IMAGE: ghcr.io/blackpaw-studio/homestage
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Fails a bad tag before anything is published.
+      - name: Check the tag has release notes
+        if: github.ref_type == 'tag'
+        run: ./scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
+      # The version the UI shows: the release version on a tag, else the short SHA.
+      - name: Pick the version
+        id: version
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # :latest goes only to the highest stable tag, so a patch on an older line leaves it alone.
+          newest=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' |
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          if [ "$GITHUB_REF" = "refs/tags/$newest" ]; then echo "latest=true" >> "$GITHUB_OUTPUT"; fi
+      # Main: :<sha> and :main. Release tags: X.Y.Z, vX.Y.Z and X.Y, plus :latest for the newest
+      # stable release; a prerelease gets only its own two version tags.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ github.sha }},enable=${{ github.ref_type != 'tag' }}
+            type=raw,value=main,enable=${{ github.ref_type != 'tag' }}
+            type=raw,value=latest,enable=${{ steps.version.outputs.latest == 'true' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{raw}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
           build-args: |
-            GIT_SHA=${{ github.sha }}
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+            VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+
+  release:
+    needs: image
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create the GitHub Release
+        run: |
+          set -euo pipefail
+          ./scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+            exit 0
+          fi
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
 
   # Opens a version-bump PR in the deploy repo, if one is configured. Runs on pushes to main only,
   # never on pull requests, so a fork PR cannot reach these secrets. Skips cleanly when they are

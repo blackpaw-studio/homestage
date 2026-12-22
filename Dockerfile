@@ -1,14 +1,18 @@
 # HomeStage: python -m director --config <path>
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web
+# Base images are pinned by digest; Dependabot bumps the tag and digest together.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM python:3.12-slim-bookworm
+# A stage of its own, because Dependabot reads FROM lines, not COPY --from.
+FROM ghcr.io/astral-sh/uv:0.10.0@sha256:78a7ff97cd27b7124a5f3c2aefe146170793c56a1e03321dd31a289f6d82a04f AS uv
 
-COPY --from=ghcr.io/astral-sh/uv:0.10.0 /uv /usr/local/bin/uv
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+
+COPY --from=uv /uv /usr/local/bin/uv
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg patch \
@@ -33,8 +37,9 @@ RUN scripts/apply-pyatv-patch.sh "$(/app/.venv/bin/python -c 'import sysconfig; 
  && /app/.venv/bin/python -c 'import pyatv.protocols.raop.protocols.mr_register, pyatv.protocols.raop.protocols.observer, director.runner' \
  && ffmpeg -hide_banner -version | head -1
 
-ARG GIT_SHA=dev
-ENV HOMEVIEW_VERSION=$GIT_SHA
+# The release version (0.2.0) or a short git sha, reported by /api/status.
+ARG VERSION=dev
+ENV HOMEVIEW_VERSION=$VERSION
 
 RUN useradd --system --uid 10001 --no-create-home director \
  && mkdir -p /data /hls \

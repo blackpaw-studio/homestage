@@ -34,10 +34,10 @@ jobs:
       group: docs-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `npm run build` runs the config-schema generator first (prebuild), which needs uv and the
       # locked Python deps to import director.config. uv fetches the pinned Python itself.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.0"
           enable-cache: true
@@ -45,7 +45,7 @@ jobs:
         run: uv sync --frozen
       # Installs with npm ci, builds (link validation included), and uploads the Pages artifact.
       # On pull requests the artifact is simply never deployed.
-      - uses: withastro/action@v6
+      - uses: withastro/action@a8b97df764791eb61fbf3338ef713b0e61ae05c5 # v6.1.4
         with:
           path: site
           node-version: 22
@@ -68,4 +68,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
