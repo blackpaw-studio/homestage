@@ -24,9 +24,13 @@ def _config_secret_names(config_path: str | Path) -> set[str]:
     """The env var names the config points its secrets at; none when it cannot be read."""
     try:
         raw = yaml.safe_load(Path(config_path).read_text())
-        names = (raw.get("ha", {}).get("token_env"), raw.get("map_tiles", {}).get("key_env"))
-    except (OSError, ValueError, yaml.YAMLError, AttributeError):
+    except (OSError, ValueError, yaml.YAMLError):
         return set()
+    if not isinstance(raw, dict):
+        return set()
+    # Each section on its own: an empty or malformed one must not hide the other's name.
+    names = (section.get(key) for section, key in
+             ((raw.get("ha"), "token_env"), (raw.get("map_tiles"), "key_env")) if isinstance(section, dict))
     return {name for name in names if isinstance(name, str)}
 
 

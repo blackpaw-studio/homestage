@@ -24,6 +24,9 @@ from director.setup_cli.env_file import EnvFileError, add_missing_keys, merge_en
     (r"K='Let\'s go'", "Let's go"),
     ("K=$HOME $(whoami) `id`", "$HOME $(whoami) `id`"),
     ('K="$HOME"', "$HOME"),
+    ('K="export value"', "export value"),
+    ("K=run export now", "run export now"),
+    ("export K='export value'", "export value"),
 ])
 def test_values_follow_compose_quoting_and_are_never_expanded(line, value):
     assert parse_env(line) == {"K": value}
@@ -64,6 +67,17 @@ def test_a_new_file_is_owner_only_with_empty_placeholders(tmp_path):
     assert add_missing_keys(path, ["HOMEVIEW_HA_TOKEN"]) == ("HOMEVIEW_HA_TOKEN",)
     assert read_env_file(path) == {"HOMEVIEW_HA_TOKEN": ""}
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("before, after", [(0o400, 0o400), (0o600, 0o600), (0o644, 0o600)])
+def test_adding_keys_never_widens_an_existing_files_mode(tmp_path, before, after):
+    path = tmp_path / ".env"
+    path.write_text("A=1\n")
+    path.chmod(before)
+
+    add_missing_keys(path, ["B"])
+
+    assert stat.S_IMODE(path.stat().st_mode) == after
 
 
 def test_only_missing_keys_are_appended_and_the_rest_is_untouched(tmp_path):

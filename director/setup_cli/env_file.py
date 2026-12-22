@@ -8,15 +8,18 @@ Errors name the line number only: any line may hold a secret.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import IO
 
-from director.atomic import atomic_write, private_writer
+from director.atomic import PRIVATE_MODE, Writer, atomic_write, default_writer
 from director.config import ConfigError
 
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
-_EXPORT = re.compile(r"export\s+")
+_EXPORT = re.compile(r"^export\s+")
 _SINGLE = re.compile(r"'((?:\\'|[^'])*)'")
 _DOUBLE = re.compile(r'"((?:\\.|[^"\\])*)"')
 _COMMENT = re.compile(r"\s#")
@@ -83,11 +86,22 @@ def merge_env(file_values: Mapping[str, str], environ: Mapping[str, str]) -> dic
     return {**file_values, **environ}
 
 
+def _with_mode(mode: int) -> Writer:
+    """Set the temp file's mode before any secret byte is written."""
+
+    def write(fh: IO[str], text: str) -> None:
+        os.fchmod(fh.fileno(), mode)
+        default_writer(fh, text)
+
+    return write
+
+
 def add_missing_keys(path: str | Path, keys: Iterable[str]) -> tuple[str, ...]:
     """Append `KEY=` for each key the file lacks and return those added.
 
-    Existing bytes are never changed and nothing is written when nothing is missing. A new file is 0600, as
-    is a rewritten one. A symlink is followed, so its target gets the keys and the link stays."""
+    Existing bytes are never changed and nothing is written when nothing is missing. A new file is 0600; a
+    rewritten one keeps its owner bits and loses the rest. A symlink is followed, so its target gets the keys
+    and the link stays."""
     target = Path(path).resolve()
     text = _read_text(target) or ""
     present = parse_env(text)
@@ -95,5 +109,6 @@ def add_missing_keys(path: str | Path, keys: Iterable[str]) -> tuple[str, ...]:
     if missing:
         separator = "" if not text or text.endswith("\n") else "\n"
         added = "".join(f"{key}=\n" for key in missing)
-        atomic_write(target, f"{text}{separator}{added}", writer=private_writer())
+        mode = stat.S_IMODE(target.stat().st_mode) & PRIVATE_MODE if target.exists() else PRIVATE_MODE
+        atomic_write(target, f"{text}{separator}{added}", writer=_with_mode(mode))
     return missing
