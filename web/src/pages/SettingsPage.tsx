@@ -6,6 +6,7 @@ import { countChanges } from '../changes';
 import { storefrontError } from '../appIconsModel';
 import { AppIconsGroup } from '../components/AppIconsGroup';
 import { CalendarsGroup } from '../components/CalendarsGroup';
+import { sourcesDraft, toSourcesPayload, validateSources, type SourceDraft } from '../calendarSourcesForm';
 import { calendarsDraft, toCalendarsPayload, validateCalendars } from '../calendarsForm';
 import { LocationGroup } from '../components/LocationGroup';
 import { MapTilesGroup } from '../components/MapTilesGroup';
@@ -32,6 +33,7 @@ interface Draft {
   readonly location: LocationDraft;
   readonly weather: WeatherDraft;
   readonly calendars: readonly string[];
+  readonly sources: readonly SourceDraft[];
 }
 
 const retryError = (n: number): string | null => (isWholeIn(n, 0, MAX_RETRIES) ? null : `Retries must be 0 to ${MAX_RETRIES}.`);
@@ -52,12 +54,14 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
     enabled: r.settings.enabled, retry_count: r.settings.retry_count, tiles: tilesDraft(r.settings.map_tiles),
     icon_storefront: r.settings.icon_storefront, rotate_interval_s: r.settings.rotate_interval_s ?? DEFAULT_ROTATE_S,
     location: locationDraft(r.info), weather: weatherDraft(r.settings.weather), calendars: calendarsDraft(r.settings),
+    sources: sourcesDraft(r.settings),
   });
   const [original, setOriginal] = useState<Draft>(() => pick(loaded));
   const [draft, setDraft] = useState<Draft>(original);
   const [tried, setTried] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [iconsKey, setIconsKey] = useState(0);
+  const [calendarsKey, setCalendarsKey] = useState(0); // restarts the calendar forms after a save or discard
   const [keyCheck, setKeyCheck] = useState<'ok' | 'unverified' | undefined>(undefined);
   const save = useEditorSave(api, loaded, onSaved);
   const changes = countChanges(original, draft);
@@ -79,9 +83,11 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
   const weatherClient = validateWeather(draft.weather);
   const weatherShown = { ...save.fields, ...(tried ? weatherClient : {}) };
   const weatherCount = Object.keys(weatherShown).filter((k) => k.startsWith('weather.')).length;
-  const calendarsClient = validateCalendars(draft.calendars);
+  const calendarsClient = {
+    ...validateCalendars(draft.calendars), ...validateSources(draft.sources, original.sources, draft.calendars.length),
+  };
   const calendarsShown = { ...save.fields, ...(tried ? calendarsClient : {}) };
-  const calendarCount = Object.keys(calendarsShown).filter((k) => k === 'calendars' || k.startsWith('calendars.')).length;
+  const calendarCount = Object.keys(calendarsShown).filter((k) => /^calendar(s|_sources)($|\.)/.test(k)).length;
   const retries = (tried ? clientError : null) ?? save.fields.retry_count ?? null;
   const tilesShown = { ...save.fields, ...(tried ? tileErrors : {}) };
   const tileCount = Object.keys(tilesShown).filter((k) => k.startsWith('map_tiles.')).length;
@@ -93,17 +99,20 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
     if (clientError || storefrontClient || intervalClient || Object.keys(tileErrors).length || Object.keys(locationClient).length || Object.keys(weatherClient).length || Object.keys(calendarsClient).length) return;
     const location = toLocationPayload(draft.location, original.location); // undefined: the saved one stays
     const weather = toWeatherPayload(draft.weather, original.weather); // undefined: the saved one stays
+    const sources = toSourcesPayload(draft.sources, original.sources); // undefined: the saved ones stay
     const res = await save.save((base) => ({
       ...base, enabled: draft.enabled, retry_count: draft.retry_count, map_tiles: toTilesPayload(draft.tiles),
       icon_storefront: draft.icon_storefront, rotate_interval_s: draft.rotate_interval_s, calendars: toCalendarsPayload(draft.calendars),
       ...(location === undefined ? {} : { location }),
       ...(weather === undefined ? {} : { weather }),
+      ...(sources === undefined ? {} : { calendar_sources: sources }),
     }));
     if (!res) return;
     setKeyCheck(res.weather_key_check);
     if (res.settings.icon_storefront !== original.icon_storefront) setIconsKey((k) => k + 1); // sources may change
     setOriginal(pick(res));
     setDraft(pick(res));
+    setCalendarsKey((k) => k + 1);
     setTried(false);
     setSavedAt(fmtTime(new Date().toISOString(), tz));
   };
@@ -111,6 +120,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
     if (save.conflict) {
       setOriginal(pick(save.conflict));
       setDraft(pick(save.conflict));
+      setCalendarsKey((k) => k + 1);
     }
     save.dismiss();
   };
@@ -192,8 +202,10 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
           <WeatherGroup draft={draft.weather} original={original.weather} errors={weatherShown} keyCheck={keyCheck}
             onChange={(weather) => setDraft({ ...draft, weather })} />
 
-          <CalendarsGroup api={api} draft={draft.calendars} original={original.calendars} errors={calendarsShown} loadErrors={status.calendar_errors}
-            onChange={(calendars) => setDraft({ ...draft, calendars })} />
+          <CalendarsGroup api={api} ha={status.ha} draft={draft.calendars} original={original.calendars}
+            sources={draft.sources} originalSources={original.sources} resetKey={calendarsKey}
+            errors={calendarsShown} loadErrors={status.calendar_errors}
+            onChange={(calendars) => setDraft({ ...draft, calendars })} onSourcesChange={(sources) => setDraft({ ...draft, sources })} />
 
           <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
             errors={tilesShown} onChange={(tiles) => setDraft({ ...draft, tiles })} />
@@ -218,6 +230,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
           <SaveBar changes={changes} saving={save.saving} label="Save changes" savedAt={savedAt}
             onDiscard={() => {
               setDraft(original);
+              setCalendarsKey((k) => k + 1);
               setTried(false);
             }} />
         </form>

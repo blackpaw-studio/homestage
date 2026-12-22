@@ -14,6 +14,7 @@ import { NEW_ID } from '../navigation';
 import { haEventFoot, nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
+import { AGENDA_TODAY } from '../activitiesForm';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -250,7 +251,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
                       : trig.type === 'sports' ? sportsFoot(trig, teamName) : nowPlayingFoot(trig, subject ?? 'the Apple TV', apps);
               return <GroupFoot><Parts parts={parts} /></GroupFoot>;
             })()}
-            {(trig.type === 'ha_state' || trig.type === 'ha_event') && status.ha === 'unconfigured' ? (
+            {needsHa(trig) && status.ha === 'unconfigured' ? (
               <div style={{ marginTop: 'var(--s-3)' }}>
                 <Notice tone="info" title="Home Assistant isn’t configured">This rule can be saved but won’t match until it is.</Notice>
               </div>
@@ -322,6 +323,9 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   );
 }
 
+/** Whether only Home Assistant can answer the trigger: the agenda is the director's own. */
+const needsHa = (t: Trigger): boolean => t.type === 'ha_event' || (t.type === 'ha_state' && t.entity_id !== AGENDA_TODAY);
+
 /** A fact, and its tone: wait (gray, it changes on its own) or live (gold, something plays). */
 type Fact = readonly [string, string, ('wait' | 'live')?];
 
@@ -336,6 +340,7 @@ function facts(draft: Rule, original: Rule, changes: number, status: EditorProps
     return [['Today', day(status.sun.today)], ['Tomorrow', day(status.sun.tomorrow)]];
   }
   if (t.type === 'ha_event') return [['Entity now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
+  if (t.type === 'ha_state' && !needsHa(t)) return [['Reads', 'Your calendars']];
   if (t.type === 'ha_state') return [['Sensor now', entity?.state || '—', 'wait'], ['Home Assistant', HA_TEXT[status.ha]]];
   if (t.type === 'weather') {
     const source = t.condition === 'alert' ? status.weather.alerts : status.weather.rain;
