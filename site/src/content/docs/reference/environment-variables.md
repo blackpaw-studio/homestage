@@ -6,7 +6,8 @@ sidebar:
 ---
 
 HomeStage reads these environment variables. Compose passes the first group through from your
-shell or a `.env` file, and only when they are set.
+shell or a `.env` file, and only when they are set. If `ha.token_env` or `map_tiles.key_env` names another
+variable, define it in `.env`.
 
 ## Set by you
 

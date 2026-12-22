@@ -17,6 +17,27 @@ A rule plays one source while its trigger matches. There are seven triggers:
 | Team game | While a team you pick is playing a live game. See [Sports scores](/homestage/tutorials/06-sports/). |
 | HA event (camera pop-up) | When a Home Assistant `event.*` entity fires or a `binary_sensor.*` turns on, for 10 to 600 seconds (30 by default). See [Camera pop-up](/homestage/tutorials/03-camera-popup/). |
 
+### End after a time passes
+
+A **Sensor** rule can also end on a clock. Some things never report that they finished: a restaurant that
+uses its own couriers may never mark an order delivered, which leaves the card on screen. Turn on **End
+after a time passes**, pick the entity that holds the time (and an attribute, or leave it blank to read
+the state), and set the minutes, from 0 to 1440. The rule ends that long after the time passes.
+
+- The time must be a timestamp with an offset, or come from a `device_class: timestamp` entity.
+  A missing or unreadable time never ends the rule.
+- The time is read again on every check, so a later ETA postpones the end. An ETA that moves earlier
+  through an attribute alone is picked up at the next state change.
+- An ended show stays dismissed until the rule stops matching.
+- If the time is already past when the rule starts matching, the show is held back until the entity has
+  a future time, or one that can't be read.
+- Card replay ignores it. Live activities don't support it.
+
+The gallery's [Delivery](/homestage/tutorials/05-gallery-cards/) rule sets it to 5 minutes after the
+arrival time. In `settings.json` it is the trigger's `expires: {entity, attribute, after_min}`.
+
+## Active hours and priority
+
 Any rule can also be limited to active hours. The top rule that matches plays, and when it ends,
 the next rule that still matches takes over. If someone stops the show on the HomeView, or another
 AirPlay sender takes over, HomeStage leaves that activation alone until it would have ended. For

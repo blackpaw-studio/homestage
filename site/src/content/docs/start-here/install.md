@@ -25,6 +25,15 @@ private address, not `0.0.0.0`.
 You don't need a camera to start: add one later from the [Gallery](/homestage/tutorials/05-gallery-cards/) or the Sources
 page. To have first start seed a camera, set `source_url` (below).
 
+To connect [Home Assistant](/homestage/reference/home-assistant/) (optional), set `ha.url` in the config
+and put its long-lived access token in a `.env` file next to `docker-compose.yml`:
+
+```sh
+HOMEVIEW_HA_TOKEN=your-token
+```
+
+A variable named by `ha.token_env` or `map_tiles.key_env` goes in `.env` too.
+
 Then start it:
 
 ```sh
@@ -57,6 +66,9 @@ docker run -d --name homestage --restart unless-stopped --network host \
   ghcr.io/blackpaw-studio/homestage:latest --config /config/director.yaml
 ```
 
+For Home Assistant, `export HOMEVIEW_HA_TOKEN=your-token` first and add `-e HOMEVIEW_HA_TOKEN` before
+the image name.
+
 ```sh
 ./setup.sh                                   # .venv with the patched pyatv (see [Development](/homestage/project/development/))
 (cd web && npm ci && npm run build)
@@ -68,6 +80,7 @@ a Mac, `hostname -I` on Linux), and use local paths instead of the Docker volume
 ./data/state.json` and `hls.out_dir: ./hls`. Then check it and run:
 
 ```sh
+export HOMEVIEW_HA_TOKEN=your-token         # only with Home Assistant (or the name in ha.token_env)
 .venv/bin/python -m director --config config/director.yaml --check-config
 .venv/bin/python -m director --config config/director.yaml --web-root web/dist
 ```
