@@ -63,8 +63,10 @@ minutes after. Without it, nothing is seeded. Add more sources and rules in the 
 docker run -d --name homestage --restart unless-stopped --network host \
   -v "$PWD/config/director.yaml:/config/director.yaml:ro" \
   -v director-data:/data -v director-hls:/hls \
-  ghcr.io/blackpaw-studio/homestage:latest --config /config/director.yaml
+  ghcr.io/blackpaw-studio/homestage:0.1 --config /config/director.yaml
 ```
+
+The `0.1` tag stays on the 0.1 releases; `latest` tracks the newest release.
 
 For Home Assistant, `export HOMEVIEW_HA_TOKEN=your-token` first and add `-e HOMEVIEW_HA_TOKEN` before
 the image name.

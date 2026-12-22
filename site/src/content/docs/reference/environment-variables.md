@@ -21,7 +21,7 @@ variable, define it in `.env`.
 
 | Variable | Purpose |
 | --- | --- |
-| `HOMEVIEW_VERSION` | The build's git sha, shown as the version. Falls back to the installed package version, then `dev`. |
+| `HOMEVIEW_VERSION` | The version shown in the UI and API: the release (such as `v0.1.0`), or a short git SHA for a build from `main`. Falls back to the installed package version, then `dev`. |
 
 ## Set by HomeStage
 
