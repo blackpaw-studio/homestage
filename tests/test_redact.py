@@ -2,7 +2,7 @@
 
 import pytest
 
-from director.redact import redact_urls
+from director.redact import mask_url, redact_urls
 
 
 def test_userinfo_and_query_are_masked_but_host_and_path_stay():
@@ -65,3 +65,17 @@ def test_a_tile_key_is_masked_wherever_it_sits_in_the_url():
         out = redact_tile_url(url, key)
         assert "secret" not in out and "k3y" not in out
     assert redact_tile_url("https://tiles.example/3/4/5.png", None) == "https://tiles.example/3/4/5.png"
+
+
+@pytest.mark.parametrize(("url", "masked"), [
+    ("https://cam.lan/a.m3u8", "https://cam.lan/a.m3u8"),
+    ("https://cam.lan/a.m3u8?channel=1&res=hd", "https://cam.lan/a.m3u8?channel=1&res=hd"),
+    ("rtsp://admin@cam.lan/x", "rtsp://***@cam.lan/x"),
+    ("rtsp://admin:p@ss@cam.lan/x", "rtsp://***@cam.lan/x"),
+    ("http://cam.lan/s?user=admin&password=pw&channel=0", "http://cam.lan/s?user=admin&password=***&channel=0"),
+    ("https://cam.lan/s?X-Amz-Signature=abc&api_key=k&authSig=z#t",
+     "https://cam.lan/s?X-Amz-Signature=***&api_key=***&authSig=***#t"),
+    ("https://cam.lan/s?token=&pwd", "https://cam.lan/s?token=&pwd"),
+])
+def test_mask_url_hides_only_the_secret_parts(url, masked):
+    assert mask_url(url) == masked

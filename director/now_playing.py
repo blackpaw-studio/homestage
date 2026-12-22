@@ -32,6 +32,7 @@ from PIL import Image
 from director.apple_tv_pyatv import LinkError, NeedsRepair, Unreachable
 from director.apple_tv_store import AppleTv, AppleTvCreds, Library
 from director.clock import Clock
+from director.ha_image import open_untrusted
 from director.now_playing_state import (
     ArtworkLoaded,
     AuthFailed,
@@ -110,16 +111,20 @@ def decode_artwork(data: bytes) -> Image.Image | None:
     if not data or len(data) > MAX_ARTWORK_BYTES:
         return None
     try:
-        image = Image.open(io.BytesIO(data))
-        if image.width * image.height > MAX_ARTWORK_PIXELS:
-            return None
-        image.draft("RGB", (ARTWORK_SIDE, ARTWORK_SIDE))
-        image = image.convert("RGB")
-        image.thumbnail((ARTWORK_SIDE, ARTWORK_SIDE), Image.LANCZOS)
-        return image
+        image = open_untrusted(data, MAX_ARTWORK_PIXELS, _card_artwork)
     except Exception as exc:  # noqa: BLE001 - any decoder failure means no artwork
         _LOGGER.info("artwork could not be decoded: %s", type(exc).__name__)
         return None
+    if image is None:
+        _LOGGER.info("artwork was refused or could not be decoded")
+    return image
+
+
+def _card_artwork(image: Image.Image) -> Image.Image:
+    image.draft("RGB", (ARTWORK_SIDE, ARTWORK_SIDE))  # a JPEG decodes no larger than needed
+    rgb = image.convert("RGB")
+    rgb.thumbnail((ARTWORK_SIDE, ARTWORK_SIDE), Image.LANCZOS)
+    return rgb
 
 
 class _ArtworkCache:

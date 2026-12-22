@@ -32,6 +32,7 @@ from director.settings import (
     needs_frame_size,
     needs_picture_size,
     parse_patch,
+    restore_masked_urls,
     stream_patches,
     to_dict,
     validate,
@@ -191,7 +192,7 @@ async def _validated_settings(deps: ApiV2, raw: Any, current: EffectiveSettings)
     Every cheap check (counts, URLs, references, ranges, known frames) runs first, so a
     request that would fail anyway never spawns an ffmpeg probe.
     """
-    patch = parse_patch(raw)
+    patch = restore_masked_urls(parse_patch(raw), current)
     snapshots = deps.snapshots
     streams = stream_patches(patch)
     frames: dict[str, FrameSize | None] = {s.url: snapshots.known_frame_size(s.url) for s in streams

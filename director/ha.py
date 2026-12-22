@@ -14,6 +14,7 @@ import asyncio
 import logging
 import math
 import re
+import traceback
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from itertools import islice
@@ -31,6 +32,7 @@ _LOGGER = logging.getLogger(__name__)
 
 BACKOFF_START_S = 1.0
 BACKOFF_MAX_S = 60.0
+HEALTHY_AFTER_S = 60.0  # a connection up this long starts the backoff over
 PICKER_REFRESH_S = 30.0
 REFRESH_TIMEOUT_S = 5.0
 HISTORY_TIMEOUT_S = 15.0
@@ -319,6 +321,7 @@ class HaClient:
         self._catalog_at = 0.0
         self._ws: WsLike | None = None
         self._connected = False
+        self._connected_at: float | None = None  # when this connection got its data
         self._next_id = 1
         self._pending: dict[int, asyncio.Future] = {}
         self._subscription: int | None = None
@@ -462,7 +465,14 @@ class HaClient:
         """Connect, serve, reconnect with backoff; runs until cancelled."""
         try:
             while True:
-                await self._connection()
+                self._connected_at = None
+                try:
+                    await self._connection()
+                except Exception as exc:  # noqa: BLE001 - e.g. a malformed payload: reconnect anyway
+                    trace = redact_urls("".join(traceback.format_exception(exc)))
+                    _LOGGER.error("Home Assistant connection failed unexpectedly\n%s", trace)
+                if self._was_healthy():
+                    self._delay = BACKOFF_START_S
                 delay = self._delay
                 self._delay = min(self._delay * 2, BACKOFF_MAX_S)
                 _LOGGER.info("Home Assistant reconnect in %.0f s", delay)
@@ -470,6 +480,11 @@ class HaClient:
         finally:
             for task in self._tasks:
                 task.cancel()
+
+    def _was_healthy(self) -> bool:
+        """Whether the connection just ended stayed up long enough to start the backoff over. Auth alone
+        is not enough: a payload that breaks every session would then retry about every second."""
+        return self._connected_at is not None and self._clock.monotonic() - self._connected_at >= HEALTHY_AFTER_S
 
     async def _connection(self) -> None:
         try:
@@ -503,7 +518,6 @@ class HaClient:
         reply = await self._receive(ws)
         kind = reply.get("type") if isinstance(reply, dict) else None
         if kind == "auth_ok":
-            self._delay = BACKOFF_START_S
             return True
         if kind == "auth_invalid":
             _LOGGER.error("Home Assistant rejected the access token; retrying every %.0f s", BACKOFF_MAX_S)
@@ -527,6 +541,7 @@ class HaClient:
         self._data = self._seed(raw_states)
         await self._resubscribe()
         self._connected = True
+        self._connected_at = self._clock.monotonic()
         _LOGGER.info("connected to Home Assistant (%d entities)", len(self._catalog or ()))
         self._on_change()
         self._notify()

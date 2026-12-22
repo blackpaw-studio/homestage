@@ -13,7 +13,7 @@ from pyatv import exceptions as pyatv_exc
 from director.apple_tv_pyatv import PyatvAppleTvs, Unreachable
 from director.apple_tv_store import AppleTv, AppleTvCreds, AppleTvStore
 from director.config import Credentials
-from director.now_playing import MAX_ARTWORK_BYTES, NotPaired, NowPlayingService
+from director.now_playing import MAX_ARTWORK_BYTES, NotPaired, NowPlayingService, decode_artwork
 from tests.fakes import FakeAtvConfig, FakeClock, FakePlaying, FakePyatv, settle
 
 START = datetime(2026, 12, 7, 21, tzinfo=timezone.utc)
@@ -329,3 +329,15 @@ async def test_name_is_the_library_name_and_none_once_removed(tmp_path):
         assert rig.service.name("living-room") == living.name
         rig.store.remove("living-room")
         assert rig.service.name("living-room") is None
+
+
+@pytest.mark.parametrize("fmt", ["BMP", "TIFF", "ICO"])
+def test_artwork_in_a_format_outside_the_web_allowlist_is_refused(fmt):
+    out = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(out, fmt)
+    assert decode_artwork(out.getvalue()) is None
+
+
+def test_artwork_over_pillows_bomb_threshold_is_refused_before_decoding(monkeypatch):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    assert decode_artwork(png((40, 30))) is None

@@ -21,6 +21,7 @@ from director.activities.model import (
 )
 from director.config import Config, CropConfig, LocationConfig, RetryConfig
 from director.map_tiles import MapTiles, check_attribution, check_key, check_template
+from director.redact import holds_mask, mask_url
 from director.weather.config import Provider, WeatherSettings
 from director.weather.config import check_key as check_weather_key
 from director.rules import (
@@ -302,12 +303,38 @@ def parse_patch(raw: object) -> SettingsPatch:
         raise SettingsInvalid(_fields(exc)) from None
 
 
+HIDDEN_SECRET_HELP = "the hidden password or token only carries over to an unchanged URL: type it again"
+
+
+def restore_masked_urls(patch: SettingsPatch, current: EffectiveSettings) -> SettingsPatch:
+    """A client's patch with each stream URL it sent back exactly as `to_dict` masked it replaced by the stored
+    one. Any other URL holding a mask is refused: stored secrets must never follow an edited URL (to another
+    host, say), nor be saved as the placeholder itself."""
+    errors: dict[str, str] = {}
+
+    def restored(i: int, src: SourcePatch) -> SourcePatch:
+        if not isinstance(src, StreamSourcePatch) or src.url is None:
+            return src
+        saved = None if src.id is None else current.source(src.id)
+        if isinstance(saved, StreamSource) and saved.url is not None and src.url == mask_url(saved.url):
+            return src.model_copy(update={"url": saved.url})
+        if holds_mask(src.url):
+            errors[f"sources.{i}.url"] = HIDDEN_SECRET_HELP
+        return src
+
+    sources = tuple(restored(i, src) for i, src in enumerate(patch.sources))
+    if errors:
+        raise SettingsInvalid(errors)
+    return patch.model_copy(update={"sources": sources})
+
+
 def _crop_from_patch(patch: CropPatch | None) -> CropConfig | None:
     return None if patch is None else CropConfig(x=patch.x, y=patch.y, w=patch.size, h=patch.size)
 
 
 def to_dict(settings: EffectiveSettings) -> dict:
-    """The wire shape: {enabled, retry_count, sources, rules, map_tiles}. Never holds the tile key."""
+    """The wire shape: {enabled, retry_count, sources, rules, map_tiles}. Never holds the tile key, and masks
+    the credentials in stream URLs (`restore_masked_urls` reverses that on save)."""
     tiles = settings.map_tiles
     rotation = {} if settings.rotate_interval_s == DEFAULT_ROTATE_S else {
         "rotate_interval_s": settings.rotate_interval_s}
@@ -326,7 +353,7 @@ def to_dict(settings: EffectiveSettings) -> dict:
     return {
         "enabled": settings.enabled,
         "retry_count": settings.retry.count,
-        "sources": [source_to_dict(s) for s in settings.sources],
+        "sources": [_wire_source(s) for s in settings.sources],
         "rules": [rule_to_dict(r) for r in settings.rules],
         "map_tiles": {"url_template": tiles.url_template, "attribution": tiles.attribution,
                       "api_key_set": tiles.api_key is not None},
@@ -341,9 +368,15 @@ def to_dict(settings: EffectiveSettings) -> dict:
     }
 
 
+def _wire_source(source: Source) -> dict:
+    data = source_to_dict(source)
+    return {**data, "url": mask_url(data["url"])} if "url" in data else data
+
+
 def to_file_dict(settings: EffectiveSettings) -> dict:
-    """The settings-file shape: the wire shape plus the stored tile key. Never send it to a client."""
+    """The settings-file shape: the wire shape plus the stored secrets. Never send it to a client."""
     data = to_dict(settings)
+    data["sources"] = [source_to_dict(s) for s in settings.sources]
     tiles = settings.map_tiles
     data["map_tiles"] = {"url_template": tiles.url_template, "attribution": tiles.attribution,
                          "api_key": tiles.api_key}

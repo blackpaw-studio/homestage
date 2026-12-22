@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 MASK = "***"
 # scheme://authority path ?query #fragment. Quotes and brackets end a URL, and so does trailing
@@ -44,3 +44,36 @@ def redact_tile_url(text: str, key: str | None) -> str:
         for form in {key, quote(key, safe=""), quote(key)}:
             text = text.replace(form, MASK)
     return redact_urls(text)
+
+
+# Query parameters whose value is a credential: token, api_key, password, X-Amz-Signature, …
+_SECRET_PARAM = re.compile(r"token|key|secret|pass|pwd|^pw$|auth|sig|cred|jwt|session", re.IGNORECASE)
+
+
+def _mask_param(param: str) -> str:
+    name, _, value = param.partition("=")
+    return f"{name}={MASK}" if value and _SECRET_PARAM.search(unquote(name)) else param
+
+
+def mask_url(url: str) -> str:
+    """`url` as a client may see it: userinfo and secret query values become `***`, the rest is kept so
+    the URL stays recognisable. Unlike `redact_urls`, which drops the whole query, for logs."""
+    scheme, separator, rest = url.partition("://")
+    end = next((i for i, ch in enumerate(rest) if ch in "/?#"), len(rest))
+    authority, tail = rest[:end], rest[end:]
+    if "@" in authority:
+        authority = f"{MASK}@{authority.rsplit('@', 1)[1]}"
+    before_fragment, hash_mark, fragment = tail.partition("#")
+    path, question, query = before_fragment.partition("?")
+    query = "&".join(map(_mask_param, query.split("&")))
+    return f"{scheme}{separator}{authority}{path}{question}{query}{hash_mark}{fragment}"
+
+
+def holds_mask(url: str) -> bool:
+    """True when the placeholder `mask_url` puts in a URL is anywhere in its userinfo or a query value,
+    percent-encoded or not: a partly edited masked URL, which must not be saved."""
+    _, _, rest = url.partition("://")
+    userinfo = re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[0]
+    query = rest.partition("#")[0].partition("?")[2]
+    values = (param.partition("=")[2] for param in query.split("&"))
+    return any(MASK in unquote(part) for part in (userinfo, *values))

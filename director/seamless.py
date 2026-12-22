@@ -131,9 +131,9 @@ class SeamlessDriver:
             return
         params = self._params_for(source)
         _LOGGER.info("session start: source=%s previous_end=%s", describe_params(params), self._previous_end_age())
-        self._splicer.open()
-        pipe = self._live = self._new_pipe()
         try:
+            self._splicer.open()
+            pipe = self._live = self._new_pipe()
             await pipe.remuxer.start(params)
             self._splicer.cut_to(pipe.src_id, pipe.src_dir)
             url = self._splicer.url()  # the session's own URL, never one the receiver has seen before
