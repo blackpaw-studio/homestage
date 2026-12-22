@@ -6,6 +6,14 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Agent-guided install: paste one prompt into a coding agent and it follows
+  [`INSTALL_AGENT.md`](https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md).
+- `director setup`, the steps it runs: `init`, `interfaces`, `ha check`, `receivers scan`, `pair`,
+  `calendars`, `doctor` and, on macOS, `service` to run HomeStage as a LaunchAgent.
+- `--env-file` reads secrets from a `KEY=value` file, for runs from source.
+
 ## [0.2.0] - 2026-12-21
 
 ### Fixed
