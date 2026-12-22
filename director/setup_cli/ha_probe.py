@@ -14,6 +14,7 @@ import aiohttp
 
 from director.config import HaConfig
 from director.ha import Connect, WsLike
+from director.redact import mask_url
 from director.setup_cli.result import UnreachableError, UserError
 
 PROBE_TIMEOUT_S = 20.0
@@ -48,7 +49,7 @@ async def probe(ha_cfg: HaConfig, token: str | None, ws_connect: Connect,
 
     def unreachable(why: str) -> UnreachableError:
         return UnreachableError(
-            "ha_unreachable", f"cannot talk to Home Assistant at {ha_cfg.url}: {why}",
+            "ha_unreachable", f"cannot talk to Home Assistant at {mask_url(ha_cfg.url)}: {why}",
             "check that Home Assistant is running and that ha.url in the director config is right")
 
     try:
