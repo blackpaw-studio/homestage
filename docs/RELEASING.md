@@ -21,5 +21,6 @@ section.
 | `v0.2.0` | `0.2.0`, `v0.2.0`, `0.2`, `latest` |
 | `v0.2.0-alpha.1` | `0.2.0-alpha.1`, `v0.2.0-alpha.1` |
 
-Pushes to `main` publish `:<sha>` and `:latest`. A stable release also moves `latest` and its `X.Y`,
-so don't tag a patch on an older line without expecting both to follow it.
+`latest` is the newest stable release: it moves only when the tag is the highest `vX.Y.Z` in the
+repository. A patch on an older line moves its own `X.Y` and leaves `latest` alone. Pushes to
+`main` publish `:<sha>` and `:main`.
