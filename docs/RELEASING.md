@@ -1,0 +1,25 @@
+# Releasing
+
+1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and start a new
+   empty `Unreleased` section. The heading must match the tag exactly, prereleases included
+   (`## [0.2.0-alpha.1]`).
+2. Set `version` in `pyproject.toml` (what a run from source reports) and run `uv lock`.
+3. For a new minor line, update the image tag in `docker-compose.yml` once its image is published.
+4. Merge to `main`, then tag that commit and push the tag:
+
+   ```sh
+   git tag -a vX.Y.Z -m vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+CI (`.github/workflows/build.yml`) then runs the tests, checks the CHANGELOG section, pushes
+`ghcr.io/blackpaw-studio/homestage` for amd64 and arm64, and creates the GitHub Release from that
+section.
+
+| Tag pushed | Image tags |
+| --- | --- |
+| `v0.2.0` | `0.2.0`, `v0.2.0`, `0.2`, `latest` |
+| `v0.2.0-alpha.1` | `0.2.0-alpha.1`, `v0.2.0-alpha.1` |
+
+Pushes to `main` publish `:<sha>` and `:latest`. A stable release also moves `latest` and its `X.Y`,
+so don't tag a patch on an older line without expecting both to follow it.

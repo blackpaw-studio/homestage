@@ -10,9 +10,8 @@ reporting a problem you found in an older one.
 Please report it privately, not in a public issue or pull request.
 
 Use GitHub's [private vulnerability reporting](https://github.com/blackpaw-studio/homestage/security/advisories/new):
-open the repository's **Security** tab and choose **Report a vulnerability**. (The maintainers must
-turn this on under **Settings → Code security**; if the button is missing, open a plain issue that
-asks for a private channel and leave out the details.)
+open the repository's **Security** tab and choose **Report a vulnerability**. If the button is
+missing, open a plain issue that asks for a private channel and leave out the details.
 
 Include what you found, the version (Settings shows it, and so does `/api/status`), how to
 reproduce it, and what an attacker gains. This is a personal project, so there is no response-time
