@@ -254,6 +254,27 @@ def _failing_save(record, creds):
     raise OSError("disk full")
 
 
+async def test_a_finish_interrupted_while_the_pin_is_sent_cancels_the_session(director):
+    d = await director()
+    await d.run(*START)
+    sending, answered = asyncio.Event(), asyncio.Event()
+    finish_pair = d.rig.setup.finish
+
+    async def slow_finish(session_id: str, pin: str) -> None:
+        sending.set()
+        await answered.wait()
+        await finish_pair(session_id, pin)
+
+    d.rig.setup.finish = slow_finish
+    finish = asyncio.create_task(d.run(*FINISH))
+    await asyncio.wait_for(sending.wait(), 5)
+    finish.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await finish
+    answered.set()
+    assert not d.rig.setup.active and not d.session_file.exists()
+
+
 @pytest.mark.parametrize("options, exit_code, code", [
     ({"senders": {SENTINEL: FakeSender([ReceiverBusy("someone else")])}}, 2, "receiver_busy"),
     ({"senders": {SENTINEL: FakeSender([CredentialsRejected("rejected")])}}, 3, "test_failed"),

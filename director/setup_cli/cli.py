@@ -12,6 +12,7 @@ import contextlib
 import json
 import logging
 import os
+import signal
 import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
@@ -136,5 +137,14 @@ async def run_cli(argv: Sequence[str], deps: Deps | None = None, *, stdout: Text
         await owned.http.close()
 
 
+async def _stoppable(argv: Sequence[str], deps: Deps | None) -> int:
+    """`run_cli`, cancelled by SIGTERM as asyncio already does for Ctrl-C, so a step's cleanup runs."""
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    return await run_cli(argv, deps)
+
+
 def main(argv: Sequence[str], deps: Deps | None = None) -> int:
-    return asyncio.run(run_cli(argv, deps))
+    try:
+        return asyncio.run(_stoppable(argv, deps))
+    except asyncio.CancelledError:  # only SIGTERM gets here: Ctrl-C leaves as KeyboardInterrupt
+        return 128 + signal.SIGTERM
