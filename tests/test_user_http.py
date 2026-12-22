@@ -325,3 +325,23 @@ async def test_close_releases_the_resolvers_and_may_be_repeated(local):
     await http.close()
     await http.close()
     assert names.closed
+
+
+async def test_a_closed_client_sends_nothing_more():
+    wire = Wire({"https://dav.example.com/": OK})
+    http = UserHttp(transport=wire)
+    await http.close()
+    assert await refusal(http, Request("GET", "https://dav.example.com/")) == "unreachable"
+    assert wire.sent == []
+
+
+async def test_closing_during_a_redirect_stops_before_the_next_hop():
+    class Closing(Wire):
+        async def __call__(self, *args):
+            await http.close()
+            return await super().__call__(*args)
+
+    wire = Closing({"https://a.example.com/": moved("https://b.example.com/"), "https://b.example.com/": OK})
+    http = UserHttp(transport=wire)
+    assert await refusal(http, Request("GET", "https://a.example.com/")) == "unreachable"
+    assert [url for _, url, _, _ in wire.sent] == ["https://a.example.com/"]

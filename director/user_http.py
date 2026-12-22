@@ -58,6 +58,7 @@ class UserHttp:
                  allowed: Allowed = address_allowed, transport: Transport | None = None) -> None:
         self._allowed = allowed
         self._transport = transport or _AiohttpTransport(resolver, allowed)
+        self._closed = False
 
     async def send(self, request: Request, max_body: int, timeout_s: float,
                    credential_hosts: Collection[str]) -> UserReply:
@@ -78,6 +79,8 @@ class UserHttp:
             raise CalendarFailed("unreachable") from None
 
     async def close(self) -> None:
+        """Final: a later send, or a later hop of one in flight, is refused rather than opening a new session."""
+        self._closed = True
         await self._transport.close()
 
     async def _follow(self, request: Request, max_body: int, credential_hosts: Collection[str]) -> UserReply:
@@ -93,6 +96,8 @@ class UserHttp:
                     raise CalendarFailed("address not allowed")
                 if not credentials_may_reach(str(url), credential_hosts):
                     raise CalendarFailed("redirected to another server")
+            if self._closed:
+                raise CalendarFailed("unreachable")
             reply = await self._transport(request.method, url, headers, request.body, max_body)
             location = reply.headers.get("Location")
             if reply.status not in REDIRECTS or not location:
