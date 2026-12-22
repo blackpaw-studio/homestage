@@ -534,3 +534,37 @@ async def test_options_are_capped_at_thirty_two(env):
     await env.connected()
     (hit,) = await env.client.search("many")
     assert hit.options == tuple(f"s{n}" for n in range(32))
+
+
+# ---- unexpected failures never end reconnection -----------------------------------------------
+
+HUGE = 10 ** 400  # valid JSON, but math on it raises OverflowError
+
+
+async def reconnects(env, delay=1):
+    await until(lambda: env.clock.sleeps)
+    assert env.clock.sleeps.pop(0) == delay
+    await env.clock.advance(delay)
+    await env.connected()
+
+
+async def test_a_malformed_reply_during_the_initial_load_backs_off_and_reconnects(env, caplog):
+    good = env.fake.config
+    env.fake.config = {"latitude": HUGE, "longitude": 0}
+    env.start()
+    await until(lambda: env.clock.sleeps)
+    env.fake.config = good
+    await reconnects(env)
+    assert env.fake.connections == 2 and env.client.states() == {NOISE: "off"}
+    assert "OverflowError" in caplog.text
+
+
+async def test_a_malformed_event_backs_off_and_reconnects(env):
+    env.start()
+    await env.connected()
+    subscription = env.fake.sent("subscribe_entities")[-1]["id"]
+    await env.fake.send_raw({"id": subscription, "type": "event",
+                             "event": {"c": {NOISE: {"+": {"s": "on", "lc": HUGE}}}}})
+    await until(lambda: not env.client.connected)
+    await reconnects(env)
+    assert env.fake.connections == 2 and env.client.states() == {NOISE: "off"}

@@ -14,6 +14,7 @@ import asyncio
 import logging
 import math
 import re
+import traceback
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from itertools import islice
@@ -462,7 +463,11 @@ class HaClient:
         """Connect, serve, reconnect with backoff; runs until cancelled."""
         try:
             while True:
-                await self._connection()
+                try:
+                    await self._connection()
+                except Exception as exc:  # noqa: BLE001 - e.g. a malformed payload: reconnect anyway
+                    trace = redact_urls("".join(traceback.format_exception(exc)))
+                    _LOGGER.error("Home Assistant connection failed unexpectedly\n%s", trace)
                 delay = self._delay
                 self._delay = min(self._delay * 2, BACKOFF_MAX_S)
                 _LOGGER.info("Home Assistant reconnect in %.0f s", delay)
