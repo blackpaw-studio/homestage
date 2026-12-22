@@ -6,6 +6,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Fixed
 
 - A background task that fails (Home Assistant, Now Playing, weather, sports, agenda and the rest) is
@@ -159,5 +161,6 @@ First public alpha.
 - The pyatv patch is applied to the installed package, so installs from source go through
   `./setup.sh`.
 
-[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...HEAD
+[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...v0.2.0
 [0.1.0]: https://github.com/blackpaw-studio/homestage/releases/tag/v0.1.0-alpha
