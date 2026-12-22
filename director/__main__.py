@@ -52,7 +52,7 @@ from director.api_v2 import ApiV2, install_v2
 from director.clock import Clock, SystemClock
 from director.render_monitor import RenderMonitor
 from director.api_apple_tv import install_apple_tvs
-from director.api_calendars import install_calendar_check
+from director.api_calendars import CalendarCheck, install_calendar_check
 from director.activities.now_playing_entities import NowPlayingEntities
 from director.api_ha_players import install_ha_players
 from director.api_receiver import install_receiver
@@ -213,6 +213,7 @@ class Services:
     agenda: AgendaPoller | None = None
     seed: Callable[[], Awaitable[None]] | None = None  # offers the default Weather alerts activity, once
     native: NativeCalendars | None = None  # close after the agenda poller has stopped
+    calendar_check: CalendarCheck | None = None  # its check in flight uses native.http
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -235,6 +236,8 @@ class Services:
             await self.ws_connector.close()
         if self.http is not None:
             await self.http.close()
+        if self.calendar_check is not None:
+            await self.calendar_check.close()
         if self.native is not None:
             await self.native.close()
 
@@ -494,7 +497,7 @@ def build_services(
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
-    install_calendar_check(api_app, native.http, lambda: settings.current().calendar_sources)
+    calendar_check = install_calendar_check(api_app, native.http, lambda: settings.current().calendar_sources)
     replay = CardReplay(kit, HistoryCache(ha, clock), clock, lambda: location().zone)
     install_v2(api_app, runner, ApiV2(cfg, settings, snapshots, web_root, version, ha, card_kit=kit, location=location,
                                       card_snapshots=CardSnapshots(kit, clock), card_replay=replay,
@@ -505,7 +508,7 @@ def build_services(
         seed_rain(settings, after_save)  # after the alerts: a Weather alerts activity added later still goes first
 
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed, native)
+                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed, native, calendar_check)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,

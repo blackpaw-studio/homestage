@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientSession, web
 
 from director.activities.model import AGENDA_TODAY
 from director.agenda.build import build_agenda, native_calendars
@@ -126,12 +126,21 @@ class Hung(FakeCalDav):
 
     def __init__(self):
         super().__init__(ROUTES)
-        self.asked, self.release = asyncio.Event(), asyncio.Event()
+        self.asked, self.release, self.abandoned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        self.events: list[str] = []
 
     async def __call__(self, *args):
         self.asked.set()
-        await self.release.wait()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.abandoned.set()
+            self.events.append("abandoned")
+            raise
         return await super().__call__(*args)
+
+    async def close(self) -> None:
+        self.events.append("closed")
 
 
 async def test_only_one_check_runs_at_a_time(serve):
@@ -144,6 +153,44 @@ async def test_only_one_check_runs_at_a_time(serve):
     transport.release.set()
     assert await first == (200, FOUND)
     assert await checked(client, login()) == (200, FOUND)
+
+
+async def test_a_client_that_leaves_frees_the_check():
+    """Served as the director serves it: aiohttp's test server cancels handlers on disconnect, the director's not."""
+    from director.__main__ import _start_site
+
+    transport = Hung()
+    app = web.Application()
+    install_calendar_check(app, UserHttp(transport=transport), lambda: (SAVED,))
+    runner = await _start_site(app, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{runner.addresses[0][1]}{CHECK_PATH}"
+    try:
+        async with ClientSession() as session, asyncio.timeout(5):
+            first = asyncio.create_task(session.post(url, json=login()))
+            await transport.asked.wait()
+            first.cancel()  # the client hangs up
+            await transport.abandoned.wait()
+            transport.release.set()
+            async with session.post(url, json=login()) as again:
+                assert (again.status, await again.json()) == (200, FOUND)
+    finally:
+        transport.release.set()
+        await runner.cleanup()
+
+
+async def test_services_cancel_a_check_in_flight_before_closing_its_client(aiohttp_client, tmp_path, monkeypatch):
+    transport = Hung()
+    services = services_with(tmp_path, monkeypatch, transport)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    new = {"server": DAV, "username": USERNAME, "password": PASSWORD}
+    first = asyncio.create_task(checked(client, new))
+    async with asyncio.timeout(5):
+        await transport.asked.wait()
+        await services.close()
+        assert await first == (503, {"error": "shutting_down"})
+    assert transport.events == ["abandoned", "closed"]
+    assert await checked(client, new) == (503, {"error": "shutting_down"})
+    assert transport.sent == []
 
 
 async def test_a_server_that_never_finishes_gives_up_and_frees_the_check(serve):
