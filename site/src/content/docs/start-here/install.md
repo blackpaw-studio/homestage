@@ -17,10 +17,6 @@ It asks you a few questions, runs the steps with [`director setup`](/homestage/r
 and has you add the Home Assistant token yourself so it never sees it. It covers Linux with Docker
 Engine, and macOS from source.
 
-:::note
-This needs `setup`, which ships from the next release, **0.3**.
-:::
-
 ## Install by hand
 
 ```sh
@@ -81,10 +77,10 @@ minutes after. Without it, nothing is seeded. Add more sources and rules in the 
 docker run -d --name homestage --restart unless-stopped --network host \
   -v "$PWD/config/director.yaml:/config/director.yaml:ro" \
   -v director-data:/data -v director-hls:/hls \
-  ghcr.io/blackpaw-studio/homestage:0.2 --config /config/director.yaml
+  ghcr.io/blackpaw-studio/homestage:0.3 --config /config/director.yaml
 ```
 
-Image tags: `0.2` is the newest 0.2.x release, `latest` the newest stable release, and `main` the newest
+Image tags: `0.3` is the newest 0.3.x release, `latest` the newest stable release, and `main` the newest
 build of `main`.
 
 For Home Assistant, `export HOMEVIEW_HA_TOKEN=your-token` first and add `-e HOMEVIEW_HA_TOKEN` before
