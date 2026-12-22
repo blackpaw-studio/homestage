@@ -8,6 +8,15 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- A background task that fails (Home Assistant, Now Playing, weather, sports, agenda and the rest) is
+  logged and restarted with backoff, where it used to stay stopped until the director restarted.
+- The Home Assistant link keeps reconnecting after an unexpected error. The reconnect backoff now
+  starts over only after a connection has stayed up for a minute.
+- An HLS directory that can't be written when a session starts is a start failure that is retried.
+- When the dashboard stops getting status, it says that what is on screen may be out of date and since
+  when. Web errors are worded more plainly.
+- A calendar that can't be loaded is named in Settings › Calendars (and in `calendar_errors` on
+  `GET /api/status`) without hiding the others, and is fetched again after Home Assistant reconnects.
 - A run from source starts without exporting any environment variable for MediaRemote
   registration: the director turns it on itself.
 - `source_url` is optional. Without it, first start seeds no Camera source and no Golden hour rule
@@ -21,6 +30,15 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Changed
 
+- `GET /api/settings` masks credentials in stream URLs (user info and secret query values) as `***`.
+  Saving a masked URL unchanged keeps the stored one; an edited URL needs the password or token typed
+  again. Credentials in URL path segments are not masked.
+- Per-request HLS log lines are at DEBUG.
+- Images are published from version tags: `X.Y.Z`, `vX.Y.Z` and `X.Y`, with `latest` on the newest
+  stable release. Builds of `main` are tagged `main` and no longer move `latest`.
+- `docker-compose.yml` pins the `0.1` release line, caps container logs at three 10 MB files and passes
+  an optional `.env` file to the container.
+- The web UI shows a release version as `vX.Y.Z`.
 - Header islands move with a damped spring (a slight overshoot, and motion that carries through when a
   change interrupts it) in place of the fixed ease-out.
 - Seamless switching is always on. `hls.seamless_switch` is deprecated and ignored: a config that
@@ -34,6 +52,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
+- Releases: pushing a `vX.Y.Z` tag publishes the images and a GitHub Release with that version's notes
+  from this file (`docs/RELEASING.md`).
 - Today's agenda from Home Assistant calendars: an **Up Next** card (a new **Agenda** card layout) that
   rotates in during a morning window while today still has events, set up from the gallery. Pick up to
   10 calendars in Settings › Calendars.
