@@ -404,20 +404,27 @@ def _field_errors(exc: ValidationError) -> str:
     return "; ".join(parts)
 
 
-def load_config(path: str | Path) -> Config:
-    """Load and validate the YAML config. Raises ConfigError naming bad fields."""
+def parse_config(text: str, label: str | Path) -> Config:
+    """Validate YAML `text` as the config; `label` names it in errors. Raises ConfigError naming bad fields."""
     try:
-        raw = yaml.safe_load(Path(path).read_text())
-    except OSError as exc:
-        raise ConfigError(f"cannot read config {path}: {exc.strerror}") from exc
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ConfigError(f"config {path} is not valid YAML: {exc}") from exc
+        raise ConfigError(f"config {label} is not valid YAML: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ConfigError(f"config {path} must be a mapping")
+        raise ConfigError(f"config {label} must be a mapping")
     try:
         return Config.model_validate(raw)
     except ValidationError as exc:
         raise ConfigError(f"invalid config: {_field_errors(exc)}") from None
+
+
+def load_config(path: str | Path) -> Config:
+    """Load and validate the YAML config. Raises ConfigError naming bad fields."""
+    try:
+        text = Path(path).read_text()
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror}") from exc
+    return parse_config(text, path)
 
 
 class Credentials:
