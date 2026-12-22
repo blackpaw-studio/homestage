@@ -303,3 +303,19 @@ async def test_each_session_is_played_from_its_own_url_and_a_switch_keeps_it(tmp
         await h.stop()
         await h.play_now()
         assert h.sender.sessions[-1].url == h.splicer.url() != first
+
+
+def _unwritable(*_args):
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("step", ["open", "source_dir"])
+async def test_an_unwritable_playlist_dir_is_a_retryable_start_failure(tmp_path, step):
+    h = SeamlessHarness(tmp_path, plain("a", "camera"))
+    working = getattr(h.splicer, step)
+    setattr(h.splicer, step, _unwritable)
+    async with h:
+        assert h.state == "retrying" and h.sender.calls == 0
+        setattr(h.splicer, step, working)
+        await h.clock.advance(15)
+        assert h.playing == ("a", "camera") and h.sender.calls == 1
