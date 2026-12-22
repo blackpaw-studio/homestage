@@ -8,6 +8,7 @@ import {
   InvalidSettingsError,
   SourceInUseError,
   StaleSettingsError,
+  UNREACHABLE,
   createApi,
   type RulesSettings,
 } from './api';
@@ -429,5 +430,20 @@ describe('place search and the Home Assistant home', () => {
   it('haHome returns the home', async () => {
     const api = createApi(async () => json(200, { lat: 41, lon: -122.4, tz: null }));
     expect(await api.haHome()).toEqual({ lat: 41, lon: -122.4, tz: null });
+  });
+});
+
+describe('network failures', () => {
+  it.each([
+    ['a failed connection', new TypeError('Failed to fetch')],
+    ['a timed out request', new DOMException('signal timed out', 'TimeoutError')],
+  ])('says the director is unreachable for %s', async (_name, failure) => {
+    const api = createApi(async () => { throw failure; });
+    await expect(api.getStatus()).rejects.toThrow(UNREACHABLE);
+  });
+
+  it('leaves a cancelled request as it is', async () => {
+    const api = createApi(async () => { throw new DOMException('aborted', 'AbortError'); });
+    await expect(api.getStatus()).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

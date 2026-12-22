@@ -20,7 +20,7 @@ const Tok = ({ t }: { readonly t: string }) => <span class="tokens">{t}</span>;
 function keyPlaceholder(d: TilesDraft, keyFromEnv: boolean): string {
   if (d.key.kind === 'clear') return 'Removed on save';
   if (d.keySet) return 'Saved · type to replace';
-  return keyFromEnv ? 'Set by the job file · type to override' : 'Paste your key';
+  return keyFromEnv ? 'Set by the config file · type to override' : 'Paste your key';
 }
 
 export function MapTilesGroup({ draft, original, defaults, keyFromEnv, errors, onChange }: MapTilesGroupProps) {

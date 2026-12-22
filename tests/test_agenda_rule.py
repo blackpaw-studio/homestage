@@ -46,6 +46,9 @@ class Rig:
         self.poller.add_listener(self.h.runner.agenda_changed)
         self.task: asyncio.Task | None = None
 
+    def errors(self):
+        return self.poller.errors()
+
     def entity(self, entity_id: str) -> EntityData | None:  # the poller, which the harness needs before it exists
         return self.poller.entity(entity_id)
 
@@ -160,3 +163,12 @@ def test_an_unavailable_virtual_entity_is_absent_from_the_states():
             return None
 
     assert WithVirtualStates(Ha(), {AGENDA_TODAY: Source()}).states() == {}
+
+
+async def test_status_says_which_calendar_could_not_be_loaded(tmp_path):
+    async with Rig(tmp_path, [], at(MON, 6, 30)) as rig:
+        assert rig.h.status()["calendar_errors"] == {}
+        del rig.h.ha.entities[CAL]
+        assert rig.h.status()["calendar_errors"] == {CAL: "not found"}
+        rig.h.ha.connected = False  # HA being down is reported on its own
+        assert rig.h.status()["calendar_errors"] == {}

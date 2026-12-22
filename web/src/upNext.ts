@@ -63,7 +63,7 @@ function sportsWhen(rule: Rule, c: DashContext, skipped: boolean): When {
 
 function rowWhen(rule: Rule, at: string | null, s: Status, c: DashContext): When {
   const cur = s.current;
-  if (s.state === 'halted') return { when: 'Won’t run', whenSub: c.receiverManaged ? 'Until redeployed' : 'Until re-paired', tone: 'wait', dim: true };
+  if (s.state === 'halted') return { when: 'Won’t run', whenSub: c.receiverManaged ? 'Until restarted' : 'Until re-paired', tone: 'wait', dim: true };
   if (s.state === 'unconfigured' || s.state === 'setup') return { when: 'Waiting for setup', whenSub: '', tone: 'wait', dim: true };
   if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
     const since = rule.trigger.type === 'now_playing' ? 'Since' : rule.trigger.type === 'weather' ? 'Weather since'

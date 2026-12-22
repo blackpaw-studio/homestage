@@ -65,7 +65,7 @@ export function validateTiles(d: TilesDraft): FieldErrors {
 export const isDefaultTiles = (d: TilesDraft, def: TilesDefault): boolean =>
   d.url_template.trim() === def.url_template && d.attribution.trim() === def.attribution;
 
-/** A {key} template with no key from settings (stored or being typed) or the job file: cards draw no map. */
+/** A {key} template with no key from settings (stored or being typed) or the config file: cards draw no map. */
 export function mapKeyMissing(d: TilesDraft, keyFromEnv: boolean): boolean {
   if (!d.url_template.includes(KEY) || keyFromEnv) return false;
   if (d.key.kind === 'set') return d.key.value.trim() === '';

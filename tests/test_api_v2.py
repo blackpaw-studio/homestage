@@ -40,6 +40,7 @@ class V2Control(FakeControl):
                 "backoff_cause": "skipped", "error_at": T,
                 "current": CURRENT, "next": {"rule_id": "noise", "rule_name": "Noise", "at": None},
                 "ha": "connected", "skip_until": T, "weather": {"alerts": "ok", "rain": "waiting"},
+                "calendar_errors": {"calendar.family": "not found"},
                 "paused": {"skip_until": T, "suppressed": [{"rule_id": "noise", "rule_name": "Noise", "until": T}]}}
 
     def settings_changed(self) -> None:
@@ -1010,6 +1011,7 @@ async def test_api_status_adds_v2_fields_and_v1_status_is_unchanged(client, env)
     assert v2["next"] == {"rule_id": "noise", "rule_name": "Noise", "at": None}
     assert v2["ha"] == "connected" and v2["skip_until"] == iso
     assert v2["weather"] == {"alerts": "ok", "rain": "waiting"}
+    assert v2["calendar_errors"] == {"calendar.family": "not found"}
     assert (v2["sunset_today"], v2["sunset_tomorrow"], v2["retry_at"], v2["session_started_at"],
             v2["error_at"]) == (iso, iso, iso, iso, iso)
     assert v2["last_show"] == {"ended_at": iso, "reason": "window_closed", "rule_id": "golden-hour",

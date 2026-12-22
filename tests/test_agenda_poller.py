@@ -262,11 +262,12 @@ async def test_a_refused_fetch_is_not_retried_by_every_unrelated_ha_change(rig_f
     rig.states[FAMILY] = EntityData("on", {})  # the calendar changes: one refetch, which HA refuses
     rig.poller.ha_changed()
     await settle()
-    assert len(script.calls) == 2
+    attempted = len(script.calls)
+    assert attempted == 4  # the first fetch, then the refused batch and each calendar alone
     for _ in range(5):  # HA pushes of the same calendar state, as it does for any other entity's change
         rig.poller.ha_changed()
         await settle()
-    assert len(script.calls) == 2
+    assert len(script.calls) == attempted
 
 
 async def test_the_poller_announces_when_the_last_good_list_goes_stale(rig_for):
@@ -294,3 +295,62 @@ async def test_a_wake_during_a_fetch_is_not_lost(rig_for):
     gate.set()
     await settle()
     assert len(script.calls) == 2
+
+
+async def test_a_failed_fetch_is_reported_per_calendar_until_one_succeeds(rig_for):
+    down = HaUnavailable("no response")
+    rig = await rig_for(Script(down, down, down, DAY))  # the batch, then each calendar alone
+    assert rig.poller.errors() == {FAMILY: "no response", WORK: "no response"}
+    await rig.clock.advance(POLL_S)
+    await settle()
+    assert rig.poller.errors() == {}
+
+
+async def test_a_calendar_home_assistant_lacks_is_reported_as_not_found(rig_for):
+    rig = await rig_for(Script(DAY))
+    rig.calendars = (FAMILY, "calendar.gone")
+    assert rig.poller.errors() == {"calendar.gone": "not found"}
+
+
+async def test_fetch_errors_are_dropped_once_nothing_wants_the_agenda(rig_for):
+    rig = await rig_for(Script(HaUnavailable("no response")))
+    rig.wanted = False
+    rig.poller.wake()
+    await settle()
+    assert rig.poller.errors() == {}
+
+
+async def test_a_calendar_left_out_of_the_response_or_unavailable_is_reported(rig_for):
+    rig = await rig_for(Script({FAMILY: DAY[FAMILY]}))
+    assert rig.poller.errors() == {WORK: "no events returned"}
+    assert rig.titles() == ["Dentist", "Lunch"]
+    rig.states[FAMILY] = EntityData("unavailable", {})
+    rig.poller.ha_changed()
+    await settle()
+    assert rig.poller.errors() == {FAMILY: "unavailable", WORK: "no events returned"}
+
+
+async def test_a_refused_calendar_is_the_only_one_blamed(rig_for):
+    async def fetch(calendars, start, end):
+        if WORK in calendars:
+            raise HaUnavailable("refused")
+        return {c: DAY[c] for c in calendars}
+
+    rig = await rig_for(fetch)
+    assert rig.poller.errors() == {WORK: "refused"}
+    assert rig.titles() == ["Dentist", "Lunch"]
+
+
+async def test_reconnecting_to_ha_retries_a_failed_fetch_but_other_pushes_do_not(rig_for):
+    fetch = Script(HaUnavailable("disconnected"), DAY)
+    rig = await rig_for(fetch, calendars=(FAMILY,))
+    rig.poller.ha_changed()
+    await settle()
+    assert len(fetch.calls) == 1
+    states = dict(rig.states)
+    rig.states.clear()  # HA gone: it knows nothing
+    rig.poller.ha_changed()
+    rig.states.update(states)
+    rig.poller.ha_changed()
+    await settle()
+    assert len(fetch.calls) == 2 and rig.poller.errors() == {}

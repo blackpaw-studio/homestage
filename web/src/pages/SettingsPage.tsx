@@ -119,7 +119,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
     <>
       <div class="page-head">
         <h1>Settings</h1>
-        <p>Receiver and Apple TV changes apply right away. Everything else applies from the next start.</p>
+        <p>Changes don’t need a director restart. A show that’s already playing may not pick them all up until it next starts.</p>
       </div>
       <div class="settings">
         <div class="settings__form">
@@ -192,7 +192,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
           <WeatherGroup draft={draft.weather} original={original.weather} errors={weatherShown} keyCheck={keyCheck}
             onChange={(weather) => setDraft({ ...draft, weather })} />
 
-          <CalendarsGroup api={api} draft={draft.calendars} original={original.calendars} errors={calendarsShown}
+          <CalendarsGroup api={api} draft={draft.calendars} original={original.calendars} errors={calendarsShown} loadErrors={status.calendar_errors}
             onChange={(calendars) => setDraft({ ...draft, calendars })} />
 
           <MapTilesGroup draft={draft.tiles} original={original.tiles} defaults={info.map_tiles_default} keyFromEnv={info.map_key_from_env}
@@ -230,7 +230,7 @@ export function SettingsPage({ api, status, loaded, onSaved, onDirtyChange, rece
             <li><span class="k">Home Assistant</span><span class="v"><HaValue link={status.ha} host={info.ha_host} /></span></li>
             <li><span class="k">Version</span><span class="v mono">{status.version}</span></li>
           </ul>
-          <p class="group__foot">These come from the job file. Change them there and redeploy. The location is set under Location.</p>
+          <p class="group__foot">These come from the config file. Change them there and restart the director. The location is set under Location.</p>
         </aside>
       </div>
     </>
