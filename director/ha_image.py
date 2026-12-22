@@ -18,6 +18,7 @@ import logging
 import re
 import warnings
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import aiohttp
@@ -157,7 +158,14 @@ async def _read_capped(resp: aiohttp.ClientResponse) -> bytes:
 
 
 def decode_image(body: bytes) -> Image.Image | None:
-    """Decode untrusted bytes to RGBA, refusing anything over MAX_IMAGE_PIXELS before decoding.
+    """Decode untrusted bytes to RGBA, refusing anything over MAX_IMAGE_PIXELS before decoding."""
+    return open_untrusted(body, MAX_IMAGE_PIXELS, lambda img: img.convert("RGBA"))
+
+
+def open_untrusted(body: bytes, max_pixels: int,
+                   decode: Callable[[Image.Image], Image.Image]) -> Image.Image | None:
+    """`decode` applied to the picture in `body`, or None if it is refused or broken. `decode` must load
+    the pixels (e.g. by converting): the file is closed on return.
 
     Only web formats are opened: some plugins (ICO, for one) decode an embedded image inside
     `Image.open`, before any size check could run. Pillow's own bomb warning is an error too.
@@ -167,10 +175,9 @@ def decode_image(body: bytes) -> Image.Image | None:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(body), formats=ALLOWED_FORMATS) as img:
                 width, height = img.size
-                if width * height > MAX_IMAGE_PIXELS:
+                if width * height > max_pixels:
                     return None
-                img.load()
-                return img.convert("RGBA")
+                return decode(img)
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
             Image.DecompressionBombError, Image.DecompressionBombWarning):
         return None
