@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import multiprocessing
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import BrokenExecutor, Executor, ProcessPoolExecutor
@@ -22,6 +23,8 @@ from director.agenda.source import CalendarFailed
 from director.clock import Clock
 from director.net_policy import credential_hosts_for
 from director.user_http import Request, UserHttp, UserReply
+
+_LOGGER = logging.getLogger(__name__)
 
 POLL_S = 900.0
 STALE_S = 2700.0
@@ -66,7 +69,8 @@ class ExpansionWorker:
     """``expand`` in one worker process, one job at a time, shared by every source that needs it.
 
     A job that outlives the cap (or whose caller gives up) has its process killed, and the next job starts a
-    new one. The cap starts when a job gets the worker, not while it waits for it. Call ``close`` on shutdown.
+    new one. The cap starts when a job gets the worker, not while it waits for it. Call ``close`` on shutdown:
+    it is final. Failures of the worker itself are logged by type only.
     """
 
     def __init__(self, *, clock: Clock, expand: Expand = expand, executor: Callable[[], Executor] = _spawn_pool,
@@ -74,6 +78,7 @@ class ExpansionWorker:
         self._clock, self._expand, self._new_pool, self._kill = clock, expand, executor, kill
         self._timeout_s = timeout_s
         self._pool: Executor | None = None
+        self._closed = False
         self._lock = asyncio.Lock()
 
     async def __call__(self, body: bytes, start: datetime, end: datetime, tz: tzinfo) -> tuple[Event, ...]:
@@ -82,20 +87,36 @@ class ExpansionWorker:
                 return await self._run(body, start, end, tz)
             except CalendarFailed as failed:
                 raise CalendarFailed(failed.reason) from None  # without the worker's traceback
-            except BrokenExecutor:  # the process died, most likely of running out of memory
-                self.close()
-                raise CalendarFailed("too large") from None
-            except MemoryError:
-                raise CalendarFailed("too large") from None
-            except Exception:
-                raise CalendarFailed("not a calendar") from None
+            except BrokenExecutor as error:  # the process died, most likely of running out of memory
+                self._recycle()
+                raise self._failed(error, "too large") from None
+            except MemoryError as error:
+                raise self._failed(error, "too large") from None
+            except OSError as error:  # no process or semaphore to be had: nothing to do with the feed
+                self._recycle()
+                raise self._failed(error, "unreachable") from None
+            except Exception as error:
+                raise self._failed(error, "not a calendar") from None
 
     def close(self) -> None:
+        self._closed = True
+        self._recycle()
+
+    def _recycle(self) -> None:
+        """Kill the worker, if there is one; the next job starts another."""
         pool, self._pool = self._pool, None
         if pool is not None:
             self._kill(pool)
 
+    def _failed(self, error: Exception, reason: str) -> CalendarFailed:
+        if self._closed:  # the worker was killed under its job: expected on shutdown
+            return CalendarFailed("unreachable")
+        _LOGGER.warning("Calendar expansion failed (%s)", type(error).__name__)
+        return CalendarFailed(reason)
+
     async def _run(self, body: bytes, start: datetime, end: datetime, tz: tzinfo) -> tuple[Event, ...]:
+        if self._closed:
+            raise CalendarFailed("unreachable")
         self._pool = self._pool or self._new_pool()
         job = asyncio.get_running_loop().run_in_executor(
             self._pool, _expand_bounded, self._expand, body, start, end, tz)
@@ -103,13 +124,14 @@ class ExpansionWorker:
         try:
             await asyncio.wait({job, timer}, return_when=asyncio.FIRST_COMPLETED)
             if not job.done():
+                _LOGGER.warning("Calendar expansion took too long; stopping its worker")
                 raise CalendarFailed("too large")
             return job.result()
         finally:
             timer.cancel()
             if not job.done():  # past the cap, or the caller was cancelled: the worker is still busy
                 job.cancel()
-                self.close()
+                self._recycle()
 
 
 @dataclass(frozen=True)

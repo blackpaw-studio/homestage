@@ -231,7 +231,7 @@ async def test_one_fetch_at_a_time_per_link():
 # --- the expansion worker ---
 
 
-async def test_an_expansion_that_runs_past_the_cap_fails_and_its_worker_is_replaced():
+async def test_an_expansion_that_runs_past_the_cap_fails_and_its_worker_is_replaced(caplog):
     time_, hung, fresh = clock(), Workers(), Workers(run=True)
     worker = pool(hung, fresh, clock=time_)
     feed = source(Server((200, ETAG, BOTH_DAYS), (200, ETAG, BOTH_DAYS)), worker)
@@ -241,6 +241,7 @@ async def test_an_expansion_that_runs_past_the_cap_fails_and_its_worker_is_repla
     await time_.advance(1)
     assert await attempt == "too large"
     assert hung.killed
+    assert "took too long" in caplog.text and "SENTINEL" not in caplog.text
     assert await today(feed) == ["Monday"]  # a new worker, and nothing half-done was cached
 
 
@@ -269,22 +270,53 @@ async def test_a_cancelled_expansion_does_not_leave_its_worker_running():
     assert hung.killed
 
 
-async def test_closing_kills_the_worker():
-    time_, hung = clock(), Workers()
-    worker = pool(hung, clock=time_)
-    attempt = asyncio.ensure_future(worker(BOTH_DAYS, *day_bounds(DAY, NY), NY))
+async def test_closing_is_final_for_queued_and_later_callers():
+    hung, spare = Workers(), Workers(run=True)
+    worker = pool(hung, spare, clock=clock())
+    first, queued = (asyncio.ensure_future(reason_for(source(Server((200, {}, BOTH_DAYS)), worker))) for _ in range(2))
     await settle()
     worker.close()
     assert hung.killed
-    attempt.cancel()
-    await asyncio.gather(attempt, return_exceptions=True)
+    hung.jobs[0].set_exception(BrokenProcessPool("killed"))  # what a killed process does to its job
+    assert await first == await queued == "unreachable"
+    assert await reason_for(source(Server((200, {}, BOTH_DAYS)), worker)) == "unreachable"
+    assert spare.jobs == []
+
+
+class Unstartable(Workers):
+    """A pool that cannot start its process."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        raise BlockingIOError("SENTINEL")
+
+
+async def test_a_worker_that_cannot_start_is_not_blamed_on_the_feed(caplog):
+    broken, fresh = Unstartable(), Workers(run=True)
+    feed = source(Server((200, {}, BOTH_DAYS)), pool(broken, fresh, clock=clock()))
+    assert await reason_for(feed) == "unreachable"
+    assert "BlockingIOError" in caplog.text and "SENTINEL" not in caplog.text
+    assert broken.killed
+    assert await today(feed) == ["Monday"]
+
+
+async def test_a_pool_that_cannot_be_created_is_reported_and_retried(caplog):
+    attempts = []
+
+    def none_to_be_had():
+        attempts.append(1)
+        raise OSError("SENTINEL no /dev/shm")
+
+    feed = source(Server((200, {}, BOTH_DAYS)), ExpansionWorker(clock=clock(), executor=none_to_be_had))
+    assert await reason_for(feed) == await reason_for(feed) == "unreachable"
+    assert len(attempts) == 2
+    assert "OSError" in caplog.text and "SENTINEL" not in caplog.text
 
 
 @pytest.mark.parametrize("error, reason", [
     (BrokenProcessPool("died"), "too large"), (MemoryError(), "too large"),
     (RecursionError("SENTINEL"), "not a calendar"), (CalendarFailed("not a calendar"), "not a calendar"),
 ])
-async def test_a_worker_that_fails_reports_a_fixed_reason_and_is_replaced(error, reason):
+async def test_a_worker_that_fails_reports_a_fixed_reason_and_is_replaced(error, reason, caplog):
     broken, fresh = Workers(), Workers(run=True)
     worker = pool(broken, fresh, clock=clock())
     feed = source(Server((200, {}, BOTH_DAYS)), worker)
@@ -293,6 +325,9 @@ async def test_a_worker_that_fails_reports_a_fixed_reason_and_is_replaced(error,
     broken.jobs[0].set_exception(error)
     assert await attempt == reason
     assert broken.killed == isinstance(error, BrokenProcessPool)
+    assert "SENTINEL" not in caplog.text
+    if not isinstance(error, CalendarFailed):  # the feed's own fault is shown under it, not logged
+        assert type(error).__name__ in caplog.text
 
 
 async def test_a_day_with_absurdly_many_events_is_refused():
