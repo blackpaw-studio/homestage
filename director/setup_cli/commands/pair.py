@@ -3,15 +3,16 @@
 The director holds the pairing session, so the two runs share only its id, kept owner-only in
 `<state dir>/setup-session.json`. `finish` picks the video address before it sends the PIN, so a
 missing one costs no PIN. Once the PIN is accepted, any failure cancels the session: the next step
-is always a fresh `pair start`.
+is always a fresh `pair start`. The same goes for a `finish` stopped (Ctrl-C, SIGTERM) from the moment
+the PIN is sent.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
+import contextlib
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -199,13 +200,14 @@ async def _finish(api: DirectorApi, session_file: Path, pin: str, bind_ip: str |
     if isinstance(address, Result):
         return address
     session_id = saved["session_id"]
-    try:
-        await _call(api, "POST", "/pair/finish", again, session_id=session_id, pin=pin)
-    except SetupError as exc:
-        if exc.code in ("no_session", "expired"):
-            _delete(session_file)
-        raise
-    return await _test_and_commit(api, session_file, session_id, address, again, deps)
+    async with _abandoned_if_cut_short(api, session_file):
+        try:
+            await _call(api, "POST", "/pair/finish", again, session_id=session_id, pin=pin)
+        except SetupError as exc:
+            if exc.code in ("no_session", "expired"):
+                _delete(session_file)
+            raise
+        return await _test_and_commit(api, session_file, session_id, address, again, deps)
 
 
 async def _test_and_commit(api: DirectorApi, session_file: Path, session_id: str, bind_ip: str, again: str,
@@ -222,15 +224,27 @@ async def _test_and_commit(api: DirectorApi, session_file: Path, session_id: str
     except SetupError as exc:
         await _abandon(api, session_file, exc.code)
         raise
-    except (Exception, asyncio.CancelledError):
-        await _abandon(api, session_file, "")
-        raise
     _delete(session_file)
     return Result.success({"changed": True, "receiver": receiver, "test_card_s": card["seconds"],
                            "confirm": f"ask the user whether the test card appeared; if not, {again}"})
 
 
+@contextlib.asynccontextmanager
+async def _abandoned_if_cut_short(api: DirectorApi, session_file: Path) -> AsyncIterator[None]:
+    """Cancel the pairing when the run is interrupted or breaks. A `SetupError` is an answer, not a break:
+    whoever raised or handled it has decided what becomes of the session."""
+    try:
+        yield
+    except SetupError:
+        raise
+    except BaseException:
+        await _abandon(api, session_file, "")
+        raise
+
+
 async def _abandon(api: DirectorApi, session_file: Path, code: str) -> None:
-    if code not in _NOT_OURS:
-        await _cancel(api)
-    _delete(session_file)
+    try:
+        if code not in _NOT_OURS:
+            await _cancel(api)
+    finally:  # even when the cancel request is itself interrupted
+        _delete(session_file)
