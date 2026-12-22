@@ -61,7 +61,7 @@ async def test_only_get_and_head(client):
 
 
 async def test_each_request_is_logged_as_one_line_with_path_status_and_agent(client, caplog):
-    caplog.set_level(logging.INFO, logger="director.hls_server")
+    caplog.set_level(logging.DEBUG, logger="director.hls_server")
     await client.get("/index.m3u8", headers={"User-Agent": "AppleCoreMedia/1.0"})
     await client.get("/index9.m4s")
     lines = [r.getMessage() for r in caplog.records if r.name == "director.hls_server"]
@@ -72,7 +72,7 @@ async def test_each_request_is_logged_as_one_line_with_path_status_and_agent(cli
 
 
 async def test_a_hostile_user_agent_cannot_forge_log_lines(client, caplog):
-    caplog.set_level(logging.INFO, logger="director.hls_server")
+    caplog.set_level(logging.DEBUG, logger="director.hls_server")
     await client.get("/index.m3u8", headers={"User-Agent": "x\u2028forged line" + "y" * 500})
     (line,) = [r.getMessage() for r in caplog.records if r.name == "director.hls_server"]
     assert "\u2028" not in line and len(line) < 400
@@ -83,7 +83,7 @@ def request_lines(caplog) -> list[str]:
 
 
 async def test_the_logged_status_is_the_one_sent_for_a_conditional_get(client, caplog):
-    caplog.set_level(logging.INFO, logger="director.hls_server")
+    caplog.set_level(logging.DEBUG, logger="director.hls_server")
     etag = (await client.get("/index0.m4s")).headers["ETag"]
     resp = await client.get("/index0.m4s", headers={"If-None-Match": etag})
     assert resp.status == 304
@@ -91,7 +91,7 @@ async def test_the_logged_status_is_the_one_sent_for_a_conditional_get(client, c
 
 
 async def test_the_logged_status_is_the_one_sent_for_a_range_get(client, caplog):
-    caplog.set_level(logging.INFO, logger="director.hls_server")
+    caplog.set_level(logging.DEBUG, logger="director.hls_server")
     resp = await client.get("/index0.m4s", headers={"Range": "bytes=0-1"})
     assert resp.status == 206
     assert " 206 " in request_lines(caplog)[-1]
@@ -105,7 +105,7 @@ async def test_a_file_that_vanishes_before_it_is_sent_is_logged_as_the_404_sent(
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr("director.hls_server.web.FileResponse", vanishing)
-    caplog.set_level(logging.INFO, logger="director.hls_server")
+    caplog.set_level(logging.DEBUG, logger="director.hls_server")
     resp = await client.get("/index0.m4s")
     assert resp.status == 404
     assert " 404 " in request_lines(caplog)[-1]

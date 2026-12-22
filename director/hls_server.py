@@ -30,10 +30,10 @@ def _loggable(value: str | None) -> str:
 
 
 async def _log_response(request: web.Request, response: web.StreamResponse) -> None:
-    """One INFO line per request, as the response is prepared: FileResponse settles its real status
+    """One DEBUG line per request, as the response is prepared: FileResponse settles its real status
     (304, 206, 416, 404) only then, so a handler or middleware would log a provisional 200."""
-    _LOGGER.info("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), response.status,
-                 request.remote or "-", _loggable(request.headers.get("User-Agent")))
+    _LOGGER.debug("hls %s %s %d client=%s ua=%s", request.method, _loggable(request.path), response.status,
+                  request.remote or "-", _loggable(request.headers.get("User-Agent")))
 
 
 def build_hls_app(out_dir: str) -> web.Application:
