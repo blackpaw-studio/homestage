@@ -34,6 +34,7 @@ class CalendarSource(Protocol):
     id: str
     poll_s: float
     stale_s: float
+    native: bool  # added in HomeStage (a link or CalDAV), not read through Home Assistant
 
     async def fetch(self, start: datetime, end: datetime, tz: tzinfo) -> tuple[Event, ...]:
         """Events overlapping [start, end) in ``tz``; raises ``CalendarFailed``."""

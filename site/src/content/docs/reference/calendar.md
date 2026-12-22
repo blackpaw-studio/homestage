@@ -24,8 +24,8 @@ gallery's calendar topics stay blocked until at least one calendar is set.
 ## Add a link
 
 Choose **Link**, paste the address (`https://`, `webcal://` or, on your LAN, `http://`), add a name if
-you like, and save. The link isn't tried until after you save; if it can't be read, the reason appears
-under its row. `webcal://` is fetched over `https`.
+you like, and save. The link isn't tried until after you save, and then even if nothing is showing your
+calendars yet; if it can't be read, the reason appears under its row. `webcal://` is fetched over `https`.
 
 Anyone who has one of these addresses can read the calendar, so treat it like a password.
 
@@ -130,9 +130,10 @@ midnight, even within the lead time.
 
 ## Good to know
 
-- Links are refreshed every 15 minutes and CalDAV calendars every 5. Home Assistant calendars are
-  refreshed every 5 minutes and when their entity changes. All are fetched again after you save, at
-  midnight and as events end.
+- While a rule or **Next up** reads your calendars, links are refreshed every 15 minutes and CalDAV
+  calendars every 5. Home Assistant calendars are refreshed every 5 minutes and when their entity
+  changes. All are fetched again after you save, at midnight and as events end. Until then, a new or
+  changed link or CalDAV calendar is only tried once.
 - "Today" and the times shown use your configured location's time zone.
 - An event with no title reads **Busy**. Cancelled events are left out, as are events that repeat
   every second or minute.

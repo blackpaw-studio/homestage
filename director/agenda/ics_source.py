@@ -148,6 +148,7 @@ class _Feed:
 class IcsCalendar:
     poll_s = POLL_S
     stale_s = STALE_S
+    native = True
 
     def __init__(self, source_id: str, url: str, http: UserHttp, expander: Expander) -> None:
         self.id = source_id
