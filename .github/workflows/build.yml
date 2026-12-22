@@ -97,6 +97,7 @@ jobs:
       - name: Pick the version
         id: version
         run: |
+          set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="${GITHUB_REF_NAME#v}"
           else
@@ -105,7 +106,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # :latest goes only to the highest stable tag, so a patch on an older line leaves it alone.
           newest=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' |
-            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           if [ "$GITHUB_REF" = "refs/tags/$newest" ]; then echo "latest=true" >> "$GITHUB_OUTPUT"; fi
       # Main: :<sha> and :main. Release tags: X.Y.Z, vX.Y.Z and X.Y, plus :latest for the newest
       # stable release; a prerelease gets only its own two version tags.

@@ -24,3 +24,5 @@ section.
 `latest` is the newest stable release: it moves only when the tag is the highest `vX.Y.Z` in the
 repository. A patch on an older line moves its own `X.Y` and leaves `latest` alone. Pushes to
 `main` publish `:<sha>` and `:main`.
+
+Don't re-run an old release's build after a newer patch in the same line; it would move `X.Y` back.
