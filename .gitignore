@@ -14,6 +14,7 @@ site/dist/
 site/.astro/
 site/src/generated/
 site/src/content/docs/project/changelog.md
+site/public/INSTALL_AGENT.md
 
 # Local config and secrets
 config/director.yaml
