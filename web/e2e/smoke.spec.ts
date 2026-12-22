@@ -435,3 +435,21 @@ test('a saved calendar link is renamed without pasting the link again', async ({
   expect(link).not.toHaveProperty('url');
   await expect(page.getByText('cal.example.com · School')).toBeVisible();
 });
+
+test('an agenda rule’s editor names the calendar agenda instead of a Home Assistant entity', async ({ page }) => {
+  await page.goto('/#/rules/new');
+  await page.getByRole('radio', { name: 'Sensor' }).check();
+  await page.getByRole('button', { name: /Pick an entity/ }).click();
+  const search = page.getByRole('combobox', { name: 'Search Home Assistant entities' });
+  await search.fill('agenda.today');
+  await expect(page.getByText('Press Enter to use agenda.today')).toBeVisible();
+  await search.press('Enter');
+
+  await expect(page.locator('.k', { hasText: /^Calendar agenda/ })).toBeVisible();
+  await expect(page.getByText('Home Assistant entity')).toHaveCount(0);
+  await expect(page.locator('.combo__picked')).toHaveCount(0);
+  await expect(page.locator('.readback__text')).toContainText('while the calendar agenda is');
+
+  await page.getByRole('button', { name: 'Use an entity instead' }).click();
+  await expect(page.getByRole('button', { name: /Pick an entity/ })).toBeVisible();
+});

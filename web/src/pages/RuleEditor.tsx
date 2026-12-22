@@ -14,7 +14,7 @@ import { NEW_ID } from '../navigation';
 import { haEventFoot, nowPlayingFoot, scheduleFoot, sensorFoot, sportsFoot, sunFoot, unitOf, weatherFoot, weatherSourceNote } from '../ruleFoot';
 import { emptyRule, isRotate, ruleErrorsFromServer, setRotate, switchTrigger, toRulePayload, validateRule } from '../ruleForm';
 import { ruleStatusLine } from '../ruleStatus';
-import { needsHa } from '../needsHa';
+import { isAgenda, needsHa } from '../needsHa';
 import { clock12, readback, sunWindow, type AppNames, type TextPart } from '../ruleText';
 import { upsertItem, asNew } from '../upsert';
 import { ConflictNotice, DeletedNotice, ErrorSummary, GroupFoot, SaveBar, useEditorSave, type EditorProps } from './common';
@@ -95,6 +95,7 @@ export function RuleEditor({ api, status, frames, now, loaded, onSaved, onDirtyC
   const haEntity = trig.type === 'now_playing' && trig.entity_id !== undefined
     ? (picked?.entity_id === trig.entity_id ? picked : entities[trig.entity_id] ?? null) : null;
   const subject = trig.type === 'sports' ? teamName
+    : isAgenda(trig) ? 'the calendar agenda'
     : trig.type !== 'now_playing' ? entity?.name
     : trig.entity_id !== undefined ? haPlayer?.name ?? haEntity?.name ?? 'the media player' : atv?.name ?? 'the Apple TV';
   const source = sources.find((s) => s.id === draft.source_id);
