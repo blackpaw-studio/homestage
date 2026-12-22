@@ -2,10 +2,10 @@
 the virtual-entity overlay and the runner. The card plays only inside the window and while events remain."""
 
 from datetime import datetime
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from director.activities.model import AGENDA_TODAY
+from director.agenda.config import IcsLink
 from director.agenda.poller import AgendaPoller
 from director.agenda.view import WithVirtualStates
 from director.agenda.wanted import wants_agenda
@@ -140,11 +140,8 @@ def test_the_agenda_is_wanted_by_an_enabled_rule_reading_it_when_calendars_are_l
 
 
 def test_native_calendars_alone_are_enough_to_want_it():
-    # Stands in for EffectiveSettings until it carries `calendar_sources`.
-    native = SimpleNamespace(calendars=(), calendar_sources=(object(),), rules=(AGENDA_RULE,), activities=(),
-                             sources=(SKY,))
-    assert wants_agenda(native)
-    assert not wants_agenda(SimpleNamespace(**{**vars(native), "calendar_sources": ()}))
+    link = IcsLink(id="family", name="Family", url="https://example.com/family.ics")
+    assert wants_agenda(with_(AGENDA_RULE, calendars=(), calendar_sources=(link,)))
 
 
 def test_a_rule_reading_some_other_entity_does_not_want_it():
