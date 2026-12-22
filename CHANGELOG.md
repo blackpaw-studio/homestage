@@ -6,6 +6,23 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Calendars without Home Assistant, in Settings › Calendars: ICS/webcal links (including Google's
+  secret iCal address) and CalDAV accounts (iCloud, Fastmail and other servers, with an app
+  password). Links and passwords are write-only in the web UI and API, and are stored in plain text
+  in the `0600` settings file.
+
+### Changed
+
+- The agenda card and `agenda.today` rules no longer need Home Assistant to be configured or
+  connected. The limit of 10 calendars now covers all kinds together.
+
+### Upgrade notes
+
+- Once a link or CalDAV account is saved, 0.2 can't read the settings file: it runs on the config
+  file's values and refuses to save. Before downgrading, remove those calendars and save.
+
 ## [0.2.0] - 2026-12-21
 
 ### Fixed
