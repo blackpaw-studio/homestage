@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { Api, AppleTv, AppleTvList, HaEntity, HaLink, ReceiverInfo, Rule, RulesSettingsResponse, Status } from './api';
+import type { Api, AppleTv, AppleTvList, HaEntity, HaLink, ReceiverInfo, Rule, RulesSettingsResponse } from './api';
 import { loadTeamNames, sportsTeamEntities, type TeamNames } from './sportsNames';
+import { startStatusPolling, type StatusPoller, type StatusSnapshot } from './statusPoller';
 import { entitiesOf, mergeNewest, type EntityCache } from './entityCache';
 
 export const STATUS_POLL_MS = 5_000;
@@ -18,40 +19,33 @@ export function useNow(intervalMs = STATUS_POLL_MS): Date {
   return now;
 }
 
-export interface StatusState {
-  readonly status: Status | null;
-  readonly error: string | null;
+export interface StatusState extends StatusSnapshot {
   readonly refresh: () => Promise<void>;
 }
 
 /** Polls /api/status while the tab is visible, and on demand after control actions. */
 export function useStatus(api: Api): StatusState {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      setStatus(await api.getStatus());
-      setError(null);
-    } catch (e) {
-      setError(messageOf(e));
-    }
-  }, [api]);
+  const [snapshot, setSnapshot] = useState<StatusSnapshot>({ status: null, error: null, staleSince: null });
+  const poller = useRef<StatusPoller | null>(null);
+  const refresh = useCallback(async () => poller.current?.refresh(), []);
 
   useEffect(() => {
-    void refresh();
-    const tick = () => {
-      if (document.visibilityState === 'visible') void refresh();
+    const polling = startStatusPolling({
+      load: api.getStatus, publish: setSnapshot, intervalMs: STATUS_POLL_MS,
+      isVisible: () => document.visibilityState === 'visible',
+    });
+    poller.current = polling;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void polling.refresh();
     };
-    const id = setInterval(tick, STATUS_POLL_MS);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', tick);
+      polling.stop();
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [refresh]);
+  }, [api]);
 
-  return { status, error, refresh };
+  return { ...snapshot, refresh };
 }
 
 export interface SettingsState {

@@ -1,6 +1,7 @@
 import { Fragment } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { createApi } from './api';
+import { createApi, UNREACHABLE } from './api';
+import { fmtTime } from './format';
 import { GallerySheet } from './components/GallerySheet';
 import { SetupBanner } from './components/ReceiverGroup';
 import { TopBar, sectionOf } from './components/TopBar';
@@ -25,7 +26,7 @@ const currentHash = () => location.hash || '#/';
 
 export function App() {
   const now = useNow();
-  const { status, error: statusError, refresh } = useStatus(api);
+  const { status, error: statusError, staleSince, refresh } = useStatus(api);
   const store = useRulesSettings(api);
   const frames = useFrames(api);
   const info = store.data?.info;
@@ -116,7 +117,7 @@ export function App() {
 
   const data = store.data;
   const page = () => {
-    if (statusError && !status) return <Notice tone="error" title="Can’t reach the director">{statusError}</Notice>;
+    if (statusError && !status) return <Notice tone="error" title="Can’t reach the director">{statusError === UNREACHABLE ? 'Check that it’s running.' : statusError}</Notice>;
     if (!status || !data) return <p class="secondary" role="status">{store.error ?? 'Loading…'}</p>;
     const common = { api, status, frames, now };
     const editor = { ...common, loaded: data, onSaved: store.replace, onDirtyChange, go };
@@ -172,6 +173,13 @@ export function App() {
           >
             You have edits that haven’t been saved.
           </Notice>
+        ) : null}
+        {staleSince !== null && data ? (
+          <div style={{ marginBottom: 'var(--s-6)' }}>
+            <Notice tone="error" title="Can’t reach the director">
+              What you see is from {fmtTime(new Date(staleSince).toISOString(), data.info.location.tz)} and may be out of date.
+            </Notice>
+          </div>
         ) : null}
         <Fragment key={refreshKey}>{page()}</Fragment>
       </main>

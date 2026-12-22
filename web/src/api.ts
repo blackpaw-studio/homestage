@@ -375,7 +375,7 @@ export interface RulesInfo {
   ha_host: string | null;
   /** What "Reset to default" restores. */
   map_tiles_default: { url_template: string; attribution: string };
-  /** The job file supplies a tile key through an env var (never the key itself). */
+  /** The config file supplies a tile key through an env var (never the key itself). */
   map_key_from_env: boolean;
   /** The rotation slot length in use: always the stored value. Kept for API compatibility. */
   rotate_interval_effective_s: number;
@@ -453,6 +453,8 @@ export interface WeatherStatus {
 }
 
 export interface Status {
+  /** Why each listed calendar couldn't be loaded, by entity id. */
+  calendar_errors?: Readonly<Record<string, string>>;
   state: DirectorState;
   current_window: WindowSpan | null;
   next_window: WindowSpan | null;
@@ -526,6 +528,14 @@ export class SourceInUseError extends Error {
 }
 
 /** 415/5xx/other non-2xx; 504 on snapshot is a timeout. `code` is the server's error code, when it sent one. */
+export const UNREACHABLE = 'Can’t reach the director. Check that it’s running.';
+/** A status request left unanswered this long counts as a failed poll: a powered-off host never refuses it. */
+const STATUS_TIMEOUT_MS = 10_000;
+
+/** The request never got an answer: fetch rejects with a TypeError on a network failure. */
+const isUnreachable = (e: unknown): boolean =>
+  e instanceof TypeError || (e instanceof DOMException && e.name === 'TimeoutError');
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code: string | null = null) {
     super(message);
@@ -781,7 +791,15 @@ export interface Api {
   deleteAppIcon(bundleId: string): Promise<AppIconChange>;
 }
 
-export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
+export function createApi(transport: Fetch = (...args) => fetch(...args)): Api {
+  const fetchFn: Fetch = async (...args) => {
+    try {
+      return await transport(...args);
+    } catch (e) {
+      throw isUnreachable(e) ? new Error(UNREACHABLE) : e;
+    }
+  };
+
   const command = async (path: string, body?: unknown): Promise<void> => {
     const init: RequestInit = body === undefined
       ? { method: 'POST' }
@@ -815,7 +833,7 @@ export function createApi(fetchFn: Fetch = (...args) => fetch(...args)): Api {
   };
 
   return {
-    getStatus: async () => readJson<Status>(await fetchFn('/api/status')),
+    getStatus: async () => readJson<Status>(await fetchFn('/api/status', { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) })),
     getRulesSettings: async () => readJson<RulesSettingsResponse>(await fetchFn('/api/settings')),
 
     async putRulesSettings(settingsVersion, settings) {

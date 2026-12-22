@@ -13,10 +13,12 @@ export interface CalendarsGroupProps {
   readonly draft: readonly string[];
   readonly original: readonly string[];
   readonly errors: FieldErrors;
+  /** From the director's status: why a saved calendar couldn't be loaded, by entity id. */
+  readonly loadErrors?: Readonly<Record<string, string>>;
   readonly onChange: (calendars: readonly string[]) => void;
 }
 
-export function CalendarsGroup({ api, draft, original, errors, onChange }: CalendarsGroupProps) {
+export function CalendarsGroup({ api, draft, original, errors, loadErrors = {}, onChange }: CalendarsGroupProps) {
   // The names the picker showed this visit; a calendar saved earlier shows its entity id alone.
   const [names, setNames] = useState<Readonly<Record<string, string>>>({});
   const changed = draft.length !== original.length || draft.some((id, i) => id !== original[i]);
@@ -26,7 +28,8 @@ export function CalendarsGroup({ api, draft, original, errors, onChange }: Calen
       <h2 class="group__label" id="g-calendars">Calendars</h2>
       <ul class={changed ? 'list surface is-changed' : 'list surface'}>
         {draft.map((id, i) => {
-          const error = errors[`calendars.${i}`];
+          const loadError = loadErrors[id];
+          const error = errors[`calendars.${i}`] ?? (loadError ? `Couldn’t load ${id}: ${loadError}` : null);
           const label = names[id] ?? id;
           return (
             <li key={id}>

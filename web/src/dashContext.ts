@@ -11,7 +11,7 @@ export interface DashContext {
   readonly entityNames: Readonly<Record<string, string>>;
   /** Names of the built-in teams that sports rules follow, by entity id; absent until the lists load. */
   readonly teamNames?: Readonly<Record<string, string>>;
-  /** The config file owns the receiver, so fixing it means a redeploy rather than the wizard. */
+  /** The config file owns the receiver, so fixing it means a restart rather than the wizard. */
   readonly receiverManaged?: boolean;
   /** GET /api/apple-tvs, polled at the status cadence (plan N8); absent until it loads. */
   readonly appleTvs?: readonly AppleTv[];

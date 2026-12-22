@@ -15,7 +15,7 @@ export interface DashboardProps extends PageCommon {
   readonly settings: RulesSettingsResponse;
   readonly entities: Readonly<Record<string, HaEntity>>;
   readonly refresh: () => Promise<void>;
-  /** The config file owns the receiver (a halt then needs a redeploy, not the wizard). */
+  /** The config file owns the receiver (a halt then needs a restart, not the wizard). */
   readonly receiverManaged: boolean;
   /** GET /api/apple-tvs, polled with the status. */
   readonly appleTvs: readonly AppleTv[];

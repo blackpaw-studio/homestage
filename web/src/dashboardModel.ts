@@ -355,7 +355,7 @@ function body(s: Status, c: DashContext): Body {
             body: `Pair the director with ${c.deviceName} again, update the stored credentials, and restart it. Play now stays off until the director restarts.` }
         : { tone: 'error', title: 'Re-pair to fix this', repair: true,
             body: `Re-pair the director with ${c.deviceName}. Play now stays off until the new pairing passes its test picture.` },
-      heroSub: c.receiverManaged ? 'Stopped until the director is redeployed' : 'Stopped until you re-pair', heroSource: null,
+      heroSub: c.receiverManaged ? 'Stopped until the director is restarted' : 'Stopped until you re-pair', heroSource: null,
     };
   }
   if (s.state === 'unconfigured') {
