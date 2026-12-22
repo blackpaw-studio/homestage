@@ -139,3 +139,17 @@ describe('sports rules', () => {
     expect(line(game, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing while the game is live', tone: 'live' });
   });
 });
+
+describe('a playing agenda rule', () => {
+  it('is held by the agenda, not a sensor', () => {
+    const rule: Rule = {
+      id: 'agenda', name: 'Agenda', enabled: true, source_id: 'camera', active_hours: null,
+      trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+    };
+    const s = {
+      state: 'playing', enabled: true, rules: [],
+      current: { rule_id: 'agenda', until_kind: 'sensor', until: null },
+    } as unknown as Status;
+    expect(ruleStatusLine(rule, s, new Date('2026-12-05T17:00:00Z'), 'America/New_York').text).toBe('Playing while the agenda matches');
+  });
+});

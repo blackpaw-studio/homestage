@@ -6,6 +6,7 @@ import type {
 import { SPORTS_LEAGUES, parseSportsEntity } from './activitiesForm';
 import { playerKeyOf } from './haPlayerModel';
 import { minutesOfDay } from './format';
+import { isAgenda } from './needsHa';
 
 const MINUTE_MS = 60_000;
 const DAY_ORDER: readonly Day[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -131,7 +132,7 @@ export function triggerSummary(t: Trigger, subjectName?: string, apps: AppNames 
   switch (t.type) {
     case 'sun': return sunSummary(t);
     case 'schedule': return `${daysText(t.days)} · ${clock12(t.start)} – ${clock12(t.end)}`;
-    case 'ha_state': return `While ${subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
+    case 'ha_state': return `While ${isAgenda(t) ? 'Calendar agenda' : subjectName ?? t.entity_id} is ${matchPhrase(t.match)}`;
     case 'now_playing': return nowPlayingSummary(t, subjectName ?? playerKeyOf(t), apps);
     case 'weather': return weatherSummary(t);
     case 'sports': return `While ${possessive(sportsTeamLabel(t, subjectName))} game is live`;

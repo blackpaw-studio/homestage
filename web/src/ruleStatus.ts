@@ -29,7 +29,8 @@ export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): St
     }
     const held = rule.trigger.type === 'now_playing' ? ' while the Apple TV plays'
       : rule.trigger.type === 'weather' ? ' while the weather matches'
-        : rule.trigger.type === 'sports' ? ' while the game is live' : ' while the sensor matches';
+        : rule.trigger.type === 'sports' ? ' while the game is live'
+          : isAgenda(rule.trigger) ? ' while the agenda matches' : ' while the sensor matches';
     const until = cur.until_kind === 'sensor' ? held
       : cur.until ? ` until ${dayOffset(cur.until, now, tz) === 0 ? fmtTime(cur.until, tz) : fmtAtDay(cur.until, now, tz)}` : '';
     return { text: `Playing${until}`, tone: 'live' };

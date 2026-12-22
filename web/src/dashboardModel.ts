@@ -94,6 +94,11 @@ function untilView(cur: CurrentShow, c: DashContext): DashboardView['until'] {
     return { text: 'While it plays', small: `· then ${rule.trigger.hold_after_min} min after it pauses or stops${cap}` };
   }
   if (cur.until_kind === 'sensor' && rule?.trigger.type === 'ha_state') {
+    if (isAgenda(rule.trigger)) {
+      const cap = cur.max_until ? ` · ${clockOrDay(cur.max_until, c)} at the latest` : '';
+      const hold = rule.trigger.hold_after_min;
+      return { text: 'While the agenda matches', small: hold > 0 ? `· then ${hold} min hold${cap}` : cap.trim() || null };
+    }
     const cap = cur.max_until ? `· ${clockOrDay(cur.max_until, c)} at the latest` : null;
     return { text: `Until it’s quiet for ${rule.trigger.hold_after_min} min`, small: cap };
   }
@@ -295,7 +300,8 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
       : `Started at ${fmtTime(started, c.tz)} · ${retries > 0 ? `after ${retries} ${retries === 1 ? 'retry' : 'retries'}` : 'no retries needed'}`;
   const heroSub = cur.until_kind === 'sensor'
     ? `${cur.rule_name} · ${rule?.trigger.type === 'now_playing' ? 'while it plays' : rule?.trigger.type === 'weather' ? 'while the weather matches'
-      : rule?.trigger.type === 'sports' ? 'while the game is live' : 'while the sensor is on'}`
+      : rule?.trigger.type === 'sports' ? 'while the game is live'
+        : rule && isAgenda(rule.trigger) ? 'while the agenda matches' : 'while the sensor is on'}`
     : cur.until_kind === 'rotation' && cur.rotation
       ? `${cur.rule_name} · rotating, ${cur.rotation.index} of ${cur.rotation.count}`
     : `${cur.rule_name}${cur.until ? ` · until ${clockOrDay(cur.until, c)}` : ''}`;
@@ -341,6 +347,11 @@ function heldMeta(cur: CurrentShow, rule: Rule | undefined, c: DashContext): str
     return cur.until_kind === 'sensor'
       ? `The weather matched at ${fmtTime(cur.start, c.tz)} and still does.`
       : 'The weather stopped matching. The show plays out its hold.';
+  }
+  if (rule && isAgenda(rule.trigger)) {
+    return cur.until_kind === 'sensor'
+      ? `The calendar agenda matched at ${fmtTime(cur.start, c.tz)} and still does.`
+      : 'The calendar agenda stopped matching. The show plays out its hold.';
   }
   return cur.until_kind === 'sensor'
     ? `${entityOf(rule, c)} turned on at ${fmtTime(cur.start, c.tz)} and is still on.`
