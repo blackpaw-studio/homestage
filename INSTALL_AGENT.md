@@ -1,8 +1,5 @@
 # Install HomeStage: runbook for coding agents
 
-<!-- The `setup` command ships from the release after 0.1. Until that release is tagged, the image
-     ghcr.io/blackpaw-studio/homestage:0.2 does not exist and `setup` is only on a source checkout. -->
-
 You are installing HomeStage for a person who may not be technical. HomeStage plays cameras and info
 cards on their Apple HomeView over AirPlay. Follow the steps in order. Done means `setup doctor` passes
 and the person says they see the picture.
@@ -120,14 +117,14 @@ AirPlay access for speakers and TVs should allow everyone on the same network.
 **Linux** (the first run downloads the image):
 
 ```sh
-docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.2 setup interfaces --json
-docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.2 setup receivers scan --json
+docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.3 setup interfaces --json
+docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.3 setup receivers scan --json
 ```
 
 Over SSH, for example:
 
 ```sh
-ssh user@host 'cd ~/homestage && docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.2 setup interfaces --json'
+ssh user@host 'cd ~/homestage && docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.3 setup interfaces --json'
 ```
 
 **macOS:**
@@ -166,7 +163,7 @@ Without Home Assistant, leave out `--ha-url`.
 **Linux:**
 
 ```sh
-docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.2 setup init --target docker --bind-ip <bind-ip> --lat <lat> --lon <lon> --tz <tz> --ha-url <ha-url> --json
+docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.3 setup init --target docker --bind-ip <bind-ip> --lat <lat> --lon <lon> --tz <tz> --ha-url <ha-url> --json
 ```
 
 **macOS:**
@@ -199,7 +196,7 @@ In `nano`, Ctrl-O then Enter saves and Ctrl-X exits. Wait until they say it is d
 **Linux:**
 
 ```sh
-docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.2 setup ha check --json
+docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/blackpaw-studio/homestage:0.3 setup ha check --json
 ```
 
 **macOS:**
