@@ -1,13 +1,14 @@
 """HTTP for URLs a user typed in: calendar links and CalDAV servers.
 
 Every hop is checked against ``net_policy`` (names by what they resolve to, so the checked address is the
-one connected to), redirects are followed by hand, credentials never leave their hosts, and every failure
-is a ``CalendarFailed`` with a fixed reason: never a URL, a credential or a body.
+one connected to), redirects are followed by hand, credentials travel only over https and never leave their
+hosts, and every failure is a ``CalendarFailed`` with a fixed reason: never a URL, a credential or a body.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import socket
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
@@ -61,7 +62,8 @@ class UserHttp:
     async def send(self, request: Request, max_body: int, timeout_s: float,
                    credential_hosts: Collection[str]) -> UserReply:
         """The final reply, whatever its status. ``timeout_s`` covers all hops together. A request carrying
-        credentials only ever goes to ``credential_hosts``. Raises ``CalendarFailed``."""
+        credentials (a header, or userinfo in its URL) only ever goes to ``credential_hosts`` over https.
+        Raises ``CalendarFailed``."""
         try:
             async with asyncio.timeout(timeout_s):
                 return await self._follow(request, max_body, credential_hosts)
@@ -79,13 +81,19 @@ class UserHttp:
         await self._transport.close()
 
     async def _follow(self, request: Request, max_body: int, credential_hosts: Collection[str]) -> UserReply:
-        secret = any(name.lower() in _CREDENTIAL_HEADERS for name in request.headers)
+        headers = request.headers
         target, previous = request.url, None
         for _ in range(MAX_REDIRECTS + 1):
             url = self._checked(target, previous)
-            if secret and not credentials_may_reach(target, credential_hosts):
-                raise CalendarFailed("redirected to another server")
-            reply = await self._transport(request.method, url, request.headers, request.body, max_body)
+            if previous is None:
+                headers = _with_link_credentials(url, headers)
+            url = url.with_user(None)  # userinfo is never left for the transport, a redirect's least of all
+            if any(name.lower() in _CREDENTIAL_HEADERS for name in headers):
+                if url.scheme != "https":
+                    raise CalendarFailed("address not allowed")
+                if not credentials_may_reach(str(url), credential_hosts):
+                    raise CalendarFailed("redirected to another server")
+            reply = await self._transport(request.method, url, headers, request.body, max_body)
             location = reply.headers.get("Location")
             if reply.status not in REDIRECTS or not location:
                 return reply
@@ -99,6 +107,16 @@ class UserHttp:
         if previous is not None and previous.scheme == "https" and url.scheme != "https":
             raise CalendarFailed("address not allowed")
         return url
+
+
+def _with_link_credentials(url: URL, headers: Mapping[str, str]) -> Mapping[str, str]:
+    """``headers`` plus Basic auth for the URL's userinfo, if it has any."""
+    if url.raw_user is None and url.raw_password is None:
+        return headers
+    if any(name.lower() == "authorization" for name in headers):
+        raise ValueError("two sets of credentials")
+    token = base64.b64encode(f"{url.user or ''}:{url.password or ''}".encode()).decode()
+    return {**headers, "Authorization": f"Basic {token}"}
 
 
 class _AddressRefused(OSError):

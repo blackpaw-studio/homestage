@@ -1,6 +1,7 @@
 """The HTTP client for URLs a user typed in: every hop is checked, credentials stay home, errors say little."""
 
 import asyncio
+import base64
 import socket
 import traceback
 
@@ -176,6 +177,51 @@ async def test_icloud_credentials_follow_to_a_partition_host(make_http):
     assert wire.sent[1][2] == AUTH
 
 
+LINK = "https://us%40er:SENTINEL@cal.example/a"
+LINK_AUTH = {"Authorization": "Basic " + base64.b64encode(b"us@er:SENTINEL").decode()}
+
+
+async def test_link_credentials_become_a_header_and_leave_the_url(make_http):
+    wire = Wire({"https://cal.example/a": moved("/b"), "https://cal.example/b": OK})
+    reply = await make_http(transport=wire).send(Request("GET", LINK), 9, 5.0, {"cal.example"})
+    assert reply.url == "https://cal.example/b"
+    assert [(url, headers) for _, url, headers, _ in wire.sent] == [
+        ("https://cal.example/a", LINK_AUTH), ("https://cal.example/b", LINK_AUTH)]
+
+
+async def test_link_credentials_obey_the_credential_hosts(make_http):
+    wire = Wire({})
+    reason = await refusal(make_http(transport=wire), Request("GET", LINK), credential_hosts={"other.example"})
+    assert reason == "redirected to another server"
+    assert wire.sent == []
+
+
+async def test_link_credentials_do_not_follow_to_another_host(make_http):
+    wire = Wire({"https://cal.example/a": moved("https://other.example/b")})
+    reason = await refusal(make_http(transport=wire), Request("GET", LINK), credential_hosts={"cal.example"})
+    assert reason == "redirected to another server"
+    assert len(wire.sent) == 1
+
+
+async def test_credentials_in_a_redirect_are_never_sent(make_http):
+    wire = Wire({"https://cal.example/a": moved("https://u:pw@cdn.example/b"), "https://cdn.example/b": OK})
+    await make_http(transport=wire).send(Request("GET", "https://cal.example/a"), 9, 5.0, ())
+    assert wire.sent[1][1:3] == ("https://cdn.example/b", {})
+
+
+@pytest.mark.parametrize("url,headers", [
+    ("http://nas.lan/SENTINEL", AUTH),
+    ("http://nas.lan/SENTINEL", {"cookie": "SENTINEL"}),
+    ("http://u:SENTINEL@nas.lan/a", {}),
+    ("http://u@nas.lan/SENTINEL", {}),
+])
+async def test_credentials_never_travel_over_plain_http(make_http, url, headers):
+    wire = Wire({})
+    reason = await refusal(make_http(transport=wire), Request("GET", url, headers), credential_hosts={"nas.lan"})
+    assert reason == "address not allowed"
+    assert wire.sent == []
+
+
 async def test_secrets_stay_out_of_reprs():
     request = Request("GET", "https://cal.example/SENTINEL", AUTH, b"SENTINEL")
     reply = UserReply(200, "https://cal.example/SENTINEL", {"Set-Cookie": "SENTINEL"}, b"SENTINEL")
@@ -232,9 +278,16 @@ def local(make_http, server):
 
 async def test_the_resolved_address_is_the_one_connected_to(local, server):
     http, _, url = local
-    reply = await http.send(Request("REPORT", url("/echo"), AUTH, b"<q/>"), 1000, 5.0, {"cal.test"})
+    reply = await http.send(Request("REPORT", url("/echo"), body=b"<q/>"), 1000, 5.0, ())
     assert (reply.status, reply.body, reply.headers["etag"]) == (200, b"<q/>", '"v1"')
-    assert server.seen[0]["Authorization"] == AUTH["Authorization"]
+    assert len(server.seen) == 1
+
+
+async def test_a_credentialed_http_request_to_an_allowed_host_sends_nothing(local, server):
+    http, _, url = local
+    request = Request("GET", url("/echo"), AUTH)
+    assert await refusal(http, request, credential_hosts={"cal.test"}) == "address not allowed"
+    assert server.seen == []
 
 
 async def test_cookies_are_not_kept(local, server):
