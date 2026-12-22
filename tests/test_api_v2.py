@@ -1360,3 +1360,68 @@ async def test_a_bottom_header_position_on_a_card_source_is_422_at_its_field(cli
     resp = await put(client, body(0, sources=[harbor(), card]))
     assert resp.status == 422
     assert "sources.1.header_position" in (await resp.json())["fields"]
+
+
+# ---- stream URL credentials --------------------------------------------------
+
+SECRET_URL = "rtsp://admin:hunter2@cam.lan:554/live?channel=1&token=s3cr3t"
+MASKED_URL = "rtsp://***@cam.lan:554/live?channel=1&token=***"
+
+
+async def save_secret_source(client) -> dict:
+    res = await put(client, body(sources=[source("camera", url=SECRET_URL)]))
+    assert res.status == 200, await res.text()
+    return await res.json()
+
+
+def stored_url(env) -> str:
+    return env.store.current().sources[0].url
+
+
+async def test_stream_credentials_never_reach_a_client(client, env):
+    saved = await save_secret_source(client)
+    fetched = await (await client.get("/api/settings")).json()
+    stale = await (await put(client, {"settings_version": 0, "settings": fetched["settings"]})).json()
+    for data in (saved, fetched, stale["current"]):
+        assert data["settings"]["sources"][0]["url"] == MASKED_URL
+        assert "hunter2" not in json.dumps(data) and "s3cr3t" not in json.dumps(data)
+    assert stored_url(env) == SECRET_URL and "hunter2" in env.path.read_text()
+
+
+async def test_saving_the_masked_url_back_keeps_the_stored_one(client, env):
+    data = await save_secret_source(client)
+    res = await put(client, {"settings_version": 1, "settings": data["settings"]})
+    assert res.status == 200 and stored_url(env) == SECRET_URL
+
+
+async def test_a_cropped_masked_url_saved_back_is_not_probed_again(client, env):
+    crop = {"x": 200, "y": 0, "size": 1440}
+    data = await (await put(client, body(sources=[source("camera", url=SECRET_URL, crop=crop)]))).json()
+    res = await put(client, {"settings_version": 1, "settings": data["settings"]})
+    assert res.status == 200 and env.grabber.calls == [SECRET_URL]
+
+
+async def test_a_new_url_replaces_the_stored_one(client, env):
+    await save_secret_source(client)
+    new = "rtsp://admin:n3w@cam.lan:554/live"
+    res = await put(client, body(1, sources=[source("camera", url=new)]))
+    assert res.status == 200 and stored_url(env) == new
+
+
+@pytest.mark.parametrize("edited", [
+    "rtsp://***@evil.lan:554/live?channel=1&token=***",  # another host must never inherit the password
+    "rtsp://***@cam.lan:554/live?channel=2&token=***",
+    "rtsp://cam.lan:554/live?token=***",
+], ids=["host", "query", "token-only"])
+async def test_an_edited_url_cannot_reuse_the_hidden_secrets(client, env, edited):
+    await save_secret_source(client)
+    res = await put(client, body(1, sources=[source("camera", url=edited)]))
+    assert res.status == 422 and "sources.0.url" in (await res.json())["fields"]
+    assert stored_url(env) == SECRET_URL
+
+
+async def test_a_masked_url_cannot_be_copied_to_a_new_source(client, env):
+    data = await save_secret_source(client)
+    copies = [data["settings"]["sources"][0], source(None, "Copy", url=MASKED_URL)]
+    res = await put(client, body(1, sources=copies))
+    assert res.status == 422 and "sources.1.url" in (await res.json())["fields"]
