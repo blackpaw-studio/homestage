@@ -1377,3 +1377,8 @@ def test_id_assignment_refuses_an_ha_shaped_id_whatever_the_patch_allows():
     found: dict[str, str] = {}
     _assign_ids((SimpleNamespace(id="calendar.family", name="x"),), None, frozenset(), "calendar_sources", found)
     assert "calendar_sources.0.id" in found
+
+
+def test_an_oversized_pick_list_is_refused_without_examining_the_picks():
+    patch = raw(calendar_sources=[account(calendars=[picked("not a url")] * 11)])
+    assert errors(patch) == {"calendar_sources.0.calendars": "at most 10 calendars"}

@@ -174,14 +174,18 @@ def _check_password(patch: CalDavAccountPatch, saved: CalendarSourceConfig | Non
 
 def _check_picks(picks: tuple[PickedCalendarPatch, ...], allowed_hosts: frozenset[str] | None, prefix: str,
                  errors: dict[str, str]) -> tuple[PickedCalendar, ...]:
-    urls = tuple(p.url for p in picks)
-    for i, url in enumerate(urls):
+    if len(picks) > MAX_CALENDARS:  # before any per-pick work: the list comes from the client
+        errors[prefix] = LIMIT_HELP
+        return ()
+    seen: set[str] = set()
+    for i, url in enumerate(p.url for p in picks):
         if _https_host(url) is None:
             errors[f"{prefix}.{i}.url"] = "must be an https URL"
         elif allowed_hosts is not None and not credentials_may_reach(url, allowed_hosts):
             errors[f"{prefix}.{i}.url"] = "is on a different host than the server"
-        elif url in urls[:i]:
+        elif url in seen:
             errors[f"{prefix}.{i}.url"] = "already listed"
+        seen.add(url)
     return tuple(PickedCalendar(id=hashlib.sha256(p.url.encode()).hexdigest()[:CALENDAR_ID_CHARS], url=p.url,
                                 name=p.name[:MAX_NAME_LENGTH],
                                 color=p.color if p.color and _COLOR.fullmatch(p.color) else None)
