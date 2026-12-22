@@ -1,29 +1,35 @@
 """The `agenda.today` virtual entity: today's calendar events, polled while an agenda rule or activity wants them.
 
 The state is the count of events that haven't ended (computed when read, so it falls as time passes) and the
-`events` attribute lists the whole local day, all-day first, as `events.to_attr` dicts. The poller wakes at the
-next event end and at local midnight as well as on its poll interval, so listeners hear every change of the count.
-A failed fetch keeps the last good list for STALE_S, then the entity reads as an empty day. The data is one
-immutable snapshot swapped by reference, so a render on another thread never sees a half-written list.
+`events` attribute lists the whole local day, all-day first, as `events.to_attr` dicts.
+
+Each calendar (`CalendarSource`) is fetched on its own schedule and keeps its own last good events and error, so
+a slow or failing one never holds up or blanks the others. A calendar is fetched again when its poll interval
+passes, when its signature changes on an HA push, and with all the others on a settings save, at an event's end
+and at local midnight. A calendar's last good events last for its `stale_s`, then it contributes nothing. Each
+calendar's record is frozen and the whole mapping is swapped by reference, so a render on another thread never
+sees a half-written list.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date, datetime, tzinfo
+from itertools import chain
 from types import MappingProxyType
 
 from director.activities.model import AGENDA_TODAY
-from director.agenda.events import Event, day_bounds, next_end, parse, to_attr, unended
+from director.agenda.events import Event, day_bounds, merge, next_end, to_attr, unended
+from director.agenda.source import CalendarFailed, CalendarSource
 from director.clock import Clock
-from director.ha import EntityData, HaUnavailable
+from director.ha import EntityData
 
 _LOGGER = logging.getLogger(__name__)
 
-POLL_S = 300.0
+POLL_S = 300.0  # also the longest the poller sleeps
 STALE_S = 900.0
 
 Listener = Callable[[], None]
@@ -33,48 +39,63 @@ CalendarState = Callable[[str], EntityData | None]
 
 
 @dataclass(frozen=True)
-class _Snapshot:
+class _Good:
     events: tuple[Event, ...]
     day: date  # the local day they are for
-    calendars: tuple[str, ...]  # the calendars they came from
-    at: float  # the clock's monotonic time of the fetch that brought it
+    at: float  # the clock's monotonic time of the fetch that brought them
+
+
+@dataclass(frozen=True)
+class _Calendar:
+    source: CalendarSource
+    asked: bool = True  # fetch as soon as none is in flight
+    due: float = 0.0  # the clock's monotonic time of the next poll
+    seen: Hashable = None  # the source's signature when it was last fetched
+    good: _Good | None = None
+    error: str | None = None
+    failing: bool = False  # this streak of failures is already logged
 
 
 class AgendaPoller:
-    def __init__(self, fetch: Fetch, clock: Clock, zone: tzinfo | Callable[[], tzinfo],
-                 calendars: Callable[[], tuple[str, ...]], wanted: Callable[[], bool],
-                 calendar_state: CalendarState) -> None:
-        self._fetch = fetch
+    def __init__(self, sources: Callable[[], tuple[CalendarSource, ...]], clock: Clock,
+                 zone: tzinfo | Callable[[], tzinfo], wanted: Callable[[], bool]) -> None:
+        self._sources = sources
         self._clock = clock
         self._zone = zone if callable(zone) else (lambda: zone)
-        self._calendars = calendars
         self._wanted = wanted
-        self._calendar_state = calendar_state
-        self._snapshot: _Snapshot | None = None
+        self._calendars: Mapping[str, _Calendar] = MappingProxyType({})  # by source id
+        self._running: dict[str, asyncio.Task] = {}  # the fetch in flight, by source id
+        self._tasks: set[asyncio.Task] = set()  # cancelled ones too, until they have finished
+        self._edge: datetime | None = None  # the next event end or midnight: everything is refetched then
         self._announced: tuple | None = None  # what listeners last heard
-        self._seen: tuple = ()  # the listed calendars' states when the snapshot was fetched
-        self._failing = False
-        self._missing: frozenset[str] = frozenset()  # calendars already logged as missing this streak
-        self._fetch_errors: Mapping[str, str] = MappingProxyType({})  # by calendar, from the last fetch
-        self._was_down = False  # none of the listed calendars was known at HA's last report
         self._listeners: dict[int, Listener] = {}
         self._listener_ids = 0
-        self._wake = asyncio.Event()
+        self._stir = asyncio.Event()
 
     def entity(self, entity_id: str) -> EntityData | None:
-        """Today's events, None before the first fetch and while the list belongs to other calendars."""
-        snapshot = self._snapshot
-        if entity_id != AGENDA_TODAY or snapshot is None or snapshot.calendars != self._calendars():
+        """Today's events, None until one of the listed calendars has been fetched."""
+        if entity_id != AGENDA_TODAY:
             return None
-        events = self._current(snapshot)
+        goods = [(c.source, c.good) for c in self._listed() if c.good is not None]
+        if not goods:
+            return None
+        events = self._merged(goods)
         return EntityData(str(len(unended(events, self._clock.now()))),
                           MappingProxyType({"events": [to_attr(e) for e in events]}))
 
     def errors(self) -> Mapping[str, str]:
         """Why each listed calendar couldn't be loaded; empty when all are fine."""
-        failed = self._fetch_errors
-        return {c: "not found" if self._calendar_state(c) is None else failed[c]
-                for c in self._calendars() if self._calendar_state(c) is None or c in failed}
+        calendars = self._calendars
+        found: dict[str, str] = {}
+        for source in self._sources():
+            # A source may know it is broken without being fetched (HA no longer has the entity).
+            live = getattr(source, "problem", None)
+            record = calendars.get(source.id)
+            error = (live() if live else None) or (
+                record.error if record is not None and record.source is source else None)
+            if error is not None:
+                found[source.id] = error
+        return found
 
     def add_listener(self, listener: Listener) -> Callable[[], None]:
         """Call `listener` when `entity()` would answer differently. Returns a function that removes it."""
@@ -84,31 +105,33 @@ class AgendaPoller:
         return lambda: self._listeners.pop(key, None) and None
 
     def wake(self) -> None:
-        """Look again now: what is wanted, or which calendars, may have changed."""
-        self._wake.set()
+        """Fetch every calendar again now: what is wanted, or which calendars, may have changed."""
+        self._ask(lambda _: True)
+        self._stir.set()
 
     def ha_changed(self) -> None:
-        """HA reported a change somewhere: refetch if a listed calendar's state or attributes differ, or if HA is
-        back after being away and the last fetch failed."""
-        calendars = self._calendars()
-        down = bool(calendars) and all(self._calendar_state(c) is None for c in calendars)
-        reconnected, self._was_down = self._was_down and not down, down
-        if reconnected and self._fetch_errors:
-            self.wake()
-        elif self._snapshot is not None and self._signature() != self._seen:
-            self.wake()
+        """HA reported a change somewhere: refetch the calendars whose signature differs."""
+        self._ask(lambda c: c.source.signature() != c.seen)
+        self._stir.set()
 
     async def run(self) -> None:
-        while True:
-            # Cleared before the poll reads state, so a wake from here on (mid-fetch included) makes the next pause
-            # return at once; one from before it is covered by this poll.
-            self._wake.clear()
-            if self._wanted():
-                await self._poll()
-            else:
-                self._fetch_errors = MappingProxyType({})
-            self._announce()
-            await self._pause()
+        try:
+            while True:
+                # Cleared before anything is read, so a wake from here on makes the next pause return at once.
+                self._stir.clear()
+                self._sync()
+                if self._edge is not None and self._clock.now() >= self._edge:
+                    self._ask(lambda _: True)
+                if self._wanted():
+                    self._launch_due()
+                else:
+                    self._stand_down()
+                self._announce()
+                await self._pause()
+        finally:
+            for task in self._tasks:
+                task.cancel()
+            await asyncio.gather(*self._tasks, return_exceptions=True)
 
     def _local(self) -> tzinfo:
         return self._zone()
@@ -116,104 +139,121 @@ class AgendaPoller:
     def _today(self) -> date:
         return self._clock.now().astimezone(self._local()).date()
 
-    def _current(self, snapshot: _Snapshot) -> tuple[Event, ...]:
-        """The snapshot's events, or none once they are for another day or older than STALE_S."""
-        stale = self._clock.monotonic() - snapshot.at >= STALE_S
-        return () if stale or snapshot.day != self._today() else snapshot.events
+    def _listed(self) -> tuple[_Calendar, ...]:
+        """The records of the calendars listed now (a rebuilt source starts without one)."""
+        calendars = self._calendars
+        return tuple(c for source in self._sources()
+                     if (c := calendars.get(source.id)) is not None and c.source is source)
 
-    def _signature(self) -> tuple:
-        def known(entity_id: str) -> tuple:
-            data = self._calendar_state(entity_id)
-            if data is None:
-                return (entity_id, None)
-            return (entity_id, data.state, tuple(sorted((str(k), str(v)) for k, v in data.attributes.items())))
+    def _merged(self, goods: Sequence[tuple[CalendarSource, _Good]]) -> tuple[Event, ...]:
+        """Today's events from every list that is still for today and not yet stale."""
+        today, now = self._today(), self._clock.monotonic()
+        current = (good.events for source, good in goods if good.day == today and now - good.at < source.stale_s)
+        return merge(chain.from_iterable(current), self._local(), today)
 
-        return tuple(known(c) for c in self._calendars())
+    def _ask(self, which: Callable[[_Calendar], bool]) -> None:
+        self._calendars = MappingProxyType(
+            {key: replace(c, asked=True) if which(c) else c for key, c in self._calendars.items()})
+
+    def _record(self, source: CalendarSource, **changes: object) -> None:
+        """Change a calendar's record, unless the source has since been removed or rebuilt."""
+        record = self._calendars.get(source.id)
+        if record is not None and record.source is source:
+            self._calendars = MappingProxyType({**self._calendars, source.id: replace(record, **changes)})
+
+    def _sync(self) -> None:
+        """Make the records match the listed sources, dropping the fetches of those that are gone."""
+        old = self._calendars
+        new = {s.id: old[s.id] if s.id in old and old[s.id].source is s else _Calendar(s)
+               for s in self._sources()}
+        for key in old:
+            if key not in new or new[key].source is not old[key].source:
+                self._cancel(key)
+        self._calendars = MappingProxyType(new)
+
+    def _cancel(self, key: str) -> None:
+        task = self._running.pop(key, None)
+        if task is not None:
+            task.cancel()
+
+    def _stand_down(self) -> None:
+        """Nothing reads the agenda: stop fetching and forget the errors, keeping the last good lists."""
+        for key in tuple(self._running):
+            self._cancel(key)
+        self._calendars = MappingProxyType(
+            {key: replace(c, asked=True, error=None) for key, c in self._calendars.items()})
+
+    def _busy(self, key: str) -> bool:
+        task = self._running.get(key)
+        return task is not None and not task.done()
+
+    def _launch_due(self) -> None:
+        now = self._clock.monotonic()
+        for key, record in self._calendars.items():
+            if self._busy(key) or not (record.asked or now >= record.due):
+                continue
+            source = record.source
+            # Seen before the fetch, whatever its outcome: a refused fetch must not be retried by every later
+            # HA push of the same state (the next poll retries it).
+            self._record(source, asked=False, seen=source.signature())
+            task = asyncio.create_task(self._fetch(source))
+            self._running[key] = task
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            task.add_done_callback(lambda _: self._stir.set())  # publish this result without waiting for others
+
+    async def _fetch(self, source: CalendarSource) -> None:
+        # No timeout here: each source bounds its own I/O, and may rightly wait its turn on a shared worker.
+        zone, day = self._local(), self._today()
+        start, end = day_bounds(day, zone)
+        try:
+            events = await source.fetch(start, end, zone)
+        except CalendarFailed as failed:
+            self._failed(source, failed, day)
+        except Exception as exc:  # the message may hold a link or a credential: log the type only
+            self._failed(source, CalendarFailed("unreachable"), day, detail=f" ({type(exc).__name__})")
+        else:
+            self._succeeded(source, events, day)
+
+    def _succeeded(self, source: CalendarSource, events: tuple[Event, ...], day: date) -> None:
+        record = self._calendars.get(source.id)
+        if record is not None and record.failing:
+            _LOGGER.info("Calendar %s fetch recovered", source.id)
+        now = self._clock.monotonic()
+        self._record(source, good=_Good(events, day, now), due=now + source.poll_s, error=None, failing=False)
+
+    def _failed(self, source: CalendarSource, failed: CalendarFailed, day: date, detail: str = "") -> None:
+        record = self._calendars.get(source.id)
+        if record is None or record.source is not source:
+            return
+        if not record.failing:
+            _LOGGER.warning("Calendar %s fetch failed: %s%s", source.id, failed.reason, detail)
+        now = self._clock.monotonic()
+        good = _Good((), day, now) if failed.drop else record.good
+        self._record(source, good=good, due=now + source.poll_s, error=failed.reason, failing=True)
 
     async def _pause(self) -> None:
-        """Wait for the poll interval, the next event end or local midnight, or a wake: whichever is first."""
-        woken = asyncio.create_task(self._wake.wait())
+        """Wait for the next poll, event end, midnight or staleness, or a stir: whichever is first."""
+        stirred = asyncio.create_task(self._stir.wait())
         timer = asyncio.create_task(self._clock.sleep(self._sleep_s()))
         try:
-            await asyncio.wait({woken, timer}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({stirred, timer}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for task in (woken, timer):
+            for task in (stirred, timer):
                 task.cancel()
-            await asyncio.gather(woken, timer, return_exceptions=True)
+            await asyncio.gather(stirred, timer, return_exceptions=True)
 
     def _sleep_s(self) -> float:
-        now = self._clock.now()
+        """Seconds until something can next change; also notes the next refetch-everything edge."""
+        now, mono = self._clock.now(), self._clock.monotonic()
+        goods = [(c.source, c.good) for c in self._calendars.values() if c.good is not None]
         _, midnight = day_bounds(self._today(), self._local())
-        snapshot = self._snapshot
-        ends = () if snapshot is None else (next_end(self._current(snapshot), now),)
-        edges = (e for e in (midnight, *ends) if e is not None)
-        until = [(e - now).total_seconds() for e in edges]
-        if snapshot is not None:  # the last good list turning stale changes what is announced, so wake for it too
-            stale_in = snapshot.at + STALE_S - self._clock.monotonic()
-            if stale_in > 0:  # once stale it is no longer an edge
-                until.append(stale_in)
-        return max(0.0, min(POLL_S, *until))
-
-    async def _poll(self) -> None:
-        calendars = self._calendars()
-        known = tuple(c for c in calendars if self._calendar_state(c) is not None)
-        self._log_missing(calendars, known)
-        if not known:  # HA hasn't told us about any of them (yet): like a failed fetch, keep what we have
-            return
-        day = self._today()
-        start, end = day_bounds(day, self._local())
-        # Seen before the fetch, whatever its outcome: a refused fetch must not be retried by every later HA push of the
-        # same state (the next poll retries it).
-        self._seen = self._signature()
-        response, refused = await self._fetch_each(known, start, end)
-        if refused:
-            if not self._failing:
-                _LOGGER.warning("Calendar fetch failed: %s", "; ".join(sorted(set(refused.values()))))
-            self._failing = True
-        if len(refused) == len(known):  # nothing answered: keep the last good list
-            self._fetch_errors = MappingProxyType(refused)
-            return
-        if not refused:
-            if self._failing:
-                _LOGGER.info("Calendar fetch recovered")
-            self._failing = False
-        self._fetch_errors = MappingProxyType({**self._unanswered(known, response), **refused})
-        self._snapshot = _Snapshot(parse(response, self._local(), day), day, calendars, self._clock.monotonic())
-
-    async def _fetch_each(self, known: tuple[str, ...], start: datetime,
-                          end: datetime) -> tuple[object, dict[str, str]]:
-        """One call for all of them; if HA refuses it, one each, so only the calendar at fault is blamed.
-        Returns the response and why each refused calendar failed."""
-        try:
-            return await self._fetch(known, start, end), {}
-        except HaUnavailable as exc:
-            if len(known) == 1:
-                return {}, {known[0]: str(exc)}
-        replies = await asyncio.gather(*(self._fetch((c,), start, end) for c in known), return_exceptions=True)
-        merged: dict = {}
-        refused: dict[str, str] = {}
-        for calendar, reply in zip(known, replies):
-            if isinstance(reply, HaUnavailable):
-                refused[calendar] = str(reply)
-            elif isinstance(reply, BaseException):
-                raise reply
-            elif isinstance(reply, Mapping):
-                merged.update(reply)
-        return merged, refused
-
-    def _unanswered(self, known: tuple[str, ...], response: object) -> dict[str, str]:
-        """The calendars a successful call still said nothing useful about."""
-        answered = response if isinstance(response, Mapping) else {}
-        unavailable = {c for c in known
-                       if (data := self._calendar_state(c)) is not None and data.state == "unavailable"}
-        return {c: "unavailable" if c in unavailable else "no events returned"
-                for c in known if c in unavailable or c not in answered}
-
-    def _log_missing(self, calendars: tuple[str, ...], known: tuple[str, ...]) -> None:
-        missing = frozenset(calendars) - frozenset(known)
-        for entity_id in sorted(missing - self._missing):
-            _LOGGER.warning("Calendar %s is not in Home Assistant; skipping it", entity_id)
-        self._missing = missing
+        end = next_end(self._merged(goods), now)
+        self._edge = midnight if end is None else min(midnight, end)
+        polls = (c.due - mono for key, c in self._calendars.items() if not self._busy(key))
+        stale = (good.at + source.stale_s - mono for source, good in goods)  # going stale changes what is announced
+        until = (s for s in chain(polls, stale) if s > 0)
+        return max(0.0, min(POLL_S, (self._edge - now).total_seconds(), *until))
 
     def _announce(self) -> None:
         """Tell the listeners when what `entity()` would answer has changed since they last heard."""

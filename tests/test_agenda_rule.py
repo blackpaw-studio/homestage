@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from director.activities.model import AGENDA_TODAY
 from director.agenda.config import IcsLink
+from director.agenda.ha_source import HaCalendar
 from director.agenda.poller import AgendaPoller
 from director.agenda.view import WithVirtualStates
 from director.agenda.wanted import wants_agenda
@@ -42,7 +43,8 @@ class Rig:
         self.script = Script(response(*events))
         self.h = Harness(tmp_path, start=start, value=settings(AGENDA_RULE),
                          ha_view=lambda ha: WithVirtualStates(ha, {AGENDA_TODAY: self}))
-        self.poller = AgendaPoller(self.script, self.h.clock, NY, lambda: (CAL,), lambda: True, self.h.ha.entity)
+        calendar = HaCalendar(CAL, self.script, self.h.ha.entity)
+        self.poller = AgendaPoller(lambda: (calendar,), self.h.clock, NY, lambda: True)
         self.h.ha.entities[CAL] = EntityData("off", {})
         self.poller.add_listener(self.h.runner.agenda_changed)
         self.task: asyncio.Task | None = None
