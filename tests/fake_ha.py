@@ -19,6 +19,7 @@ class FakeHa:
 
     def __init__(self, states: list[dict[str, Any]] | None = None, token: str = TOKEN) -> None:
         self.token = token
+        self.ha_version = "2026.12.0"  # sent in both auth messages
         self.states = list(states or [])
         self.received: list[dict[str, Any]] = []
         self.connections = 0
@@ -85,14 +86,14 @@ class FakeHa:
         self.connections += 1
         self._sockets.append(ws)
         try:
-            await ws.send_json({"type": "auth_required", "ha_version": "2026.12.0"})
+            await ws.send_json({"type": "auth_required", "ha_version": self.ha_version})
             auth = await ws.receive_json()
             self.received.append(auth)
             if self.reject_auth or auth.get("access_token") != self.token:
                 await ws.send_json({"type": "auth_invalid", "message": "Invalid access token or password"})
                 await ws.close()
                 return ws
-            await ws.send_json({"type": "auth_ok", "ha_version": "2026.12.0"})
+            await ws.send_json({"type": "auth_ok", "ha_version": self.ha_version})
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     break
