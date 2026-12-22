@@ -6,7 +6,6 @@ to the hosts the server's credentials may reach.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import re
 from collections.abc import Awaitable, Callable, Collection, Hashable
@@ -31,7 +30,8 @@ _MAX_HOME_SETS = 4
 _FALLBACK_PATHS = {"caldav.fastmail.com": "/dav/"}  # where to look if neither usual address answers
 _COLOR = re.compile(r"(#[0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?")  # Apple appends an alpha byte
 
-Offload = Callable[..., Awaitable[tuple[Event, ...]]]  # (function, *args), run off the event loop
+# Runs ``events_in_report`` off the event loop: (body, start, end, tz), the shape of a capped expansion worker.
+Offload = Callable[[bytes, datetime, datetime, tzinfo], Awaitable[tuple[Event, ...]]]
 
 
 @dataclass(frozen=True)
@@ -183,13 +183,13 @@ def _resource_events(data: str, start: datetime, end: datetime, tz: tzinfo) -> t
 
 
 class CalDavCalendar:
-    """One calendar of a CalDAV account."""
+    """One calendar of a CalDAV account. ``offload`` is required, so none runs without a cap by default."""
 
     poll_s = POLL_S
     stale_s = STALE_S
 
     def __init__(self, http: UserHttp, *, id: str, server: str, username: str, password: str, url: str,
-                 offload: Offload = asyncio.to_thread) -> None:
+                 offload: Offload) -> None:
         self.id = id
         self._account = _account(http, server, username, password)
         self._url = url
@@ -197,7 +197,7 @@ class CalDavCalendar:
 
     async def fetch(self, start: datetime, end: datetime, tz: tzinfo) -> tuple[Event, ...]:
         reply = await self._account.send("REPORT", self._url, "1", calendar_query(start - _SLACK, end + _SLACK))
-        return await self._offload(events_in_report, reply.body, start, end, tz)
+        return await self._offload(reply.body, start, end, tz)
 
     def signature(self) -> Hashable:
         return self.id  # nothing outside a settings change, which builds a new source, calls for a refetch

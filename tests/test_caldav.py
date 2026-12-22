@@ -1,12 +1,13 @@
 """CalDAV discovery and today's events, against a scripted server behind the real ``UserHttp``."""
 
+import pickle
 import traceback
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from director.agenda.caldav import CalDavCalendar, FoundCalendar, discover
+from director.agenda.caldav import CalDavCalendar, FoundCalendar, discover, events_in_report
 from director.agenda.source import NATIVE_REASONS, CalendarFailed
 from director.user_http import UserHttp
 from tests.fake_caldav import (PASSWORD, USERNAME, FakeCalDav, collection, home_set, ics, multistatus, principal,
@@ -58,8 +59,15 @@ async def connect():
         await http.close()
 
 
-def calendar_on(http, *, server=DAV, url=CALENDAR, password=PASSWORD):
-    return CalDavCalendar(http, id="acct/abc", server=server, username=USERNAME, password=password, url=url)
+async def in_process(body, start, end, tz):
+    """Stands in for the worker process: the job and what goes into it have to survive pickling."""
+    job, args = pickle.loads(pickle.dumps((events_in_report, (body, start, end, tz))))
+    return job(*args)
+
+
+def calendar_on(http, *, server=DAV, url=CALENDAR, password=PASSWORD, offload=in_process):
+    return CalDavCalendar(http, id="acct/abc", server=server, username=USERNAME, password=password, url=url,
+                          offload=offload)
 
 
 async def refusal(awaitable) -> str:
@@ -192,6 +200,18 @@ async def test_todays_events_come_from_a_time_range_report(connect):
     assert (method, url, headers["Depth"]) == ("REPORT", CALENDAR, "1")
     # A day of slack on each side, in UTC: 2026-12-20 and 2026-12-23 at New York midnight.
     assert b'<c:time-range start="20261220T050000Z" end="20261223T050000Z"/>' in body
+
+
+async def test_the_report_is_read_by_the_offload_it_was_given(connect):
+    http, _ = connect(report(resource("/cal/home/a.ics", timed("a", "Lunch"))))
+    given = []
+
+    async def offload(body, start, end, tz):
+        given.append((b"SUMMARY:Lunch" in body, start, end, tz))
+        return ()
+
+    assert await events_of(http, offload=offload) == ()
+    assert given == [(True, START, END, TZ)]
 
 
 async def test_one_unreadable_resource_does_not_drop_the_others(connect):
