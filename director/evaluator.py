@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Literal
 
+from director.activities.model import AGENDA_TODAY
 from director.ha import EntityData, HistoryRecord
 from director.now_playing_state import NpState
 from director.rules import (
@@ -349,7 +350,8 @@ def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
                  sports: Callable[[SportsTrigger], bool] = lambda _trigger: False) -> Matches:
     """Whether each held trigger matches, from one snapshot of HA, of the Apple TVs and (through `weather` and
     `sports`) of the built-in weather and score sources. A disconnected HA client or a non-numeric state for a numeric
-    match counts as not matching; a weather or sports trigger does not depend on HA at all."""
+    match counts as not matching; a weather or sports trigger does not depend on HA at all, and nor does an HA trigger
+    on the director's own `agenda.today`."""
     def matches(trigger: HeldTrigger) -> bool:
         if isinstance(trigger, NowPlayingTrigger):
             return now_playing_matches(trigger, now_playing.get(trigger.key))
@@ -357,7 +359,8 @@ def held_matches(ha_states: Mapping[str, str], ha_connected: bool,
             return weather(trigger)
         if isinstance(trigger, SportsTrigger):
             return sports(trigger)
-        return ha_connected and trigger.match.matches(ha_states.get(trigger.entity_id))
+        known = ha_connected or trigger.entity_id == AGENDA_TODAY
+        return known and trigger.match.matches(ha_states.get(trigger.entity_id))
 
     return matches
 
