@@ -8,10 +8,6 @@ sidebar:
 `director setup` installs HomeStage one step at a time. It is made for a coding agent following the
 [install runbook](https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md), and works by hand too.
 
-:::note
-`setup` ships from the next release, **0.3**. The 0.2 images don't have it.
-:::
-
 ## Running it
 
 From source, in the checkout:

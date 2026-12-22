@@ -60,7 +60,7 @@ Details, and the optional extras, are in [Requirements](https://blackpaw-studio.
 
 ## Quick start
 
-Or let a coding agent install it (from the next release, 0.3). Paste:
+Or let a coding agent install it. Paste:
 `Install HomeStage for me by following https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md`
 
 ```sh

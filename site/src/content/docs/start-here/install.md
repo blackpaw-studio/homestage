@@ -17,10 +17,6 @@ It asks you a few questions, runs the steps with [`director setup`](/homestage/r
 and has you add the Home Assistant token yourself so it never sees it. It covers Linux with Docker
 Engine, and macOS from source.
 
-:::note
-This needs `setup`, which ships from the next release, **0.3**.
-:::
-
 ## Install by hand
 
 ```sh
