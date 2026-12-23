@@ -257,6 +257,14 @@ describe('Play now while the receiver is not set up', () => {
 });
 
 describe('other states', () => {
+  it('names a show that stayed paused in the last-show line', () => {
+    const v = derive({
+      state: 'retrying', current: GOLDEN_NOW, retry_attempt: 1, retry_at: at('20:52'),
+      last_show: { ended_at: at('20:47'), reason: 'stuck_paused', rule_id: 'golden-hour', source_id: 'camera' },
+    }, at('20:50'));
+    expect(v.details.last).toMatchObject({ what: 'Stayed paused', code: 'stuck_paused' });
+  });
+
   it('retrying names the retry and what happens after the last one', () => {
     const v = derive({
       state: 'retrying', current: GOLDEN_NOW, retry_attempt: 2, retry_at: at('20:52'),

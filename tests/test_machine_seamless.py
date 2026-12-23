@@ -219,3 +219,10 @@ def test_a_switch_ends_the_outgoing_show_as_window_closed():
 
 def test_held_ends_no_show():
     assert show_end_reason(Held(), DesiredChanged(None)) is None
+
+
+def test_a_stuck_pause_during_a_switch_restarts_the_session_even_with_no_retry_budget():
+    ctx = Context(now=NOW, retry=RetryConfig(count=0, delays_s=(15,)))
+    assert run(Starting(D, 0, True), SessionEnded(EndReason.STUCK_PAUSED), ctx) == (
+        Retrying(D, 1, DUE), (StopSession(), ScheduleRetry(15)))
+

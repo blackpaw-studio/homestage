@@ -22,11 +22,14 @@ class EndReason(str, Enum):
     # Not classified from receiver signals: the director ended the show itself.
     WINDOW_CLOSED = "window_closed"
     STOPPED = "stopped"
+    # Not classified either: the sender ends a session whose pause did not recover.
+    STUCK_PAUSED = "stuck_paused"
 
 
 OUR_BUNDLE_ID = "studio.blackpaw.leo"
 # Clients the receiver reports when nothing else is playing (seen in mr-dryrun.log).
-IDLE_BUNDLE_IDS = frozenset({"com.apple.TVAirPlay", "com.apple.airplayd"})
+AIRPLAY_BUNDLE_ID = "com.apple.TVAirPlay"  # the client real sessions report as playing
+IDLE_BUNDLE_IDS = frozenset({AIRPLAY_BUNDLE_ID, "com.apple.airplayd"})
 # A foreign client seen this long before a socket loss/stop still means takeover.
 TAKEOVER_GRACE_S = 3.0
 # A source failure this close to a receiver-side close means the failure was ours.
@@ -159,6 +162,31 @@ def classify(signals: Sequence[Signal]) -> EndReason:
     if isinstance(trigger, SourceFailed):
         return EndReason.CONNECTION_LOST
     return EndReason.ERROR
+
+
+def _playing_client(signals: Sequence[Signal]) -> str:
+    """The client that last reported our session Playing; the AirPlay client if it gave no name."""
+    named = next((s.bundle_id for s in reversed(signals) if is_play_confirmation(s)), None)
+    return named or AIRPLAY_BUNDLE_ID
+
+
+def is_pause_report(signal: Signal, signals: Sequence[Signal]) -> bool:
+    """The client that was playing reports Paused. Another client's pause, even an idle one of
+    ours, says nothing about our session."""
+    return (
+        isinstance(signal, MrNowPlaying)
+        and signal.state == "Paused"
+        and signal.bundle_id == _playing_client(signals)
+    )
+
+
+def paused_at_last_report(signals: Sequence[Signal]) -> bool:
+    """Has the playing client reported Paused since the last Playing?"""
+    client = _playing_client(signals)
+    stated = (s for s in reversed(signals) if is_play_confirmation(s)
+              or (isinstance(s, MrNowPlaying) and s.state is not None and s.bundle_id == client))
+    last = next(stated, None)
+    return last is not None and is_pause_report(last, signals)
 
 
 def is_play_confirmation(signal: Signal) -> bool:

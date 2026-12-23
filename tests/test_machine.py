@@ -304,3 +304,19 @@ def test_a_rotating_show_stopped_or_taken_over_dismisses_the_whole_rotation(stat
 def test_exhausted_retries_dismiss_only_the_rotating_rule():
     _, actions = run(Starting(ROTATING, 3), StartFailed(StartFailure.UNREACHABLE))
     assert Suppress(ROTATING) in actions and Suppress(ROTATING, whole_rotation=True) not in actions
+
+
+def test_a_stuck_pause_gets_one_restart_even_with_no_retry_budget():
+    ctx = Context(now=NOW, retry=RetryConfig(count=0, delays_s=(15,)))
+    ended = SessionEnded(EndReason.STUCK_PAUSED)
+    assert run(Playing(D, 0), ended, ctx) == (
+        Retrying(D, 1, NOW + timedelta(seconds=15)), (StopSession(), ScheduleRetry(15)))
+    assert run(Playing(D, 1), ended, ctx) == (Idle(), (StopSession(), Suppress(D)))
+
+
+def test_stuck_pauses_back_off_like_drops_and_share_their_budget():
+    ended = SessionEnded(EndReason.STUCK_PAUSED)
+    assert run(Playing(D, 1), ended) == (
+        Retrying(D, 2, NOW + timedelta(seconds=60)), (StopSession(), ScheduleRetry(60)))
+    assert run(Playing(D, 3), ended) == (Idle(), (StopSession(), Suppress(D)))
+
