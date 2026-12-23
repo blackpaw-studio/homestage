@@ -78,7 +78,7 @@ def filmstrip(rows: list[Image.Image]) -> Image.Image:
 
 async def film(scenario, out: Path, paint_cost: float, fps: int) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    moves = scenario.moves
+    moves = tuple(sorted(scenario.moves + scenario.swaps))  # one beat each
     step = max(1, round(FILMSTRIP_SECONDS * fps))  # frames between the strip's rows
     wanted = {round(m * fps) + k * step for m in moves for k in range(FILMSTRIP_ROWS)}
     bands: dict[int, Image.Image] = {}
@@ -103,7 +103,7 @@ async def film(scenario, out: Path, paint_cost: float, fps: int) -> None:
             proc.wait()
     slow(out / "reel.mp4", out / "reel-slow.mp4", fps)
     for n, move in enumerate(moves):
-        name = BEATS[n] if len(BEATS) == len(moves) else f"move{n}"
+        name = BEATS[n] if scenario.name == "reel" else "swap" if move in scenario.swaps else "move"
         first = round(move * fps)
         rows = [bands[i] for k in range(FILMSTRIP_ROWS) if (i := first + k * step) in bands]
         filmstrip(rows).save(out / f"beat-{n + 1}-{name}.png")
