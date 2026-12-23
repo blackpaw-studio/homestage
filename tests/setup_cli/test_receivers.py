@@ -34,8 +34,9 @@ class FakeReceivers:
 
 @pytest.fixture
 def scan(setup_cli, make_deps):
-    async def run(receivers: FakeReceivers, *extra: str):
-        return await setup_cli("receivers", "scan", "--json", *extra, deps=make_deps(receivers=receivers))
+    async def run(receivers: FakeReceivers, *extra: str, **boundaries):
+        deps = make_deps(receivers=receivers, **{"multicast_probe": lambda: None, **boundaries})
+        return await setup_cli("receivers", "scan", "--json", *extra, deps=deps)
 
     return run
 
@@ -87,3 +88,24 @@ async def test_a_network_error_is_unreachable_not_a_bug(scan):
     run = await scan(FakeReceivers(error=OSError(65, "No route to host")))
 
     assert run.code == 3 and run.json["error"]["code"] == "scan_failed"
+
+
+def _blocked() -> None:
+    raise OSError(65, "No route to host")
+
+
+@pytest.mark.parametrize("platform, hint", [("darwin", "Privacy & Security > Local Network"),
+                                            ("linux", "firewall")])
+async def test_a_blocked_multicast_send_is_not_blamed_on_the_receiver(scan, platform, hint):
+    run = await scan(FakeReceivers(), multicast_probe=_blocked, platform=platform)
+
+    assert run.code == 3 and run.json["error"]["code"] == "multicast_blocked"
+    assert "could not send" in run.json["error"]["message"]
+    assert hint in run.json["error"]["fix"] and "receivers scan --ip <address>" in run.json["error"]["fix"]
+
+
+@pytest.mark.parametrize("found, extra", [([TV], ()), ([], ("--ip", "192.168.1.30"))])
+async def test_no_probe_after_a_find_or_an_ip_scan(scan, make_deps, found, extra):
+    run = await scan(FakeReceivers(found), *extra, multicast_probe=make_deps().multicast_probe)
+
+    assert run.json["error"] is None or run.json["error"]["code"] == "no_receivers"

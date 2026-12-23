@@ -43,6 +43,19 @@ def _none_found(ip: str | None) -> Result:
     return Result.failure(EXIT_UNREACHABLE, "no_receivers", message, fix, data={"receivers": []})
 
 
+def _multicast_blocked(deps: Deps) -> Result | None:
+    try:
+        deps.multicast_probe()
+    except OSError as exc:
+        where = ("allow this terminal app under System Settings > Privacy & Security > Local Network"
+                 if deps.platform == "darwin" else "check this computer's firewall and network connection")
+        return Result.failure(EXIT_UNREACHABLE, "multicast_blocked",
+                              f"this computer could not send the discovery request ({type(exc).__name__})",
+                              f"{where}, then run {_STEP} again; or run `receivers scan --ip <address>` with the "
+                              "HomeView's address", data={"receivers": []})
+    return None
+
+
 async def run(args: argparse.Namespace, deps: Deps) -> Result:
     if args.ip is not None:
         try:
@@ -52,6 +65,7 @@ async def run(args: argparse.Namespace, deps: Deps) -> Result:
                             "use the HomeView's LAN address, e.g. 192.168.1.50") from None
     found = await _find(deps, args.ip)
     if not found:
-        return _none_found(args.ip)
+        blocked = _multicast_blocked(deps) if args.ip is None else None
+        return blocked or _none_found(args.ip)
     ordered = sorted(found, key=lambda f: (not f.homeview, f.name.lower(), f.ip))
     return Result.success({"receivers": [found_json(f) for f in ordered]})

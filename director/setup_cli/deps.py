@@ -21,6 +21,7 @@ from director.clock import Clock, SystemClock
 from director.ha_connect import WsConnector
 from director.interfaces import Address, host_addresses
 from director.receiver_pyatv import Found, PyatvReceivers
+from director.setup_cli.multicast import send_mdns_query
 
 HTTP_TIMEOUT_S = 30.0
 PROCESS_TIMEOUT_S = 30.0
@@ -60,6 +61,7 @@ class Deps:
     host_addresses: Callable[[], Sequence[Address]]
     receivers: Receivers
     run_process: RunProcess
+    multicast_probe: Callable[[], None]  # raises OSError when an mDNS query cannot be sent
     platform: str  # sys.platform: "linux", "darwin", ...
     repo_root: Path  # the directory holding the `director` package: the checkout, or /app in the image
 
@@ -106,5 +108,5 @@ def default_deps(environ: Mapping[str, str]) -> Deps:
     http = LazySession()
     return Deps(environ=dict(environ), clock=SystemClock(), http=http, ws_connect=WsConnector(),
                 host_addresses=host_addresses, receivers=PyatvReceivers(info=AirPlayInfo(http).fetch),
-                run_process=run_process, platform=sys.platform,
+                run_process=run_process, multicast_probe=send_mdns_query, platform=sys.platform,
                 repo_root=Path(director.__file__).resolve().parents[1])

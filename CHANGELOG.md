@@ -6,6 +6,12 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `director setup receivers scan` now reports `multicast_blocked` when this computer can't send the
+  discovery request (for example, macOS without Local Network permission), instead of saying no
+  receiver answered.
+
 ## [0.3.0-rc.1] - 2026-12-22
 
 ### Added

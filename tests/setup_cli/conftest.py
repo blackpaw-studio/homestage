@@ -63,6 +63,7 @@ def make_deps(tmp_path):
             "host_addresses": Untouched("host_addresses"),
             "receivers": Untouched("receivers"),
             "run_process": Untouched("run_process"),
+            "multicast_probe": Untouched("multicast_probe"),
             "platform": "linux",
             "repo_root": Path(tmp_path),
         }
