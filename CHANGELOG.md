@@ -6,13 +6,7 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- `director setup receivers scan` now reports `multicast_blocked` when this computer can't send the
-  discovery request (for example, macOS without Local Network permission), instead of saying no
-  receiver answered.
-
-## [0.3.0-rc.1] - 2026-12-22
+## [0.3.0] - 2026-12-22
 
 ### Added
 
@@ -34,6 +28,13 @@ All notable changes to HomeStage are listed here. The format follows
 
 - Once a link or CalDAV account is saved, 0.2 can't read the settings file: it runs on the config
   file's values and refuses to save. Before downgrading, remove those calendars and save.
+
+### Not yet tested on real accounts or hardware
+
+- CalDAV calendars have been tested against simulated servers only, not live iCloud or Fastmail
+  accounts. Please report any problems.
+- Pairing with `director setup` has been tried on a real HomeView from Linux with Docker, but not from
+  macOS.
 
 ## [0.2.0] - 2026-12-21
 
@@ -190,7 +191,7 @@ First public alpha.
 - The pyatv patch is applied to the installed package, so installs from source go through
   `./setup.sh`.
 
-[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.3.0-rc.1...HEAD
-[0.3.0-rc.1]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...v0.3.0-rc.1
+[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...v0.2.0
 [0.1.0]: https://github.com/blackpaw-studio/homestage/releases/tag/v0.1.0-alpha
