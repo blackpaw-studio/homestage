@@ -1,5 +1,5 @@
 """NWS alerts as the alert template sees them: parsing the entity's `alerts` attribute, the severity floor, and
-which alert is on top. Pure; the probe and the renderer share it so they never disagree about what qualifies."""
+the order they are shown in. Pure; the probe and the renderer share it so they never disagree about what qualifies."""
 
 from __future__ import annotations
 
@@ -81,7 +81,26 @@ def has_qualifying(attributes: Mapping[str, Any], floor: str, now: datetime) -> 
     return None if alerts is None else bool(qualifying(alerts, floor, now))
 
 
+def identity(alert: Alert) -> str:
+    """What makes two alerts the same one: event, severity, onset and end. Not the id, which NWS changes each time
+    it reissues an alert."""
+    times = (None if t is None else t.timestamp() for t in (alert.onset, alert.ends))
+    return repr((alert.event, alert.severity, *times))
+
+
+def _rank(alert: Alert) -> tuple[int, float, str]:
+    return SEVERITY_ORDER.index(alert.severity), -(alert.onset or _EPOCH).timestamp(), alert.id or ""
+
+
+def ordered(alerts: Sequence[Alert]) -> tuple[Alert, ...]:
+    """The alerts as they take turns: most severe first, then latest onset (none loses), then id; one of each
+    identity."""
+    firsts: dict[str, Alert] = {}
+    for alert in sorted(alerts, key=_rank):
+        firsts.setdefault(identity(alert), alert)
+    return tuple(firsts.values())
+
+
 def top(alerts: Sequence[Alert]) -> Alert | None:
-    """The most severe alert; the latest onset breaks a tie, and an alert with no onset loses it."""
-    return min(alerts, key=lambda a: (SEVERITY_ORDER.index(a.severity), -(a.onset or _EPOCH).timestamp()),
-               default=None)
+    """The first of `ordered`."""
+    return next(iter(ordered(alerts)), None)
