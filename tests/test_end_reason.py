@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from director.end_reason import (
+    OUR_BUNDLE_ID,
     TAKEOVER_GRACE_S,
     EndReason,
     SOURCE_GRACE_S,
@@ -18,6 +19,7 @@ from director.end_reason import (
     Unknown,
     classify,
     is_busy,
+    is_pause_report,
     is_terminal,
     parse_event_body,
 )
@@ -215,3 +217,25 @@ def test_a_receiver_close_just_after_a_non_terminal_source_failure_is_still_ours
 def test_a_receiver_close_long_after_a_non_terminal_source_failure_is_receiver_stopped():
     signals = [SourceFailed("ffmpeg exited 1", at=0.0, terminal=False), TransportLost("event", at=10.0)]
     assert classify(signals) == EndReason.RECEIVER_STOPPED
+
+
+# ---- pause reports ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bundle", ["com.apple.TVAirPlay", "com.apple.airplayd", OUR_BUNDLE_ID])
+def test_paused_from_our_player_or_an_idle_client_is_a_pause_report(bundle):
+    assert is_pause_report(MrNowPlaying(bundle, "Paused"))
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        MrNowPlaying("com.apple.Music", "Paused"),  # another app's own pause
+        MrNowPlaying(None, "Paused"),  # unattributed: not evidence
+        MrNowPlaying("com.apple.TVAirPlay", None),
+        MrNowPlaying("com.apple.TVAirPlay", "Playing"),
+        ReceiverState(rate=None, state="paused"),
+    ],
+)
+def test_anything_else_is_not_a_pause_report(signal):
+    assert not is_pause_report(signal)

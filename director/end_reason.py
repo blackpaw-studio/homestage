@@ -22,6 +22,8 @@ class EndReason(str, Enum):
     # Not classified from receiver signals: the director ended the show itself.
     WINDOW_CLOSED = "window_closed"
     STOPPED = "stopped"
+    # Not classified either: the sender ends a session whose pause did not recover.
+    STUCK_PAUSED = "stuck_paused"
 
 
 OUR_BUNDLE_ID = "studio.blackpaw.leo"
@@ -159,6 +161,17 @@ def classify(signals: Sequence[Signal]) -> EndReason:
     if isinstance(trigger, SourceFailed):
         return EndReason.CONNECTION_LOST
     return EndReason.ERROR
+
+
+def is_pause_report(signal: Signal) -> bool:
+    """The receiver reports our session's player as Paused. An unattributed or foreign
+    client's pause says nothing about our session."""
+    return (
+        isinstance(signal, MrNowPlaying)
+        and signal.bundle_id is not None
+        and signal.state == "Paused"
+        and not _is_foreign_client(signal)
+    )
 
 
 def is_play_confirmation(signal: Signal) -> bool:
