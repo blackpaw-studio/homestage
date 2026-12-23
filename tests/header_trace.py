@@ -10,6 +10,9 @@ The invariants hold for every scenario: the clock's and each island's x move at 
 frames, neither island blinks out and back, every transition shows at least MIN_FRAMES distinct frames, an island
 appears only as a faded circle and leaves only faded, the capsules stay inside the frame and never narrower than
 their circle, and the two islands of a pair never overlap while it moves.
+
+Where weather alerts take turns (`swaps`), the capsules additionally hold still from one to the next (a swap is not a
+move, so `jumps` sees any edge that shifts), the text never jumps, and an alert is always to be seen.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
+from director.activities.alert_rotation import AlertRotation
 from director.activities.board import ActivityBoard
 from director.activities.model import Activity
 from director.activities.rotation import CompactRotation
@@ -36,8 +40,9 @@ from director.card.header_feed import HeaderFeed
 from director.card.np_feed import NowPlayingFeed, NpFeedDeps
 from director.card.render import RenderResult
 from director.card.header import renderer as header_renderer
-from director.card.header.motion import FADE_S, SETTLE_S, MotionTracker, clock_left, spring_s
+from director.card.header.motion import FADE_S, SETTLE_S, MotionTracker, clock_left, fade_progress, spring_s
 from director.card.header.renderer import HeaderedRenderer
+from director.card.header.shapes import T
 from director.card.header.source import ActivityHeader
 from director.card.header.tokens import FRAME, ISLAND_H, PAIR_GAP
 from director.card.panel_render import OVERLAY_SIZE
@@ -146,6 +151,7 @@ class Tick:
     paired: bool = False  # painted on the way from one pair to another, when the gap between them must hold
     capsule: float | None = None  # the island's opacity as a whole (fill, key line and content)
     ccapsule: float | None = None  # the compact's
+    layers: tuple[tuple[str, float, float], ...] = ()  # the island's (first word of its title, dy, alpha)
 
 
 @dataclass
@@ -164,6 +170,7 @@ class Trace:
     final_frame: int = 0  # digest of the frame the feed was serving when the scenario ended
     idle_paints: int = 0  # paints made in the last IDLE_S of the scenario, long after the last move settled
     moves: tuple[float, ...] = ()  # when something that should start a transition happened
+    swaps: tuple[float, ...] = ()  # when the next alert should slide in, in a capsule that holds still
     paint_cost_s: float = 0.0  # the longest a paint took: it delays the next frame by that much
 
 
@@ -176,6 +183,7 @@ class Scenario:
     end: float
     moves: tuple[float, ...]  # the times a transition begins, which the invariants then expect
     data: tuple[tuple[str, Callable[[datetime], EntityData]], ...] = ()  # entities HA holds, built from the start time
+    swaps: tuple[float, ...] = ()  # the times one alert gives way to the next
 
 
 def open_(entity: str) -> Callable[[FakeHa], None]:
@@ -204,6 +212,16 @@ def close(entity: str) -> Callable[[FakeHa], None]:
     return lambda ha: ha.change(entity, ent("closed"))
 
 
+def _layers(island) -> tuple[tuple[str, float, float], ...]:
+    """What is in the island's capsule: an alert is named by its title's first word, which neither its place ("2/3")
+    nor an ellipsis changes."""
+    if island is None:
+        return ()
+    titles = (next((p.s for p in lay.content.prims if isinstance(p, T)), "") for lay in island.layers)
+    return tuple((title.split(" ")[0], getattr(lay, "dy", 0.0), lay.alpha)
+                 for title, lay in zip(titles, island.layers))
+
+
 def _tick(t: float, frame: bytes, pose, target=None, paired: bool = False) -> Tick:
     """`target` is the rest pose the painter was heading for; with it, `at_rest` means the pose IS that target,
     geometry and clock position included, not merely an opaque island."""
@@ -215,7 +233,8 @@ def _tick(t: float, frame: bytes, pose, target=None, paired: bool = False) -> Ti
                 resting if target is None else pose is target or pose == target,
                 None if compact is None else compact.geometry.x0, None if compact is None else compact.geometry.x1,
                 None if compact is None else compact.alpha, compact is not None, paired,
-                None if island is None else island.capsule, None if compact is None else compact.capsule)
+                None if island is None else island.capsule, None if compact is None else compact.capsule,
+                _layers(island))
 
 
 def _gapped(pose) -> bool:
@@ -238,9 +257,10 @@ async def play(scenario: Scenario, feed_kind: str = "card", paint_cost: tuple[fl
                "binary_sensor.shed": ent("closed"), **{entity: make(scenario.start) for entity, make in scenario.data}}
     ha.order = list(scenario.activities)  # what a script reorders
     board = ha.board = ActivityBoard(lambda: tuple(ha.order), ha)
-    header = ActivityHeader(TZ, board, rotation=CompactRotation(clock.monotonic, lambda: ROTATE_S))
+    header = ActivityHeader(TZ, board, rotation=CompactRotation(clock.monotonic, lambda: ROTATE_S),
+                            alerts=AlertRotation(clock.monotonic, lambda: ROTATE_S))
     real_paint, real_pose = header_renderer.paint_header, MotionTracker.pose
-    trace = Trace(moves=scenario.moves, paint_cost_s=max(paint_cost, default=0.0))
+    trace = Trace(moves=scenario.moves, swaps=scenario.swaps, paint_cost_s=max(paint_cost, default=0.0))
     costs = itertools.cycle(paint_cost or (0.0,))
 
     def spying(base, pose, position="top"):
@@ -453,7 +473,7 @@ def bounds(trace: Trace) -> list[str]:
 def thin_transitions(trace: Trace) -> list[str]:
     """Transitions that showed fewer than MIN_FRAMES distinct frames."""
     found = []
-    for lo, hi in _spans(trace.moves):
+    for lo, hi in _spans(trace.moves + trace.swaps):
         digests = [tk.digest for tk in trace.ticks if lo <= tk.t <= hi]
         shown = 1 + sum(1 for a, b in zip(digests, digests[1:]) if a != b)
         if shown < MIN_FRAMES:
@@ -465,7 +485,7 @@ def settles(trace: Trace) -> list[str]:
     """After every transition the last painted pose is the target pose itself (island geometry, alpha, layers
     beneath, clock position), and the frame the feed is serving is that paint: a transition that stops mid-way leaves its ghost on screen until the
     next repaint, which can be a minute away."""
-    found, spans = [], _spans(trace.moves)
+    found, spans = [], _spans(trace.moves + trace.swaps)
     for i, (lo, _) in enumerate(spans):
         # The next move may begin a little before its scheduled time (the minute turns when the wall clock says),
         # and its first paint, at the start pose, is not this move's last.
@@ -487,11 +507,49 @@ def idle(trace: Trace) -> list[str]:
     return [f"{trace.idle_paints} paints in the last {IDLE_S:.0f} s at rest"] if trace.idle_paints > 2 else []
 
 
+def _fade_step(paint_cost_s: float) -> float:
+    """The largest share of a slide one painted frame may cover (`spring_step`, for the slower fade it runs on)."""
+    gap = STEP_JITTER * FRAME_INTERVAL_S + paint_cost_s
+    return max(fade_progress(t / 1000 + gap) - fade_progress(t / 1000) for t in range(int(FADE_S * 1000)))
+
+
+def slides(trace: Trace) -> list[str]:
+    """Where alerts take turns, text that jumps: a layer that moves more than one step between paints, appears
+    anywhere but below the capsule, or goes before it has left over the top (unless too faint to see)."""
+    if not trace.swaps:
+        return []
+    share, found = _fade_step(trace.paint_cost_s), []
+    for a, b in zip(trace.painted, trace.painted[1:]):
+        was, now = ({word: (dy, alpha) for word, dy, alpha in tk.layers} for tk in (a, b))
+        step = share * max([ISLAND_H, *(dy for dy, _ in (*was.values(), *now.values()))]) + SPAN_TOLERANCE_PX
+        for word in was.keys() | now.keys():
+            (dy0, alpha0), (dy1, alpha1) = was.get(word, (None, 0.0)), now.get(word, (None, 0.0))
+            if dy0 is None:
+                bad = alpha1 > share and dy1 < ISLAND_H - step
+            elif dy1 is None:
+                bad = alpha0 > share and dy0 + ISLAND_H > step
+            else:
+                bad = abs(dy1 - dy0) > step
+            if bad:
+                found.append(f"{word!r} jumped from dy {dy0} to {dy1} at t={b.t:.3f}")
+    return found
+
+
+def unseen(trace: Trace) -> list[str]:
+    """Paints, from the first swap on, with no alert to be seen: none near its place and opaque enough, even counting
+    both halves of a cross-fade."""
+    if not trace.swaps:
+        return []
+    near = ISLAND_H / 2 + SPAN_TOLERANCE_PX
+    return [f"no alert to be seen at t={tk.t:.3f}: {tk.layers}" for tk in trace.painted
+            if tk.t >= min(trace.swaps) and sum(alpha for _, dy, alpha in tk.layers if abs(dy) <= near) < 0.45]
+
+
 def problems(trace: Trace) -> dict[str, list[str]]:
     """Every invariant at once; all empty lists is a pass."""
     return {"jumps": jumps(trace), "blinks": blinks(trace), "thin": thin_transitions(trace),
             "settles": settles(trace), "idle": idle(trace), "overlaps": overlaps(trace), "bounds": bounds(trace),
-            "pops": pops(trace), "vanishes": vanishes(trace)}
+            "pops": pops(trace), "vanishes": vanishes(trace), "slides": slides(trace), "unseen": unseen(trace)}
 
 
 # ---- the scripted cases ------------------------------------------------------------------------------------------
@@ -638,6 +696,64 @@ def reel() -> Scenario:
                      (5.0, close("binary_sensor.door")), (5.2, open_("binary_sensor.door")), (7.0, all_closed)),
                     end=10.0, moves=(1.0, 2.0, 3.05, 4.0, 5.0, 5.2, 7.0))
 
+
+# ---- weather alerts taking turns ---------------------------------------------------------------------------------
+
+
+def _wire(event: str, severity: str, onset: datetime, ends: datetime) -> dict:
+    return {"id": event, "event": event, "severity": severity, "headline": None, "onset": onset.isoformat(),
+            "ends": ends.isoformat(), "sent": None}
+
+
+def _alerts_data(*alerts: dict) -> EntityData:
+    return EntityData(str(len(alerts)), MappingProxyType({"alerts": list(alerts)}))
+
+
+def _three(now: datetime) -> tuple[dict, ...]:
+    """One Severe and two Moderate, of different title lengths, in the order they are shown."""
+    hour = timedelta(hours=1)
+    return (_wire("Severe Thunderstorm Warning", "Severe", now - hour, now + 4 * hour),
+            _wire("Wind Advisory", "Moderate", now - hour, now + 8 * hour),
+            _wire("Dense Fog Advisory", "Moderate", now - 2 * hour, now + 6 * hour))
+
+
+def _issue(*alerts: dict) -> Callable[[FakeHa], None]:
+    return lambda ha: ha.change("nws.alerts", _alerts_data(*alerts))
+
+
+def _no_alerts(_: datetime) -> EntityData:
+    return _alerts_data()
+
+
+def alerts_lone() -> Scenario:
+    """Three alerts arrive and take turns in the lone island, all the way round."""
+    return Scenario("three alerts, lone", EVENING, (alert_activity(),), ((1.0, _issue(*_three(EVENING))),),
+                    end=20.0, moves=(1.0,), data=(("nws.alerts", _no_alerts),),
+                    swaps=(1.0 + ROTATE_S, 1.0 + 2 * ROTATE_S, 1.0 + 3 * ROTATE_S))
+
+
+def alerts_paired() -> Scenario:
+    """The same beside the garage's pill: the pair forms once and then holds still."""
+    return Scenario("three alerts, paired", EVENING, (alert_activity(), GARAGE), ((1.0, _issue(*_three(EVENING))),),
+                    end=20.0, moves=(1.0,), data=(("nws.alerts", _no_alerts), ("cover.garage", _open)),
+                    swaps=(1.0 + ROTATE_S, 1.0 + 2 * ROTATE_S, 1.0 + 3 * ROTATE_S))
+
+
+def alerts_interrupted() -> Scenario:
+    """A slide with things happening in it: the garage opens mid-slide (a pair forms), a more severe alert arrives
+    mid-slide, and then ends, with nothing else happening, while it is on show."""
+    first = 1.0 + ROTATE_S
+    second = first + ROTATE_S
+    tornado = _wire("Tornado Warning", "Extreme", EVENING, EVENING + timedelta(seconds=second + 3.0))
+    return Scenario("alerts, interrupted", EVENING, (alert_activity(), GARAGE),
+                    ((1.0, _issue(*_three(EVENING))), (first + 0.15, open_("cover.garage")),
+                     (second + 0.15, _issue(*_three(EVENING), tornado))),
+                    end=second + 3.0 + ROTATE_S + 4.0, moves=(1.0, first + 0.15),
+                    data=(("nws.alerts", _no_alerts),),
+                    swaps=(first, second, second + 0.15, second + 3.0, second + 3.0 + ROTATE_S))
+
+
+ALERT_SCENARIOS = (alerts_lone, alerts_paired, alerts_interrupted)
 
 SCENARIOS = (off_on_off, rollover, swap, retarget, reopen, quick_close, animating_card, reorder, width_change, reel)
 PAIR_SCENARIOS = (one_to_two, two_to_one, primary_change, pair_reorder, rotation3)

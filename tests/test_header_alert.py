@@ -59,15 +59,15 @@ def test_the_title_is_the_top_alerts_event_and_the_subtitle_says_until_when() ->
     assert (title, sub) == ("Wind Advisory", "until Tue 4 AM")
 
 
-def test_the_top_alert_is_the_most_severe_and_others_at_the_floor_add_a_count() -> None:
+def test_the_top_alert_is_the_most_severe_and_the_title_says_its_place_among_those_at_the_floor() -> None:
     p = pose(wire("Wind Advisory"), wire("Flood Warning", "Severe"), wire("Frost Advisory", "Minor"),
              wire("Heat Advisory", "Moderate"))
-    assert strings(p)[0] == "Flood Warning +2"  # the Minor one is below the floor
+    assert strings(p)[0] == "Flood Warning 1/3"  # the Minor one is below the floor
 
 
-def test_a_lower_floor_counts_more_alerts() -> None:
+def test_a_lower_floor_takes_in_more_alerts() -> None:
     p = pose(wire("Wind Advisory"), wire("Frost Advisory", "Minor"), floor="Minor")
-    assert strings(p)[0] == "Wind Advisory +1"
+    assert strings(p)[0] == "Wind Advisory 1/2"
 
 
 def test_an_ended_alert_is_not_counted() -> None:
@@ -75,10 +75,10 @@ def test_an_ended_alert_is_not_counted() -> None:
     assert strings(p)[0] == "Wind Advisory"
 
 
-def test_a_long_event_is_ellipsized_but_the_count_stays_visible() -> None:
+def test_a_long_event_is_ellipsized_but_its_place_stays_visible() -> None:
     p = pose(wire("Extreme Wind Warning With A Very Long Descriptive Event Name Indeed", "Severe"), wire("B"))
     title = strings(p)[0]
-    assert "…" in title and title.endswith(" +1")
+    assert "…" in title and title.endswith(" 1/2")
     assert insets(p.island).ok()
 
 
@@ -144,6 +144,9 @@ from director.card.header.island import Geometry  # noqa: E402
 from director.card.header.templates import TEMPLATES  # noqa: E402
 from director.card.header.templates.alert import short_hazard  # noqa: E402
 from director.card.header.tokens import ISLAND_H, LABEL, P_SYMBOL  # noqa: E402
+from director.activities.alert_rotation import AlertTurn  # noqa: E402
+from director.card.header.motion import MotionTracker  # noqa: E402
+from director.activities.alerts import alert_list, ordered  # noqa: E402
 
 
 @pytest.mark.parametrize("event,short", [
@@ -174,17 +177,107 @@ def test_an_alert_compact_is_the_triangle_in_the_severity_colour_and_the_short_h
     assert drawn.keyline == RED and any(isinstance(p, P) and p.color == RED for p in drawn.prims)
 
 
-def test_an_alert_primary_keeps_its_triangle_and_its_whole_title_with_the_count() -> None:
+def test_an_alert_primary_keeps_its_triangle_and_its_whole_title_with_its_place() -> None:
     form = TEMPLATES["alert"].pair(activity(), _entity(wire(), wire("Flood Watch", id="b")), NOW, TZ, NO_LOGOS)
     assert form.floor == form.need
     drawn = form.draw(Geometry(300.0, 300.0 + form.need))
-    assert [p.s for p in drawn.prims if isinstance(p, T)] == ["Wind Advisory +1", "until Tue 4 AM"]
+    assert [p.s for p in drawn.prims if isinstance(p, T)] == ["Wind Advisory 1/2", "until Tue 4 AM"]
     tri = [p for p in drawn.prims if isinstance(p, P) and p.color == ORANGE]
     assert tri and min(x for p in tri for x, _ in p.pts) >= 300.0 + 48 - 0.5
     assert max(x for p in tri for x, _ in p.pts) <= 300.0 + 48 + P_SYMBOL + 0.5
 
 
-def test_an_alert_primary_squeezed_past_its_floor_keeps_the_count() -> None:
+def test_an_alert_primary_squeezed_past_its_floor_keeps_its_place() -> None:
     form = TEMPLATES["alert"].pair(activity(), _entity(wire(), wire("Flood Watch", id="b")), NOW, TZ, NO_LOGOS)
     title = [p.s for p in form.draw(Geometry(300.0, 300.0 + form.need - 80)).prims if isinstance(p, T)][0]
-    assert title.endswith("… +1")
+    assert title.endswith("… 1/2")
+
+
+# ---- taking turns -----------------------------------------------------------------------------------------------
+
+SEVERAL = (wire("Flood Warning", "Severe"), wire("Fog"),
+           wire("Extreme Wind Warning With A Very Long Event Name", ends=NOW + HOUR, onset=NOW - 2 * HOUR))
+
+
+def _turn(at: int, *alerts: dict) -> AlertTurn:
+    return AlertTurn(ordered(alert_list({"alerts": list(alerts)})), at)
+
+
+def _words(content) -> list[str]:
+    return [p.s for p in content.prims if isinstance(p, T)]
+
+
+def _lone(turn: AlertTurn):
+    return TEMPLATES["alert"].content(activity(), _entity(*SEVERAL), Geometry(300.0), NOW, TZ, NO_LOGOS, turn)
+
+
+def _primary(turn: AlertTurn):
+    return TEMPLATES["alert"].pair(activity(), _entity(*SEVERAL), NOW, TZ, NO_LOGOS, turn)
+
+
+def test_the_island_draws_the_alert_whose_turn_it_is_with_its_place_and_colour() -> None:
+    drawn = [_lone(_turn(at, *SEVERAL)) for at in range(3)]
+    assert [_words(c)[0].rsplit(" ", 1)[1] for c in drawn] == ["1/3", "2/3", "3/3"]
+    assert [_words(c)[0].split()[0] for c in drawn] == ["Flood", "Fog", "Extreme"]
+    assert [c.keyline for c in drawn] == [RED, ORANGE, ORANGE]
+    assert _words(drawn[2])[1] == "until 7 PM"
+
+
+def test_a_pairs_primary_is_as_wide_as_the_widest_alert_whichever_is_on_show() -> None:
+    forms = [_primary(_turn(at, *SEVERAL)) for at in range(3)]
+    assert len({(f.need, f.floor) for f in forms}) == 1
+    for at, form in enumerate(forms):
+        title = _words(form.draw(Geometry(20.0, 20.0 + form.need)))[0]
+        assert title.endswith(f" {at + 1}/3") and "…" not in title
+
+
+def test_the_compact_is_the_top_alert_however_the_others_take_turns() -> None:
+    drawn = TEMPLATES["alert"].compact(activity(), _entity(*SEVERAL), NOW, TZ, NO_LOGOS)[0]
+    content = drawn.draw(Geometry(700.0, 700.0 + drawn.w))
+    assert _words(content) == ["Flood"] and content.keyline == RED
+
+
+def test_reissued_copies_of_one_alert_have_no_place_in_the_title() -> None:
+    p = pose(wire("Wind Advisory", id="a"), wire("Wind Advisory", id="b"))
+    assert strings(p)[0] == "Wind Advisory"
+
+
+def test_an_alert_activity_that_goes_away_and_returns_starts_at_the_top() -> None:
+    both = (wire("Flood Warning", "Severe"), wire("Wind Advisory"))
+    ha = Ha(nws__alerts=_entity(*both))
+    head = header(activity(), ha=ha)
+    later = lambda s: NOW + timedelta(seconds=s)
+    title = lambda s: strings(head.pose(later(s), None))[0]
+    assert (title(0), title(10)) == ("Flood Warning 1/2", "Wind Advisory 2/2")
+    ha.data["nws.alerts"] = _entity()
+    assert head.pose(later(12), None).island is None
+    ha.data["nws.alerts"] = _entity(*both)
+    assert (title(14), title(23), title(24)) == ("Flood Warning 1/2", "Flood Warning 1/2", "Wind Advisory 2/2")
+
+
+def _tracked(before: tuple[dict, ...], after: tuple[dict, ...]):
+    """What a header and its motion paint at NOW over `before`, then a second later over `after`."""
+    ha = Ha(nws__alerts=_entity(*before))
+    head, tracker = header(activity(), ha=ha), MotionTracker()
+    first = tracker.pose(head.pose(NOW, None), 0.0)
+    ha.data["nws.alerts"] = _entity(*after)
+    return first, tracker.pose(head.pose(NOW + timedelta(seconds=1), None), 1.0), tracker
+
+
+@pytest.mark.parametrize("change,title,sub,accent", [
+    ({"ends": at_local(14, 22)}, "Wind Advisory", "until 10 PM", ORANGE),
+    ({"onset": at_local(14, 21)}, "Wind Advisory", "from 9 PM", ORANGE),
+    ({"severity": "Severe"}, "Wind Advisory", "until Tue 4 AM", RED),
+], ids=("end", "onset", "severity"))
+def test_a_lone_alert_that_is_updated_is_repainted_where_it_is(change, title, sub, accent) -> None:
+    onset, ends = change.get("onset", NOW - HOUR), change.get("ends", at_local(15, 4))
+    new = wire(severity=change.get("severity", "Moderate"), onset=onset, ends=ends)
+    _, painted, tracker = _tracked((wire(),), (new,))
+    assert painted.island.dy == 0.0 and painted.island.below == () and not tracker.animating(1.0)
+    assert strings(painted) == [title, sub] and painted.island.content.keyline == accent
+
+
+def test_an_updated_alert_does_not_slide_over_itself_when_the_others_go() -> None:
+    first, painted, _ = _tracked((wire("Flood Warning", "Severe"), wire()), (wire("Flood Warning", "Severe"),))
+    assert strings(first)[0] == "Flood Warning 1/2" and strings(painted)[0] == "Flood Warning"
+    assert painted.island.dy == 0.0 and [layer.dy for layer in painted.island.layers if layer.alpha] == [0.0]

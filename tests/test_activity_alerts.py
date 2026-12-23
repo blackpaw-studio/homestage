@@ -1,9 +1,12 @@
 """Alert activities: which alerts qualify, which one is on top, and the probe's verdicts on the entity data."""
 
 from datetime import datetime, timedelta, timezone
+from itertools import permutations
 from types import MappingProxyType
 
-from director.activities.alerts import alert_list, has_qualifying, qualifying, top
+import pytest
+
+from director.activities.alerts import alert_list, has_qualifying, identity, ordered, qualifying, top
 from director.activities.model import Activity
 from director.activities.probe import Invalid, Valid, probe
 from director.activities.select import Inactive, Selected, select
@@ -125,3 +128,37 @@ def test_has_qualifying_is_none_when_the_alerts_are_missing_or_malformed():
     assert has_qualifying({"alerts": "nope"}, "Moderate", NOW) is None
     assert has_qualifying({"alerts": [wire(), {"event": 3}]}, "Moderate", NOW) is None
     assert has_qualifying({"alerts": []}, "Moderate", NOW) is False
+
+
+# ---- the order the alerts take turns in -------------------------------------------------------------------------
+
+
+def test_the_order_is_severity_then_latest_onset_whatever_order_the_feed_sends() -> None:
+    wires = (wire(event="Fog", id="f"), wire(event="Flood", severity="Severe", id="s"),
+             wire(event="Heat", onset=NOW, id="h"), wire(event="Frost", severity="Minor", id="m"))
+    for feed in permutations(wires):
+        assert [a.id for a in ordered(parsed(*feed))] == ["s", "h", "f", "m"]
+
+
+def test_alerts_equal_in_severity_and_onset_are_ordered_by_id() -> None:
+    wires = (wire(event="C", id="c"), wire(event="A", id="a"), wire(event="B", id="b"))
+    for feed in permutations(wires):
+        assert [a.id for a in ordered(parsed(*feed))] == ["a", "b", "c"]
+        assert top(parsed(*feed)).id == "a"
+
+
+def test_a_reissued_copy_of_an_alert_counts_once() -> None:
+    for feed in permutations((wire(id="b"), wire(id="a", sent=NOW.isoformat()), wire(id=None))):
+        assert len(ordered(parsed(*feed))) == 1
+    assert identity(parsed(wire(id="a"))[0]) == identity(parsed(wire(id=None))[0])
+
+
+def test_the_same_moment_written_in_another_offset_is_the_same_alert() -> None:
+    elsewhere = timezone(timedelta(hours=-5))
+    assert len(ordered(parsed(wire(), wire(onset=(NOW - HOUR).astimezone(elsewhere), id="b")))) == 1
+
+
+@pytest.mark.parametrize("change", [{"event": "Fog"}, {"severity": "Severe"}, {"onset": NOW}, {"ends": NOW + 2 * HOUR},
+                                    {"ends": None}, {"onset": None}], ids=lambda c: "-".join(c))
+def test_alerts_that_differ_in_event_severity_onset_or_end_are_different_alerts(change) -> None:
+    assert len(ordered(parsed(wire(), wire(**change)))) == 2

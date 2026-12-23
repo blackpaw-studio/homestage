@@ -13,6 +13,9 @@
   primary narrowing while the compact grows out from under it, and two to one is the primary widening over it. A
   rotation or a change of primary cross-fades each slot to its new content and place; both spring alike, so the gap
   between them holds.
+* **The next weather alert** (the same activity, its next turn): the text slides up inside a capsule that stays put,
+  the old out over the top as the new comes up from below, both opaque, while the key line cross-fades. It runs on
+  the content's fade, which never overshoots.
 
 The spring overshoots its target a little. Geometry is not held to the target on the way (the capsule is allowed to
 run past it) but stays inside the frame and the header band, and never gets narrower than its circle; content
@@ -50,6 +53,7 @@ FADE_OUT = (0.0, 0.6)  # ... and over which a going island's content fades out (
 FADE_S = 0.45  # when content that arrives (a new island's, a cross-fade's) is fully in: the spring at a slower pace
 _FADE_RATE = CROSS_S / FADE_S  # so its first arrival at 1 is then
 DROP_WITHIN_PX = 1.0  # a going capsule this close to its circle's width is done
+GONE_WITHIN_PX = 0.5  # text this close to a whole capsule above its place has left
 CAPSULE_FADE_S = 0.08  # how long a going island's whole capsule takes to fade out ...
 CAPSULE_LEAD_S = 0.06  # ... finishing this long before it is dropped (a slow paint is up to this late), so the drop is
 #                        of nothing that can be seen
@@ -214,6 +218,20 @@ def _scaled(layers: tuple[Layer, ...], keep: float, shift: float) -> tuple[Layer
     return tuple(lay for lay in scaled if lay.alpha > 0)
 
 
+def _risen(layers: tuple[Layer, ...], by: float, h: float) -> tuple[Layer, ...]:
+    """The outgoing `layers` `by` px higher, without those that have left a capsule `h` tall over its top."""
+    moved = (replace(lay, dy=lay.dy - by) for lay in layers)
+    return tuple(lay for lay in moved if lay.dy > GONE_WITHIN_PX - h)
+
+
+def _travel(a: IslandPose, b: IslandPose, h: float) -> float:
+    """How far up the text goes on the way from `a` to `b`: a capsule's height to the activity's next turn, on top
+    of what is left of a slide in progress. None from one activity to another: that is a cross-fade."""
+    if a.key != b.key:
+        return 0.0
+    return a.dy if a.turn == b.turn else a.dy + h
+
+
 def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Geometry, e: float, fade: Fade,
           out: float, push: GeoVelocity | None) -> IslandPose | None:
     """One island `e` of the way (on the spring) from `a` to `b`, with its content `fade` of the way. A missing end
@@ -229,11 +247,16 @@ def _slot(a: IslandPose | None, b: IslandPose | None, geo_a: Geometry, geo_b: Ge
         keep = 1 - _ramp(fade.leave, FADE_OUT)
         return replace(a, geometry=geo, alpha=a.alpha * keep, below=_scaled(a.below, keep, 0.0),
                        capsule=a.capsule * (1 - out))
-    # a different activity or a different width: cross-fade
-    same = a.content == b.content and a.key == b.key
-    top = a.alpha + (1 - a.alpha) * q if same else q
-    below = _scaled(a.below if same else a.layers, 1 - q, shift)
-    return replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, below=below,
+    travel = _travel(a, b, geo.h)
+    if a.key == b.key and a.turn != b.turn:  # the next turn pushes the last one out, the key lines cross-fading
+        top, line = 1.0, q
+        below = tuple(replace(lay, line=lay.line * (1 - q)) for lay in _scaled(a.layers, 1.0, shift))
+    else:  # a different activity or a different width: cross-fade
+        same = a.content == b.content and a.key == b.key
+        top, line = a.alpha + (1 - a.alpha) * q if same else q, _lerp(a.line, 1.0, q)
+        below = _scaled(a.below if same else a.layers, 1 - q, shift)
+    return replace(b, geometry=geo, alpha=top, dx=geo.x0 - geo_b.x0, dy=travel * (1 - q), line=line,
+                   below=_risen(below, travel * q, geo.h),
                    capsule=a.capsule + (1 - a.capsule) * q)  # a fading island that is wanted again comes back
 
 
@@ -336,12 +359,12 @@ def follow(motion: HeaderMotion, target: HeaderPose, now: float) -> HeaderMotion
 def _slot_moves(a: IslandPose | None, b: IslandPose | None) -> bool:
     if a is None or b is None:
         return a is not b
-    return a.key != b.key or a.geometry != b.geometry
+    return a.key != b.key or a.geometry != b.geometry or a.turn != b.turn
 
 
 def _moves(prev: HeaderPose, new: HeaderPose) -> bool:
-    """Whether going from rest pose `prev` to `new` is a motion: either island comes, goes or changes activity or
-    place. A clock tick, or new content in the same activities and places, is only a repaint."""
+    """Whether going from rest pose `prev` to `new` is a motion: either island comes, goes or changes activity, turn
+    or place. A clock tick, or new content in the same activities, turns and places, is only a repaint."""
     return _slot_moves(prev.island, new.island) or _slot_moves(prev.compact, new.compact)
 
 

@@ -60,7 +60,8 @@ Select **Save changes** if you edit anything. Changes reach the HomeView as soon
 
 ## 2. What the HomeView shows
 
-When an alert is active, the top alert shows beside the clock with its event name and end time. When rain is likely
+When an alert is active, it shows beside the clock with its event name and end time; with several, they take turns,
+most severe first, on the **Rotate the second every** interval. When rain is likely
 in the next hour, a rain pill shows with the forecast. With both active you get two together:
 
 ![The header with a Wind Advisory island beside the clock and a rain pill.](../../../assets/cards/weather-alert-rain.png)

@@ -23,6 +23,7 @@ from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
 from director.activities.model import AGENDA_TODAY, NWS_ALERTS, WEATHER_RAIN
 from director.activities.router import EntityRouter, RoutedHa
+from director.activities.alert_rotation import AlertRotation
 from director.activities.rotation import CompactRotation
 from director.activities.logos import LogoStore, logo_fetch, logo_scheduler
 from director.api_app_icons import install_app_icons
@@ -284,10 +285,12 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
     # One compact rotation per board, so every feed shows the same activity beside the island.
     rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
+    # And one alert rotation, on the same interval, so every feed shows the same alert.
+    alerts = AlertRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
     def new_renderer() -> Renderer:
         tz = zone()
-        return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation)
+        return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation, alerts=alerts)
 
     def plain_for(tz: ZoneInfo) -> Renderer:
         return with_header(CardRenderer(size, tz), tz)
@@ -306,15 +309,16 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     np_kit = None if now_playing is None else NowPlayingKit(
         live=now_playing,
         renderer=lambda: with_header(NowPlayingRenderer(size, zone()), zone(), board, clock, logos, rotation,
-                                     NO_NOW_PLAYING_ISLAND),
+                                     NO_NOW_PLAYING_ISLAND, alerts),
         preview=LiveRenderer(lambda tz: with_header(NowPlayingRenderer(size, tz), tz), where),
         icons=icons)
     return CardKit(renderer=renderer, ha=RoutedHa(ha, virtual or {}), images=images, camera=camera, tiles=tiles,
                    panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
                    new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,
-                                                          rotation),
-                   new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation),
+                                                          rotation, alerts=alerts),
+                   new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation,
+                                                           alerts=alerts),
                    clock=clock, settings=settings.current,
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info, pool),
