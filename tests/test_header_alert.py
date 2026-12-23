@@ -145,6 +145,7 @@ from director.card.header.templates import TEMPLATES  # noqa: E402
 from director.card.header.templates.alert import short_hazard  # noqa: E402
 from director.card.header.tokens import ISLAND_H, LABEL, P_SYMBOL  # noqa: E402
 from director.activities.alert_rotation import AlertTurn  # noqa: E402
+from director.card.header.motion import MotionTracker  # noqa: E402
 from director.activities.alerts import alert_list, ordered  # noqa: E402
 
 
@@ -252,3 +253,31 @@ def test_an_alert_activity_that_goes_away_and_returns_starts_at_the_top() -> Non
     assert head.pose(later(12), None).island is None
     ha.data["nws.alerts"] = _entity(*both)
     assert (title(14), title(23), title(24)) == ("Flood Warning 1/2", "Flood Warning 1/2", "Wind Advisory 2/2")
+
+
+def _tracked(before: tuple[dict, ...], after: tuple[dict, ...]):
+    """What a header and its motion paint at NOW over `before`, then a second later over `after`."""
+    ha = Ha(nws__alerts=_entity(*before))
+    head, tracker = header(activity(), ha=ha), MotionTracker()
+    first = tracker.pose(head.pose(NOW, None), 0.0)
+    ha.data["nws.alerts"] = _entity(*after)
+    return first, tracker.pose(head.pose(NOW + timedelta(seconds=1), None), 1.0), tracker
+
+
+@pytest.mark.parametrize("change,title,sub,accent", [
+    ({"ends": at_local(14, 22)}, "Wind Advisory", "until 10 PM", ORANGE),
+    ({"onset": at_local(14, 21)}, "Wind Advisory", "from 9 PM", ORANGE),
+    ({"severity": "Severe"}, "Wind Advisory", "until Tue 4 AM", RED),
+], ids=("end", "onset", "severity"))
+def test_a_lone_alert_that_is_updated_is_repainted_where_it_is(change, title, sub, accent) -> None:
+    onset, ends = change.get("onset", NOW - HOUR), change.get("ends", at_local(15, 4))
+    new = wire(severity=change.get("severity", "Moderate"), onset=onset, ends=ends)
+    _, painted, tracker = _tracked((wire(),), (new,))
+    assert painted.island.dy == 0.0 and painted.island.below == () and not tracker.animating(1.0)
+    assert strings(painted) == [title, sub] and painted.island.content.keyline == accent
+
+
+def test_an_updated_alert_does_not_slide_over_itself_when_the_others_go() -> None:
+    first, painted, _ = _tracked((wire("Flood Warning", "Severe"), wire()), (wire("Flood Warning", "Severe"),))
+    assert strings(first)[0] == "Flood Warning 1/2" and strings(painted)[0] == "Flood Warning"
+    assert painted.island.dy == 0.0 and [layer.dy for layer in painted.island.layers if layer.alpha] == [0.0]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from director.activities.alert_rotation import AlertRotation
@@ -155,6 +156,91 @@ def test_each_activity_keeps_its_own_place() -> None:
     rot.keep(("b",))
     assert watch(rot, mono, 11, FLOOD, WIND, id="a") == "Flood"
     assert watch(rot, mono, 17, FLOOD, WIND, id="b") == "Wind"
+
+
+def updated(a: Alert, **changes) -> Alert:
+    """`a` as NWS reissues it with something changed: a new identity, the same event."""
+    return replace(a, id=f"{a.id}-update", **changes)
+
+
+LATER = WALL + timedelta(hours=12)
+
+
+def test_the_alert_on_show_being_extended_stays_for_the_rest_of_its_dwell() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, FLOOD, WIND, FOG)
+    before = rot.pick(ID, (FLOOD, WIND, FOG), WALL)
+    longer = updated(FLOOD, ends=LATER)
+    mono.t = 4.0
+    after = rot.pick(ID, (longer, WIND, FOG), WALL)
+    assert after.shown == longer and after.key == before.key
+    assert rot.due(ID, WALL) == 6.0
+    assert watch(rot, mono, 10, longer, WIND, FOG) == "Wind"
+
+
+def test_an_update_that_moves_an_alert_in_the_order_keeps_it_on_screen() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, FLOOD, WIND, FOG)
+    watch(rot, mono, 10, FLOOD, WIND, FOG)  # on Wind
+    older = updated(WIND, onset=WALL - timedelta(hours=5))  # now after Fog
+    assert watch(rot, mono, 14, FLOOD, older, FOG) == "Wind"
+    assert rot.due(ID, WALL) == 6.0
+    assert watch(rot, mono, 20, FLOOD, older, FOG) == "Flood"  # it was last by then
+
+
+def test_an_alert_off_screen_being_updated_leaves_the_rotation_alone() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, FLOOD, WIND, FOG)
+    longer = updated(FOG, ends=LATER)
+    assert watch(rot, mono, 4, FLOOD, WIND, longer) == "Flood"
+    assert rot.due(ID, WALL) == 6.0
+    assert [watch(rot, mono, t, FLOOD, WIND, longer) for t in (10, 20)] == ["Wind", "Fog"]
+
+
+def test_the_alert_on_show_upgraded_above_the_rest_stays_without_a_new_dwell() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, FLOOD, WIND)
+    watch(rot, mono, 10, FLOOD, WIND)  # on Wind
+    worse = updated(WIND, severity="Extreme")
+    assert watch(rot, mono, 14, FLOOD, worse) == "Wind"
+    assert rot.due(ID, WALL) == 6.0
+
+
+def test_an_alert_off_screen_upgraded_above_the_rest_shows_at_once() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, FLOOD, WIND)
+    worse = updated(WIND, severity="Extreme")
+    assert watch(rot, mono, 4, FLOOD, worse) == "Wind"
+    assert rot.due(ID, WALL) == EVERY
+    assert watch(rot, mono, 14, FLOOD, worse) == "Flood"
+
+
+def test_two_alerts_of_one_event_both_replaced_show_the_first_of_the_new_ones() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, WIND, alert("Wind Advisory", age_h=3, id="w2"))
+    new = (updated(WIND, ends=LATER), alert("Wind Advisory", age_h=4, id="w3"))
+    mono.t = 4.0
+    turn = rot.pick(ID, new, WALL)
+    assert turn.shown == new[0] and rot.due(ID, WALL) == EVERY
+
+
+def test_an_alert_and_the_update_of_it_side_by_side_take_separate_turns() -> None:
+    mono = Mono()
+    rot = rotation(mono)
+    watch(rot, mono, 0, WIND, FOG)
+    longer = updated(WIND, ends=LATER)
+    watch(rot, mono, 2, longer, FOG)  # the update stands in for the original
+    keys = []
+    for t in (4, 10, 20):
+        mono.t = t
+        keys.append(rot.pick(ID, (longer, WIND, FOG), WALL).key)
+    assert len(set(keys)) == 3
 
 
 def test_without_a_steady_clock_the_wall_time_drives_it() -> None:
