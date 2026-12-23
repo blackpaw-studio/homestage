@@ -32,10 +32,12 @@ from director.end_reason import (
     Unknown,
     classify,
     is_busy,
+    is_pause_report,
     is_play_confirmation,
     is_terminal,
     parse_event_body,
 )
+from director.pause_recovery import PauseRecovery
 from director.redact import redact_urls
 
 _LOGGER = logging.getLogger(__name__)
@@ -256,6 +258,7 @@ class Session:
         self._source_grace_s = source_grace_s
         self._grace_task: asyncio.Task | None = None
         self._observer = _Observer(self._on_signal, monotonic, busy_settle_s)
+        self._recovery = PauseRecovery(sleep, monotonic, self._resend_rate, self._give_up, PLAY_CONFIRM_S)
         self._task: asyncio.Task | None = None
         self._started = False
         self._stopping = False
@@ -297,7 +300,7 @@ class Session:
                 _LOGGER.info("play confirmed after %.1f s", self._monotonic() - started_at)
                 return
             if attempt == 0:
-                await self._resend_rate()
+                await self._resend_rate(PLAY_CONFIRM_S)
         _LOGGER.warning("not playing after resend (%.0f s)", self._monotonic() - started_at)
         raise NotPlaying("receiver accepted the session but never reported Playing")
 
@@ -313,17 +316,17 @@ class Session:
             return "ended"
         return "confirmed" if self._observer.play_confirmed.is_set() else "timeout"
 
-    async def _resend_rate(self) -> None:
+    async def _resend_rate(self, waited_s: float) -> None:
         set_rate = self._observer.rate_control
         if set_rate is None:
-            _LOGGER.warning("not Playing after %.0f s and no setRate hook to resend", PLAY_CONFIRM_S)
+            _LOGGER.warning("not Playing after %.0f s and no setRate hook to resend", waited_s)
             return
         try:
             code = await set_rate(1.0)
         except Exception as exc:  # noqa: BLE001 - the second wait decides
             _LOGGER.warning("setRate resend failed: %s", type(exc).__name__)
             return
-        _LOGGER.info("not Playing after %.0f s; re-sent setRate -> %s", PLAY_CONFIRM_S, code)
+        _LOGGER.info("not Playing after %.0f s; re-sent setRate -> %s", waited_s, code)
 
     def report_source_failure(self, detail: str, terminal: bool = True) -> None:
         """Our remuxer failed. Wins over a receiver-side close within the grace. With
@@ -337,12 +340,17 @@ class Session:
             # A receiver-side close is pending and our source failed inside its grace: ours.
             self._end(EndReason.CONNECTION_LOST)
             return
+        if is_play_confirmation(signal):
+            self._recovery.on_playing()
+        elif is_pause_report(signal):
+            self._recovery.on_paused()
         if not is_terminal(signal):
             return
         if isinstance(signal, TransportLost):
             # A receiver-side close: hold briefly so a near-simultaneous source
             # failure (ours, retryable) can still be counted.
             if self._grace_task is None:
+                self._recovery.cancel()
                 self._grace_task = asyncio.create_task(self._end_after_grace())
             return
         self._end(classify(self._observer.signals))
@@ -371,6 +379,12 @@ class Session:
         _LOGGER.info("session ended: %s", reason.value)
         self.ended.set_result(reason)
         self._cancel_grace()
+        self._recovery.cancel()
+
+    def _give_up(self) -> None:
+        """A pause outlasted the resend: end, so the director starts a new session."""
+        if not (self._stopping or self.ended.done()):
+            self._end(EndReason.STUCK_PAUSED)
 
     def _cancel_grace(self) -> None:
         task, self._grace_task = self._grace_task, None
@@ -382,6 +396,7 @@ class Session:
         if self._closed:
             return
         self._stopping = True
+        self._recovery.cancel()
         self._cancel_grace()
         if self._task is not None and not self._task.done():
             self._task.cancel()
