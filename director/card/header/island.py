@@ -75,20 +75,24 @@ class Content:
 
 @dataclass(frozen=True)
 class Layer:
-    """Content seen through the capsule: at `alpha`, shifted `dx` px from where its template laid it out."""
+    """Content seen through the capsule: at `alpha`, shifted (`dx`, `dy`) px from where its template laid it out,
+    its key line weighted by `line` on top of that."""
 
     content: Content
     alpha: float = 1.0
     dx: float = 0.0
+    dy: float = 0.0
+    line: float = 1.0
 
 
 @dataclass(frozen=True)
 class IslandPose:
-    """The capsule and what shows in it. `content` is drawn at `alpha` over the `below` layers (a cross-fade's
-    outgoing content, bottom first); `key` is the activity's id, so a motion knows when the activity changed.
+    """The capsule and what shows in it. `content` is drawn at `alpha` over the `below` layers (a motion's outgoing
+    content, bottom first); `key` is the activity's id, so a motion knows when the activity changed, and `turn` which
+    of its items is on show (a weather alert; None where there is only one), so it knows when that did.
     `capsule` is the opacity of the whole island (fill, key line, washes and content): 1 unless it is on its way out.
-    Everything beyond `geometry` and `content` is for motion and is the rest value (a lone, opaque, unshifted
-    content) while the island sits still."""
+    Everything beyond `geometry`, `content`, `key` and `turn` is for motion and is the rest value (a lone, opaque,
+    unshifted content) while the island sits still."""
 
     geometry: Geometry
     content: Content
@@ -97,14 +101,18 @@ class IslandPose:
     dx: float = 0.0
     below: tuple[Layer, ...] = ()
     capsule: float = 1.0
+    dy: float = 0.0
+    line: float = 1.0
+    turn: str | None = None
 
     @property
     def layers(self) -> tuple[Layer, ...]:
-        return (*self.below, Layer(self.content, self.alpha, self.dx))
+        return (*self.below, Layer(self.content, self.alpha, self.dx, self.dy, self.line))
 
     @property
     def at_rest(self) -> bool:
-        return self.alpha == 1.0 and self.dx == 0.0 and not self.below and self.capsule == 1.0
+        unshifted = self.dx == 0.0 and self.dy == 0.0
+        return self.alpha == 1.0 and self.line == 1.0 and unshifted and not self.below and self.capsule == 1.0
 
 
 def outline(geo: Geometry, steps: int = 48) -> tuple[tuple[float, float], ...]:
@@ -159,11 +167,12 @@ def _through(layer: Layer, capsule: Image.Image, line: Image.Image, k: float, ge
     """One content layer as the capsule shows it: its washes, its key line, and its ink shifted, clipped to the
     capsule and faded."""
     out = _washes(geo, layer.content, capsule, k, layer.alpha)
-    out.alpha_composite(layer_of(rgb(layer.content.keyline), line, layer.content.keyline_alpha * layer.alpha))
+    weight = layer.content.keyline_alpha * layer.alpha * layer.line
+    out.alpha_composite(layer_of(rgb(layer.content.keyline), line, weight))
     ink = _ink(layer.content, capsule.size)
-    if layer.dx:
+    if layer.dx or layer.dy:
         moved = Image.new("RGBA", ink.size, (0, 0, 0, 0))
-        moved.paste(ink, (round(layer.dx * k), 0))
+        moved.paste(ink, (round(layer.dx * k), round(layer.dy * k)))
         ink = moved
     visible = ImageChops.multiply(ink.getchannel("A"), capsule).point(lambda v: round(v * layer.alpha))
     ink = ink.copy()

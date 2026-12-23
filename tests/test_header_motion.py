@@ -5,14 +5,16 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from PIL import ImageChops
 
 from director.card.header.clock import ClockPose, clock_pose, clock_slot, slot_width
-from director.card.header.island import Content, Geometry, IslandPose
+from director.card.header.island import Content, Geometry, IslandPose, island_layer
 from director.card.header.motion import (
     CROSS_S, FADE_S, OVERSHOOT, SETTLE_PX, SETTLE_S, SETTLE_TRAVEL, HeaderMotion, MotionTracker, clock_left,
     fade_progress, follow, pose_at, settled, spring_g, spring_s, velocity_at,
 )
 from director.card.header.paint import HeaderPose
+from director.card.header.shapes import T
 from director.card.header.tokens import FRAME, ISLAND_GAP, ISLAND_H, MARGIN, RESERVE
 
 from datetime import datetime, timezone
@@ -581,3 +583,133 @@ def test_a_rotation_is_a_motion_and_a_new_look_of_the_same_pair_is_not() -> None
     assert not tracker.animating(T0 + 1)
     tracker.pose(pair(at(9), compact=(WIND, "alert")), T0 + 2)
     assert tracker.animating(T0 + 2)
+
+
+# ---- the next alert slides up ------------------------------------------------------------------------------------
+
+GARAGE_PILL = Content(prims=(), keyline="#ffffff")
+
+
+def word(name: str, keyline: str = "#ff4245", x: float = 700.0) -> Content:
+    return Content(prims=(T(x, 110, 52, 600, "#f3f3f3", name, anchor="ls"),), keyline=keyline, keyline_alpha=0.4)
+
+
+def alert(name: str, keyline: str = "#ff4245") -> HeaderPose:
+    """The lone island with `name`'s turn in it."""
+    pose = island(at(9), word(name, keyline), "weather")
+    return replace(pose, island=replace(pose.island, turn=name))
+
+
+def paired_alert(name: str, compact=(OPEN, "door")) -> HeaderPose:
+    pose = pair(at(9), primary=(word(name, x=600.0), "weather"), compact=compact)
+    return replace(pose, island=replace(pose.island, turn=name))
+
+
+FLOOD, GUST, HAZE = alert("Flood"), alert("Wind", "#ffb547"), alert("Fog", "#ffb547")
+SLIDE = HeaderMotion(FLOOD, GUST, T0)
+
+
+def placed(pose: HeaderPose) -> dict[str, tuple[float, float]]:
+    """(offset, alpha) of each alert in the island: the topmost layer's offset, and the alpha of all of its layers
+    (two while it cross-fades into a new geometry)."""
+    found: dict[str, tuple[float, float]] = {}
+    for layer in pose.island.layers:
+        name = layer.content.prims[0].s
+        found[name] = (layer.dy, min(1.0, layer.alpha + found.get(name, (0.0, 0.0))[1]))
+    return found
+
+
+def test_the_next_alert_slides_up_into_a_capsule_that_holds_still() -> None:
+    tracker = MotionTracker()
+    assert tracker.pose(FLOOD, T0) == FLOOD
+    first = tracker.pose(GUST, T0 + 1)
+    assert tracker.animating(T0 + 1) and placed(first) == {"Flood": (0.0, 1.0), "Wind": (ISLAND_H, 1.0)}
+    mid = placed(pose_at(SLIDE, T0 + 0.2))
+    assert -ISLAND_H < mid["Flood"][0] < 0 < mid["Wind"][0] < ISLAND_H and mid["Flood"][1] == mid["Wind"][1] == 1.0
+    assert all(pose_at(SLIDE, t).island.geometry == FLOOD.island.geometry for t in every_ms())
+    assert pose_at(SLIDE, T0 + SETTLE_S + EPS) == GUST
+    assert placed(pose_at(SLIDE, T0 + FADE_S)) == {"Wind": (0.0, 1.0)}  # the last one has left
+
+
+def test_offsets_only_move_up_and_never_pass_their_place() -> None:
+    frames = [placed(pose_at(SLIDE, t)) for t in every_ms()]
+    for name, end in (("Flood", -ISLAND_H), ("Wind", 0.0)):
+        offsets = [frame[name][0] for frame in frames if name in frame]
+        assert all(b <= a for a, b in zip(offsets, offsets[1:])) and min(offsets) >= end
+
+
+def test_the_outline_cross_fades_while_the_text_stays_opaque() -> None:
+    weights = [{layer.content.prims[0].s: layer.line for layer in pose_at(SLIDE, t).island.layers}
+               for t in every_ms(FADE_S - 0.01)]
+    out, in_ = [w["Flood"] for w in weights], [w["Wind"] for w in weights]
+    assert (out[0], in_[0]) == (1.0, 0.0) and out[-1] < 0.05 and in_[-1] > 0.95
+    assert all(a + b == pytest.approx(1.0) for a, b in zip(out, in_))
+
+
+def test_a_sliding_alert_is_never_painted_outside_the_capsule() -> None:
+    bare = replace(FLOOD.island, content=Content(prims=(), keyline="#000000"))
+    capsule = island_layer(bare, (FRAME, RESERVE)).getchannel("A")
+    outside = capsule.point(lambda v: 255 if v == 0 else 0)
+    seen_moving = False
+    for t in every_ms()[::20]:
+        layer = island_layer(pose_at(SLIDE, t).island, (FRAME, RESERVE))
+        assert ImageChops.multiply(layer.getchannel("A"), outside).getbbox() is None, t - T0
+        light = layer.convert("L").point(lambda v: 255 if v > 150 else 0).getbbox()
+        seen_moving = seen_moving or (light is not None and light[1] < 70)  # text above where it rests
+    assert seen_moving
+
+
+def jumped(before: dict, after: dict, step: float = ISLAND_H * 0.1) -> list[str]:
+    """Names that moved further than `step`, showed up inside the capsule, or left it without going over the top."""
+    found = []
+    for name in before.keys() | after.keys():
+        if name not in before:
+            dy, alpha = after[name]
+            found += [name] if alpha > 0.1 and dy < ISLAND_H - step else []
+        elif name not in after:
+            dy, alpha = before[name]
+            found += [name] if alpha > 0.1 and dy > -ISLAND_H + step else []
+        elif abs(after[name][0] - before[name][0]) > step or abs(after[name][1] - before[name][1]) > 0.1:
+            found.append(name)
+    return found
+
+
+INTERRUPTIONS = {
+    "another turn": (FLOOD, GUST, HAZE),
+    "a pill rotation": (paired_alert("Flood"), paired_alert("Wind"), paired_alert("Wind", (GARAGE_PILL, "garage"))),
+    "a pair forming": (FLOOD, GUST, paired_alert("Wind")),
+    "the island closing": (FLOOD, GUST, idle(at(9))),
+}
+
+
+@pytest.mark.parametrize("after", (0.03, 0.12, 0.3))
+@pytest.mark.parametrize("what", INTERRUPTIONS)
+def test_a_slide_interrupted_carries_on_from_where_the_text_is(what: str, after: float) -> None:
+    a, b, c = INTERRUPTIONS[what]
+    first = HeaderMotion(a, b, T0)
+    cut = T0 + after
+    then = follow(first, c, cut)
+    assert jumped(placed(pose_at(first, cut)), placed(pose_at(then, cut))) == []
+    before = placed(pose_at(then, cut))
+    for i in range(1, int(SETTLE_S * 1000)):
+        pose = pose_at(then, cut + i / 1000)
+        if pose.island is None:
+            break
+        now = placed(pose)
+        assert jumped(before, now) == [], (i, before, now)
+        before = now
+    assert pose_at(then, cut + SETTLE_S + EPS) == c
+
+
+def test_a_move_the_tracker_is_owed_does_not_cut_a_slide_short() -> None:
+    tracker = MotionTracker()
+    tracker.pose(paired_alert("Flood"), T0)
+    tracker.pose(paired_alert("Wind"), T0 + 1)
+    before = tracker.pose(paired_alert("Wind"), T0 + 1.1)
+    after = tracker.pose(paired_alert("Wind", (GARAGE_PILL, "garage")), T0 + 1.1)  # the pill turns over mid-slide
+    assert placed(after)["Wind"][0] == pytest.approx(placed(before)["Wind"][0]) != 0.0
+
+
+def test_one_activity_giving_way_to_another_cross_fades_without_sliding() -> None:
+    m = HeaderMotion(island(at(9), word("Rain"), "rain"), FLOOD, T0)
+    assert all(dy == 0.0 for t in every_ms() for dy, _ in placed(pose_at(m, t)).values())
