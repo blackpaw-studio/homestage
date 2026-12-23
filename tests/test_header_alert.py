@@ -239,3 +239,16 @@ def test_the_compact_is_the_top_alert_however_the_others_take_turns() -> None:
 def test_reissued_copies_of_one_alert_have_no_place_in_the_title() -> None:
     p = pose(wire("Wind Advisory", id="a"), wire("Wind Advisory", id="b"))
     assert strings(p)[0] == "Wind Advisory"
+
+
+def test_an_alert_activity_that_goes_away_and_returns_starts_at_the_top() -> None:
+    both = (wire("Flood Warning", "Severe"), wire("Wind Advisory"))
+    ha = Ha(nws__alerts=_entity(*both))
+    head = header(activity(), ha=ha)
+    later = lambda s: NOW + timedelta(seconds=s)
+    title = lambda s: strings(head.pose(later(s), None))[0]
+    assert (title(0), title(10)) == ("Flood Warning 1/2", "Wind Advisory 2/2")
+    ha.data["nws.alerts"] = _entity()
+    assert head.pose(later(12), None).island is None
+    ha.data["nws.alerts"] = _entity(*both)
+    assert (title(14), title(23), title(24)) == ("Flood Warning 1/2", "Flood Warning 1/2", "Wind Advisory 2/2")
