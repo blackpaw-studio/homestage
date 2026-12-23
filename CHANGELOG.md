@@ -6,8 +6,14 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-22
+
 ### Added
 
+- `director setup`, the steps an install agent runs: `init`, `interfaces`, `ha check`,
+  `receivers scan`, `pair`, `calendars`, `doctor` and, on macOS, `service` to run HomeStage as a
+  LaunchAgent.
+- `--env-file` reads secrets from a `KEY=value` file, for runs from source.
 - Calendars without Home Assistant, in Settings › Calendars: ICS/webcal links (including Google's
   secret iCal address) and CalDAV accounts (iCloud, Fastmail and other servers, with an app
   password). Links and passwords are write-only in the web UI and API, and are stored in plain text
@@ -178,6 +184,7 @@ First public alpha.
 - The pyatv patch is applied to the installed package, so installs from source go through
   `./setup.sh`.
 
-[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/blackpaw-studio/homestage/compare/v0.3.0-rc.1...HEAD
+[0.3.0-rc.1]: https://github.com/blackpaw-studio/homestage/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/blackpaw-studio/homestage/compare/v0.1.0-alpha...v0.2.0
 [0.1.0]: https://github.com/blackpaw-studio/homestage/releases/tag/v0.1.0-alpha
