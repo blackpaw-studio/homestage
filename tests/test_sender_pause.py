@@ -8,8 +8,8 @@ import logging
 import pytest
 
 from director.end_reason import EndReason
-from tests.fakes import FakeStream
-from tests.test_sender import start_watched
+from tests.fakes import FakeAtv, FakeStream, settle
+from tests.test_sender import URL, GateSleep, connect_returning, sender, start_watched
 
 TV = "com.apple.TVAirPlay"
 
@@ -214,6 +214,79 @@ async def test_a_pause_that_lands_before_start_returns_is_still_recovered():
 
 async def test_a_pause_already_over_when_start_returns_starts_nothing():
     session, stream, clock = await playing_session(stream_reporting("Playing", "Paused", "Playing"))
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()
+
+
+# ---- a session that ends or stops is never sent play --------------------------
+
+
+@pytest.mark.parametrize("after", [10, 35])
+async def test_stop_during_recovery_sends_nothing_more(after):
+    session, stream, clock = await playing_session()
+    report(stream, "Paused")
+    await clock.advance(after)
+    sent = list(stream.rate_calls)
+    await session.stop()
+    await clock.advance(100)
+    assert stream.rate_calls == sent and session.ended.cancelled()
+
+
+async def test_stop_as_the_wait_expires_sends_nothing():
+    stream, sleep = FakeStream(), GateSleep()
+    session = await sender(connect_returning(FakeAtv(stream)), sleep=sleep).play(URL)
+    report(stream, "Paused")
+    await settle()
+    sleep.gate.set()  # the timer has fired, but the recovery task has not run yet
+    await session.stop()
+    await settle()
+    assert stream.rate_calls == [] and session.ended.cancelled()
+
+
+@pytest.mark.parametrize(
+    "end, reason",
+    [
+        (lambda stream: report(stream, "Playing", "com.google.ios.youtube"), EndReason.TAKEN_OVER),
+        (lambda stream: stream.finish.set_exception(RuntimeError("player crashed")), EndReason.ERROR),
+        (lambda stream: stream.observer.on_source_failed("ffmpeg exited 1"), EndReason.CONNECTION_LOST),
+    ],
+)
+async def test_an_end_during_the_wait_keeps_its_reason_and_sends_nothing(end, reason):
+    session, stream, clock = await playing_session()
+    report(stream, "Paused")
+    await clock.advance(10)
+    end(stream)
+    await clock.advance(100)
+    assert stream.rate_calls == [] and session.ended.result() == reason
+    await session.stop()
+
+
+async def test_a_receiver_close_just_before_the_resend_is_due_sends_nothing():
+    session, stream, clock = await playing_session()
+    report(stream, "Paused")
+    await clock.advance(29)
+    stream.observer.on_channel_lost("control", None)  # its 3 s grace crosses the 30 s mark
+    report(stream, "Paused")
+    await clock.advance(100)
+    assert stream.rate_calls == [] and session.ended.result() == EndReason.RECEIVER_STOPPED
+    await session.stop()
+
+
+async def test_a_receiver_close_during_the_wait_after_the_resend_keeps_its_reason():
+    session, stream, clock = await playing_session()
+    report(stream, "Paused")
+    await clock.advance(39)
+    stream.observer.on_channel_lost("event", None)  # its grace outlasts the 40 s give-up
+    await clock.advance(100)
+    assert stream.rate_calls == [1.0] and session.ended.result() == EndReason.RECEIVER_STOPPED
+    await session.stop()
+
+
+@pytest.mark.parametrize("bundle", ["com.apple.Music", None])
+async def test_another_clients_or_an_unattributed_pause_starts_nothing(bundle):
+    session, stream, clock = await playing_session()
+    report(stream, "Paused", bundle)
     await clock.advance(100)
     assert stream.rate_calls == [] and not session.ended.done()
     await session.stop()
