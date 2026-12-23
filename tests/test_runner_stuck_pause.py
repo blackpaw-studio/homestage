@@ -6,13 +6,14 @@ from datetime import timedelta
 
 import pytest
 
-from director.config import Credentials, DeviceConfig, RetryConfig
+from director.config import Credentials, RetryConfig
 from director.end_reason import EndReason
 from director.sender import NotPlaying, Sender
 from director.state_store import StateStore
 from tests.fakes import FakeAtv, FakeSender, FakeStream, settle
 from tests.test_runner import GOLDEN, GOLDEN_END, GOLDEN_START, Harness, settings
 from tests.test_runner_seamless import SLOT, SeamlessHarness, plain, rot, settings_of
+from tests.test_sender import DEVICE
 
 SECOND = timedelta(seconds=1)
 NO_RETRIES = RetryConfig(count=0, delays_s=(15,))
@@ -124,7 +125,7 @@ class RealSender:
             streams.append(FakeStream())
             return FakeAtv(streams[-1])
 
-        sender = Sender(DeviceConfig(ip="192.168.1.50"), Credentials("secret"), connect=connect,
+        sender = Sender(DEVICE, Credentials("secret"), connect=connect,
                         environ={"AIRPLAY_MR_REGISTER": "1"}, busy_settle_s=0,
                         sleep=lambda s: clock().sleep(s), monotonic=lambda: clock().monotonic())
         return cls(sender, streams)
