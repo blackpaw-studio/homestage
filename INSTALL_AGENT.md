@@ -30,7 +30,8 @@ grep -i microsoft /proc/version
 ls /etc/synoinfo.conf /etc/config/qpkg.conf /etc/unraid-version
 ```
 
-Decide, top to bottom. Missing files and a missing `/proc/version` are normal.
+Decide, top to bottom. Missing files and a missing `/proc/version` are normal, and so is a failing
+`docker info` on the macOS path.
 
 | What you find | Do |
 |---|---|
@@ -102,6 +103,9 @@ rest (`brew install uv ffmpeg node@22`; `node@22` needs `$(brew --prefix node@22
 Homebrew itself is missing, the person installs it from <https://brew.sh>. Keep the checkout in
 `~/homestage`: macOS blocks background programs from Desktop, Documents and Downloads.
 
+Check that `node -v` runs and prints `v22`: an installed Homebrew `node@22` can be broken. If the web
+build fails, stop and show the error; step 8 needs it.
+
 ```sh
 git clone https://github.com/blackpaw-studio/homestage ~/homestage
 cd ~/homestage
@@ -135,14 +139,16 @@ ssh user@host 'cd ~/homestage && docker run --rm --network host --user "$(id -u)
 ```
 
 `data.receivers` lists `id`, `name`, `model`, `ip` and `homeview`, HomeViews first. If there is more
-than one HomeView, ask which by name. Note its `id` and `ip`. If none is found, ask for the
-HomeView's IP address (the Home app or their router shows it) and run `setup receivers scan --ip <homeview-ip> --json`
-in the same full form.
+than one HomeView, ask which by name. Note its `id` and `ip`. If none has `homeview: true` (even if
+other receivers were found), ask for the HomeView's IP address (the Home app or their router shows it)
+and run `setup receivers scan --ip <homeview-ip> --json` in the same full form. `multicast_blocked`
+means this computer could not send the discovery request: relay its `fix`.
 
 `data.interfaces` lists `ip`, `prefix` and `interface`. Choose `<bind-ip>`: **the address whose subnet
 contains the HomeView's IP** (with prefix 24, the first three numbers match). Ignore Docker's own
-addresses (`docker0`, `br-…`, `veth…`, usually `172.…`) and VPNs. If two qualify, prefer the wired
-one. If none does, the computer is not on the HomeView's network: stop. Suggest they reserve this
+addresses (`docker0`, `br-…`, `veth…`, usually `172.…`), other virtual bridges (such as `bridge100`
+or `nomad`) and VPNs. If two qualify, prefer the wired one (on macOS,
+`networksetup -listallhardwareports` shows which `en…` is Ethernet and which is Wi-Fi). If none does, the computer is not on the HomeView's network: stop. Suggest they reserve this
 address in their router so it never changes.
 
 ## 4. Ask for the settings
@@ -214,7 +220,7 @@ Success gives `data.version` and `data.calendar_count`.
 ```sh
 docker compose up -d
 docker compose ps
-curl -fsS http://<bind-ip>:8780/healthz
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://<bind-ip>:8780/healthz
 ```
 
 **macOS.** First tell the person: "macOS may ask to let Python find devices on your local network.
@@ -222,12 +228,12 @@ Click **Allow**, or HomeStage can't reach the HomeView." Then:
 
 ```sh
 .venv/bin/python -m director setup service install --json
-curl -fsS http://<bind-ip>:8780/healthz
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://<bind-ip>:8780/healthz
 ```
 
-Give it a few seconds. If there is no answer, read `docker compose logs --tail 50 director` (Linux)
-or `~/Library/Logs/HomeStage/director.log` (macOS). `no_gui_session` means the person must log in on
-the Mac's desktop.
+If there is no answer, read `docker compose logs --tail 50 director` (Linux) or
+`~/Library/Logs/HomeStage/director.log` (macOS). That file does not exist if `service install` itself
+failed: follow its `fix` instead. `no_gui_session` means the person must log in on the Mac's desktop.
 
 HomeStage runs only while that Mac is awake and logged in. Ask them to turn on **System Settings >
 Energy** (or **Battery > Options**) **> Prevent automatic sleeping**, and to stay logged in.
@@ -335,7 +341,7 @@ so it should not be exposed to the internet.
 | Director exits or restarts, log says the address is in use | Port 8780 or 8765 is taken. Find by what: `ss -ltnp` (Linux), `lsof -nP -iTCP -sTCP:LISTEN` (macOS). Ask whether to stop it, or change `api.port` / `hls.port` in `config/director.yaml` and restart. |
 | Pairing works, no picture; `test_failed` | A firewall blocks the HomeView. Ask the person to allow incoming connections from the HomeView's IP (it fetches video on TCP 8765 and sends timing packets back over UDP). With ufw: `sudo ufw allow from <homeview-ip>`. |
 | The web page doesn't open from another device | The firewall blocks TCP 8780 from their network. |
-| `no_receivers`, `unreachable`, `not_found` | HomeView off, or on another subnet or a guest Wi-Fi. Discovery does not cross subnets: put both on the same network. Also check the firewall allows mDNS (UDP 5353). |
+| `no_receivers`, `unreachable`, `not_found` | HomeView off, or on another subnet or a guest Wi-Fi. Discovery usually does not cross subnets: put both on the same network. Also check the firewall allows mDNS (UDP 5353). |
 | macOS: `receiver_reachable` fails but the scan worked | **System Settings > Privacy & Security > Local Network**: turn on the Python entry, then run `setup service install` again. |
 | `refused` | In the Home app, allow AirPlay for everyone on the same network. |
 | `busy` | A pairing is open in the web page. Finish or cancel it there, or wait 10 minutes. |
