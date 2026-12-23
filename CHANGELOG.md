@@ -6,6 +6,12 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With several weather alerts active, the alert island takes turns through them, most severe first, sliding
+  from one to the next every **Rotate the second every** seconds. The title shows the alert's place, such as
+  "2/3", instead of " +N".
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

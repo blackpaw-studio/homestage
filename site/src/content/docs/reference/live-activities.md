@@ -13,6 +13,13 @@ Order on the **Activities** page is priority. The first active activity shows as
 as a compact pill beside it. With three or more, the pill takes turns (**Rotate the second every**). You
 can have up to 10 activities.
 
+## Several weather alerts
+
+When more than one alert is at or above the activity's **Show from** level, the island takes turns through them,
+most severe first, and each title ends in its place, such as **Wind Advisory 2/3**. The next one slides up every
+**Rotate the second every** seconds. A new alert more severe than all the others shows at once. The compact pill
+doesn't take turns: it shows the most severe alert.
+
 ## Now Playing activity
 
 Shows what a paired Apple TV or a Home Assistant `media_player` is playing over other sources: artwork,

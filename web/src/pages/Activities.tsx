@@ -189,7 +189,7 @@ export function ActivitiesPage({ api, loaded, onSaved, onDirtyChange, entities, 
             </li>
           </ul>
           <GroupFoot id="compact-rotate-msg" error={errors.compact_rotate_s ?? null}>
-            With two or more active, the next one shows as a small pill beside the island. With three or more it takes turns. {MIN_COMPACT_ROTATE_S} to {MAX_COMPACT_ROTATE_S} seconds.
+            With two or more active, the next one shows as a small pill beside the island. With three or more it takes turns. Several weather alerts in the island take turns at the same interval. {MIN_COMPACT_ROTATE_S} to {MAX_COMPACT_ROTATE_S} seconds.
           </GroupFoot>
         </section>
         <p class="group__foot">{draft.length} of {MAX_ACTIVITIES} activities. Changes apply to the display as soon as they’re saved.</p>

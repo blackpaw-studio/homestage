@@ -216,6 +216,11 @@ painted under the primary, and comes and goes as a 148 circle tucked under the p
   cross-fades the primary while the compact shrinks back under it.
 - The rotation is timed on the director's steady clock; every feed shares one rotation, so they all show the same
   compact.
+- **Several weather alerts** take turns in the primary (or lone) island, each for `compact_rotate_s`, most severe
+  first; the title ends in its place (`2/3`), never ellipsized. The capsule holds still (in a pair it is sized for
+  the widest alert) while the old triangle and text slide up and out and the next slide up from below, clipped to
+  the capsule, on the content's fade (no overshoot). Both stay opaque; the key lines cross-fade. A new alert more
+  severe than all the others jumps in; one that ends makes way for the next. The compact pill keeps the first.
 
 ## What `ios` implies for the spec
 
