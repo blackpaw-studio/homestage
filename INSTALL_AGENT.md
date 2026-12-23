@@ -47,8 +47,8 @@ Decide, top to bottom. Missing files and a missing `/proc/version` are normal, a
 | `docker info` says permission denied | Ask them to add their user to the `docker` group and log in again |
 | Anything else | Stop |
 
-Also stop if the computer is not on the HomeView's network (a cloud server, a VPN-only link, a
-different subnet). Step 3 shows this.
+Also stop if the computer can't reach the HomeView (a cloud server, a VPN-only link, a guest network).
+A different subnet can work when the two are routed to each other: step 3 shows this.
 
 **To stop:** say which of these applies, that this guide can't install there, and link the manual
 docs: <https://blackpaw-studio.github.io/homestage/start-here/install/>. Change nothing.
@@ -148,8 +148,13 @@ means this computer could not send the discovery request: relay its `fix`.
 contains the HomeView's IP** (with prefix 24, the first three numbers match). Ignore Docker's own
 addresses (`docker0`, `br-…`, `veth…`, usually `172.…`), other virtual bridges (such as `bridge100`
 or `nomad`) and VPNs. If two qualify, prefer the wired one (on macOS,
-`networksetup -listallhardwareports` shows which `en…` is Ethernet and which is Wi-Fi). If none does, the computer is not on the HomeView's network: stop. Suggest they reserve this
-address in their router so it never changes.
+`networksetup -listallhardwareports` shows which `en…` is Ethernet and which is Wi-Fi).
+
+If none does, the computer is on a different subnet. If `setup receivers scan --ip <homeview-ip>` found the
+HomeView, continue with this computer's main LAN address, and pass `--ip` when pairing. The test
+picture in step 9 is the real check. If that scan found nothing, stop.
+
+Suggest they reserve the chosen address in their router so it never changes.
 
 ## 4. Ask for the settings
 
@@ -341,7 +346,7 @@ so it should not be exposed to the internet.
 | Director exits or restarts, log says the address is in use | Port 8780 or 8765 is taken. Find by what: `ss -ltnp` (Linux), `lsof -nP -iTCP -sTCP:LISTEN` (macOS). Ask whether to stop it, or change `api.port` / `hls.port` in `config/director.yaml` and restart. |
 | Pairing works, no picture; `test_failed` | A firewall blocks the HomeView. Ask the person to allow incoming connections from the HomeView's IP (it fetches video on TCP 8765 and sends timing packets back over UDP). With ufw: `sudo ufw allow from <homeview-ip>`. |
 | The web page doesn't open from another device | The firewall blocks TCP 8780 from their network. |
-| `no_receivers`, `unreachable`, `not_found` | HomeView off, or on another subnet or a guest Wi-Fi. Discovery usually does not cross subnets: put both on the same network. Also check the firewall allows mDNS (UDP 5353). |
+| `no_receivers`, `unreachable`, `not_found` | HomeView off, or on another subnet or a guest Wi-Fi. Discovery usually does not cross subnets: try `--ip`, or put both on the same network. Also check the firewall allows mDNS (UDP 5353). |
 | macOS: `receiver_reachable` fails but the scan worked | **System Settings > Privacy & Security > Local Network**: turn on the Python entry, then run `setup service install` again. |
 | `refused` | In the Home app, allow AirPlay for everyone on the same network. |
 | `busy` | A pairing is open in the web page. Finish or cancel it there, or wait 10 minutes. |
