@@ -351,7 +351,7 @@ class Session:
             return
         if is_play_confirmation(signal):
             self._recovery.on_playing()
-        elif self._confirmed and is_pause_report(signal):
+        elif self._confirmed and is_pause_report(signal, self._observer.signals):
             self._recovery.on_paused()
         if not is_terminal(signal):
             return

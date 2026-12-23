@@ -223,8 +223,8 @@ def test_a_receiver_close_long_after_a_non_terminal_source_failure_is_receiver_s
 
 
 @pytest.mark.parametrize("bundle", ["com.apple.TVAirPlay", "com.apple.airplayd", OUR_BUNDLE_ID])
-def test_paused_from_our_player_or_an_idle_client_is_a_pause_report(bundle):
-    assert is_pause_report(MrNowPlaying(bundle, "Paused"))
+def test_paused_from_the_client_that_was_playing_is_a_pause_report(bundle):
+    assert is_pause_report(MrNowPlaying(bundle, "Paused"), [MrNowPlaying(bundle, "Playing")])
 
 
 @pytest.mark.parametrize(
@@ -238,4 +238,4 @@ def test_paused_from_our_player_or_an_idle_client_is_a_pause_report(bundle):
     ],
 )
 def test_anything_else_is_not_a_pause_report(signal):
-    assert not is_pause_report(signal)
+    assert not is_pause_report(signal, [MrNowPlaying("com.apple.TVAirPlay", "Playing")])

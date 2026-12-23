@@ -7,11 +7,12 @@ import logging
 
 import pytest
 
-from director.end_reason import EndReason
+from director.end_reason import OUR_BUNDLE_ID, EndReason
 from tests.fakes import FakeAtv, FakeStream, settle
 from tests.test_sender import URL, GateSleep, connect_returning, sender, start_watched
 
 TV = "com.apple.TVAirPlay"
+OTHER_OWN = ["com.apple.airplayd", OUR_BUNDLE_ID]
 
 
 async def playing_session(stream: FakeStream | None = None):
@@ -184,8 +185,8 @@ async def test_the_pause_before_the_first_playing_starts_nothing():
     await session.stop()
 
 
-def stream_reporting(*states: str | None) -> FakeStream:
-    """The receiver reports `states` before pyatv has told us playback started."""
+def stream_reporting(*reports: tuple[str | None, str | None]) -> FakeStream:
+    """The receiver sends `reports` (bundle, state) before pyatv has told us playback started."""
     stream = FakeStream()
 
     async def play_url(url):
@@ -194,8 +195,8 @@ def stream_reporting(*states: str | None) -> FakeStream:
         stream.observer = obs = PLAYBACK_OBSERVER.get()
         await obs.before_play()
         obs.on_rate_control(stream.set_rate)
-        for state in states:
-            report(stream, state)
+        for bundle, state in reports:
+            report(stream, state, bundle)
         obs.on_playing()
         await stream.finish
 
@@ -204,7 +205,7 @@ def stream_reporting(*states: str | None) -> FakeStream:
 
 
 async def test_a_pause_that_lands_before_start_returns_is_still_recovered():
-    session, stream, clock = await playing_session(stream_reporting("Playing", "Paused", None))
+    session, stream, clock = await playing_session(stream_reporting((TV, "Playing"), (TV, "Paused"), (TV, None)))
     await clock.advance(30)
     assert stream.rate_calls == [1.0]
     await clock.advance(10)
@@ -213,7 +214,7 @@ async def test_a_pause_that_lands_before_start_returns_is_still_recovered():
 
 
 async def test_a_pause_already_over_when_start_returns_starts_nothing():
-    session, stream, clock = await playing_session(stream_reporting("Playing", "Paused", "Playing"))
+    session, stream, clock = await playing_session(stream_reporting((TV, "Playing"), (TV, "Paused"), (TV, "Playing")))
     await clock.advance(100)
     assert stream.rate_calls == [] and not session.ended.done()
     await session.stop()
@@ -287,6 +288,54 @@ async def test_a_receiver_close_during_the_wait_after_the_resend_keeps_its_reaso
 async def test_another_clients_or_an_unattributed_pause_starts_nothing(bundle):
     session, stream, clock = await playing_session()
     report(stream, "Paused", bundle)
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()
+
+
+# ---- only the client that is playing can pause us -----------------------------
+
+
+@pytest.mark.parametrize("bundle", OTHER_OWN)
+async def test_a_pause_from_a_client_that_is_not_playing_starts_nothing(bundle):
+    session, stream, clock = await playing_session()
+    report(stream, "Paused", bundle)
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()
+
+
+@pytest.mark.parametrize("bundle", OTHER_OWN)
+async def test_such_a_pause_before_start_returns_starts_nothing(bundle):
+    session, stream, clock = await playing_session(stream_reporting((TV, "Playing"), (bundle, "Paused")))
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()
+
+
+async def test_the_client_that_reported_playing_last_is_the_one_that_can_pause():
+    session, stream, clock = await playing_session()
+    report(stream, "Playing", OUR_BUNDLE_ID)
+    report(stream, "Paused")
+    await clock.advance(100)
+    assert stream.rate_calls == []
+    report(stream, "Paused", OUR_BUNDLE_ID)
+    await clock.advance(30)
+    assert stream.rate_calls == [1.0]
+    await session.stop()
+
+
+async def test_after_an_unnamed_playing_the_airplay_clients_pause_is_ours():
+    stream = stream_reporting((None, "Playing"))
+    session, stream, clock = await playing_session(stream)
+    report(stream, "Paused")
+    await clock.advance(30)
+    assert stream.rate_calls == [1.0]
+    await session.stop()
+
+
+async def test_a_pause_older_than_an_unnamed_playing_is_not_replayed():
+    session, stream, clock = await playing_session(stream_reporting((TV, "Paused"), (None, "Playing")))
     await clock.advance(100)
     assert stream.rate_calls == [] and not session.ended.done()
     await session.stop()
