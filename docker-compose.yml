@@ -2,7 +2,7 @@ services:
   director:
     # A release line (0.1 follows its patch releases). Use `latest` for the newest
     # stable release, or `main` for the newest build of main.
-    image: ghcr.io/blackpaw-studio/homestage:0.2
+    image: ghcr.io/blackpaw-studio/homestage:0.3
     restart: unless-stopped
     # Host networking: the HomeView fetches the HLS stream from the director's own LAN
     # address (hls.bind_ip), so the container must listen on the host's interfaces.
