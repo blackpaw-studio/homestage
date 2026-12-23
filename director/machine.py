@@ -253,9 +253,11 @@ def _steady_reset(state: Starting | Playing, ctx: Context) -> Starting | Playing
     return state
 
 
-def _retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
+def _retry_or_dismiss(state: Starting | Playing, ctx: Context, reason: EndReason | None = None) -> Transition:
     state = _steady_reset(state, ctx)
-    if state.attempt >= ctx.retry.count:
+    # A stuck pause is our session's failure to resume, so it gets one new session even with no retries.
+    budget = max(ctx.retry.count, 1) if reason is EndReason.STUCK_PAUSED else ctx.retry.count
+    if state.attempt >= budget:
         return _dismiss(state.desired)
     delay = ctx.retry.delay_for(state.attempt)
     due = ctx.now + timedelta(seconds=delay)
@@ -314,8 +316,8 @@ def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context)
             return _retry_or_dismiss(state, ctx)
         case Playing(), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
             return _dismiss(state.desired, taken_over=True)
-        case Playing(), SessionEnded():
-            return _retry_or_dismiss(state, ctx)
+        case Playing(), SessionEnded(reason=reason):
+            return _retry_or_dismiss(state, ctx, reason)
         case Retrying(), RetryDue():
             return Starting(state.desired, state.attempt), (StartSession(state.desired),)
     return state, ()
@@ -333,8 +335,8 @@ def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -
         case (Starting() | Retrying()), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
             # Attributed to the desired current now: an incoming switch, or the source being held.
             return _dismiss(state.desired, taken_over=True)
-        case Starting(), SessionEnded():
-            return _retry_or_dismiss(state, ctx)
+        case Starting(), SessionEnded(reason=reason):
+            return _retry_or_dismiss(state, ctx, reason)
         case Retrying(), SessionEnded():
             return replace(state, session_open=False), (StopSession(),)
     return None
