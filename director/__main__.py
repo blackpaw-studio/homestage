@@ -240,6 +240,8 @@ def card_size(cfg: Config) -> SizeConfig:
 
 # The Now Playing scene already says what is playing: its header draws every other activity, never this one.
 NO_NOW_PLAYING_ISLAND = frozenset(TEMPLATES) - {"now_playing"}
+# Likewise the agenda card already says what is next: its header never draws the calendar activity.
+NO_CALENDAR_ISLAND = frozenset(TEMPLATES) - {"calendar"}
 
 
 @dataclass(frozen=True)
@@ -285,12 +287,19 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     logos = LogoStore(logo_fetch(http, version), cfg.logo_hosts, clock, logo_scheduler(), on_ready=board.edited)
     # One compact rotation per board, so every feed shows the same activity beside the island.
     rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
+    # Agenda feeds have fewer candidates, so they rotate on their own: their looks must not move the others' compact.
+    agenda_rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
     # And one alert rotation, on the same interval, so every feed shows the same alert.
     alerts = AlertRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
     def new_renderer() -> Renderer:
         tz = zone()
         return with_header(CardRenderer(size, tz), tz, board, clock, logos, rotation, alerts=alerts)
+
+    def new_agenda_renderer() -> Renderer:
+        tz = zone()
+        return with_header(CardRenderer(size, tz), tz, board, clock, logos, agenda_rotation,
+                           NO_CALENDAR_ISLAND, alerts)
 
     def plain_for(tz: ZoneInfo) -> Renderer:
         return with_header(CardRenderer(size, tz), tz)
@@ -315,6 +324,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     return CardKit(renderer=renderer, ha=RoutedHa(ha, virtual or {}), images=images, camera=camera, tiles=tiles,
                    panel_renderer=LiveRenderer(lambda tz: with_header(PanelCardRenderer(tz), tz), where),
                    new_renderer=new_renderer,
+                   new_agenda_renderer=new_agenda_renderer,
                    new_panel_renderer=lambda: with_header(PanelCardRenderer(zone()), zone(), board, clock, logos,
                                                           rotation, alerts=alerts),
                    new_header_renderer=lambda: with_header(TransparentOverlay(), zone(), board, clock, logos, rotation,
