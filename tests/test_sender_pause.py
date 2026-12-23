@@ -167,3 +167,53 @@ async def test_a_session_without_a_set_rate_hook_still_ends():
     await clock.advance(40)
     assert session.ended.result() == EndReason.STUCK_PAUSED
     await session.stop()
+
+
+# ---- armed only once play is confirmed ----------------------------------------
+
+
+async def test_the_pause_before_the_first_playing_starts_nothing():
+    stream = FakeStream(confirm=False)
+    task, clock, atv = await start_watched(stream)
+    report(stream, "Paused")
+    await clock.advance(8)
+    report(stream, "Playing")
+    session = await asyncio.wait_for(task, 1)
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()
+
+
+def stream_reporting(*states: str | None) -> FakeStream:
+    """The receiver reports `states` before pyatv has told us playback started."""
+    stream = FakeStream()
+
+    async def play_url(url):
+        from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+
+        stream.observer = obs = PLAYBACK_OBSERVER.get()
+        await obs.before_play()
+        obs.on_rate_control(stream.set_rate)
+        for state in states:
+            report(stream, state)
+        obs.on_playing()
+        await stream.finish
+
+    stream.play_url = play_url
+    return stream
+
+
+async def test_a_pause_that_lands_before_start_returns_is_still_recovered():
+    session, stream, clock = await playing_session(stream_reporting("Playing", "Paused", None))
+    await clock.advance(30)
+    assert stream.rate_calls == [1.0]
+    await clock.advance(10)
+    assert session.ended.result() == EndReason.STUCK_PAUSED
+    await session.stop()
+
+
+async def test_a_pause_already_over_when_start_returns_starts_nothing():
+    session, stream, clock = await playing_session(stream_reporting("Playing", "Paused", "Playing"))
+    await clock.advance(100)
+    assert stream.rate_calls == [] and not session.ended.done()
+    await session.stop()

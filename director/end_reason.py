@@ -174,6 +174,14 @@ def is_pause_report(signal: Signal) -> bool:
     )
 
 
+def paused_at_last_report(signals: Sequence[Signal]) -> bool:
+    """Is our player's latest stated MediaRemote state Paused?"""
+    stated = (s for s in reversed(signals)
+              if isinstance(s, MrNowPlaying) and s.state is not None and not _is_foreign_client(s))
+    last = next(stated, None)
+    return last is not None and is_pause_report(last)
+
+
 def is_play_confirmation(signal: Signal) -> bool:
     """The receiver reports our session's player (not another sender) as Playing."""
     return isinstance(signal, MrNowPlaying) and signal.state == "Playing" and not _is_foreign(signal)

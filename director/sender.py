@@ -36,6 +36,7 @@ from director.end_reason import (
     is_play_confirmation,
     is_terminal,
     parse_event_body,
+    paused_at_last_report,
 )
 from director.pause_recovery import PauseRecovery
 from director.redact import redact_urls
@@ -261,6 +262,7 @@ class Session:
         self._recovery = PauseRecovery(sleep, monotonic, self._resend_rate, self._give_up, PLAY_CONFIRM_S)
         self._task: asyncio.Task | None = None
         self._started = False
+        self._confirmed = False  # play confirmed: from here on a pause is worth recovering
         self._stopping = False
         self._closed = False
         self.ended: asyncio.Future[EndReason] = asyncio.get_running_loop().create_future()
@@ -279,6 +281,7 @@ class Session:
             self._started = True
             self._task.add_done_callback(self._on_task_done)
             await self._confirm_playing()
+            self._arm_recovery()
             return
         if not self._task.done():
             raise DeviceUnreachable(f"playback did not start within {timeout_s:.0f} s")
@@ -288,6 +291,12 @@ class Session:
         if exc is not None:
             raise exc
         raise PlaybackFailed("play_url returned without playing")
+
+    def _arm_recovery(self) -> None:
+        self._confirmed = True
+        # A pause that followed Playing before now was not acted on, and won't be repeated.
+        if paused_at_last_report(self._observer.signals):
+            self._recovery.on_paused()
 
     async def _confirm_playing(self) -> None:
         """Watchdog: wait for MR state=Playing; resend setRate once; else NotPlaying."""
@@ -342,7 +351,7 @@ class Session:
             return
         if is_play_confirmation(signal):
             self._recovery.on_playing()
-        elif is_pause_report(signal):
+        elif self._confirmed and is_pause_report(signal):
             self._recovery.on_paused()
         if not is_terminal(signal):
             return
