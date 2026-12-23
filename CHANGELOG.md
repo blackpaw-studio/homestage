@@ -12,6 +12,12 @@ All notable changes to HomeStage are listed here. The format follows
   from one to the next every **Rotate the second every** seconds. The title shows the alert's place, such as
   "2/3", instead of " +N".
 
+### Fixed
+
+- A HomeView that pauses in the middle of a show no longer leaves the picture frozen. After 30 seconds paused,
+  HomeStage sends play again, and if that doesn't work it starts a new session for the same show. This also
+  resumes a show you paused yourself; use Stop to end it.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

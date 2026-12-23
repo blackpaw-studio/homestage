@@ -50,6 +50,7 @@ const LAST_SHOW_TEXT: Readonly<Record<string, string>> = {
   receiver_stopped: 'Dismissed on the HomeView',
   taken_over: 'Another device took over',
   connection_lost: 'Source stream dropped',
+  stuck_paused: 'Stayed paused',
   error: 'Something went wrong',
 };
 const QUIET_CODES = new Set(['window_closed', 'stopped']);
