@@ -8,6 +8,7 @@ on:
       - 'docs/homeview-airplay-service.yaml'
       - 'director/config.py'
       - 'CHANGELOG.md'
+      - 'INSTALL_AGENT.md'
       - 'README.md'
       - '.github/workflows/docs.yml'
   push:
@@ -18,6 +19,7 @@ on:
       - 'docs/homeview-airplay-service.yaml'
       - 'director/config.py'
       - 'CHANGELOG.md'
+      - 'INSTALL_AGENT.md'
       - 'README.md'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

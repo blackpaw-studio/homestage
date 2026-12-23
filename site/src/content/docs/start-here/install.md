@@ -5,6 +5,20 @@ sidebar:
   order: 3
 ---
 
+## Install with an agent
+
+A coding agent with a shell, such as Claude Code, can do the install with you. Paste this to it:
+
+```text
+Install HomeStage for me by following https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md
+```
+
+It asks you a few questions, runs the steps with [`director setup`](/homestage/reference/setup-cli/),
+and has you add the Home Assistant token yourself so it never sees it. It covers Linux with Docker
+Engine, and macOS from source.
+
+## Install by hand
+
 ```sh
 git clone https://github.com/blackpaw-studio/homestage && cd homestage
 cp config/director.example.yaml config/director.yaml

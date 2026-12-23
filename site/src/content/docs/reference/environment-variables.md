@@ -6,7 +6,8 @@ sidebar:
 ---
 
 HomeStage reads these environment variables. Compose passes the first group through from your
-shell or a `.env` file, and only when they are set. If `ha.token_env` or `map_tiles.key_env` names another
+shell or a `.env` file, and only when they are set. From source, nothing reads `.env` unless you pass
+`--env-file`. If `ha.token_env` or `map_tiles.key_env` names another
 variable, define it in `.env`.
 
 ## Set by you
@@ -33,4 +34,7 @@ variable, define it in `.env`.
 | --- | --- |
 | `--config PATH` | The YAML config (required). |
 | `--check-config` | Validate the config and exit. |
+| `--env-file PATH` | Read `KEY=value` lines into the environment before loading the config. Variables already set win; the file must exist. From 0.3. |
 | `--web-root DIR` | The built web UI directory (default `/app/web`). The API works without it. |
+
+[`director setup`](/homestage/reference/setup-cli/) has its own flags.

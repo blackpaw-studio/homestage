@@ -60,6 +60,9 @@ Details, and the optional extras, are in [Requirements](https://blackpaw-studio.
 
 ## Quick start
 
+Or let a coding agent install it. Paste:
+`Install HomeStage for me by following https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md`
+
 ```sh
 git clone https://github.com/blackpaw-studio/homestage && cd homestage
 cp config/director.example.yaml config/director.yaml

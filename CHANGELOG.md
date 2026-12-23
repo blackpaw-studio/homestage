@@ -10,9 +10,10 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Added
 
-- `director setup`, the steps an install agent runs: `init`, `interfaces`, `ha check`,
-  `receivers scan`, `pair`, `calendars`, `doctor` and, on macOS, `service` to run HomeStage as a
-  LaunchAgent.
+- Agent-guided install: paste one prompt into a coding agent and it follows
+  [`INSTALL_AGENT.md`](https://blackpaw-studio.github.io/homestage/INSTALL_AGENT.md).
+- `director setup`, the steps it runs: `init`, `interfaces`, `ha check`, `receivers scan`, `pair`,
+  `calendars`, `doctor` and, on macOS, `service` to run HomeStage as a LaunchAgent.
 - `--env-file` reads secrets from a `KEY=value` file, for runs from source.
 - Calendars without Home Assistant, in Settings › Calendars: ICS/webcal links (including Google's
   secret iCal address) and CalDAV accounts (iCloud, Fastmail and other servers, with an app
