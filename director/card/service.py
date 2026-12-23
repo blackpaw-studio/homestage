@@ -104,6 +104,8 @@ class CardKit:
     # only previews and one-off frames. Unset: every feed shares them.
     new_renderer: Callable[[], Renderer] | None = None
     new_panel_renderer: Callable[[], Renderer] | None = None
+    # `new_renderer` for an agenda card, whose header leaves the calendar activity out. Unset: as any card.
+    new_agenda_renderer: Callable[[], Renderer] | None = None
     # A fresh header-only renderer (a `HeaderedRenderer` over `TransparentOverlay`) per feed, for a stream
     # with no overlay card: its composite still needs an overlay for the shared header.
     new_header_renderer: Callable[[], Any] | None = None
@@ -142,8 +144,10 @@ class CardKit:
                         clock=self.clock, map_tiles=tiles, api_key=resolve_key(tiles, self.key_env, self.environ),
                         camera=self.camera, pool=self.pool)
 
-    def _feed_renderer(self) -> Renderer:
-        return self.renderer if self.new_renderer is None else self.new_renderer()
+    def _feed_renderer(self, layout: str) -> Renderer:
+        factory = self.new_agenda_renderer if layout == "agenda" else None
+        factory = factory or self.new_renderer
+        return self.renderer if factory is None else factory()
 
     def api_key(self) -> str | None:
         return resolve_key(self.settings().map_tiles, self.key_env, self.environ)
@@ -167,7 +171,8 @@ class CardKit:
             deps = NpFeedDeps(headed(np.renderer(), source), np.live, self.clock, self.pool, np.icons)
             return NowPlayingFeed(source.now_playing.key, deps)
         source, current = self._card(source_id)
-        return CardFeed(source, replace(self._deps(current), renderer=headed(self._feed_renderer(), source)))
+        renderer = headed(self._feed_renderer(source.card.layout), source)
+        return CardFeed(source, replace(self._deps(current), renderer=renderer))
 
     def overlay_feed(self, source_id: str) -> CardFeed | HeaderFeed:
         """A fresh overlay feed for one activation of a saved stream: its progress panel (the card's

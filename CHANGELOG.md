@@ -8,6 +8,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Changed
 
+- A card with the agenda layout no longer shows the calendar activity in its header, which repeated what the
+  card says. Other activities still show there.
 - With several weather alerts active, the alert island takes turns through them, most severe first, sliding
   from one to the next every **Rotate the second every** seconds. The title shows the alert's place, such as
   "2/3", instead of " +N".

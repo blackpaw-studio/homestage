@@ -41,6 +41,7 @@ from **Add activity**.
 A countdown to your next calendar event today (an event just after midnight doesn't appear before
 midnight). It reads calendar links, CalDAV accounts and Home Assistant calendars. See
 [Calendar](/homestage/reference/calendar/).
+A card with the agenda layout already says what is next, so this activity never shows over it.
 
 ## Header position
 
