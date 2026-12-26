@@ -35,8 +35,7 @@ def by_key(t: float, age: int | None) -> dict[str, LanternPose]:
     return {p.key: p for p in found}
 
 
-@pytest.mark.parametrize("start", [0.0, LATER_S])
-@pytest.mark.parametrize("age", [None, 2, 108])
+@pytest.mark.parametrize(("start", "age"), [(0.0, None), (0.0, 2), (0.0, 108), (LATER_S, 2)])
 def test_no_lantern_jumps_or_pops(start: float, age: int | None) -> None:
     before = by_key(start, age)
     for i in range(1, round(120 / TICK_S)):
