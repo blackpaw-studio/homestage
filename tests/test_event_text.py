@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from director.card.event import text
+from director.card.event.fonts import load_serif
 from director.card.event.text import SONG_TITLE, fit_line, fit_name, plain
 
 WIDTH = 960
@@ -37,6 +39,34 @@ def test_a_long_title_shrinks_then_gets_an_ellipsis() -> None:
     assert short.font.size > longer.font.size and not longer.text.endswith("…")
     assert endless.text.endswith("…")
     assert all(f.font.getlength(f.text) <= 760 for f in (short, longer, endless))
+
+
+class CountingFont:
+    """A real font that counts how often a line is measured."""
+
+    def __init__(self, font, measured: list[str]) -> None:
+        self._font, self._measured = font, measured
+
+    def getlength(self, line: str) -> float:
+        self._measured.append(line)
+        return self._font.getlength(line)
+
+    def __getattr__(self, name: str):
+        return getattr(self._font, name)
+
+
+def test_a_very_long_title_is_cut_as_late_as_possible_in_few_measurements(monkeypatch) -> None:
+    title, measured = ("Slow  Carousel in the Rain, " * 20)[:512], []
+    monkeypatch.setattr(text, "load_serif", lambda face, px: CountingFont(load_serif(face, px), measured))
+    fitted = fit_line(title, SONG_TITLE, 760)
+    assert len(measured) <= 20
+    length = load_serif(SONG_TITLE.serif, SONG_TITLE.sizes[-1]).getlength
+    fits = [n for n in range(1, len(title) + 1) if length(title[:n].rstrip() + "…") <= 760]
+    assert fitted.text == title[:max(fits)].rstrip() + "…"
+
+
+def test_a_space_too_narrow_for_any_letter_gets_the_ellipsis_alone() -> None:
+    assert fit_line("Slow", SONG_TITLE, 1).text == "…"
 
 
 @pytest.mark.parametrize(("raw", "shown"), [

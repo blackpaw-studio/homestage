@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -81,9 +82,10 @@ def _face(text: str, style: Style) -> Callable[[int], Font]:
 
 def _cut(text: str, font: Font, width: float) -> str:
     """`text` with an ellipsis, as much of it as fits."""
-    while text and font.getlength(text.rstrip() + ELLIPSIS) > width:
-        text = text[:-1]
-    return text.rstrip() + ELLIPSIS
+    def length(n: int) -> float:
+        return font.getlength(text[:n].rstrip() + ELLIPSIS)
+
+    return text[:bisect_right(range(1, len(text) + 1), width, key=length)].rstrip() + ELLIPSIS
 
 
 def fit_line(text: str, style: Style, width: float) -> Fitted:
