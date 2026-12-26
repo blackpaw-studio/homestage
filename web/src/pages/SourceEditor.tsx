@@ -141,6 +141,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
   }
 
   const isCard = draft.kind === 'card';
+  const isEvent = isCard && draft.card.layout === 'event'; // never has a clock, and reads only its player
   const isNowPlaying = draft.kind === 'now_playing';
   const hasAside = isCard || isNowPlaying;
   const frame = isStream && original.id ? frames.get(original.id) : IDLE;
@@ -272,17 +273,18 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
                   ))}
                 </div>
               </li>
-              <li>
+              {isEvent ? null : <li>
                 <label class="k" for="clock-on">Show clock</label>
                 <span class="switch">
                   <input type="checkbox" role="switch" id="clock-on" checked={draft.clock}
                     onChange={(e) => set({ clock: e.currentTarget.checked })} />
                   <span />
                 </span>
-              </li>
+              </li>}
             </ul>
             {errors.name ? <GroupFoot id="name-msg" error={errors.name} /> : null}
-            {KIND_FOOT[draft.kind] ? <p class="group__foot">{KIND_FOOT[draft.kind]}</p> : null}
+            {isEvent ? <p class="group__foot">An event card is drawn by the director. It has no stream URL and no crop.</p>
+              : KIND_FOOT[draft.kind] ? <p class="group__foot">{KIND_FOOT[draft.kind]}</p> : null}
           </section>
 
           {isNowPlaying ? (
@@ -313,7 +315,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
             </>
           ) : isCard ? (
             <CardForm api={api} card={draft.card} errors={errors} entities={entities} now={now} tz={tz} mapKeyMissing={keyMissing}
-              onChange={(card) => set({ card })} onPicked={recordPick} />
+              appleTvs={appleTvs} onChange={(card) => set({ card })} onPicked={recordPick} />
           ) : (
             <>
               <section class="group" aria-labelledby="g-stream">
@@ -420,7 +422,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
           </aside>
         ) : isCard ? (
           <aside class="editor__aside" aria-label="Preview">
-            <CardPreview api={api} sourceId={savedCard?.id ?? null} card={savedCard?.card ?? null} dirty={changes > 0} version={saves}
+            <CardPreview api={api} sourceId={savedCard?.id ?? null} card={savedCard?.card ?? null} layout={draft.card.layout} dirty={changes > 0} version={saves}
               tz={tz} mapKeyMissing={keyMissing} outputSize={output ? `${output.w} × ${output.h}` : '1088 × 1088'} />
           </aside>
         ) : null}
