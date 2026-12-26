@@ -14,6 +14,7 @@ from datetime import time
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Union
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Discriminator,
@@ -47,6 +48,8 @@ MAX_CARD_LABEL = 30
 MAX_CARD_FIELDS = 8
 MAX_EVENT_NAME = 24
 MAX_EVENT_AGE = 120
+MAX_EVENT_MESSAGES = 40
+MAX_EVENT_MESSAGE = 100
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})  # controls, lone surrogates, line and paragraph breaks
 IMAGE_DOMAINS = ("image", "camera")
 CAMERA_DOMAIN = "camera"
@@ -451,13 +454,27 @@ class EventPlayer(_PlayerKey):
     """The player whose song an event card shows."""
 
 
+def _message(value: str) -> str:
+    text = " ".join(value.split())
+    if not text:
+        raise ValueError("a message can't be blank")
+    if len(text) > MAX_EVENT_MESSAGE:
+        raise ValueError(f"keep each message to {MAX_EVENT_MESSAGE} characters")
+    if any(unicodedata.category(ch) in _HIDDEN_CATEGORIES for ch in text):
+        raise ValueError("a message can't have hidden characters")
+    return text
+
+
 class EventCard(_Model):
-    """The event layout's config: what is being celebrated, for whom, and which player's song to show."""
+    """The event layout's config: what is being celebrated, for whom, which player's song to show, and the messages
+    that take turns in small print."""
 
     type: Literal["birthday"]
     name: StrictStr
     age: int | None = None
     player: EventPlayer | None = None
+    messages: tuple[Annotated[StrictStr, AfterValidator(_message)], ...] = Field(default=(),
+                                                                                max_length=MAX_EVENT_MESSAGES)
 
     @field_validator("name")
     @classmethod
@@ -694,10 +711,11 @@ def rule_to_dict(rule: Rule) -> dict:
 
 
 def _event_to_dict(event: EventCard) -> dict:
-    """Unset `age` and `player` are left out, and the player is written with only the key that is set."""
+    """Unset `age`, `player` and `messages` are left out, and the player is written with only the key that is set."""
     age = {} if event.age is None else {"age": event.age}
     player = {} if event.player is None else {"player": event.player.key_dict()}
-    return {"type": event.type, "name": event.name, **age, **player}
+    messages = {"messages": list(event.messages)} if event.messages else {}
+    return {"type": event.type, "name": event.name, **age, **player, **messages}
 
 
 def card_to_dict(card: Card) -> dict:

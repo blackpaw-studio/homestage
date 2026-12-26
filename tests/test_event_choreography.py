@@ -8,16 +8,20 @@ from director.card.event.choreography import (
     GATHER_EVERY_S,
     GATHER_FIRST_S,
     MAX_STEP_PX,
+    MESSAGE_S,
+    MESSAGES_FROM_S,
     READABLE_S,
     SONG_FADE_S,
     TICK_S,
     LanternPose,
     gather_at,
+    messages_at,
     next_t,
     poses,
     song_alphas,
 )
 from director.card.event.digits import digit_slots
+from director.card.event.still import STILL_S
 
 FAINT = 0.03  # too dim to see: a lantern may come, go or wrap only at or below this
 MAX_FADE = 0.15  # the most a lantern may brighten or dim in one frame: a fade of about a second at its steepest
@@ -120,3 +124,44 @@ def test_a_song_change_never_shows_both_at_full_strength() -> None:
     steps = [song_alphas(i * SONG_FADE_S / 40) for i in range(41)]
     assert all(old + new <= 1.0 for old, new in steps)
     assert all(a[0] >= b[0] and a[1] <= b[1] for a, b in zip(steps, steps[1:]))
+
+
+# ---- the fine print ------------------------------------------------------------------------------
+
+HOURS = 5 * 3600.0
+
+
+def strengths(t: float, count: int) -> dict[int, float]:
+    """How solid each message is at `t`."""
+    return {i: sum(alpha for at, alpha in messages_at(t, count) if at == i) for i in range(count)}
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 40])
+@pytest.mark.parametrize("start", [0.0, HOURS])
+def test_messages_never_jump_from_one_frame_to_the_next(count: int, start: float) -> None:
+    moments = [start + i * TICK_S for i in range(round((count + 1) * MESSAGE_S / TICK_S))]
+    seen = [strengths(t, count) for t in moments]
+    assert max(abs(b[i] - a[i]) for a, b in zip(seen, seen[1:]) for i in range(count)) < .2
+
+
+def test_messages_take_turns_in_order_and_start_over() -> None:
+    shown = [max(now, key=now.get) for now in (strengths(MESSAGES_FROM_S + (k + .5) * MESSAGE_S, 3) for k in range(7))]
+    assert shown == [0, 1, 2, 0, 1, 2, 0]
+
+
+def test_two_messages_are_never_readable_at_once() -> None:
+    for i in range(round(3 * MESSAGE_S / TICK_S)):
+        assert sum(alpha > 0 for alpha in strengths(i * TICK_S, 3).values()) <= 1
+
+
+def test_a_lone_message_never_fades_once_it_is_here() -> None:
+    assert all(strengths(MESSAGES_FROM_S + 2 + i * TICK_S, 1) == {0: 1.0} for i in range(round(3 * MESSAGE_S / TICK_S)))
+
+
+def test_the_first_message_waits_for_the_entrance() -> None:
+    assert not any(strengths(MESSAGES_FROM_S, 3).values())
+    assert strengths(STILL_S, 3) == {0: 1.0, 1: 0.0, 2: 0.0}
+
+
+def test_no_messages_show_nothing() -> None:
+    assert messages_at(HOURS, 0) == ()

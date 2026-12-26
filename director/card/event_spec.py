@@ -12,4 +12,5 @@ def event_spec(card: Card) -> EventSpec:
     if event is None:
         raise ValueError("not an event card")
     player = None if event.player is None else event.player.key
-    return EventSpec(name=event.name, age=event.age, player=player, kind=event.type)
+    return EventSpec(name=event.name, age=event.age, player=player, kind=event.type,
+                     messages=event.messages)

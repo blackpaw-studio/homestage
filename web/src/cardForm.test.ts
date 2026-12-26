@@ -22,6 +22,7 @@ import {
   toCardPayload,
   validateCard,
 } from './cardForm';
+import { messageCount, messagesError, messagesText, setEventMessages } from './eventForm';
 
 const field = (label: string, entity_id = `sensor.${label.toLowerCase()}`) => ({ label, entity_id, attribute: null });
 
@@ -517,6 +518,50 @@ describe('event cards', () => {
 
   it('counts a name the way the server does, by characters', () => {
     expect(validateCard(event({ name: '🎈'.repeat(24) }))).toEqual({});
+  });
+
+  describe('fine print', () => {
+    const typed = (text: string): Card => {
+      const card = event({ name: 'Robin' });
+      return { ...card, event: setEventMessages(card.event!, text) };
+    };
+
+    it('sends one message per line, without blank lines or extra spaces', () => {
+      expect(toCardPayload(typed(' Cake  at three.\n\n  \nGames at four.\n')).event?.messages)
+        .toEqual(['Cake at three.', 'Games at four.']);
+    });
+
+    it('leaves messages out when every line is blank', () => {
+      expect(toCardPayload(typed(' \n\n')).event).not.toHaveProperty('messages');
+      expect(typed('').event).not.toHaveProperty('messages');
+    });
+
+    it('keeps what was typed, blank lines too, while the layout is switched away and back', () => {
+      const text = 'Cake at three.\n\nGames at ';
+      const back = setLayout(setLayout(typed(text), 'info'), 'event');
+      expect(messagesText(back.event!)).toBe(text);
+    });
+
+    it('allows 40 messages of 100 characters, not counting blank lines', () => {
+      const card = typed(Array(40).fill('🎈'.repeat(100)).join('\n\n'));
+      expect(messageCount(card.event!)).toBe(40);
+      expect(validateCard(card)).toEqual({});
+      expect(Object.keys(validateCard(typed(Array(41).fill('Cake.').join('\n'))))).toEqual(['card.event.messages']);
+    });
+
+    it.each([['R'.repeat(101)], ['Ca\u0000ke']])('reports a bad message on the server’s path and names its line', (bad) => {
+      const card = typed(`Cake.\n\n${bad}`);
+      const errors = validateCard(card);
+      expect(Object.keys(errors)).toEqual(['card.event.messages.1']);
+      expect(messagesError(card.event!, errors)).toMatch(/^Line 3: /);
+    });
+
+    it('names the line of an error the server found, and shows one about the whole list as it is', () => {
+      const { event: draft } = typed('\nCake.\nGames.');
+      expect(messagesError(draft!, { 'card.event.messages.1': 'Too odd.' })).toBe('Line 3: Too odd.');
+      expect(messagesError(draft!, { 'card.event.messages': 'Too many.' })).toBe('Too many.');
+      expect(messagesError(draft!, { 'card.event.name': 'Type a name.' })).toBeNull();
+    });
   });
 
   it('summarises the card and reads only its Home Assistant player', () => {

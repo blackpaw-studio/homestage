@@ -9,10 +9,12 @@ Each scene writes <scene>.mp4 and <scene>.png, a contact sheet of the part that 
     pause       a paused song fading out after its minute
     no-music    no player
     no-age      no number: only the ambient motion
+    fine-print  messages taking turns, and a song change above them
     alert       a weather alert arriving in the header
 
-`--stills 10.2,14` adds full-size frames at those moments of each scene. The clock is a fake one, so a film is the same
-every time. Needs ffmpeg on the PATH. Not a test: nothing here asserts anything.
+`--messages <file>` puts the file's lines, one message each, on the card in every scene; without it only fine-print has
+some, made up. `--stills 10.2,14` adds full-size frames at those moments of each scene. The clock is a fake one, so a
+film is the same every time. Needs ffmpeg on the PATH. Not a test: nothing here asserts anything.
 """
 
 from __future__ import annotations
@@ -50,6 +52,8 @@ from tests.test_header_alert import activity as alert_activity  # noqa: E402
 
 START = datetime(2026, 12, 12, 23, 0, tzinfo=timezone.utc)
 SHEET_W = 2000
+MESSAGES = ("Cake is served at three.", "The cat has asked not to be sung to.",
+            "Tonight’s forecast: confetti, clearing by Tuesday.", "Balloon 17 of 24 is “just resting”.")
 DIGIT_AGES = (*range(1, 10), 10, 47, 88, 100, 108, 120)
 DIGIT_BAND = (90, 100, 998, 450)
 
@@ -70,6 +74,7 @@ FILMS = {
     "pause": Film(10.0, (3.0, 5.6, .2), ((0.0, 0, "playing"), (40.0, 0, "paused")), start=96.0),
     "no-music": Film(12.0, (0.0, 11.0, 1.0)),
     "no-age": Film(24.0, (0.0, 23.0, 2.0), ((0.0, 2, "playing"),), aged=False),
+    "fine-print": Film(45.0, (4.0, 44.0, 2.0), ((0.0, 0, "playing"), (22.0, 1, "playing"))),
     "alert": Film(8.0, (1.6, 3.4, .2), ((0.0, 0, "playing"),), start=8.0, alert_at=10.0),
 }
 
@@ -172,17 +177,20 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--scene", nargs="*", choices=FILMS, default=list(FILMS))
     parser.add_argument("--name", default="Rowan")
     parser.add_argument("--age", type=int, default=7)
+    parser.add_argument("--messages", type=Path, help="a text file, one message per line")
     parser.add_argument("--stills", default="", help="comma-separated seconds into each scene")
     parser.add_argument("--digits", action="store_true", help="only the sheet of numbers")
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
-    spec = EventSpec(args.name, args.age)
+    lines = args.messages.read_text(encoding="utf-8").splitlines() if args.messages else ()
+    spec = EventSpec(args.name, args.age, messages=tuple(line for line in lines if line.strip()))
     if args.digits:
         digits(spec, args.out)
         return 0
     stills = tuple(float(s) for s in args.stills.split(",") if s)
     for name in args.scene:
-        asyncio.run(shoot(name, FILMS[name], spec, args.out, stills))
+        shown = replace(spec, messages=spec.messages or MESSAGES) if name == "fine-print" else spec
+        asyncio.run(shoot(name, FILMS[name], shown, args.out, stills))
     return 0
 
 

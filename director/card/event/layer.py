@@ -34,9 +34,10 @@ class Layer:
         seen = picture.crop(box)
         return cls(seen.convert("RGB"), seen.getchannel("A"), (xy[0] + box[0], xy[1] + box[1]))
 
-    def draw(self, frame: Image.Image, alpha: float = 1.0) -> None:
+    def draw(self, frame: Image.Image, alpha: float = 1.0, rise: int = 0) -> None:
+        """`rise` is how far above its own place it goes."""
         if alpha > 0:
-            frame.paste(self.rgb, self.xy, faded(self.mask, alpha))
+            frame.paste(self.rgb, (self.xy[0], self.xy[1] - rise), faded(self.mask, alpha))
 
 
 def tinted(mask: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:

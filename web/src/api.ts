@@ -180,6 +180,8 @@ export interface EventCard {
   readonly age?: number | null;
   /** The player whose song the card shows. */
   readonly player?: PlayerKey | null;
+  /** The fine print, shown in turn. Absent for none; a draft keeps blank lines as typed. */
+  readonly messages?: readonly string[];
 }
 
 export interface Card {

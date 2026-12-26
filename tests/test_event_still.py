@@ -36,3 +36,9 @@ def test_only_a_song_that_is_playing_is_current() -> None:
     assert current_song(FakeLive("playing"), "attic") is None
     assert current_song(FakeLive("playing"), None) is None
     assert current_song(None, "den") is None
+
+
+def test_a_still_shows_the_first_message() -> None:
+    def still(*messages: str) -> bytes:
+        return render_still(EventSpec("Rowan", 7, messages=messages), None, 1088).image.tobytes()
+    assert still("Cake.", "Games.") == still("Cake.") != still("Games.")

@@ -42,6 +42,7 @@ NAME = Style(REGULAR, BOLD)
 GREETING = Style(ITALIC, SEMIBOLD, (88,))
 SONG_TITLE = Style(REGULAR, SEMIBOLD, (78, 70, 62, 56))
 SONG_ARTIST = Style(ITALIC, MEDIUM, (56, 52, 48))
+FINE_PRINT = Style(ITALIC, MEDIUM, tuple(range(29, 21, -1)))
 
 
 @dataclass(frozen=True)

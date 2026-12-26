@@ -32,6 +32,10 @@ _GONE_S = _RELEASE_S + 7.7  # the last lantern has left the frame
 SONG_FADE_S = 1.3
 _SONG_OUT_S = 0.65  # the old song is gone before the new one comes: two titles never overlap
 
+MESSAGES_FROM_S = 4.5  # the name is written by now
+MESSAGE_S = 12.0  # from one message's turn to the next
+MESSAGE_FADE_S = 1.5
+
 
 class LanternPose(NamedTuple):
     key: str
@@ -198,3 +202,18 @@ def next_t(prev: float, wall: float) -> float:
 def song_alphas(elapsed: float) -> tuple[float, float]:
     """How solid the old and the new song are, `elapsed` seconds into the change from one to the other."""
     return 1 - smooth(elapsed / _SONG_OUT_S), smooth((elapsed - _SONG_OUT_S) / (SONG_FADE_S - _SONG_OUT_S))
+
+
+def messages_at(t: float, count: int) -> tuple[tuple[int, float], ...]:
+    """(which, how solid) for the message whose turn it is and the one after it, out of `count`. As with songs, the
+    old one is gone before the new one comes. A lone message stays."""
+    since = t - MESSAGES_FROM_S
+    if count == 0 or since < 0:
+        return ()
+    turn, into = divmod(since, MESSAGE_S)
+    arrived = smooth(since / MESSAGE_FADE_S)
+    if count == 1:
+        return ((0, arrived),)
+    fading, half = into - (MESSAGE_S - MESSAGE_FADE_S), MESSAGE_FADE_S / 2
+    now, after = int(turn) % count, int(turn + 1) % count
+    return (now, min(arrived, 1 - smooth(fading / half))), (after, smooth((fading - half) / half))

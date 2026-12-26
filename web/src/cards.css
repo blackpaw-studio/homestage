@@ -7,6 +7,13 @@
 /* Title with a character counter on the label line */
 .count { color: var(--text-3); font-size: var(--t-footnote); font-variant-numeric: tabular-nums; }
 .list input.title-input { width: 100%; height: 40px; padding: 0 12px; text-align: left; font: 600 var(--t-body) var(--font); }
+.messages-input {
+  width: 100%; min-height: 112px; padding: 9px 12px; resize: vertical; border: 0; border-radius: 9px;
+  background: var(--fill-1); color: var(--text); font: 500 var(--t-subhead)/1.5 var(--font);
+}
+.messages-input::placeholder { color: rgb(235 235 245 / 0.62); }
+.messages-input:focus { outline: none; background: var(--fill-2); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.5); }
+.messages-input[aria-invalid="true"] { background: var(--red-soft); box-shadow: 0 0 0 1.5px var(--red); }
 .label-line { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); }
 
 /* Field rows: one block per field. Line 1 = grip, label, tags, row actions.
