@@ -62,6 +62,14 @@ The MediaRemote registration the HomeView expects before URL playback
 (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). The full license text is in
 `director/card/fonts/OFL.txt`.
 
+## DM Serif Display fonts (SIL Open Font License 1.1)
+
+`director/card/event/fonts/` bundles DM Serif Display Regular and Italic, unmodified, from
+[google/fonts](https://github.com/google/fonts/tree/main/ofl/dmserifdisplay). Copyright 2014-2018 Adobe
+(http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of
+Adobe in the United States and/or other countries. Copyright 2019 Google LLC. The full license text is in
+`director/card/event/fonts/OFL.txt`.
+
 ## FFmpeg (GPL)
 
 The container image installs Debian's `ffmpeg` package, unmodified, and HomeStage runs it as a separate
