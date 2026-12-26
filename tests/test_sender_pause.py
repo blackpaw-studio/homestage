@@ -177,7 +177,7 @@ async def test_the_pause_before_the_first_playing_starts_nothing():
     stream = FakeStream(confirm=False)
     task, clock, atv = await start_watched(stream)
     report(stream, "Paused")
-    await clock.advance(8)
+    await clock.advance(3)
     report(stream, "Playing")
     session = await asyncio.wait_for(task, 1)
     await clock.advance(100)

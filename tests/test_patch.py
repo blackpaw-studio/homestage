@@ -518,6 +518,136 @@ async def test_observer_without_rate_control_hook_still_works(monkeypatch):
     assert resp.code == OK
 
 
+# ---- settle delay between the now-playing registration and URL SETUP --------------------
+
+
+class ManualTime:
+    """Monotonic time that only moves when the settle delay sleeps."""
+
+    def __init__(self, blocks: bool = False) -> None:
+        self.now = 100.0
+        self.slept: list[float] = []
+        self.blocks = blocks
+        self.sleeping = asyncio.Event()
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.sleeping.set()
+        if self.blocks:
+            await asyncio.Event().wait()
+        self.now += seconds
+
+
+class SetupObserver(RecordingObserver):
+    def on_url_setup(self, settle_s, since_registration_s, since_now_playing_s) -> None:
+        self.events.append(("url_setup", settle_s, since_registration_s, since_now_playing_s))
+
+
+class TimedRtsp(FakeRtsp):
+    """Each request takes `took` seconds of the manual time."""
+
+    def __init__(self, time: ManualTime, took: float = 0.0) -> None:
+        super().__init__()
+        self.time = time
+        self.took = took
+        self.sent_at: dict[str, float] = {}
+
+    def _tick(self) -> None:
+        self.sent_at[self.sent[-1]] = self.time.now
+        self.time.now += self.took
+
+    async def exchange(self, *args, **kw):
+        resp = await super().exchange(*args, **kw)
+        self._tick()
+        return resp
+
+    async def setup(self, *args, **kw):
+        resp = await super().setup(*args, **kw)
+        self._tick()
+        return resp
+
+
+URL_SETUP = "SETUP controlType=1"
+
+
+def registered_play(monkeypatch, data_channel, time: ManualTime, took: float = 0.0, settle: str | None = None):
+    """(play task factory, rtsp, observer, protocol) for a start with the registration on."""
+    data_channel()
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    monkeypatch.delenv("AIRPLAY_DRY_RUN", raising=False)
+    monkeypatch.delenv("AIRPLAY_MR_SETTLE_S", raising=False)
+    if settle is not None:
+        monkeypatch.setenv("AIRPLAY_MR_SETTLE_S", settle)
+    rtsp, observer = TimedRtsp(time, took), SetupObserver()
+    protocol = _airplayv2(rtsp)
+    protocol._sleep, protocol._monotonic = time.sleep, time.monotonic
+    ctx = contextvars.copy_context()
+    ctx.run(PLAYBACK_OBSERVER.set, observer)
+    return (lambda: asyncio.create_task(protocol.play_url(0, URL), context=ctx)), rtsp, observer, protocol
+
+
+async def test_url_setup_waits_for_the_settle_delay_after_the_registration(monkeypatch, data_channel):
+    time = ManualTime()
+    play, rtsp, _, _ = registered_play(monkeypatch, data_channel, time)
+    await play()
+    assert time.slept == [mr_register.DEFAULT_SETTLE_S] == [0.5]
+    assert rtsp.sent_at[URL_SETUP] - rtsp.sent_at["updateMRPlaybackState"] == pytest.approx(0.5)
+
+
+async def test_the_observer_gets_the_settle_and_the_times_to_the_url_setup_reply(monkeypatch, data_channel):
+    time = ManualTime()
+    play, _, observer, _ = registered_play(monkeypatch, data_channel, time, took=0.01)
+    await play()
+    [(_, settle_s, since_registration_s, since_now_playing_s)] = [e for e in observer.events if e[0] == "url_setup"]
+    assert settle_s == 0.5
+    assert since_registration_s == pytest.approx(0.51)  # the settle and the URL SETUP itself
+    assert since_now_playing_s == pytest.approx(0.51 + 8 * 0.01)  # ... and the 8 requests after updateMRNowPlayingInfo
+
+
+async def test_the_settle_delay_can_be_turned_off(monkeypatch, data_channel):
+    time = ManualTime()
+    play, rtsp, observer, _ = registered_play(monkeypatch, data_channel, time, settle="0")
+    await play()
+    assert time.slept == [] and URL_SETUP in rtsp.sent
+    assert ("url_setup", 0.0, 0.0, 0.0) in observer.events
+
+
+async def test_cancelling_during_the_settle_delay_sends_no_url_setup_and_tears_down(monkeypatch, data_channel):
+    time = ManualTime(blocks=True)
+    play, rtsp, _, protocol = registered_play(monkeypatch, data_channel, time)
+    counter = CountingTeardown(protocol)
+    task = play()
+    await time.sleeping.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert URL_SETUP not in rtsp.sent and counter.count == 1
+
+
+async def test_without_the_registration_there_is_no_settle_delay(monkeypatch, data_channel):
+    time = ManualTime()
+    play, rtsp, observer, _ = registered_play(monkeypatch, data_channel, time)
+    monkeypatch.delenv("AIRPLAY_MR_REGISTER")
+    await play()
+    assert time.slept == [] and URL_SETUP in rtsp.sent
+    assert [e for e in observer.events if e[0] == "url_setup"] == []
+
+
+@pytest.mark.parametrize(("value", "seconds"), [(None, 0.5), ("", 0.5), ("0", 0.0), ("0.75", 0.75), ("10", 10.0)])
+def test_settle_delay_override(value, seconds):
+    environ = {} if value is None else {"AIRPLAY_MR_SETTLE_S": value}
+    assert mr_register.settle_delay(environ) == seconds
+
+
+@pytest.mark.parametrize("value", ["fast", "-1", "10.1", "nan", "inf"])
+def test_a_settle_delay_that_makes_no_sense_is_refused(value):
+    with pytest.raises(ValueError, match="AIRPLAY_MR_SETTLE_S"):
+        mr_register.settle_delay({"AIRPLAY_MR_SETTLE_S": value})
+
+
 # ---- configurable client name -------------------------------------------------------
 
 

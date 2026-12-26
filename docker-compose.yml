@@ -30,6 +30,8 @@ services:
       # Optional: Home Assistant long-lived token and map tile API key.
       - HOMEVIEW_HA_TOKEN
       - HOMEVIEW_TILE_KEY
+      # Optional, for troubleshooting starts: seconds to wait before playback is set up (default 0.5).
+      - AIRPLAY_MR_SETTLE_S
 
 volumes:
   director-data:

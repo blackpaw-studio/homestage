@@ -26,6 +26,13 @@ All notable changes to HomeStage are listed here. The format follows
 - A HomeView that pauses in the middle of a show no longer leaves the picture frozen. After 30 seconds paused,
   HomeStage sends play again, and if that doesn't work it starts a new session for the same show. This also
   resumes a show you paused yourself; use Stop to end it.
+- Shows start more reliably. HomeStage now waits half a second between registering with the HomeView and setting
+  up playback; without the wait, the HomeView often accepted the show and stayed paused. `AIRPLAY_MR_SETTLE_S`
+  changes the wait. If you installed from source, run `./setup.sh` again to apply the updated pyatv patch.
+- When the HomeView accepts a show but doesn't play it, HomeStage recovers in seconds. It sends play again after
+  4 seconds (was 10), gives up on that session after 8 (was 20) and starts new ones after 3, 3, 10 and 30 seconds
+  before following `retry.delays_s`. The quick retries count towards the number of retries, so with the default
+  of 3 a show that never starts is given up after about a minute instead of several.
 
 ## [0.3.0] - 2026-12-22
 

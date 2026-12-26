@@ -42,7 +42,9 @@ Any rule can also be limited to active hours. The top rule that matches plays, a
 the next rule that still matches takes over. If someone stops the show on the HomeView, or another
 AirPlay sender takes over, HomeStage leaves that activation alone until it would have ended. For
 a state or Now Playing rule, that is midnight at the latest. A dropped connection is retried,
-as `retry` (or Settings) sets.
+as `retry` (or Settings) sets. If the HomeView accepts a show but hasn't started playing it 8 seconds
+later, HomeStage starts a new session after 3, 3, 10 and then 30 seconds, before the delays in `retry`
+apply. These quick retries count towards the number of retries.
 
 **Take over or rotate.** A rule's mode decides what happens when several rules match at once.
 

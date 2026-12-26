@@ -25,6 +25,8 @@ from director.machine import (
     SessionStarted,
     SetSkip,
     SkipToday,
+    SourceFailed,
+    SourceReady,
     StartFailed,
     StartFailure,
     StartSession,
@@ -304,6 +306,71 @@ def test_a_rotating_show_stopped_or_taken_over_dismisses_the_whole_rotation(stat
 def test_exhausted_retries_dismiss_only_the_rotating_rule():
     _, actions = run(Starting(ROTATING, 3), StartFailed(StartFailure.UNREACHABLE))
     assert Suppress(ROTATING) in actions and Suppress(ROTATING, whole_rotation=True) not in actions
+
+
+# ---- quick retries: only for a start the receiver accepted but never played -------------------
+
+NOT_PLAYING = StartFailed(StartFailure.NOT_PLAYING)
+
+
+def delays(events, retry=RETRY) -> list[float]:
+    """The delay before each retry when successive starts fail with `events`; stops at a dismissal."""
+    state, out, ctx = Starting(D, 0), [], Context(now=NOW, retry=retry)
+    for event in events:
+        state, _ = run(state, event, ctx)
+        if not isinstance(state, Retrying):
+            break
+        out.append((state.due - NOW).total_seconds())
+        state, _ = run(state, RetryDue(), ctx)
+    return out
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [(0, []), (1, [3]), (3, [3, 3, 10]), (4, [3, 3, 10, 30]),
+     (10, [3, 3, 10, 30, 15, 60, 180, 180, 180, 180])],
+)
+def test_starts_that_never_play_retry_quickly_then_follow_delays_s_within_retry_count(count, expected):
+    explicit = RetryConfig(count=count, delays_s=(15, 60, 180))
+    assert delays([NOT_PLAYING] * 20, explicit) == expected
+
+
+@pytest.mark.parametrize("kind", [StartFailure.UNREACHABLE, StartFailure.REGISTRATION, StartFailure.REMUX,
+                                  StartFailure.ERROR])
+def test_other_start_failures_never_retry_quickly(kind):
+    assert delays([StartFailed(kind)] * 5) == [15, 60, 180]
+
+
+def test_a_receiver_that_goes_unreachable_between_quick_retries_gets_the_configured_delays():
+    unreachable = StartFailed(StartFailure.UNREACHABLE)
+    retry = RetryConfig(count=6, delays_s=(15, 60, 180))
+    assert delays([NOT_PLAYING, unreachable, unreachable, NOT_PLAYING, NOT_PLAYING, unreachable], retry) == [
+        3, 15, 60, 3, 10, 180]
+
+
+@pytest.mark.parametrize("kind", [StartFailure.BUSY, StartFailure.RECEIVER_STOPPED])
+def test_a_busy_or_stopped_receiver_ends_the_quick_retries(kind):
+    assert delays([NOT_PLAYING, StartFailed(kind)]) == [3]
+
+
+def test_quick_retries_already_used_are_remembered_through_playing_until_the_steady_reset():
+    state, _ = run(Starting(D, 2, quick=2), SessionStarted())
+    dropped = SessionEnded(EndReason.CONNECTION_LOST)
+    assert run(state, dropped)[0].due == NOW + timedelta(seconds=15)
+    steady = replace(state, since=NOW - STEADY_PLAY)
+    assert run(steady, dropped)[0] == Retrying(D, 1, NOW + timedelta(seconds=15))
+
+
+def test_a_source_failure_in_an_open_session_never_retries_quickly_and_keeps_the_count():
+    held, _ = run(Playing(D, 1, NOW, quick=1), SourceFailed("ffmpeg exited 1"))
+    assert held == Retrying(D, 2, NOW + timedelta(seconds=15), True, quick=1)
+    switching, _ = run(held, RetryDue())
+    assert switching == Starting(D, 2, True, quick=1)
+    assert run(switching, SourceReady())[0] == Playing(D, 2, NOW, quick=1)
+
+
+def test_a_different_show_starts_with_its_quick_retries_unused():
+    assert run(Retrying(D, 2, NOW, quick=2), DesiredChanged(D_OTHER))[0] == Starting(D_OTHER, 0)
 
 
 def test_a_stuck_pause_gets_one_restart_even_with_no_retry_budget():

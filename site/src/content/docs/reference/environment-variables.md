@@ -18,6 +18,12 @@ variable, define it in `.env`.
 | `HOMEVIEW_TILE_KEY` | Map tile API key. Read through the variable named by `map_tiles.key_env`. |
 | `HOMEVIEW_CREDS_FILE` / `HOMEVIEW_CREDS` | Pairing credentials, only when `device` is set in the config (see [Managing the receiver from the config file](/homestage/reference/receiver-from-config/)). The file wins when both are set. |
 
+### Troubleshooting
+
+| Variable | Purpose |
+| --- | --- |
+| `AIRPLAY_MR_SETTLE_S` | Seconds to wait between registering with the HomeView as the now-playing sender and setting up playback, from `0` (off) to `10`; `0.5` by default. Without the wait, the HomeView sometimes accepts a show and stays paused. Each start logs the delay it used on a `URL SETUP answered` line. Restart HomeStage after changing it. |
+
 ## Set by the image
 
 | Variable | Purpose |

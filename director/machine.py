@@ -31,6 +31,7 @@ class Starting:
     desired: Desired
     attempt: int  # retries already used in this activation
     session_open: bool = False  # the AirPlay session is up and this is a source switch
+    quick: int = 0  # how many of those retries were quick ones (QUICK_RETRY_DELAYS_S)
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class Playing:
     desired: Desired
     attempt: int
     since: datetime | None = None  # when this session reached Playing
+    quick: int = 0
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class Retrying:
     attempt: int
     due: datetime
     session_open: bool = False  # the session stays up and the hold card is on
+    quick: int = 0
 
 
 @dataclass(frozen=True)
@@ -231,6 +234,11 @@ Transition = tuple[State, tuple[Action, ...]]
 # A session that plays this long without a hiccup earns its activation's full retry budget back,
 # so drops hours apart in a long HA activation never add up to exhaustion.
 STEADY_PLAY = timedelta(minutes=10)
+# The receiver accepted the session but never played it: a fresh session usually works at once, so the
+# first retries after that failure come quickly, whatever retry.delays_s says; then delays_s takes over
+# from its beginning. They count towards retry.count. No other failure uses them, so an unreachable
+# receiver is not hammered; a busy or taken-over one is not retried at all.
+QUICK_RETRY_DELAYS_S = (3.0, 3.0, 10.0, 30.0)
 _DISMISS_REASONS = (EndReason.RECEIVER_STOPPED, EndReason.TAKEN_OVER)
 _DISMISS_START_FAILURES = (StartFailure.BUSY, StartFailure.RECEIVER_STOPPED)
 
@@ -249,19 +257,28 @@ def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
 
 def _steady_reset(state: Starting | Playing, ctx: Context) -> Starting | Playing:
     if isinstance(state, Playing) and state.since is not None and ctx.now - state.since >= STEADY_PLAY:
-        return replace(state, attempt=0)
+        return replace(state, attempt=0, quick=0)
     return state
 
 
-def _retry_or_dismiss(state: Starting | Playing, ctx: Context, reason: EndReason | None = None) -> Transition:
+def _retry(state: Starting | Playing, ctx: Context, quickly: bool = False, session_open: bool = False,
+           ) -> tuple[Retrying, ScheduleRetry]:
+    """The next retry: a quick one if asked for and any are left, else the next of retry.delays_s."""
+    quickly = quickly and state.quick < len(QUICK_RETRY_DELAYS_S)
+    delay = QUICK_RETRY_DELAYS_S[state.quick] if quickly else ctx.retry.delay_for(state.attempt - state.quick)
+    due = ctx.now + timedelta(seconds=delay)
+    return Retrying(state.desired, state.attempt + 1, due, session_open, state.quick + quickly), ScheduleRetry(delay)
+
+
+def _retry_or_dismiss(state: Starting | Playing, ctx: Context, reason: EndReason | None = None,
+                      quickly: bool = False) -> Transition:
     state = _steady_reset(state, ctx)
     # A stuck pause is our session's failure to resume, so it gets one new session even with no retries.
     budget = max(ctx.retry.count, 1) if reason is EndReason.STUCK_PAUSED else ctx.retry.count
     if state.attempt >= budget:
         return _dismiss(state.desired)
-    delay = ctx.retry.delay_for(state.attempt)
-    due = ctx.now + timedelta(seconds=delay)
-    return Retrying(state.desired, state.attempt + 1, due), (StopSession(), ScheduleRetry(delay))
+    retrying, schedule = _retry(state, ctx, quickly)
+    return retrying, (StopSession(), schedule)
 
 
 def _hold_retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transition:
@@ -270,9 +287,8 @@ def _hold_retry_or_dismiss(state: Starting | Playing, ctx: Context) -> Transitio
     state = _steady_reset(state, ctx)
     if state.attempt >= ctx.retry.count:
         return Held(), (HoldSource(state.desired), _dismissal(state.desired, taken_over=False))
-    delay = ctx.retry.delay_for(state.attempt)
-    due = ctx.now + timedelta(seconds=delay)
-    return Retrying(state.desired, state.attempt + 1, due, True), (HoldSource(state.desired), ScheduleRetry(delay))
+    retrying, schedule = _retry(state, ctx, session_open=True)
+    return retrying, (HoldSource(state.desired), schedule)
 
 
 def session_open(state: State) -> bool:
@@ -309,17 +325,17 @@ def _reconcile(state: State, desired: Desired | None, ctx: Context) -> Transitio
 def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context) -> Transition:
     match state, event:
         case Starting(), SessionStarted():
-            return Playing(state.desired, state.attempt, ctx.now), ()
+            return Playing(state.desired, state.attempt, ctx.now, state.quick), ()
         case Starting(), StartFailed(kind=kind) if kind in _DISMISS_START_FAILURES:
             return _dismiss(state.desired, taken_over=True)
-        case Starting(), StartFailed():
-            return _retry_or_dismiss(state, ctx)
+        case Starting(), StartFailed(kind=kind):
+            return _retry_or_dismiss(state, ctx, quickly=kind is StartFailure.NOT_PLAYING)
         case Playing(), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
             return _dismiss(state.desired, taken_over=True)
         case Playing(), SessionEnded(reason=reason):
             return _retry_or_dismiss(state, ctx, reason)
         case Retrying(), RetryDue():
-            return Starting(state.desired, state.attempt), (StartSession(state.desired),)
+            return Starting(state.desired, state.attempt, quick=state.quick), (StartSession(state.desired),)
     return state, ()
 
 
@@ -327,11 +343,11 @@ def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -
     """Transitions of an open session; None falls through to the shared ones."""
     match state, event:
         case Starting(), SourceReady():
-            return Playing(state.desired, state.attempt, ctx.now), ()
+            return Playing(state.desired, state.attempt, ctx.now, state.quick), ()
         case (Starting() | Playing()), SourceFailed():
             return _hold_retry_or_dismiss(state, ctx)
         case Retrying(), RetryDue():
-            return Starting(state.desired, state.attempt, True), (SwitchSource(state.desired),)
+            return Starting(state.desired, state.attempt, True, state.quick), (SwitchSource(state.desired),)
         case (Starting() | Retrying()), SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
             # Attributed to the desired current now: an incoming switch, or the source being held.
             return _dismiss(state.desired, taken_over=True)
