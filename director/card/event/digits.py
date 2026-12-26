@@ -95,8 +95,8 @@ def _three() -> tuple[Point, ...]:
 def _four() -> tuple[Point, ...]:
     stem = _hang(_line((34, 0), (34, HEIGHT)))
     bar = stem[4].y
-    return (*_hang(_line((34, 0), (-70, bar)), first=False), *_hang(_line((-70, bar), (34, bar)), first=False, last=False),
-            *stem, Point(68, bar))
+    return (_hang(_line((34, 0), (-70, bar)), first=False)
+            + _hang(_line((-70, bar), (34, bar)), first=False, last=False) + stem + (Point(68, bar),))
 
 
 def _five() -> tuple[Point, ...]:
