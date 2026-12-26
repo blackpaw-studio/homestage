@@ -8,14 +8,16 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 from director.card.header_feed import TransparentOverlay
 from director.card.render import CardRenderer
-from director.card.service import CardKit, with_header
+from director.card.event.model import EventKit, EventSessions, EventSpec, Song
+from director.card.render import RenderResult
+from director.card.service import CardKit, headed, with_header
 from director.config import RetryConfig
 from director.map_tiles import MapTiles
-from director.rules import CardSource, StreamOverlay, StreamSource
+from director.rules import Card, CardSource, StreamOverlay, StreamSource
 from director.settings import EffectiveSettings
 from tests.card_scenes import DELIVERY, DELIVERY_ENTITIES, PANEL_CARD, TZ, FakeHaView, fake_tile
 from tests.fakes import DEADLOCK_GUARD_S, FakeClock
@@ -309,3 +311,77 @@ async def test_jpeg_encodes_on_the_pool():
     jpeg = await kit(pool=pool).jpeg(Image.new("RGB", (16, 16), (200, 10, 10)))
     assert Image.open(io.BytesIO(jpeg)).format == "JPEG"
     assert pool.submitted == ["preview"]
+
+
+# ---- event cards ----------------------------------------------------------------------------------
+
+PARTY = CardSource(id="party", name="Party", kind="card", card=Card(
+    title="Robin's birthday", layout="event",
+    event={"type": "birthday", "name": "Robin", "player": {"entity_id": "media_player.den"}}))
+
+
+class FakeFeed:
+    def __init__(self, *args):
+        self.args = args
+
+
+def event_kit(monkeypatch, wired: bool = True) -> tuple[CardKit, EventKit, list]:
+    stills = []
+
+    def still(spec, song, size):
+        stills.append((spec, song, size))
+        return RenderResult(Image.new("RGB", (size, size)), None, ())
+
+    monkeypatch.setattr("director.card.service.EventFeed", FakeFeed)
+    monkeypatch.setattr("director.card.service.render_still", still)
+    monkeypatch.setattr("director.card.event.still.render_still", still)
+    monkeypatch.setattr("director.card.service.current_song",
+                        lambda live, player: Song(title=f"{live} {player}"))
+    event = EventKit(live="live", headed=lambda inner: inner, sessions=EventSessions(),
+                     frame_pool=inline_counting_pool, size=64)
+    settings = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(PARTY,), rules=())
+    made = CardKit(renderer=CardRenderer(96, TZ), ha=Ha(connected=False), images=None, tiles=None,
+                   clock=FakeClock(T0), settings=lambda: settings, key_env=None, environ={},
+                   event=event if wired else None)
+    return made, event, stills
+
+
+SPEC = EventSpec(name="Robin", player="media_player.den")
+
+
+def test_feed_builds_an_event_feed_for_an_event_card(monkeypatch):
+    made, event, _ = event_kit(monkeypatch)
+    feed = made.feed("party")
+    assert isinstance(feed, FakeFeed)
+    assert feed.args == ("party", SPEC, event, made.clock, made.pool)
+
+
+def test_an_unwired_event_card_has_no_feed(monkeypatch):
+    with pytest.raises(LookupError):
+        event_kit(monkeypatch, wired=False)[0].feed("party")
+
+
+async def test_an_event_preview_shows_the_current_song_without_home_assistant(monkeypatch):
+    made, _, stills = event_kit(monkeypatch)
+    image = await made.preview("party")
+    assert image.size == (64, 64)
+    assert stills == [(SPEC, Song(title="live media_player.den"), 64)]
+
+
+async def test_an_event_replay_shows_no_song(monkeypatch):
+    made, _, stills = event_kit(monkeypatch)
+    await made.preview("party", view=Ha(connected=False), now=T0, skip_picture_fetch=True)
+    assert stills == [(SPEC, None, 96)]
+
+
+def test_an_event_card_never_has_a_header_clock():
+    black = Image.new("RGB", (96, 96))
+
+    class Blank:
+        def render(self, *args, **kwargs):
+            return RenderResult(black.copy(), None, ())
+
+    renderer = headed(with_header(Blank(), TZ), PARTY)  # PARTY's own clock setting is on
+    shown = renderer.render(PARTY.card, Ha(connected=False), T0, image=None, tile=fake_tile, map_tiles=KEYED,
+                            api_key=None).image
+    assert ImageChops.difference(shown, black).getbbox() is None
