@@ -1,8 +1,9 @@
 // The card editor's preview aside: the saved
 // card as the director draws it, refreshed after a save, every 10 s and on demand. While the form
-// has unsaved edits it keeps showing the saved card and says "Save to update the preview".
+// has unsaved edits it keeps showing the saved card and says "Save to update the preview". An event
+// card has no history, so it offers no replay.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Api, Card } from '../api';
+import type { Api, Card, CardLayout } from '../api';
 import { previewReadout } from '../cardText';
 import { Icon } from './ui';
 import { ReplayPane } from './ReplayPane';
@@ -15,6 +16,8 @@ export interface CardPreviewProps {
   readonly sourceId: string | null;
   /** The saved card, for the readout. */
   readonly card: Card | null;
+  /** The layout in the form, for what to say before the first save. */
+  readonly layout: CardLayout | undefined;
   readonly dirty: boolean;
   /** Changes on every save, so the preview redraws at once. */
   readonly version: number;
@@ -61,15 +64,17 @@ export function useSnapshot(api: Api, sourceId: string | null, version: number, 
   return { shot, problem, refresh: () => setTick((t) => t + 1) };
 }
 
-export function CardPreview({ api, sourceId, card, dirty, version, tz, mapKeyMissing, outputSize }: CardPreviewProps) {
-  const [mode, setMode] = useState<'live' | 'replay'>('live');
+export function CardPreview({ api, sourceId, card, layout, dirty, version, tz, mapKeyMissing, outputSize }: CardPreviewProps) {
+  const [picked, setMode] = useState<'live' | 'replay'>('live');
+  const replayable = card?.layout !== 'event';
+  const mode = replayable ? picked : 'live';
   const { shot, problem, refresh } = useSnapshot(api, sourceId, version, mode === 'live');
   if (!sourceId || !card) {
     return (
       <section class="card surface card-preview" aria-live="polite" aria-label="Preview">
         <div class="card-preview__empty">{Icon.photoPlain()}<b>No preview yet</b><p>Save the card and the director draws it here.</p></div>
         <div class="card-preview__head"><b>On the HomeView</b></div>
-        <p class="card-preview__meta">{outputSize} · drawn from Home Assistant</p>
+        <p class="card-preview__meta">{outputSize} · {layout === 'event' ? 'drawn by the director' : 'drawn from Home Assistant'}</p>
       </section>
     );
   }
@@ -85,14 +90,14 @@ export function CardPreview({ api, sourceId, card, dirty, version, tz, mapKeyMis
         : <div class="card-preview__empty skeleton" aria-hidden="true" />}
       <div class="card-preview__head">
         <b>On the HomeView</b>
-        <span class="seg seg--sm" role="radiogroup" aria-label="Preview mode">
+        {replayable ? <span class="seg seg--sm" role="radiogroup" aria-label="Preview mode">
           {(['live', 'replay'] as const).map((m) => (
             <label key={m}>
               <input type="radio" name="preview-mode" checked={mode === m} onChange={() => setMode(m)} />
               <span>{m === 'live' ? 'Live' : 'Replay'}</span>
             </label>
           ))}
-        </span>
+        </span> : null}
         {replaying ? null : <button class="icon-btn" type="button" aria-label="Refresh preview" onClick={refresh}>{Icon.refresh()}</button>}
       </div>
       {replaying

@@ -28,6 +28,10 @@ from director.activities.logos import NO_LOGOS, Logos
 from director.card.header_feed import HeaderFeed
 from director.card.header.renderer import HeaderedRenderer, InnerRenderer, LiveRenderer
 from director.card.header.source import ActivityHeader, ClockHeader
+from director.card.event.feed import EventFeed
+from director.card.event.model import EventKit
+from director.card.event.still import current_song, render_still
+from director.card.event_spec import event_spec
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
 from director.card.np_feed import NowPlayingFeed, NowPlayingLive, NpFeedDeps, NpRenderer, draw_np, np_inputs
 from director.card.np_render import IconSource
@@ -48,11 +52,12 @@ T = TypeVar("T")
 
 def headed(renderer: Any, source: Any) -> Any:
     """`renderer` with its header set to a source's `clock` and `header_position` settings (only a stream has a
-    position; every other source keeps its header at the top). A renderer with no header (a test double) is
-    returned as it is."""
+    position; every other source keeps its header at the top). An event card never has a clock, whatever its
+    setting, so previews match the show. A renderer with no header (a test double) is returned as it is."""
     if not isinstance(renderer, (HeaderedRenderer, LiveRenderer)):
         return renderer
-    return renderer.with_clock(source.clock).with_position(getattr(source, "header_position", "top"))
+    event = isinstance(source, CardSource) and source.card.layout == "event"
+    return renderer.with_clock(source.clock and not event).with_position(getattr(source, "header_position", "top"))
 
 
 def with_header(renderer: InnerRenderer, tz: tzinfo, board: ActivityBoard | None = None,
@@ -111,6 +116,8 @@ class CardKit:
     new_header_renderer: Callable[[], Any] | None = None
     # Seamless switching's hold card (director.card.hold_card), by the label it shows.
     hold_card: Callable[[str], CardFeed] | None = None
+    # What an event card's feed and preview need (director.card.event).
+    event: EventKit | None = None
     # What the header's islands read; `edited()` after settings are saved reaches every running feed.
     board: ActivityBoard | None = None
     # Where every render, repaint, preview and JPEG encode runs. The default runs them inline (tests).
@@ -160,7 +167,7 @@ class CardKit:
         """Whether cards can draw maps now: a keyed template needs a key from settings or env."""
         return self.settings().map_tiles.usable(self.api_key())
 
-    def feed(self, source_id: str) -> CardFeed | NowPlayingFeed:
+    def feed(self, source_id: str) -> CardFeed | NowPlayingFeed | EventFeed:
         """A fresh feed for one activation of a saved card, Now Playing source or the test card.
         Raises LookupError otherwise."""
         if source_id == TEST_CARD_ID and self.test_card is not None:
@@ -171,6 +178,10 @@ class CardKit:
             deps = NpFeedDeps(headed(np.renderer(), source), np.live, self.clock, self.pool, np.icons)
             return NowPlayingFeed(source.now_playing.key, deps)
         source, current = self._card(source_id)
+        if source.card.layout == "event":  # its own feed: it animates, and adds its own header
+            if self.event is None:
+                raise LookupError("event cards are not wired")
+            return EventFeed(source.id, event_spec(source.card), self.event, self.clock, self.pool)
         renderer = headed(self._feed_renderer(source.card.layout), source)
         return CardFeed(source, replace(self._deps(current), renderer=renderer))
 
@@ -249,6 +260,8 @@ class CardKit:
             inputs = np_inputs(NpFeedDeps(renderer, np.live, self.clock, icons=np.icons), source.now_playing.key)
             return (await self._preview_render(partial(draw_np, renderer, inputs))).image
         source, current = self._card(source_id)
+        if source.card.layout == "event" and self.event is not None and view is None and now is None:
+            return await self._event_preview(source, self.event)
         first = await self._preview_render(self._frame_job(source_id, picture, view=view, now=now))
         fetches = [*self._tile_fetches(current, first.missing_tiles)]
         fetch = None if skip_picture_fetch else self._picture_fetch(source)
@@ -261,6 +274,12 @@ class CardKit:
         job = self._frame_job(source_id, fetched if fetched is not None else picture, view=view, now=now,
                               image_at=taken)
         return (await self._preview_render(job)).image
+
+    async def _event_preview(self, source: CardSource, event: EventKit) -> Image.Image:
+        """The event card's still with the song playing now; its header (alerts only) is empty in a preview."""
+        spec = event_spec(source.card)
+        song = current_song(event.live, spec.player)
+        return (await self._preview_render(partial(render_still, spec, song, event.size))).image
 
     def _tile_fetches(self, current: EffectiveSettings, missing) -> list[Awaitable[object]]:
         tiles = self.tiles

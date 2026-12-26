@@ -110,6 +110,11 @@ class CardRenderer:
         """`motion` is the previous delivery frame's (None: no history, so the camera snaps and
         nothing fades). Info cards, and a delivery card while HA is down, ignore it.
         `image_at` is when a camera still was taken: a progress card's "Snapshot" chip."""
+        if card.layout == "event":  # a still with no song: the live card is drawn by EventFeed
+            from director.card.event.still import render_still  # here: the event package imports this module
+            from director.card.event_spec import event_spec
+
+            return render_still(event_spec(card), None, self._size)
         if card.layout == "agenda":  # the day is served in-process: it needs no Home Assistant connection
             from director.card.agenda_state import agenda_content
 

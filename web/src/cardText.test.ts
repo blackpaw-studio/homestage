@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Card } from './api';
+import type { Card, EventCard } from './api';
 import { fieldShows, fmtInstant, humanizeCode, momentLabel, previewReadout } from './cardText';
 
 const TZ = 'America/New_York';
@@ -106,5 +106,23 @@ describe('humanizeCode', () => {
 
   it('applies to a state shown in the editor', () => {
     expect(fieldShows(ent('in_the_works'), 'sensor.eta', null, NOW, TZ)).toEqual({ kind: 'value', text: 'In the works' });
+  });
+});
+
+describe('previewReadout for an event card', () => {
+  const ctx = { at: new Date('2026-12-06T00:30:00Z'), tz: 'UTC', mapKeyMissing: false };
+  const card = (event: EventCard): Card =>
+    ({ title: 'x', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'event', event });
+
+  it('says who it celebrates and when the song shows', () => {
+    const text = previewReadout(card({ type: 'birthday', name: 'Robin', age: 7, player: { device_id: 'den' } }), ctx);
+    expect(text).toContain('Robin turns 7.');
+    expect(text).toContain('song');
+    expect(text).not.toContain('Home Assistant');
+  });
+
+  it('says nothing about a song or an age that is not set', () => {
+    const text = previewReadout(card({ type: 'birthday', name: 'Robin' }), ctx);
+    expect(text).not.toMatch(/turns|song/);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Card } from './api';
+import type { Card, EventCard } from './api';
 import {
   MAX_CARD_FIELDS,
   MAX_PROGRESS_DETAILS,
@@ -460,5 +460,69 @@ describe('an agenda card', () => {
 
   it('reads no entities of its own', () => {
     expect(cardEntityIds(setLayout(FULL, 'agenda'))).toEqual([]);
+  });
+});
+
+describe('event cards', () => {
+  const event = (patch: Partial<EventCard> = {}): Card => {
+    const card = setLayout(CARD, 'event');
+    return { ...card, event: { type: 'birthday', name: '', ...card.event, ...patch } };
+  };
+
+  it('starts with a birthday and no name, age or player', () => {
+    expect(setLayout(CARD, 'event').event).toEqual({ type: 'birthday', name: '' });
+  });
+
+  it('keeps the rest of the draft while the layout is switched away and back', () => {
+    const typed = event({ name: 'Robin', age: 7 });
+    const back = setLayout(setLayout(typed, 'info'), 'event');
+    expect(back).toEqual(typed);
+    expect(back.fields).toEqual(CARD.fields);
+  });
+
+  it('never sends the event block for another layout', () => {
+    expect(toCardPayload(setLayout(event({ name: 'Robin' }), 'info'))).toEqual(toCardPayload(CARD));
+  });
+
+  it('sends the name as the title and leaves out an unset age and player', () => {
+    expect(toCardPayload(event({ name: '  Robin ' }))).toEqual({
+      title: 'Robin’s birthday', fields: [], highlight_field: null, image_entity: null, map: null,
+      layout: 'event', event: { type: 'birthday', name: 'Robin' },
+    });
+  });
+
+  it('sends the age and the picked player', () => {
+    const payload = toCardPayload(event({ name: 'Robin', age: 7, player: { entity_id: 'media_player.den' } }));
+    expect(payload.event).toEqual({ type: 'birthday', name: 'Robin', age: 7, player: { entity_id: 'media_player.den' } });
+  });
+
+  it('leaves out a player backend with nothing picked', () => {
+    expect(toCardPayload(event({ name: 'Robin', player: { entity_id: '' } })).event).not.toHaveProperty('player');
+  });
+
+  it('needs only a name, not a title or fields', () => {
+    expect(validateCard({ ...event({ name: 'Robin' }), title: '' })).toEqual({});
+  });
+
+  it.each([
+    [{ name: '   ' }, 'card.event.name'],
+    [{ name: 'R'.repeat(25) }, 'card.event.name'],
+    [{ name: 'Ro\nbin' }, 'card.event.name'],
+    [{ name: 'Robin', age: 0 }, 'card.event.age'],
+    [{ name: 'Robin', age: 121 }, 'card.event.age'],
+    [{ name: 'Robin', age: 2.5 }, 'card.event.age'],
+  ])('reports %o on the server’s path', (patch, path) => {
+    expect(Object.keys(validateCard(event(patch)))).toEqual([path]);
+  });
+
+  it('counts a name the way the server does, by characters', () => {
+    expect(validateCard(event({ name: '🎈'.repeat(24) }))).toEqual({});
+  });
+
+  it('summarises the card and reads only its Home Assistant player', () => {
+    const card = event({ name: 'Robin', player: { entity_id: 'media_player.den' } });
+    expect(cardSummary(card)).toBe('Event · Robin’s birthday');
+    expect(cardEntityIds(card)).toEqual(['media_player.den']);
+    expect(cardEntityIds(event({ name: 'Robin', player: { device_id: 'den' } }))).toEqual([]);
   });
 });

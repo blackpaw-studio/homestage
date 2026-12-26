@@ -2,7 +2,9 @@
 // validation mirrored from director/rules.py (Card, CardField, CardMap), and the save payload.
 import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles, ProgressRoles } from './api';
 import { cropFieldErrors } from './crop/math';
+import { emptyEvent, eventErrors, eventPayload, eventPlayerId, eventTitle } from './eventForm';
 import type { FieldErrors } from './formRules';
+import { validPlayerId } from './haPlayerModel';
 
 export const MAX_CARD_TITLE = 60;
 export const MAX_CARD_LABEL = 30;
@@ -67,6 +69,7 @@ export function removeField(card: Card, index: number): Card {
  *  another layout, see toCardPayload), so switching back restores their roles. */
 export function setLayout(card: Card, layout: CardLayout): Card {
   if (layout === 'info' || layout === 'agenda') return { ...card, layout };
+  if (layout === 'event') return { ...card, layout, event: card.event ?? emptyEvent() };
   if (layout === 'delivery') {
     if (card.layout === 'delivery' && card.delivery) return card;
     const delivery = card.delivery ?? { roles: noRoles(), status_phases: {} };
@@ -156,6 +159,7 @@ function fieldErrors(f: CardField, i: number): Record<string, string> {
 
 /** Keys are the server's paths under the source (`card.title`, `card.fields.0.entity_id`, …). Empty means valid. */
 export function validateCard(card: Card): FieldErrors {
+  if (card.layout === 'event') return eventErrors(card.event ?? emptyEvent()); // its title is made from the name
   const out: Record<string, string> = {};
   const title = card.title.trim();
   if (!title) out['card.title'] = 'Give the card a title.';
@@ -226,12 +230,13 @@ export function toCardPayload(card: Card): Card {
   if (card.layout === 'agenda') {
     return { title: card.title.trim(), fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' };
   }
+  if (card.layout === 'event') return eventPayload(card.event ?? emptyEvent());
   const kept = card.fields.map((f, i) => ({ f, i })).filter(({ f }) => !isBlankField(f));
   const repointed = remapIndices(card, (old) => {
     const at = kept.findIndex(({ i }) => i === old);
     return at < 0 ? null : at;
   });
-  const { layout: _layout, delivery: _delivery, progress: _progress, image_crop: _crop, ...base } = card;
+  const { layout: _layout, delivery: _delivery, progress: _progress, event: _event, image_crop: _crop, ...base } = card;
   const layoutBlock =
     card.layout === 'delivery' ? { layout: 'delivery' as const, delivery: repointed.delivery ?? null }
       : card.layout === 'progress' ? { layout: 'progress' as const, progress: repointed.progress ?? null }
@@ -249,6 +254,7 @@ export function toCardPayload(card: Card): Card {
 /** The Sources list line for a card, e.g. "Card · 3 fields · picture · map". */
 export function cardSummary(card: Card): string {
   if (card.layout === 'agenda') return 'Agenda';
+  if (card.layout === 'event') return card.event ? `Event · ${eventTitle(card.event)}` : 'Event';
   const n = card.fields.length;
   const parts = ['Card', n === 1 ? '1 field' : String(n) + ' fields'];
   if (card.image_entity) parts.push('picture');
@@ -259,6 +265,10 @@ export function cardSummary(card: Card): string {
 /** Every entity the card reads (fields, picture, map), each once, in form order. */
 export function cardEntityIds(card: Card): string[] {
   if (card.layout === 'agenda') return [];
+  if (card.layout === 'event') {
+    const player = card.event ? eventPlayerId(card.event) : '';
+    return validPlayerId(player) ? [player] : [];
+  }
   const ids = [...card.fields.map((f) => f.entity_id.trim()), card.image_entity ?? '', card.map?.tracker_entity ?? ''];
   return [...new Set(ids.filter((id) => ENTITY_ID.test(id)))];
 }

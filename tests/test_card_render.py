@@ -5,14 +5,17 @@ Regenerate the baselines only with `uv run --frozen python scripts/card-baseline
 """
 
 import math
+from datetime import datetime, timezone
 
 import pytest
 from PIL import Image, ImageChops
 
+from director.card.event.model import EventSpec
 from director.card.geo import fit
 from director.card.layout import DESIGN, Picture, layout_card
-from director.card.render import HOME_INNER, MAP_PAD, CardRenderer, measure
+from director.card.render import HOME_INNER, MAP_PAD, CardRenderer, RenderResult, measure
 from director.map_tiles import MapTiles
+from director.rules import Card
 from tests.card_scenes import (
     COURIER,
     HEADER_PAIR_SCENES,
@@ -375,3 +378,22 @@ def test_an_agenda_card_with_no_day_yet_is_the_date_alone():
     blank = replace(SCENES["agenda-day"], ha=FakeHaView(entities={}))
     content = render_scene(blank).content
     assert content.date == "Monday, December 21" and content.hero is None and content.rows == ()
+
+
+# ---- event cards ----------------------------------------------------------------------------------
+
+
+def test_an_event_card_is_drawn_as_its_still_without_home_assistant(monkeypatch):
+    from tests.card_scenes import FakeHaView
+
+    drawn = []
+    still = RenderResult(Image.new("RGB", (96, 96), "red"), None, ())
+    monkeypatch.setattr("director.card.event.still.render_still",
+                        lambda spec, song, size: drawn.append((spec, song, size)) or still)
+    card = Card(title="Robin's birthday", layout="event",
+                event={"type": "birthday", "name": "Robin", "age": 7, "player": {"device_id": "den"}})
+    now = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)
+    result = CardRenderer(96, TZ).render(card, FakeHaView(connected=False), now, image=None, tile=fake_tile,
+                                         map_tiles=MapTiles(), api_key=None)
+    assert result is still
+    assert drawn == [(EventSpec(name="Robin", age=7, player="den"), None, 96)]

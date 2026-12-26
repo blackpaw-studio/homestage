@@ -147,7 +147,7 @@ export interface CardField {
 
 export interface CardMap { readonly tracker_entity: string }
 
-export type CardLayout = 'info' | 'delivery' | 'progress' | 'agenda';
+export type CardLayout = 'info' | 'delivery' | 'progress' | 'agenda' | 'event';
 export type DeliveryPhase = 'preparing' | 'picking_up' | 'on_the_way' | 'nearby' | 'at_door';
 export type DeliveryRole = 'status' | 'eta' | 'origin' | 'pin';
 
@@ -171,6 +171,17 @@ export interface ProgressRoles {
   readonly details: readonly number[];
 }
 
+export type EventType = 'birthday';
+
+/** What an event card celebrates. An unset `age` or `player` is absent. */
+export interface EventCard {
+  readonly type: EventType;
+  readonly name: string;
+  readonly age?: number | null;
+  /** The player whose song the card shows. */
+  readonly player?: PlayerKey | null;
+}
+
 export interface Card {
   readonly title: string;
   readonly fields: readonly CardField[];
@@ -184,6 +195,7 @@ export interface Card {
   readonly layout?: CardLayout;
   readonly delivery?: DeliveryCard | null;
   readonly progress?: ProgressRoles | null;
+  readonly event?: EventCard | null;
 }
 
 /** Drawn by the director from Home Assistant; no URL and no crop. */

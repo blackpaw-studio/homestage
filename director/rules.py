@@ -9,6 +9,7 @@ director.settings.validate.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import time
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Union
 
@@ -44,6 +45,9 @@ MAX_URL_LENGTH = 2048
 MAX_CARD_TITLE = 60
 MAX_CARD_LABEL = 30
 MAX_CARD_FIELDS = 8
+MAX_EVENT_NAME = 24
+MAX_EVENT_AGE = 120
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})  # controls, lone surrogates, line and paragraph breaks
 IMAGE_DOMAINS = ("image", "camera")
 CAMERA_DOMAIN = "camera"
 MAX_STATUS_VALUE = 64
@@ -443,6 +447,38 @@ class ProgressRoles(_Model):
         return tuple(i for i in (self.end, self.start, self.percent, *self.details) if i is not None)
 
 
+class EventPlayer(_PlayerKey):
+    """The player whose song an event card shows."""
+
+
+class EventCard(_Model):
+    """The event layout's config: what is being celebrated, for whom, and which player's song to show."""
+
+    type: Literal["birthday"]
+    name: StrictStr
+    age: int | None = None
+    player: EventPlayer | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _short_printable_name(cls, value: str) -> str:
+        name = value.strip()
+        if not name:
+            raise ValueError("type a name")
+        if len(name) > MAX_EVENT_NAME:
+            raise ValueError(f"keep the name to {MAX_EVENT_NAME} characters")
+        if any(unicodedata.category(ch) in _HIDDEN_CATEGORIES for ch in name):
+            raise ValueError("the name can't have line breaks or other hidden characters")
+        return name
+
+    @field_validator("age", mode="before")
+    @classmethod
+    def _whole_age(cls, value: object) -> object:
+        if value is not None and (type(value) is not int or not 1 <= value <= MAX_EVENT_AGE):
+            raise ValueError(f"age must be a whole number from 1 to {MAX_EVENT_AGE}, or left empty")
+        return value
+
+
 class Card(_Model):
     title: CardTitle
     fields: tuple[CardField, ...] = Field(default=(), max_length=MAX_CARD_FIELDS)
@@ -452,12 +488,17 @@ class Card(_Model):
     # None: the centred cover crop.
     image_crop: CropPatch | None = None
     map: CardMap | None = None
-    layout: Literal["info", "delivery", "progress", "agenda"] = "info"
+    layout: Literal["info", "delivery", "progress", "agenda", "event"] = "info"
+    event: EventCard | None = None
     delivery: DeliveryCard | None = None
     progress: ProgressRoles | None = None
 
     @model_validator(mode="after")
     def _roles_match_layout(self) -> "Card":
+        if self.layout == "event" and self.event is None:
+            raise ValueError("an event card needs its event details")
+        if self.layout != "event" and self.event is not None:
+            raise ValueError("only an event card takes event details")
         for layout, roles in (("delivery", self.delivery), ("progress", self.progress)):
             if self.layout == layout and roles is None:
                 raise ValueError(f"a {layout} card needs its {layout} roles")
@@ -652,6 +693,13 @@ def rule_to_dict(rule: Rule) -> dict:
     return {**data, "mode": rule.mode} if rule.mode != "takeover" else data
 
 
+def _event_to_dict(event: EventCard) -> dict:
+    """Unset `age` and `player` are left out, and the player is written with only the key that is set."""
+    age = {} if event.age is None else {"age": event.age}
+    player = {} if event.player is None else {"player": event.player.key_dict()}
+    return {"type": event.type, "name": event.name, **age, **player}
+
+
 def card_to_dict(card: Card) -> dict:
     """An info card keeps the shape it had before layouts existed: no `layout`, `delivery` or `progress`
     keys. Any other card carries only its own layout's block."""
@@ -660,9 +708,11 @@ def card_to_dict(card: Card) -> dict:
         del data["image_crop"]  # cards saved before crops existed keep their shape
     if card.layout == "info":
         del data["layout"]
-    for layout in ("delivery", "progress"):
+    for layout in ("delivery", "progress", "event"):
         if card.layout != layout:
             del data[layout]
+    if card.event is not None:
+        data["event"] = _event_to_dict(card.event)
     return data
 
 
