@@ -172,7 +172,15 @@
          while True:
 --- a/pyatv/protocols/raop/protocols/airplayv2.py
 +++ b/pyatv/protocols/raop/protocols/airplayv2.py
-@@ -12,6 +12,7 @@
+@@ -3,6 +3,7 @@
+ import asyncio
+ import logging
+ import plistlib
++import time
+ from typing import Optional, Tuple
+ from uuid import uuid4
+ 
+@@ -12,6 +13,7 @@
  from pyatv.protocols.airplay.auth import verify_connection
  from pyatv.protocols.airplay.channels import EventChannel
  from pyatv.protocols.raop.protocols import StreamContext, StreamProtocol
@@ -180,7 +188,7 @@
  from pyatv.support.chacha20 import Chacha20Cipher, Chacha20Cipher8byteNonce
  from pyatv.support.http import decode_bplist_from_body
  from pyatv.support.rtsp import RtspSession
-@@ -47,16 +48,21 @@
+@@ -47,16 +49,23 @@
          self._feedback_task: Optional[asyncio.Task] = None
  
          self.uuid = str(uuid4())
@@ -188,6 +196,8 @@
 +        self._stream_id = None
 +        self._timing_peer = None
 +        self._mr = None
++        self._sleep = asyncio.sleep
++        self._monotonic = time.monotonic
  
      async def _setup_base(self, timing_server_port: int) -> None:
          self._verifier = await verify_connection(
@@ -205,7 +215,7 @@
                  "timingPort": timing_server_port,
                  "timingProtocol": "NTP",
                  "isMultiSelectAirPlay": True,
-@@ -71,7 +77,39 @@
+@@ -71,7 +80,39 @@
                  "sourceVersion": "690.7.1",
                  "statsCollectionEnabled": False,
              }
@@ -246,7 +256,7 @@
          resp = decode_bplist_from_body(setup_resp)
          _LOGGER.debug("Setup response body: %s", resp)
  
-@@ -85,7 +123,7 @@
+@@ -85,7 +126,7 @@
          transport = None
          while transport is None:
              try:
@@ -255,7 +265,7 @@
                      EventChannel,
                      self._verifier,
                      self.rtsp.connection.remote_ip,
-@@ -103,6 +141,7 @@
+@@ -103,6 +144,7 @@
                  await asyncio.sleep(1.0)
  
          self.event_channel = transport
@@ -263,7 +273,7 @@
  
      async def setup(self, timing_server_port: int, control_client_port: int) -> None:
          """To setup connection prior to starting to stream."""
-@@ -163,6 +202,9 @@
+@@ -163,6 +205,9 @@
          if self.event_channel:
              self.event_channel.close()
              self.event_channel = None
@@ -273,7 +283,7 @@
  
      async def start_feedback(self) -> None:
          """Start to send feedback (if supported and required)."""
-@@ -208,66 +250,125 @@
+@@ -208,66 +253,147 @@
          return self.context.rtpseq, packet
  
      async def play_url(self, timing_server_port: int, url: str, position: float = 0.0):
@@ -298,8 +308,10 @@
 +            await self.start_feedback()
 +        receiver_info = await self.rtsp.info()
          await self.rtsp.record()
++        settle_s = 0.0
 +        if os.environ.get("AIRPLAY_MR_REGISTER"):
 +            await self._register_media_remote(url, receiver_info)
++            settle_s = await self._settle()
  
 -        # Most fields are not needed here, but keeping them for reference
 -        body = {
@@ -315,6 +327,7 @@
 +        }]})
 +        streams = decode_bplist_from_body(setup).get("streams", [])
 +        _LOGGER.warning("URL control SETUP %s -> %s", setup.code, streams)
++        self._report_url_setup(observer, settle_s)
 +        self._stream_id = int(streams[0]["streamID"])
 +        if os.environ.get("AIRPLAY_DRY_RUN"):
 +            _LOGGER.warning("AIRPLAY_DRY_RUN: stopping before insertPlayQueueItem")
@@ -439,19 +452,37 @@
 -            uri="/setProperty?forwardEndTime",
 -            body={"value": {"flags": 0, "value": 0, "epoch": 0, "timescale": 0}},
 +        self._mr = MediaRemoteRegistration(
-+            self.rtsp, self._verifier, identity, observer=PLAYBACK_OBSERVER.get()
++            self.rtsp, self._verifier, identity, observer=PLAYBACK_OBSERVER.get(),
++            monotonic=self._monotonic,
          )
 -        await self.rtsp.exchange(
 -            "PUT",
 -            uri="/setProperty?reverseEndTime",
 -            body={"value": {"flags": 0, "value": 0, "epoch": 0, "timescale": 0}},
 -        )
--
--        return resp
 +        await self._mr.run(url, peer)
+ 
+-        return resp
++    async def _settle(self) -> float:
++        """Let the receiver finish the registration (see DEFAULT_SETTLE_S); returns the delay."""
++        from pyatv.protocols.raop.protocols.mr_register import settle_delay
++
++        seconds = settle_delay()
++        if seconds > 0:
++            await self._sleep(seconds)
++        return seconds
++
++    def _report_url_setup(self, observer, settle_s: float) -> None:
++        """Tell the observer how long after the registration URL SETUP was answered."""
++        if self._mr is None or not hasattr(observer, "on_url_setup"):
++            return
++        now = self._monotonic()
++        observer.on_url_setup(
++            settle_s, now - self._mr.registered_at, now - self._mr.now_playing_at
++        )
 --- /dev/null
 +++ b/pyatv/protocols/raop/protocols/mr_register.py
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,361 @@
 +"""MediaRemote now-playing registration before AirPlay 2 URL playback (local patch).
 +
 +Mirrors what an iPhone sends to an Apple HomeView before playing a URL, taken
@@ -470,8 +501,9 @@
 +import logging
 +import os
 +import plistlib
++import time
 +from random import randint
-+from typing import Any, Dict, List, Optional, Tuple
++from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 +from urllib.parse import urlparse
 +from uuid import NAMESPACE_URL, uuid4, uuid5
 +
@@ -501,6 +533,27 @@
 +
 +SENDER_UID = str(uuid5(NAMESPACE_URL, "leo://homeview/sender")).upper()
 +DEVICE_INFO_TIMEOUT = 5.0  # seconds to wait for the receiver's DEVICE_INFO reply
++
++# The receiver answers the updateMR* commands before it seems to have finished
++# registering us. When URL SETUP followed at once, it was accepted but playback
++# often stayed Paused; 400 ms or more made that rare, so wait in between.
++DEFAULT_SETTLE_S = 0.5
++MAX_SETTLE_S = 10.0  # well inside any start timeout
++SETTLE_ENV = "AIRPLAY_MR_SETTLE_S"
++
++
++def settle_delay(environ: Optional[Mapping[str, str]] = None) -> float:
++    """Seconds between the registration and URL SETUP; AIRPLAY_MR_SETTLE_S overrides (0 is off)."""
++    raw = (os.environ if environ is None else environ).get(SETTLE_ENV)
++    if not raw:
++        return DEFAULT_SETTLE_S
++    try:
++        seconds = float(raw)
++    except ValueError:
++        seconds = -1.0
++    if not 0 <= seconds <= MAX_SETTLE_S:  # also refuses nan
++        raise ValueError(f"{SETTLE_ENV} must be a number of seconds from 0 to {MAX_SETTLE_S:.0f}")
++    return seconds
 +
 +# MRPlaybackState values: 1 playing, 2 paused, 3 stopped
 +MR_STATE_PLAYING, MR_STATE_PAUSED, MR_STATE_STOPPED = 1, 2, 3
@@ -674,12 +727,16 @@
 +        verifier: PairVerifyProcedure,
 +        identity: MrIdentity,
 +        observer: Any = None,
++        monotonic: Callable[[], float] = time.monotonic,
 +    ) -> None:
 +        self.rtsp = rtsp
 +        self.verifier = verifier
 +        self.identity = identity
 +        self.listener = _MrListener(observer)
 +        self.transport: Optional[asyncio.BaseTransport] = None
++        self.monotonic = monotonic
++        self.now_playing_at: Optional[float] = None  # updateMRNowPlayingInfo was answered
++        self.registered_at: Optional[float] = None  # the whole sequence was answered
 +
 +    async def _command(self, payload: Dict[str, Any]) -> HttpResponse:
 +        resp = await self.rtsp.exchange(
@@ -763,6 +820,7 @@
 +            "params": {"type": "npi-text", "params": now_playing_text(url),
 +                       "mergePolicy": "replace"},
 +        })
++        self.now_playing_at = self.monotonic()
 +        await self._playback_state(MR_STATE_STOPPED)
 +        await self._command({"type": "updateMRSupportedCommands",
 +                             "params": {"mrSupportedCommandsFromSender": []}})
@@ -777,6 +835,7 @@
 +                os.getpid(), SENDER_BUNDLE_ID, sender_name())}})
 +        await self._set_peers(timing_peer)
 +        await self._playback_state(MR_STATE_PAUSED)
++        self.registered_at = self.monotonic()
 +        _LOGGER.warning("MR registration done: received=%s", self.listener.received)
 +
 +    def close(self) -> None:
@@ -787,7 +846,7 @@
 +
 --- /dev/null
 +++ b/pyatv/protocols/raop/protocols/observer.py
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,57 @@
 +"""Playback observer hook for long-running senders (local patch).
 +
 +A sender sets PLAYBACK_OBSERVER before calling play_url. It is a ContextVar, so
@@ -797,6 +856,9 @@
 +  the event, MediaRemote or control connection are forwarded to it;
 +* ``before_play()`` is awaited just before insertPlayQueueItem and may raise to
 +  abort playback (the busy check);
++* ``on_url_setup(settle_s, since_registration_s, since_now_playing_s)``
++  (optional) reports the settle delay and how long after the MediaRemote
++  registration URL SETUP was answered;
 +* ``on_rate_control(set_rate)`` (optional) hands over a way to re-send setRate
 +  once the play queue is accepted;
 +* ``on_playing()`` is called once the play queue is accepted, after which the
@@ -825,6 +887,12 @@
 +    async def before_play(self) -> None:
 +        """Called before insertPlayQueueItem; raise to abort."""
 +
++    def on_url_setup(
++        self, settle_s: float, since_registration_s: float, since_now_playing_s: float
++    ) -> None:
++        """Optional: URL SETUP was answered. The settle delay used, and the seconds since
++        the last registration reply and since the updateMRNowPlayingInfo reply."""
++
 +    def on_playing(self) -> None:
 +        """The receiver accepted the play queue."""
 +
@@ -838,15 +906,15 @@
 +)
 --- a/pyatv/support/http.py
 +++ b/pyatv/support/http.py
-@@ -325,6 +325,8 @@
- 
+@@ -326,6 +326,8 @@
  class HttpConnection(asyncio.Protocol):
      """Representation of a HTTP connection."""
-+
-+    observer: Any = None  # PlaybackObserver (local patch)
  
++    observer: Any = None  # PlaybackObserver (local patch)
++
      @dataclass
      class PendingRequest:
+         """Container class for a pending request."""
 @@ -416,6 +418,8 @@
              pending_request.event.set()
          self._requests.clear()

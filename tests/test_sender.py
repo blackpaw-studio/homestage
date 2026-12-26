@@ -56,6 +56,47 @@ def test_refuses_to_construct_without_mr_register_flag():
         sender(connect_raising(OSError()), environ={})
 
 
+def test_refuses_a_settle_delay_that_makes_no_sense():
+    with pytest.raises(SenderConfigError, match="AIRPLAY_MR_SETTLE_S"):
+        sender(connect_raising(OSError()), environ={**MR_ON, "AIRPLAY_MR_SETTLE_S": "soon"})
+
+
+async def test_the_start_logs_the_settle_delay_and_the_time_to_url_setup_on_one_line(caplog):
+    caplog.set_level(logging.INFO)
+    stream = FakeStream()
+
+    async def play_url(url):
+        from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+
+        stream.observer = PLAYBACK_OBSERVER.get()
+        stream.observer.on_url_setup(0.5, 0.531, 0.604)
+        await FakeStream.play_url(stream, url)
+
+    stream.play_url = play_url
+    session, _, _ = await start(stream)
+    lines = [r for r in caplog.records if "settle" in r.getMessage()]
+    assert [(r.levelno, r.getMessage()) for r in lines] == [
+        (logging.INFO, "URL SETUP answered: settle=500ms after_registration=531ms after_now_playing_info=604ms")]
+    await session.stop()
+
+
+async def test_a_settle_delay_that_outlasts_the_start_timeout_is_cut_off():
+    """The settle runs inside play_url, so the overall start timeout covers it."""
+    stream = FakeStream()
+
+    async def play_url(url):
+        try:
+            await asyncio.Event().wait()  # still settling
+        finally:
+            stream.cancelled = True
+
+    stream.play_url = play_url
+    atv = FakeAtv(stream)
+    with pytest.raises(DeviceUnreachable, match="did not start"):
+        await sender(connect_returning(atv), start_timeout_s=0.01).play(URL)
+    assert stream.cancelled and atv.closes == 1
+
+
 @pytest.mark.parametrize(
     "exc",
     [pyatv_exc.AuthenticationError("proofs do not match"),

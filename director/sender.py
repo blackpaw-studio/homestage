@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Any, Protocol
 
 from pyatv import exceptions as pyatv_exc
-from pyatv.protocols.raop.protocols.mr_register import MrRegistrationError
+from pyatv.protocols.raop.protocols.mr_register import MrRegistrationError, settle_delay
 from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
 
 from director.config import Credentials, DeviceConfig, validate_client_name
@@ -239,6 +239,11 @@ class _Observer:
             raise ReceiverBusy("another sender is playing on the receiver")
         self._armed = True
 
+    def on_url_setup(self, settle_s: float, since_registration_s: float, since_now_playing_s: float) -> None:
+        # Logged here because pyatv's own loggers are kept at WARNING.
+        _LOGGER.info("URL SETUP answered: settle=%.0fms after_registration=%.0fms after_now_playing_info=%.0fms",
+                     settle_s * 1000, since_registration_s * 1000, since_now_playing_s * 1000)
+
     def on_rate_control(self, set_rate: Callable[[float], Awaitable[int]]) -> None:
         self.rate_control = set_rate
 
@@ -431,13 +436,18 @@ def ensure_mr_register(environ: MutableMapping[str, str] | None = None) -> None:
 
 
 def check_environment(environ: Mapping[str, str] | None = None) -> None:
-    """Raise SenderConfigError unless MediaRemote registration is on (the patched pyatv needs it)."""
+    """Raise SenderConfigError unless MediaRemote registration is on (the patched pyatv needs it) and the
+    settle delay after it is usable."""
     environ = os.environ if environ is None else environ
     if environ.get(MR_REGISTER_ENV) != "1":
         raise SenderConfigError(
             f"{MR_REGISTER_ENV}=1 is required: without MediaRemote registration "
             "the HomeView plays audio over a black screen"
         )
+    try:
+        settle_delay(environ)
+    except ValueError as exc:
+        raise SenderConfigError(str(exc)) from None
 
 
 class Sender:
