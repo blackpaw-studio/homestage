@@ -9,6 +9,7 @@ director.settings.validate.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import time
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Union
 
@@ -46,6 +47,7 @@ MAX_CARD_LABEL = 30
 MAX_CARD_FIELDS = 8
 MAX_EVENT_NAME = 24
 MAX_EVENT_AGE = 120
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})  # controls, lone surrogates, line and paragraph breaks
 IMAGE_DOMAINS = ("image", "camera")
 CAMERA_DOMAIN = "camera"
 MAX_STATUS_VALUE = 64
@@ -465,7 +467,7 @@ class EventCard(_Model):
             raise ValueError("type a name")
         if len(name) > MAX_EVENT_NAME:
             raise ValueError(f"keep the name to {MAX_EVENT_NAME} characters")
-        if not name.isprintable():
+        if any(unicodedata.category(ch) in _HIDDEN_CATEGORIES for ch in name):
             raise ValueError("the name can't have line breaks or other hidden characters")
         return name
 

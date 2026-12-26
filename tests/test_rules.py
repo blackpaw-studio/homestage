@@ -1051,3 +1051,8 @@ def test_the_event_block_belongs_to_the_event_layout_only(card):
 
 def test_an_info_cards_saved_shape_has_no_event_key():
     assert "event" not in card_to_dict(Card.model_validate(CARD))
+
+
+@pytest.mark.parametrize("name", ["Robin\u00a0Lee", "Robin \U0001f469\u200d\U0001f680"])
+def test_an_event_name_may_hold_a_non_breaking_space_or_a_joined_emoji(name):
+    assert SOURCE_PATCH.validate_python(event_source(name=name)).card.event.name == name
