@@ -1382,3 +1382,39 @@ def test_id_assignment_refuses_an_ha_shaped_id_whatever_the_patch_allows():
 def test_an_oversized_pick_list_is_refused_without_examining_the_picks():
     patch = raw(calendar_sources=[account(calendars=[picked("not a url")] * 11)])
     assert errors(patch) == {"calendar_sources.0.calendars": "at most 10 calendars"}
+
+
+# ---- event cards: the card's player is tracked like any other -------------------------------------
+
+
+def event_card(**player) -> dict:
+    return {"title": "Robin's birthday", "layout": "event",
+            "event": {"type": "birthday", "name": "Robin", "player": player}}
+
+
+def test_an_ha_player_named_only_by_an_event_card_is_tracked():
+    s = check(raw(sources=[source("camera"), card_source(name="Party", card=event_card(entity_id="media_player.den"))]))
+    assert s.ha_players() == {"media_player.den"}
+    assert "media_player.den" in s.ha_entities()
+
+
+def test_an_event_card_reads_no_entities_of_its_own():
+    card = {**event_card(), "image_entity": "camera.porch"}
+    del card["event"]["player"]
+    s = check(raw(sources=[source("camera"), card_source(card=card)]))
+    assert "camera.porch" not in s.ha_entities()
+
+
+def test_an_event_cards_apple_tv_counts_as_in_use():
+    s = check(raw(sources=[source("camera"), card_source(name="Party", card=event_card(device_id="den"))]))
+    assert s.uses_apple_tv("den") == (("Party",), ())
+    assert s.ha_players() == frozenset()
+
+
+def test_an_event_card_cannot_name_an_unknown_apple_tv():
+    from director.settings import parse_patch, validate
+
+    patch = parse_patch(raw(sources=[source("camera"), card_source(card=event_card(device_id="attic"))]))
+    with pytest.raises(SettingsInvalid) as caught:
+        validate(patch, make_cfg(), {}, None, apple_tv_ids=frozenset({"den"}))
+    assert "sources.1.card.event.player.device_id" in caught.value.fields

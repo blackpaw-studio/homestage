@@ -35,6 +35,7 @@ from director.rules import (
     CardSource,
     CardSourcePatch,
     CropPatch,
+    EventPlayer,
     HaEventTrigger,
     HaStateTrigger,
     NowPlayingSource,
@@ -133,24 +134,32 @@ class EffectiveSettings:
         return frozenset(e for e in everything if not is_virtual(e))
 
     def ha_players(self) -> frozenset[str]:
-        """The HA media players any Now Playing source, rule or activity names."""
+        """The HA media players any Now Playing source, event card, rule or activity names."""
         sources = (s.now_playing.entity_id for s in self.sources if isinstance(s, NowPlayingSource))
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, NowPlayingTrigger))
         activities = (activity_player(a.entity) for a in self.activities)
-        return frozenset(e for e in (*sources, *rules, *activities) if e is not None)
+        cards = (player.entity_id for _, player in self._event_players())
+        return frozenset(e for e in (*sources, *cards, *rules, *activities) if e is not None)
 
     def uses_apple_tv(self, device_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """(source names, rule names) that name this Apple TV: what blocks removing it."""
-        sources = tuple(s.name for s in self.sources
-                        if isinstance(s, NowPlayingSource) and s.now_playing.device_id == device_id)
+        playing = ((s.name, s.now_playing) for s in self.sources if isinstance(s, NowPlayingSource))
+        sources = tuple(name for name, player in (*playing, *self._event_players()) if player.device_id == device_id)
         rules = tuple(r.name for r in self.rules
                       if isinstance(r.trigger, NowPlayingTrigger) and r.trigger.device_id == device_id)
         return sources, rules
+
+    def _event_players(self) -> tuple[tuple[str, EventPlayer], ...]:
+        """(source name, player) for every event card that names one."""
+        return tuple((s.name, s.card.event.player) for s in self.sources
+                     if isinstance(s, CardSource) and s.card.event is not None and s.card.event.player is not None)
 
 
 def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
     """Every entity a card reads: its fields, its image and its map tracker. An overlay card's image is
     ignored (the video is its picture), so it is left out with `with_image=False`."""
+    if card.layout == "event":
+        return ()  # it reads only its player, which `ha_players` tracks
     if card.layout == "agenda":
         return (AGENDA_TODAY,)  # it reads the day, whatever fields, picture or map the card also carries
     image = (card.image_entity,) if card.image_entity and with_image else ()
@@ -564,6 +573,10 @@ def _check_sources(patch: SettingsPatch, cfg: Config, frames: Mapping[str, Frame
     sources = []
     for i, (src, sid) in enumerate(zip(patch.sources, ids)):
         if isinstance(src, CardSourcePatch):
+            event = src.card.event
+            device_id = None if event is None or event.player is None else event.player.device_id
+            if apple_tv_ids is not None and device_id is not None and device_id not in apple_tv_ids:
+                errors[f"sources.{i}.card.event.player.device_id"] = UNKNOWN_APPLE_TV
             crop_errors = _check_card_crop(src.card, f"sources.{i}.card.image_crop", frames, wanted)
             errors.update(crop_errors)
             if not crop_errors:

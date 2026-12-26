@@ -5,6 +5,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from director.ha import EntityData
 from director.rules import (
+    Card,
     HaEventTrigger,
     HaStateTrigger,
     Match,
@@ -18,6 +19,7 @@ from director.rules import (
     StreamSourcePatch,
     SunTrigger,
     WeatherTrigger,
+    card_to_dict,
     slugify,
     source_to_dict,
 )
@@ -994,3 +996,58 @@ def test_an_agenda_card_reads_agenda_today_and_no_fields():
 
     card = SOURCE_PATCH.validate_python(agenda_source()).card
     assert card_entities(card) == ("agenda.today",)
+
+
+# ---- event cards --------------------------------------------------------------------------------
+
+EVENT = {"type": "birthday", "name": "Robin", "age": 7, "player": {"entity_id": "media_player.den"}}
+
+
+def event_source(**event_overrides) -> dict:
+    card = {"title": "Robin's birthday", "layout": "event", "event": {**EVENT, **event_overrides}}
+    return {"id": None, "name": "Party", "kind": "card", "card": card}
+
+
+@pytest.mark.parametrize("player", [{"entity_id": "media_player.den"}, {"device_id": "den"}])
+def test_an_event_card_round_trips_with_either_kind_of_player(player):
+    card = SOURCE_PATCH.validate_python(event_source(player=player)).card
+    saved = card_to_dict(card)
+    assert saved["event"] == {**EVENT, "player": player}
+    assert Card.model_validate(saved) == card
+
+
+def test_an_unset_age_and_player_are_left_out_and_the_name_is_trimmed():
+    card = SOURCE_PATCH.validate_python(event_source(name="  Robin ", age=None, player=None)).card
+    assert card_to_dict(card)["event"] == {"type": "birthday", "name": "Robin"}
+
+
+@pytest.mark.parametrize("field,value,message", [
+    ("age", 0, "whole number from 1 to 120"),
+    ("age", 121, "whole number from 1 to 120"),
+    ("age", "2", "whole number from 1 to 120"),
+    ("age", True, "whole number from 1 to 120"),
+    ("name", "   ", "type a name"),
+    ("name", "R" * 25, "24 characters"),
+    ("name", "Ro\nbin", "hidden characters"),
+    ("type", "wedding", "birthday"),
+    ("player", {}, "exactly one"),
+])
+def test_bad_event_values_are_rejected_in_plain_words(field, value, message):
+    with pytest.raises(ValidationError) as caught:
+        SOURCE_PATCH.validate_python(event_source(**{field: value}))
+    error = caught.value.errors()[0]
+    assert field in error["loc"] and message in error["msg"]
+
+
+@pytest.mark.parametrize("card", [
+    {"title": "Party", "layout": "event"},
+    {"title": "Party", "event": EVENT},
+    {"title": "Party", "layout": "agenda", "event": EVENT},
+])
+def test_the_event_block_belongs_to_the_event_layout_only(card):
+    with pytest.raises(ValidationError):
+        Card.model_validate(card)
+
+
+def test_an_info_cards_saved_shape_has_no_event_key():
+    assert "event" not in card_to_dict(Card.model_validate(CARD))
