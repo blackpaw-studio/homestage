@@ -6,6 +6,13 @@ All notable changes to HomeStage are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An **Event** card layout, starting with birthdays: an animated full-screen greeting with a name, an optional age
+  and the song playing on an Apple TV or Home Assistant media player. Only weather alerts show in its header.
+  Older versions can't read saved settings that contain an event card, so back up the settings file before
+  saving one if you might roll back.
+
 ### Changed
 
 - A card with the agenda layout no longer shows the calendar activity in its header, which repeated what the

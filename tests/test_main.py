@@ -1046,3 +1046,92 @@ def test_check_config_reports_a_state_path_under_a_directory_it_cannot_enter(tmp
     assert code == 2
     assert "state_path" in out.err and str(locked) in out.err and "use ./data for a source run" in out.err
     assert "Traceback" not in out.err
+
+
+# ---- event cards ------------------------------------------------------------------------------------
+
+
+def _event_kit(tmp_path, monkeypatch, activities=(), record=None):
+    from datetime import datetime, timezone
+    from types import MappingProxyType, SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from director.__main__ import build_card_kit
+    from director.config import RetryConfig
+    from director.ha import EntityData
+    from director.rules import Card, CardSource
+    from director.settings import EffectiveSettings
+    from tests.card_scenes import TZ
+    from tests.fakes import FakeClock
+    from tests.test_header_alert import wire
+
+    start = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
+    alerts = EntityData("1", MappingProxyType({"alerts": [wire()]}))
+
+    class Source:
+        def __init__(self, data):
+            self.data = data
+
+        def entity(self, entity_id):
+            return self.data
+
+        def add_listener(self, listener):
+            return lambda: None
+
+    party = CardSource(id="party", name="Party", kind="card", card=Card(
+        title="Robin's birthday", layout="event", event={"type": "birthday", "name": "Robin"}))
+    settings = MagicMock()
+    settings.current.return_value = EffectiveSettings(enabled=True, retry=RetryConfig(), sources=(party,), rules=(),
+                                                      activities=activities)
+    cfg = SimpleNamespace(location=SimpleNamespace(zone=TZ, tz=TZ.key), output_size=None,
+                          state_path=str(tmp_path / "state.json"), map_tiles=None, logo_hosts=())
+    playing = EntityData("playing", MappingProxyType({"title": "Blue in Green", "message": "Standup"}))
+    monkeypatch.setattr("director.card.service.EventFeed", lambda *args: ("event feed", args[0]))
+    kit = build_card_kit(cfg, Source(playing), FakeClock(start), settings, {}, MagicMock(), "test", record=record,
+                         virtual={"now_playing": Source(playing), "nws": Source(alerts)})
+    return kit, start
+
+
+def _event_header_activity(kit, start):
+    from unittest.mock import MagicMock
+
+    key = kit.event.headed(MagicMock()).header_key(start)
+    chosen = getattr(key, "chosen", None)
+    return getattr(getattr(chosen, "activity", None), "id", None)
+
+
+def test_the_card_kit_serves_an_event_source(tmp_path, monkeypatch):
+    kit, _ = _event_kit(tmp_path, monkeypatch)
+    assert kit.feed("party") == ("event feed", "party")
+    assert kit.event.size == 1088
+
+
+def test_an_event_cards_header_shows_weather_alerts_and_no_other_activity(tmp_path, monkeypatch):
+    from director.activities.model import Activity
+
+    music = Activity(id="music", name="Music", enabled=True, entity="now_playing.atv_den",
+                     template={"type": "now_playing"})
+    diary = Activity(id="diary", name="Diary", enabled=True, entity="agenda.today", template={"type": "calendar"})
+    alerts = Activity(id="alerts", name="Weather alerts", enabled=True, entity="nws.alerts",
+                      template={"type": "alert", "min_severity": "Moderate"})
+
+    kit, start = _event_kit(tmp_path, monkeypatch, activities=(music, diary))
+    assert _event_header_activity(kit, start) is None
+    kit, start = _event_kit(tmp_path, monkeypatch, activities=(music, diary, alerts))
+    assert _event_header_activity(kit, start) == "alerts"
+
+
+async def test_each_event_feed_gets_its_own_recorded_one_thread_pool(tmp_path, monkeypatch):
+    import threading
+
+    recorded = []
+    kit, _ = _event_kit(tmp_path, monkeypatch, record=lambda kind, secs: recorded.append(kind))
+    first, second = kit.event.frame_pool(), kit.event.frame_pool()
+    try:
+        threads = [await first.run("event", threading.get_ident) for _ in range(3)]
+        assert first.executor is not second.executor
+        assert len(set(threads)) == 1 and threads[0] != threading.get_ident()
+        assert recorded == ["event"] * 3
+    finally:
+        first.executor.shutdown()
+        second.executor.shutdown()

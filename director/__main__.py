@@ -37,12 +37,13 @@ from director.app_icons.uploads import IconUploads
 from director.card import CARD_SIZE_DEFAULT
 from director.card.feed import Renderer
 from director.card.render import CardRenderer
-from director.card.render_pool import RenderPool, inline_pool
+from director.card.render_pool import Record, RenderPool, inline_pool
+from director.card.event.model import EventKit, EventSessions
 from director.card.history import HistoryCache
 from director.card.replay import CardReplay
 from director.card.np_feed import NowPlayingLive
 from director.card.np_render import IconSource, NowPlayingRenderer
-from director.card.header.renderer import LiveRenderer
+from director.card.header.renderer import InnerRenderer, LiveRenderer
 from director.card.header.templates import TEMPLATES
 from director.card.header_feed import TransparentOverlay
 from director.card.panel_render import PanelCardRenderer
@@ -242,6 +243,8 @@ def card_size(cfg: Config) -> SizeConfig:
 NO_NOW_PLAYING_ISLAND = frozenset(TEMPLATES) - {"now_playing"}
 # Likewise the agenda card already says what is next: its header never draws the calendar activity.
 NO_CALENDAR_ISLAND = frozenset(TEMPLATES) - {"calendar"}
+# An event card is a celebration: its header carries a weather alert and nothing else.
+ALERTS_ONLY = frozenset({"alert"})
 
 
 @dataclass(frozen=True)
@@ -272,11 +275,13 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    slot: ReceiverSlot | None = None, now_playing: NowPlayingLive | None = None,
                    icons: IconSource | None = None, images: HaImages | None = None,
                    camera: HaCamera | None = None, virtual: Mapping[str, ListenableHa] | None = None,
-                   location: LocationSource | None = None, pool: RenderPool | None = None) -> CardKit:
+                   location: LocationSource | None = None, pool: RenderPool | None = None,
+                   record: Record | None = None) -> CardKit:
     """The card renderer and its sources; `images` and `camera` come from build_ha_pictures. `virtual` maps a
     reserved entity domain (`nws`) to the in-process source that serves it, for the activity board only. `location`
     is the home as it is now (default: the config's): every renderer, feed and preview takes its zone from it when
-    it is built, and the shared previews rebuild when it moves. `pool` runs every render (default: inline)."""
+    it is built, and the shared previews rebuild when it moves. `pool` runs every render (default: inline), except
+    an event card's frames, which get a thread per feed, timed into `record`."""
     pool = inline_pool() if pool is None else pool
     where = location or (lambda: cfg.location)
     tiles = TileCache(data_dir(cfg) / "tiles", http_fetch(http, version), clock)
@@ -289,6 +294,8 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
     rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
     # Agenda feeds have fewer candidates, so they rotate on their own: their looks must not move the others' compact.
     agenda_rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
+    # Event feeds too: with only alerts to choose from, a shared one would reset the others' compact.
+    event_rotation = CompactRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
     # And one alert rotation, on the same interval, so every feed shows the same alert.
     alerts = AlertRotation(clock.monotonic, lambda: settings.current().compact_rotate_s)
 
@@ -308,6 +315,17 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         """The clock and never an activity: the setup test card, the hold card, previews and replays. A preview
         or a replay is not "now", so it must not show the live activity or touch the board's reason log."""
         return plain_for(zone())
+
+    def event_header(inner: InnerRenderer) -> Renderer:
+        tz = zone()
+        return with_header(inner, tz, board, clock, logos, event_rotation, ALERTS_ONLY, alerts).with_clock(False)
+
+    def frame_pool() -> RenderPool:
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="event")
+        return RenderPool(executor) if record is None else RenderPool(executor, record=record)
+
+    events = EventKit(live=now_playing, headed=event_header, sessions=EventSessions(), frame_pool=frame_pool,
+                      size=size)
 
     renderer = LiveRenderer(plain_for, where)  # previews and one-off frames; each feed gets its own
 
@@ -333,7 +351,7 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
                    key_env=None if cfg.map_tiles is None else cfg.map_tiles.key_env, environ=environ,
                    test_card=lambda: test_card_feed(plain_renderer(), clock, zone, test_card_info, pool),
                    hold_card=lambda label: hold_card_feed(plain_renderer(), clock, zone, label, pool),
-                   now_playing=np_kit, board=board, pool=pool)
+                   now_playing=np_kit, event=events, board=board, pool=pool)
 
 
 def data_dir(cfg: Config) -> Path:
@@ -397,7 +415,7 @@ def build_services(
     agenda_fetch: CalendarFetch | None = None,
     geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
     sports_fetch: ScoreboardFetch | None = None, teams_fetch: TeamsFetch | None = None,
-    pool: RenderPool | None = None, user_http: UserHttp | None = None,
+    pool: RenderPool | None = None, user_http: UserHttp | None = None, record: Record | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -441,7 +459,7 @@ def build_services(
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
                                   NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
-                         location=location, pool=pool)
+                         location=location, pool=pool, record=record)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
                         card_feeds=kit.feed, card_size=card_size(cfg), overlay_feeds=kit.overlay_feed,
                         camera_streams=None if pictures.camera is None else pictures.camera.stream)
@@ -524,7 +542,8 @@ async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
 
 async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version: str | None, clock: Clock,
                  pool: RenderPool, monitor: RenderMonitor) -> None:
-    services = build_services(cfg, boot, clock, web_root, version or resolve_version(), pool=pool)
+    services = build_services(cfg, boot, clock, web_root, version or resolve_version(), pool=pool,
+                              record=monitor.record)
     runner = services.runner
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
