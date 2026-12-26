@@ -15,7 +15,7 @@ from director.evaluator import Suppression
 from director.remuxer import CardParams, CompositeParams, HoldParams, RemuxStartFailed
 from director.rules import Card, CardField, CardSource, NowPlaying, NowPlayingSource, Rule, StreamSource
 from director.runner import NoSource, Runner, UnknownSource
-from director.sender import CredentialsRejected, DeviceUnreachable, ReceiverBusy
+from director.sender import CredentialsRejected, DeviceUnreachable, NotPlaying, ReceiverBusy
 from director.settings import EffectiveSettings
 from director.weather_rules import WeatherReaders
 from director.state_store import Persisted, StateStore
@@ -271,6 +271,29 @@ async def test_retry_exhaustion_suppresses_and_falls_through_to_the_next_rule(tm
         assert sender.calls == 5
         assert h.playing == ("late", "sky")
         assert h.status()["last_show"]["rule_id"] == "golden-hour"
+
+
+async def test_starts_that_never_play_retry_quickly_whatever_the_configured_delays_say(tmp_path):
+    slow = RetryConfig(count=5, delays_s=(100, 200))
+    sender = FakeSender([NotPlaying("never reported Playing")] * 6)
+    async with Harness(tmp_path, sender=sender, value=settings(retry=slow)) as h:
+        await h.clock.advance_to(GOLDEN_START)
+        for calls, delay in enumerate((3, 3, 10, 30, 100), start=1):
+            await h.clock.advance(delay - 1)
+            assert sender.calls == calls and h.status()["retry_attempt"] == calls
+            await h.clock.advance(1)
+            assert sender.calls == calls + 1
+        assert h.state == "idle"
+        h.assert_no_resources()
+
+
+async def test_a_receiver_taken_over_between_quick_retries_is_left_alone(tmp_path):
+    sender = FakeSender([NotPlaying("never reported Playing"), ReceiverBusy("another sender is playing")])
+    async with Harness(tmp_path, sender=sender) as h:
+        await h.clock.advance_to(GOLDEN_START)
+        await h.clock.advance(600)
+        assert sender.calls == 2 and h.state == "idle"
+        assert h.status()["last_show"]["reason"] == "taken_over"
 
 
 async def test_hiccups_hours_apart_in_a_long_ha_show_never_exhaust_its_retries(tmp_path):

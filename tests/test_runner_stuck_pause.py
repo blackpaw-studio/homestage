@@ -61,12 +61,12 @@ async def test_a_session_that_pauses_again_each_time_backs_off_and_is_then_dismi
         h.assert_no_resources()
 
 
-async def test_a_restart_that_never_plays_takes_the_start_failure_backoff(tmp_path):
+async def test_a_restart_that_never_plays_takes_the_quick_retries_and_shares_the_budget(tmp_path):
     failed = NotPlaying("never reported Playing")
     async with Harness(tmp_path, sender=FakeSender([None, failed, failed, failed])) as h:
         await h.clock.advance_to(GOLDEN_START)
         await pause_out(h)
-        for calls, delay in enumerate((15, 60, 180), start=1):
+        for calls, delay in enumerate((15, 3, 3), start=1):
             await h.clock.advance(delay - 1)
             assert h.sender.calls == calls
             await h.clock.advance(1)

@@ -486,12 +486,89 @@ async def test_play_confirmed_after_one_set_rate_resend(caplog):
     caplog.set_level(logging.INFO)
     stream = FakeStream(confirm=False, confirm_on_resend=True)
     task, clock, atv = await start_watched(stream)
-    await clock.advance(9)
+    await clock.advance(3.9)
     assert not task.done() and stream.rate_calls == []
-    await clock.advance(1)
+    await clock.advance(0.1)
     session = await asyncio.wait_for(task, 1)
     assert stream.rate_calls == [1.0]
-    assert "play confirmed after 10.0 s" in caplog.text
+    assert "play confirmed after 4.0 s" in caplog.text
+    await session.stop()
+
+
+async def test_playing_late_in_the_wait_after_the_resend_is_confirmed():
+    stream = FakeStream(confirm=False)
+    task, clock, atv = await start_watched(stream)
+    await clock.advance(7.9)
+    stream.report_playing()
+    session = await asyncio.wait_for(task, 1)
+    assert stream.rate_calls == [1.0]
+    await session.stop()
+
+
+async def test_the_play_clock_starts_at_set_rate_not_at_the_start_of_the_session():
+    """However long connecting and the play queue take, the receiver gets the full wait after setRate."""
+    stream = FakeStream(confirm=False)
+    queue_accepted = asyncio.Event()
+
+    async def play_url(url):
+        from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+
+        stream.observer = obs = PLAYBACK_OBSERVER.get()
+        await obs.before_play()
+        await queue_accepted.wait()
+        obs.on_rate_control(stream.set_rate)
+        obs.on_playing()
+        await stream.finish
+
+    stream.play_url = play_url
+    task, clock, atv = await start_watched(stream)
+    await clock.advance(30)
+    assert stream.rate_calls == [] and not task.done()
+    queue_accepted.set()
+    await clock.advance(7.9)
+    assert not task.done()
+    stream.report_playing()
+    session = await asyncio.wait_for(task, 1)
+    await session.stop()
+
+
+async def test_a_resend_that_never_answers_does_not_delay_the_failure():
+    from director.sender import NotPlaying
+
+    stream = FakeStream(confirm=False)
+    task, clock, atv = await start_watched(stream)
+    cancelled = []
+
+    async def hanging_set_rate(rate):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(rate)
+            raise
+
+    stream.observer.on_rate_control(hanging_set_rate)
+    await clock.advance(8)
+    with pytest.raises(NotPlaying):
+        await asyncio.wait_for(task, 1)
+    assert cancelled == [1.0] and atv.closes == 1
+
+
+async def test_playing_while_the_resend_is_in_flight_confirms_without_cancelling_the_request():
+    stream = FakeStream(confirm=False)
+    task, clock, atv = await start_watched(stream)
+    reply, answered = asyncio.get_running_loop().create_future(), []
+
+    async def slow_set_rate(rate):
+        answered.append(await reply)
+        return 200
+
+    stream.observer.on_rate_control(slow_set_rate)
+    await clock.advance(4)
+    stream.report_playing()
+    session = await asyncio.wait_for(task, 1)
+    reply.set_result("ok")
+    await clock.advance(1)
+    assert answered == ["ok"]
     await session.stop()
 
 
@@ -501,9 +578,11 @@ async def test_never_playing_after_resend_is_not_playing_and_tears_down(caplog):
     caplog.set_level(logging.INFO)
     stream = FakeStream(confirm=False)
     task, clock, atv = await start_watched(stream)
-    await clock.advance(10)
+    await clock.advance(4)
     assert stream.rate_calls == [1.0] and not task.done()
-    await clock.advance(10)
+    await clock.advance(3.9)
+    assert not task.done()
+    await clock.advance(0.1)
     with pytest.raises(NotPlaying):
         await task
     assert "not playing after resend" in caplog.text
@@ -525,12 +604,28 @@ async def test_receiver_close_during_confirmation_is_receiver_stopped():
     assert atv.closes == 1
 
 
+async def test_a_receiver_close_just_before_the_failure_is_due_is_not_a_not_playing_failure():
+    """NotPlaying is retried within seconds; a receiver that closed on us must not be."""
+    from director.sender import EndedDuringStart
+
+    stream = FakeStream(confirm=False)
+    task, clock, atv = await start_watched(stream)
+    await clock.advance(7)
+    stream.observer.on_channel_lost("control", None)  # its 3 s grace crosses the 8 s mark
+    await clock.advance(1)
+    assert not task.done()
+    await clock.advance(2)
+    with pytest.raises(EndedDuringStart) as err:
+        await asyncio.wait_for(task, 1)
+    assert err.value.reason == EndReason.RECEIVER_STOPPED and atv.closes == 1
+
+
 async def test_paused_state_does_not_confirm():
     stream = FakeStream(confirm=False)
     task, clock, atv = await start_watched(stream)
     stream.observer.on_now_playing("com.apple.TVAirPlay", "Paused")
     await clock.advance(5)
-    assert not task.done()
+    assert not task.done() and stream.rate_calls == [1.0]
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -563,7 +658,7 @@ async def test_playing_reported_before_before_play_does_not_confirm():
 
     stream.play_url = play_url
     task, clock, atv = await start_watched(stream)
-    await clock.advance(10)
+    await clock.advance(4)
     assert stream.rate_calls == [1.0] and not task.done()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

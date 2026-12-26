@@ -206,7 +206,7 @@ class RetryConfig(_Frozen):
     count: int = Field(default=3, ge=0, le=20)
     """How many times a failed start is retried."""
     delays_s: tuple[float, ...] = Field(default=(15, 60, 180), min_length=1)
-    """Seconds to wait before each retry; the last delay is reused when there are more retries than delays."""
+    """Seconds to wait before each retry; the last delay is reused when there are more retries than delays. When the HomeView accepts a show but never plays it, up to four quick retries (3, 3, 10 and 30 s) come first and count towards `count`."""
 
     @field_validator("delays_s")
     @classmethod

@@ -48,7 +48,11 @@ STOP_TIMEOUT_S = 10.0  # wait this long for pyatv teardown before closing anyway
 START_TIMEOUT_S = 60.0  # connect + registration + play queue
 BUSY_SETTLE_S = 1.5  # wait this long for the receiver's now-playing state
 # The HomeView sometimes accepts a session and stays Paused.
-PLAY_CONFIRM_S = 10.0  # wait this long for MR state=Playing after setRate (twice)
+# Good starts report Playing within about 3.3 s of setRate, and a resend rarely helps, so fail
+# early: a new session is what works. Both count from setRate, never from the start of the source.
+PLAY_RESEND_S = 4.0  # not Playing by now: send setRate once more
+PLAY_FAIL_S = 8.0  # still not Playing: NotPlaying
+PAUSE_CONFIRM_S = 10.0  # mid-session pause recovery: wait this long for Playing after its resend
 SCAN_TIMEOUT_S = 5
 _MAX_DETAIL = 200
 
@@ -264,8 +268,9 @@ class Session:
         self._source_grace_s = source_grace_s
         self._grace_task: asyncio.Task | None = None
         self._observer = _Observer(self._on_signal, monotonic, busy_settle_s)
-        self._recovery = PauseRecovery(sleep, monotonic, self._resend_rate, self._give_up, PLAY_CONFIRM_S)
+        self._recovery = PauseRecovery(sleep, monotonic, self._resend_rate, self._give_up, PAUSE_CONFIRM_S)
         self._task: asyncio.Task | None = None
+        self._resend_task: asyncio.Task | None = None  # the start's setRate resend
         self._started = False
         self._confirmed = False  # play confirmed: from here on a pause is worth recovering
         self._stopping = False
@@ -305,27 +310,32 @@ class Session:
 
     async def _confirm_playing(self) -> None:
         """Watchdog: wait for MR state=Playing; resend setRate once; else NotPlaying."""
-        started_at = self._monotonic()
-        for attempt in range(2):
-            outcome = await self._wait_for_confirmation()
+        started_at = self._monotonic()  # setRate was just accepted
+        for wait_s in (PLAY_RESEND_S, PLAY_FAIL_S - PLAY_RESEND_S):
+            outcome = await self._wait_for_confirmation(wait_s)
             if outcome == "ended":
                 raise EndedDuringStart(self.ended.result())
             if outcome == "confirmed":
                 _LOGGER.info("play confirmed after %.1f s", self._monotonic() - started_at)
                 return
-            if attempt == 0:
-                await self._resend_rate(PLAY_CONFIRM_S)
+            if self._resend_task is None:
+                # In the background, so a slow reply can't delay the failure. Playing leaves it to
+                # finish: cancelling a request mid-flight could match its reply to the next one.
+                self._resend_task = asyncio.create_task(self._resend_rate(wait_s))
         _LOGGER.warning("not playing after resend (%.0f s)", self._monotonic() - started_at)
         raise NotPlaying("receiver accepted the session but never reported Playing")
 
-    async def _wait_for_confirmation(self) -> str:
+    async def _wait_for_confirmation(self, seconds: float) -> str:
         confirmed = asyncio.create_task(self._observer.play_confirmed.wait())
-        timer = asyncio.create_task(self._sleep(PLAY_CONFIRM_S))
+        timer = asyncio.create_task(self._sleep(seconds))
         try:
             await asyncio.wait({confirmed, timer, self.ended}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             confirmed.cancel()
             timer.cancel()
+        if self._grace_task is not None and not self._observer.play_confirmed.is_set():
+            # The receiver has closed on us: its grace decides why. Don't resend or call it NotPlaying.
+            await asyncio.wait({self.ended})
         if self.ended.done() and not self.ended.cancelled():
             return "ended"
         return "confirmed" if self._observer.play_confirmed.is_set() else "timeout"
@@ -412,6 +422,8 @@ class Session:
         self._stopping = True
         self._recovery.cancel()
         self._cancel_grace()
+        if self._resend_task is not None:
+            self._resend_task.cancel()
         if self._task is not None and not self._task.done():
             self._task.cancel()
             done, _ = await asyncio.wait({self._task}, timeout=self._stop_timeout_s)

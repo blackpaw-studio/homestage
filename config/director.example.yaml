@@ -31,6 +31,8 @@ api:
 # CHANGE THIS to your home (the example is San Francisco). Sun times, weather and calendar days use it.
 location: {lat: 37.7749, lon: -122.4194, tz: America/Los_Angeles}
 window: {before_min: 45, after_min: 15}   # minutes around the trigger
+# Up to `count` retries, waiting delays_s seconds before each (the last delay repeats). When the HomeView
+# accepts a show but never plays it, up to four quick retries (3, 3, 10, 30 s) come first; they use up `count` too.
 retry: {count: 3, delays_s: [15, 60, 180]}
 # /data and /hls are the Docker volumes. For a run from source use ./data/state.json and hls.out_dir ./hls.
 state_path: /data/state.json
