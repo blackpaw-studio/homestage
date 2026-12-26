@@ -152,7 +152,7 @@ def _gathered(i: int, n: int, slot: Point, t: float, age: float) -> LanternPose 
         y -= 14 * free ** 2.05
         h *= 1 + .07 * free
     lit = smooth(a / .9) * (.96 + .07 * math.sin(t * 2.6 - i * .45))
-    on, glow = lit * smooth((y + 110) / 60), .62 * lit * smooth((y + 150) / 150)
+    on, glow = lit * smooth((y + 230) / 195), .62 * lit * smooth((y + 170) / 170)
     return LanternPose(f"digit{i}", x, y, h, min(1.0, on), glow, _turn(t, x), "digit")
 
 
