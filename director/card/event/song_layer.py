@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-from director.card.event.choreography import song_alphas
+from director.card.event.choreography import SONG_FADE_S, song_alphas
+from director.card.event.ease import smooth
 from director.card.event.geometry import CENTRE, SIDE
 from director.card.event.layer import Layer, tinted
 from director.card.event.lettering import IVORY
@@ -81,7 +82,11 @@ class SongView:
     since: float = 0.0
 
     def draw(self, frame: Image.Image, t: float) -> None:
-        was, now = song_alphas(t - self.since)
+        elapsed = t - self.since
+        was, now = song_alphas(elapsed)
+        if self.old is None or self.new is None:  # nothing to make way for: take the whole time
+            now = smooth(elapsed / SONG_FADE_S)
+            was = 1 - now
         for song, alpha in ((self.old, was), (self.new, now)):
             if song is not None:
                 song.layer.draw(frame, alpha)
