@@ -3,6 +3,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from director.card.event_spec import event_spec
 from director.ha import EntityData
 from director.rules import (
     Card,
@@ -1016,6 +1017,34 @@ def test_an_event_card_round_trips_with_either_kind_of_player(player):
     assert Card.model_validate(saved) == card
 
 
+def test_an_event_cards_messages_round_trip_with_their_whitespace_collapsed():
+    messages = ["  Cake  is\tserved at three. ", "R" * 100, "“Robin’s” 2nd cake: 4.5 slices"]
+    card = SOURCE_PATCH.validate_python(event_source(messages=messages)).card
+    saved = card_to_dict(card)
+    assert saved["event"] == {**EVENT, "messages": ["Cake is served at three.", *messages[1:]]}
+    assert Card.model_validate(saved) == card
+
+
+@pytest.mark.parametrize("no_messages", [{}, {"messages": []}])
+def test_an_event_card_without_messages_keeps_its_saved_shape(no_messages):
+    assert card_to_dict(SOURCE_PATCH.validate_python(event_source(**no_messages)).card)["event"] == EVENT
+
+
+@pytest.mark.parametrize("bad,message", [
+    ("  ", "blank"), ("R" * 101, "100 characters"), ("Ca\x00ke", "hidden characters"), (7, "string"),
+])
+def test_a_bad_message_is_reported_at_its_place_in_the_list(bad, message):
+    with pytest.raises(ValidationError) as caught:
+        SOURCE_PATCH.validate_python(event_source(messages=["Cake.", bad]))
+    error = caught.value.errors()[0]
+    assert error["loc"][-2:] == ("messages", 1) and message in error["msg"]
+
+
+def test_the_renderer_gets_an_event_cards_messages():
+    card = SOURCE_PATCH.validate_python(event_source(messages=["Cake.", "Games."])).card
+    assert event_spec(card).messages == ("Cake.", "Games.")
+
+
 def test_an_unset_age_and_player_are_left_out_and_the_name_is_trimmed():
     card = SOURCE_PATCH.validate_python(event_source(name="  Robin ", age=None, player=None)).card
     assert card_to_dict(card)["event"] == {"type": "birthday", "name": "Robin"}
@@ -1031,6 +1060,8 @@ def test_an_unset_age_and_player_are_left_out_and_the_name_is_trimmed():
     ("name", "Ro\nbin", "hidden characters"),
     ("type", "wedding", "birthday"),
     ("player", {}, "exactly one"),
+    ("messages", "Cake at three.", "tuple"),
+    ("messages", ["Cake."] * 41, "at most 40"),
 ])
 def test_bad_event_values_are_rejected_in_plain_words(field, value, message):
     with pytest.raises(ValidationError) as caught:

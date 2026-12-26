@@ -81,7 +81,7 @@ class SongView:
     new: SongLayer | None = None
     since: float = 0.0
 
-    def draw(self, frame: Image.Image, t: float) -> None:
+    def draw(self, frame: Image.Image, t: float, rise: int = 0) -> None:
         elapsed = t - self.since
         was, now = song_alphas(elapsed)
         if self.old is None or self.new is None:  # nothing to make way for: take the whole time
@@ -89,7 +89,7 @@ class SongView:
             was = 1 - now
         for song, alpha in ((self.old, was), (self.new, now)):
             if song is not None:
-                song.layer.draw(frame, alpha)
+                song.layer.draw(frame, alpha, rise)
 
 
 NO_SONG = SongView()

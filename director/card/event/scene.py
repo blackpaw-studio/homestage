@@ -20,6 +20,7 @@ from director.card.event.ease import smooth
 from director.card.event.geometry import HORIZON, SHRINK, SIDE
 from director.card.event.lanterns import Lanterns
 from director.card.event.lettering import Lettering
+from director.card.event.messages import SONG_RISE, draw_messages, message_layers
 from director.card.event.model import EventSpec
 from director.card.event.song_layer import NO_SONG, SongView
 from director.card.event.water import reflection
@@ -42,6 +43,8 @@ class Scene:
         self._backdrop = Backdrop()
         self._lanterns = Lanterns()
         self._lettering = Lettering(spec.name)
+        self._messages = message_layers(spec.messages)
+        self._song_rise = SONG_RISE if self._messages else 0
         self._kept: dict[str, tuple[object, Image.Image]] = {}
 
     def frame(self, t: float, song: SongView = NO_SONG) -> Image.Image:
@@ -54,7 +57,8 @@ class Scene:
         self._lanterns.draw(frame, self._poses(n))
         even = _latest(n, 2)
         self._lettering.draw(frame, t, even / ENCODE_FPS, self._focus(even))
-        song.draw(frame, t)
+        song.draw(frame, t, self._song_rise)
+        draw_messages(self._messages, frame, t)
         if t < _DAWN_S:
             frame = Image.blend(Image.new("RGB", frame.size, _DAWN), frame, smooth(t / _DAWN_S))
         return frame if self._size == SIDE else frame.resize((self._size, self._size), Image.Resampling.LANCZOS)

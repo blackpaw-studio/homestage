@@ -21,6 +21,7 @@ class EventSpec:
     age: int | None = None  # 1-120
     player: str | None = None  # the player's key: an Apple TV slug or a Home Assistant entity
     kind: Literal["birthday"] = "birthday"
+    messages: tuple[str, ...] = ()  # the fine print, in the order it is shown
 
 
 @dataclass(frozen=True)
