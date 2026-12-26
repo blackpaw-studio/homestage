@@ -1,7 +1,10 @@
-// The Card editor's event layout: the event type, name, age and the player whose song shows.
+// The Card editor's event layout: the event type, name, age, the player whose song shows and the fine print.
 // Styling and wiring, so a TDD exception; the logic is in eventForm.ts.
 import type { Api, AppleTv, EventCard, EventType, HaEntity } from '../api';
-import { MAX_EVENT_AGE, MAX_EVENT_NAME, eventPlayerId, setEventAge, setEventName, setEventPlayer } from '../eventForm';
+import {
+  MAX_EVENT_AGE, MAX_EVENT_MESSAGES, MAX_EVENT_NAME, eventPlayerId, messageCount, messagesError, messagesText,
+  setEventAge, setEventMessages, setEventName, setEventPlayer,
+} from '../eventForm';
 import type { FieldErrors } from '../formRules';
 import { backendOf, emptyKey } from '../haPlayerModel';
 import { GroupFoot } from '../pages/common';
@@ -25,6 +28,7 @@ export function EventFields({ api, event, errors, entities, appleTvs, onChange, 
   const picked = eventPlayerId(event);
   const nameError = errors['card.event.name'] ?? null;
   const ageError = errors['card.event.age'] ?? null;
+  const printError = messagesError(event, errors);
   return (
     <>
       <section class="group" aria-labelledby="g-event">
@@ -77,6 +81,22 @@ export function EventFields({ api, event, errors, entities, appleTvs, onChange, 
         <AppleTvPicker devices={appleTvs} value={picked} error={errors['card.event.player.device_id'] ?? null}
           onChange={(device_id) => onChange(setEventPlayer(event, { device_id }))} />
       )}
+
+      <section class="group" aria-labelledby="g-fine-print">
+        <h2 class="group__label" id="g-fine-print">Fine print (optional)</h2>
+        <ul class="list surface">
+          <li class="stack">
+            <span class="label-line">
+              <label class="k" for="event-messages">Messages, one per line</label>
+              <span class="count">{messageCount(event)} / {MAX_EVENT_MESSAGES}</span>
+            </span>
+            <textarea class="messages-input" id="event-messages" rows={5} placeholder="Cake is served at three."
+              aria-describedby="event-messages-msg" aria-invalid={printError ? true : undefined} value={messagesText(event)}
+              onInput={(e) => onChange(setEventMessages(event, e.currentTarget.value))} />
+          </li>
+        </ul>
+        <GroupFoot id="event-messages-msg" error={printError}>Shown one at a time in small print at the bottom of the card, changing every 12 seconds.</GroupFoot>
+      </section>
     </>
   );
 }
