@@ -24,7 +24,7 @@ class SongGate:
     shown: Song | None = None
     quiet_since: float | None = None  # when the player last went quiet; None while it plays
     quiet_for: float = 0.0  # how long the song outlives that
-    waiting: str | None = None  # the title waiting for its artwork
+    waiting: Song | None = None  # the song now playing, held back for its artwork
     waiting_since: float = 0.0
 
 
@@ -36,6 +36,10 @@ def playing_song(state: NpState | None, art: Image.Image | None) -> Song | None:
     """The song `state` is playing now, if it is playing one."""
     if state is None or state.status != "connected" or state.play_state not in _ACTIVE or not _title(state):
         return None
+    return _named(state, art)
+
+
+def _named(state: NpState, art: Image.Image | None) -> Song:
     return Song(_title(state), " ".join((state.artist or "").split()) or None, art,
                 None if art is None else state.artwork_hash)
 
@@ -45,24 +49,36 @@ def advance(gate: SongGate, state: NpState | None, art: Image.Image | None, mono
     song = playing_song(state, art)
     if song is not None:
         return _playing(gate, song, mono)
-    if gate.shown is None:
-        return SongGate()
     connected = state is not None and state.status == "connected"
     if connected and state.play_state == "loading":  # the next track, before it has a name
         return SongGate(gate.shown)
-    return _quiet(gate, PAUSE_HOLD_S if connected and state.play_state == "paused" else QUIET_HOLD_S, mono)
+    if gate.waiting is not None:  # it was playing when the player went quiet, so it is the one to keep
+        gate = SongGate(gate.waiting)
+    if gate.shown is None:
+        return SongGate()
+    if not connected or state.play_state != "paused":
+        return _quiet(gate, QUIET_HOLD_S, mono)
+    paused = _named(state, art)
+    if gate.shown.art is None and art is not None and _same(gate.shown, paused):
+        gate = replace(gate, shown=paused)
+    return _quiet(gate, PAUSE_HOLD_S, mono)
+
+
+def _same(a: Song, b: Song) -> bool:
+    """Whether they are one song, whatever artwork each has."""
+    return (a.title, a.artist) == (b.title, b.artist)
 
 
 def _playing(gate: SongGate, song: Song, mono: float) -> SongGate:
     if song.art is not None:
         return SongGate(song)
     held = gate.shown
-    if held is not None and (held.title, held.artist) == (song.title, song.artist):
+    if held is not None and _same(held, song):
         return SongGate(held)  # the same song: its artwork, if it had one, still belongs to it
-    if gate.waiting != song.title:
-        return replace(SongGate(held), waiting=song.title, waiting_since=mono)
+    if gate.waiting is None or gate.waiting.title != song.title:
+        return SongGate(held, waiting=song, waiting_since=mono)
     if mono - gate.waiting_since < ART_WAIT_S:
-        return replace(gate, quiet_since=None)
+        return SongGate(held, waiting=song, waiting_since=gate.waiting_since)
     return SongGate(song)
 
 

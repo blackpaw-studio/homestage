@@ -100,6 +100,28 @@ def test_a_new_song_waits_a_moment_for_its_artwork() -> None:
     assert play((20, new, OTHER_ART), gate=late).shown.art is OTHER_ART
 
 
+def test_pausing_just_after_a_skip_keeps_the_new_song_for_the_minute() -> None:
+    paused = state("paused", "Paper Boats", "a2")
+    gate = play((10, state("playing", "Paper Boats", "a2"), None), (11, paused, None), gate=PLAYING)
+    assert title(gate) == "Paper Boats"
+    assert title(play((11 + PAUSE_HOLD_S - 1, paused, None), gate=gate)) == "Paper Boats"
+    assert play((11 + PAUSE_HOLD_S + 1, paused, None), gate=gate).shown is None
+
+
+def test_artwork_that_arrives_during_a_pause_joins_the_song_without_restarting_the_minute() -> None:
+    paused = state("paused", "Paper Boats", "a2")
+    gate = play((10, state("playing", "Paper Boats", "a2"), None), (11, paused, None), (14, paused, OTHER_ART),
+                gate=PLAYING)
+    assert gate.shown.art is OTHER_ART and gate.shown.art_key == "a2"
+    assert play((11 + PAUSE_HOLD_S + 1, paused, OTHER_ART), gate=gate).shown is None
+
+
+def test_skipping_again_during_that_pause_is_still_ignored() -> None:
+    gate = play((10, state("playing", "Paper Boats", "a2"), None), (11, state("paused", "Half Past Summer", "a3"), ART),
+                (12, state("paused", "Half Past Summer", "a3"), ART), gate=PLAYING)
+    assert (title(gate), gate.shown.art) == ("Paper Boats", None)
+
+
 def test_songs_skipped_past_while_waiting_are_never_shown() -> None:
     gate = PLAYING
     for i in range(5):
