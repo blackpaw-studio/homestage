@@ -128,7 +128,8 @@ async def measure(spec: EventSpec, seconds: float) -> dict[str, Any]:
     phases: dict[str, list[FrameTime]] = {}
     for frame in stats.times:
         phases.setdefault(phase(frame.t, spec.age), []).append(frame)
-    return {"seconds": round(ran, 1), "age": spec.age, "frames": stats.frames, "late": stats.late,
+    return {"seconds": round(ran, 1), "age": spec.age, "messages": len(spec.messages),
+            "frames": stats.frames, "late": stats.late,
             "late_pct": round(100 * stats.late / max(1, stats.frames + stats.late), 2), "failed": failed,
             "start_s": round(feed.start_s, 2), "ready_s": round(ready_s, 2), "all": summary(stats.times),
             "phases": {name: summary(times) for name, times in phases.items()},
@@ -143,8 +144,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--name", default="Rowan")
     parser.add_argument("--age", type=int)
     parser.add_argument("--song", action="store_true", help=f"play a song, and another every {SONG_EVERY_S:.0f} s")
+    parser.add_argument("--messages", type=int, default=0, metavar="N", help="show N messages in turn")
     args = parser.parse_args(argv)
-    spec = EventSpec(args.name, args.age, PLAYER if args.song else None)
+    messages = tuple(f"Message {i + 1} of {args.messages}: the lanterns are out, and the cake is on its way."
+                     for i in range(args.messages))
+    spec = EventSpec(args.name, args.age, PLAYER if args.song else None, messages=messages)
     print(json.dumps(asyncio.run(measure(spec, args.seconds))))
     return 0
 
