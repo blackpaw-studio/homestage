@@ -38,15 +38,23 @@ _TIMES_KEPT = 4500  # five minutes of frames
 
 
 @dataclass(frozen=True)
+class FrameTime:
+    """What one frame took to draw."""
+
+    t: float  # its moment of the show
+    wall_ms: float
+    cpu_ms: float
+
+
+@dataclass(frozen=True)
 class FeedStats:
     frames: int  # drawn
     late: int  # asks that found the next frame still being drawn, and so repeated one
-    wall_ms: tuple[float, ...]  # the latest frames' drawing times
-    cpu_ms: tuple[float, ...]
+    times: tuple[FrameTime, ...]  # the latest frames'
 
     @property
     def p95_ms(self) -> float:
-        return sorted(self.wall_ms)[int(len(self.wall_ms) * .95)] if self.wall_ms else 0.0
+        return sorted(f.wall_ms for f in self.times)[int(len(self.times) * .95)] if self.times else 0.0
 
 
 class _EventRenderer:
@@ -62,14 +70,13 @@ class _EventRenderer:
 @dataclass(frozen=True)
 class _Drawn:
     frame: bytes
-    wall_ms: float
-    cpu_ms: float
+    took: FrameTime
 
 
 def _draw(renderer: Any, now: datetime, t: float, song: SongView) -> _Drawn:
     wall, cpu = time.perf_counter(), time.thread_time()
     frame = renderer.render(now, t, song).image.tobytes()
-    return _Drawn(frame, (time.perf_counter() - wall) * 1000, (time.thread_time() - cpu) * 1000)
+    return _Drawn(frame, FrameTime(t, (time.perf_counter() - wall) * 1000, (time.thread_time() - cpu) * 1000))
 
 
 class EventFeed:
@@ -92,13 +99,15 @@ class EventFeed:
         self._built: tuple[Song, SongLayer | None] | None = None  # the latest song's picture, once drawn
         self._building: asyncio.Task | None = None
         self._drawn = self._late = 0
-        self._times: deque[tuple[float, float]] = deque(maxlen=_TIMES_KEPT)
+        self._times: deque[FrameTime] = deque(maxlen=_TIMES_KEPT)
         self._error_at = -ERROR_LOG_S
         self._stats_at = 0.0
+        self.start_s = 0.0  # how long the start took
 
     async def start(self) -> None:
         """Set the scene and draw the first frame. If either fails, or the start is cancelled, everything is let go
         again: the director tries a failed source over and over, and each try has a thread of its own."""
+        began = self._clock.monotonic()
         try:
             scene = await self._pool.run("event_setup", Scene, self._spec, self._kit.size)
             self._renderer = self._kit.headed(_EventRenderer(scene))
@@ -107,6 +116,7 @@ class EventFeed:
             self._stats_at = mono
             self._t = mono - self._epoch
             self._publish(await self._lane.run("event", self._job()))
+            self.start_s = self._clock.monotonic() - began
         except BaseException:
             await self.stop()
             raise
@@ -138,7 +148,7 @@ class EventFeed:
         return frame
 
     def stats(self) -> FeedStats:
-        return FeedStats(self._drawn, self._late, tuple(w for w, _ in self._times), tuple(c for _, c in self._times))
+        return FeedStats(self._drawn, self._late, tuple(self._times))
 
     def _look(self) -> None:
         mono = self._clock.monotonic()
@@ -172,7 +182,7 @@ class EventFeed:
     def _publish(self, drawn: _Drawn) -> None:
         self._frame = drawn.frame
         self._drawn += 1
-        self._times.append((drawn.wall_ms, drawn.cpu_ms))
+        self._times.append(drawn.took)
 
     def _follow_song(self, mono: float) -> None:
         """Move the song area towards what the player is playing. A change waits for the one before it to finish, so
@@ -217,5 +227,5 @@ class EventFeed:
 
     def _log_stats(self) -> None:
         stats = self.stats()
-        _LOGGER.info("event card: source=%s frames=%d late=%d p95_ms=%.0f", self._source_id, stats.frames, stats.late,
-                     stats.p95_ms)
+        _LOGGER.info("event card: source=%s start_s=%.1f frames=%d late=%d p95_ms=%.0f", self._source_id, self.start_s,
+                     stats.frames, stats.late, stats.p95_ms)
