@@ -22,6 +22,8 @@ is playing. When no rule matches, HomeStage stops, and the HomeView's own face c
   built for food-delivery orders. It follows the order through its phases, shows the courier on a
   live map, counts down the ETA and puts the door PIN up large. The progress layout tracks a
   washer, an oven or a print job with its end time and a bar, optionally over a camera snapshot.
+- **Throws a birthday card:** an animated full-screen "Happy Birthday" with a name, an optional age
+  and the song playing on your speaker or Apple TV.
 - **Shows Now Playing**, from a paired Apple TV or from a Home Assistant `media_player`, with
   artwork, title, series and episode, an app icon and progress.
 - **Shows live activities beside the clock:** rain, National Weather Service alerts, live scores,
@@ -89,6 +91,7 @@ MIT. See [LICENSE](LICENSE).
 
 - [pyatv](https://github.com/postlund/pyatv) (MIT), with a local patch under the same terms.
 - [Inter](https://github.com/rsms/inter) (SIL OFL 1.1), bundled for card rendering.
+- [DM Serif Display](https://github.com/googlefonts/dm-fonts) (SIL OFL 1.1), bundled for the event card.
 - Map tiles come from the provider you configure. HomeStage ships no tile data.
 - Rain data by [Open-Meteo.com](https://open-meteo.com/), licensed
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pirate Weather, if you add a key, is
