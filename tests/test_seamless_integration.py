@@ -15,7 +15,7 @@ from tests.test_runner import FAKE_MAX_SLEEP_S, FRI, HARBOR, NY, RETRY, SKY, Har
 
 DAY = {"type": "schedule", "days": ["fri"], "start": "10:00", "end": "23:00"}
 SLOT = 60  # the shortest rotation interval keeps the run short
-SEGMENT_S = 2
+SEGMENT_S = 2  # coarser than the encoder's, to keep the run short
 
 
 class WritingRemuxer:

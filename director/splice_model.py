@@ -19,13 +19,15 @@ from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Union
 
+# A receiver whose network drops for a moment resumes where it was, and stays that far behind for good. Once its
+# segment has left the window it goes back to the live edge instead, so the window is also the most it can lag.
 WINDOW = 6
-TAKE_LAST = 2  # remuxer.READY_SEGMENTS: what a source has when it is cut in
+TAKE_LAST = 3  # remuxer.READY_SEGMENTS: what a source has when it is cut in
 # TARGETDURATION for a whole session: RFC 8216 §6.2.1 says it MUST NOT change, so it is fixed from open.
 # Every source is re-encoded and cut every remuxer.SEGMENT_S (a card, the hold card, a composited stream),
-# and players start three target durations behind the live edge: 6 here over 2 s segments put them at the
-# back of the whole 12 s window. A segment that still comes out longer raises it (with a warning).
-SPLICE_TARGET_DURATION = 2
+# and players stay three target durations behind the live edge: 3 s of the 6 s window. A segment that still comes
+# out longer raises it (with a warning).
+SPLICE_TARGET_DURATION = 1
 _SAFE_URI = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")  # flat names only, as hls_server serves
 
 

@@ -43,7 +43,7 @@ from director.redact import redact_urls
 _LOGGER = logging.getLogger(__name__)
 
 PLAYLIST = "index.m3u8"
-READY_SEGMENTS = 2
+READY_SEGMENTS = 3  # what a receiver starts with: about three seconds in hand
 READY_TIMEOUT_S = 30.0
 STALL_TIMEOUT_S = 20.0
 POLL_S = 0.5
@@ -124,7 +124,9 @@ CardFeeds = Callable[[str], CardFeedLike]
 CameraStreams = Callable[[str], AbstractAsyncContextManager[AsyncIterator[bytes]]]
 
 
-SEGMENT_S = 2  # every source cuts a segment this often; the splicer's fixed TARGETDURATION is this too
+SEGMENT_S = 1  # every source cuts a segment this often; the splicer's fixed TARGETDURATION is this too. Players stay
+# three of these behind live, so it sets how soon a change is seen
+_KEY_FRAMES = ("-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT_S})")
 _HLS_OUT = [
     "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", str(SEGMENT_S), "-hls_list_size", "6",
     "-hls_flags", "delete_segments", PLAYLIST,
@@ -155,7 +157,7 @@ def ffmpeg_argv(
     return [
         *head, "-vf", video_filter,
         "-c:v", "libx264", "-preset", "veryfast", *out_threads, "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M",
-        "-g", "60", "-pix_fmt", "yuv420p", "-an",
+        "-g", "60", *_KEY_FRAMES, "-pix_fmt", "yuv420p", "-an",
         *_HLS_OUT,
     ]
 
@@ -163,7 +165,8 @@ def ffmpeg_argv(
 def card_argv(size: SizeConfig, fps: int, threads: int | None = None) -> list[str]:
     """Raw RGB frames on stdin to the crop path's h264 HLS, at a low rate.
 
-    `-g` is two seconds of frames, so every 2 s segment starts on a keyframe. `zerolatency`
+    `-g` is one segment of frames, so each starts on a keyframe. `-sc_threshold 0`: a keyframe at a scene cut
+    would start the count again, and the segment it fell in would run up to half as long again. `zerolatency`
     drops x264's frame threads and lookahead, which at 2 fps would hold back ~19 s of
     output before the first segment. `-fpsprobesize 0` skips frame-rate estimation (the
     rate is given), which otherwise logs a warning at every start. The only protocol
@@ -175,7 +178,8 @@ def card_argv(size: SizeConfig, fps: int, threads: int | None = None) -> list[st
         "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{size.w}x{size.h}", "-framerate", str(fps),
         "-i", "pipe:0", "-map", "0:v:0", "-an",
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage,zerolatency", *out_threads,
-        "-b:v", "2M", "-maxrate", "3M", "-bufsize", "4M", "-g", str(2 * fps), "-pix_fmt", "yuv420p",
+        "-b:v", "3M", "-maxrate", "4M", "-bufsize", "4M", "-g", str(SEGMENT_S * fps), "-sc_threshold", "0",
+        "-pix_fmt", "yuv420p",
         *_HLS_OUT,
     ]
 
@@ -219,7 +223,7 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     with dark bars), under the overlay read from `overlay_fd` (the shared header, and a frosted panel
     when the source has one).
 
-    `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
+    `-force_key_frames` keeps segments short at any rate (`-g 60` alone gives 12 s at 5 fps, past the
     stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
     `-filter_complex_threads` caps the graph (`-filter_threads` only covers simple filtergraphs).
 
@@ -259,7 +263,7 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     return [
         "ffmpeg", "-nostdin", "-loglevel", "warning", *cap, *inputs, "-filter_complex", graph,
         "-map", "[out]", "-an", "-c:v", "libx264", "-preset", "veryfast", *out_threads,
-        "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
+        "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", *_KEY_FRAMES,
         "-pix_fmt", "yuv420p", *_HLS_OUT,
     ]
 
