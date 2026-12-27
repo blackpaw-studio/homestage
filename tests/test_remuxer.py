@@ -8,6 +8,7 @@ import pytest
 from director.config import CropConfig, SizeConfig
 from director.remuxer import (
     CAMERA_FPS,
+    CARD_READY_SEGMENTS,
     CameraIn,
     CardParams,
     CompositeParams,
@@ -311,7 +312,7 @@ async def card_started(tmp_path, clock, spawn, feed, **kw):
     rmx, feeds = card_remuxer(tmp_path, clock, spawn, feed, **kw)
     task = asyncio.create_task(rmx.start(CardParams("delivery")))
     await settle()
-    spawn.last.write_segments(2)
+    spawn.last.write_segments(CARD_READY_SEGMENTS)
     await clock.advance(1)
     return rmx, await task, feeds
 
@@ -322,8 +323,9 @@ def test_card_argv_is_raw_rgb_on_stdin_to_low_rate_h264_hls():
         "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "1088x1088", "-framerate", "2", "-i", "pipe:0",
         "-map", "0:v:0", "-an",
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage,zerolatency", "-threads", "2",
-        "-b:v", "2M", "-maxrate", "3M", "-bufsize", "4M", "-g", "4", "-pix_fmt", "yuv420p",
-        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
+        "-b:v", "3M", "-maxrate", "4M", "-bufsize", "4M", "-g", "2", "-sc_threshold", "0",
+        "-pix_fmt", "yuv420p",
+        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "1", "-hls_list_size", "6",
         "-hls_flags", "delete_segments", "index.m3u8",
     ]
     assert "-threads" not in card_argv(SizeConfig(w=1088, h=1088), 2, threads=None)

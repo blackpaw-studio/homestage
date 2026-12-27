@@ -3,7 +3,7 @@ correct sliding window and delayed deletion. No files, no clock."""
 
 import re
 
-from director.remuxer import SEGMENT_S
+from director.remuxer import CARD_SEGMENT_S
 from director.splice_model import (
     SPLICE_TARGET_DURATION,
     Delete,
@@ -18,14 +18,15 @@ from director.splice_model import (
 )
 
 WINDOW = 6
+MAX_LAG_S = 6  # a song change or a doorbell seen later than this looks broken
 
 
-def source(first: int, count: int, duration: float = 2.0, target: int | None = 2) -> SourcePlaylist:
+def source(first: int, count: int, duration: float = 1.0, target: int | None = 1) -> SourcePlaylist:
     segs = tuple(SourceSegment(i, f"index{i}.m4s", duration) for i in range(first, first + count))
     return SourcePlaylist("init.mp4", first, target, segs)
 
 
-def ffmpeg_text(first: int, count: int, duration: float = 2.0) -> str:
+def ffmpeg_text(first: int, count: int, duration: float = 1.0) -> str:
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:2", f"#EXT-X-MEDIA-SEQUENCE:{first}",
              '#EXT-X-MAP:URI="init.mp4"']
     for i in range(first, first + count):
@@ -94,7 +95,7 @@ def test_a_cut_takes_only_the_newest_ready_segments_of_the_new_source():
     run = Run()
     run.apply(cut_to(run.state, 0, source(0, 2)))
     text = run.apply(cut_to(run.state, 1, source(0, 5)))
-    assert uris(text)[-2:] == ["s1-index3.m4s", "s1-index4.m4s"]
+    assert [u for u in uris(text) if u.startswith("s1-")] == ["s1-index2.m4s", "s1-index3.m4s", "s1-index4.m4s"]
 
 
 def test_five_switches_keep_sequences_monotonic_and_mark_every_cut_once():
@@ -175,41 +176,51 @@ def test_advance_after_the_source_drops_segments_never_reorders_or_duplicates():
                                      "s0-index6.m4s", "s0-index7.m4s"]
 
 
-def test_target_duration_is_the_encoders_segment_length():
+def test_target_duration_starts_as_a_cards_segment_length():
     """Players start three target durations behind the live edge, so a target above the real segment length
-    (it was 6 over 2 s segments) puts viewers at the back of the whole window, about 12 s behind."""
-    assert SPLICE_TARGET_DURATION == SEGMENT_S
+    (it was once 6 over 2 s segments) puts viewers at the back of the whole window."""
+    assert SPLICE_TARGET_DURATION == CARD_SEGMENT_S
     run = Run()
-    text = run.apply(cut_to(run.state, 0, source(0, 3, duration=SEGMENT_S)))
-    assert tags(text)["TARGETDURATION"] == SEGMENT_S
+    text = run.apply(cut_to(run.state, 0, source(0, 3, duration=CARD_SEGMENT_S)))
+    assert tags(text)["TARGETDURATION"] == CARD_SEGMENT_S
 
 
-def test_target_duration_is_fixed_for_the_whole_session_across_card_and_stream_segments():
+def test_a_receiver_that_fell_behind_is_never_more_than_a_few_seconds_late():
+    """One that resumes after a network stall keeps its delay for as long as its next segment is still listed."""
     run = Run()
-    run.apply(cut_to(run.state, 0, source(0, 2, duration=2.0)))  # a card
+    run.state = open_state()
+    run.apply(cut_to(run.state, 0, source(0, 3)))
+    for n in range(4, 30):
+        text = run.apply(advance(run.state, source(0, n)))
+    listed_s = sum(float(d) for d in re.findall(r"#EXTINF:([0-9.]+),", text))
+    assert 3 * tags(text)["TARGETDURATION"] < listed_s <= MAX_LAG_S
+
+
+def test_a_stream_raises_the_target_duration_once_and_a_card_after_it_keeps_it():
+    run = Run()
+    run.apply(cut_to(run.state, 0, source(0, 2)))  # a card
     run.apply(cut_to(run.state, 1, source(0, 2, duration=2.04)))  # a composited stream's forced keyframes
     for n in range(3, 10):
         run.apply(advance(run.state, source(0, n, duration=2.04)))
-    run.apply(cut_to(run.state, 2, source(0, 2, duration=2.16)))  # back to a card (HEVC tail rounds to 2)
-    targets = {tags(t)["TARGETDURATION"] for t in run.renders}
-    assert targets == {SPLICE_TARGET_DURATION}
+    run.apply(cut_to(run.state, 2, source(0, 3)))  # back to a card
+    assert [tags(t)["TARGETDURATION"] for t in run.renders] == [SPLICE_TARGET_DURATION] + [2] * (len(run.renders) - 1)
     for text in run.renders:
         durs = [float(d) for d in re.findall(r"#EXTINF:([0-9.]+),", text)]
-        assert all(round(d) <= SPLICE_TARGET_DURATION for d in durs)
+        assert all(round(d) <= tags(text)["TARGETDURATION"] for d in durs)
 
 
 def test_a_segment_longer_than_the_ceiling_is_never_under_declared():
     run = Run()
-    run.apply(cut_to(run.state, 0, source(0, 2, duration=2.0)))
+    run.apply(cut_to(run.state, 0, source(0, 2, duration=1.0)))
     text = run.apply(cut_to(run.state, 1, source(0, 2, duration=7.4, target=8)))
     assert tags(text)["TARGETDURATION"] >= 7
 
 
 def test_parse_reads_ffmpeg_output():
     playlist = parse_source_playlist(ffmpeg_text(4, 3))
-    assert playlist == SourcePlaylist("init.mp4", 4, 2, (SourceSegment(4, "index4.m4s", 2.0),
-                                                         SourceSegment(5, "index5.m4s", 2.0),
-                                                         SourceSegment(6, "index6.m4s", 2.0)))
+    assert playlist == SourcePlaylist("init.mp4", 4, 2, (SourceSegment(4, "index4.m4s", 1.0),
+                                                         SourceSegment(5, "index5.m4s", 1.0),
+                                                         SourceSegment(6, "index6.m4s", 1.0)))
 
 
 def test_partial_garbage_or_unsafe_playlists_are_ignored():

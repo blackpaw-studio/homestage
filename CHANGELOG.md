@@ -17,6 +17,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Changed
 
+- Cards are closer to live: normally a few seconds behind, and a network hiccup can no longer leave one far behind
+  for the rest of a show. Song changes and alerts show sooner. Cameras and streams are as before.
 - A card with the agenda layout no longer shows the calendar activity in its header, which repeated what the
   card says. Other activities still show there.
 - With several weather alerts active, the alert island takes turns through them, most severe first, sliding

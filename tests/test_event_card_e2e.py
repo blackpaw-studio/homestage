@@ -24,7 +24,7 @@ from director.card.service import CardKit
 from director.config import SizeConfig
 from director.ha import EntityData
 from director.ha_now_playing import HaNowPlaying
-from director.remuxer import CardParams, Remuxer
+from director.remuxer import CARD_READY_SEGMENTS, CardParams, Remuxer
 from director.settings import parse_patch, validate
 from director.settings_store import SettingsStore
 from tests.fakes import FakeClock, FakeSpawn, settle
@@ -155,7 +155,7 @@ async def test_the_encoder_gets_whole_frames_with_the_song_on_them(home: Home, t
                       card_feeds=home.kit.feed, card_size=SizeConfig(w=SIZE, h=SIZE), card_fps=1)
     starting = asyncio.create_task(remuxer.start(CardParams(home.source_id)))
     await settle()
-    spawn.last.write_segments(2)
+    spawn.last.write_segments(CARD_READY_SEGMENTS)
     await home.clock.advance(1)
     await starting
     written = spawn.last.stdin.writes
