@@ -22,11 +22,11 @@ from typing import Union
 # A receiver whose network drops for a moment resumes where it was, and stays that far behind for good. Once its
 # segment has left the window it goes back to the live edge instead, so the window is also the most it can lag.
 WINDOW = 6
-TAKE_LAST = 3  # remuxer.READY_SEGMENTS: what a source has when it is cut in
-# TARGETDURATION for a whole session: RFC 8216 §6.2.1 says it MUST NOT change, so it is fixed from open.
-# Every source is re-encoded and cut every remuxer.SEGMENT_S (a card, the hold card, a composited stream),
-# and players stay three target durations behind the live edge: 3 s of the 6 s window. A segment that still comes
-# out longer raises it (with a warning).
+TAKE_LAST = 3  # remuxer.CARD_READY_SEGMENTS: what a source has when it is cut in
+# TARGETDURATION as a session opens: a card's segment length (remuxer.CARD_SEGMENT_S). Players stay three of these
+# behind the live edge: 3 s of a card's 6 s window. A camera or stream cuts longer segments and raises it when it
+# comes in; it never goes down again. RFC 8216 §6.2.1 says it MUST NOT change; receivers have taken the raise in
+# practice, and pinning it at a stream's length would put every card twice as far behind.
 SPLICE_TARGET_DURATION = 1
 _SAFE_URI = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")  # flat names only, as hls_server serves
 

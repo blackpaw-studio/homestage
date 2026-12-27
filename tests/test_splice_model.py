@@ -3,7 +3,7 @@ correct sliding window and delayed deletion. No files, no clock."""
 
 import re
 
-from director.remuxer import SEGMENT_S
+from director.remuxer import CARD_SEGMENT_S
 from director.splice_model import (
     SPLICE_TARGET_DURATION,
     Delete,
@@ -176,13 +176,13 @@ def test_advance_after_the_source_drops_segments_never_reorders_or_duplicates():
                                      "s0-index6.m4s", "s0-index7.m4s"]
 
 
-def test_target_duration_is_the_encoders_segment_length():
+def test_target_duration_starts_as_a_cards_segment_length():
     """Players start three target durations behind the live edge, so a target above the real segment length
     (it was once 6 over 2 s segments) puts viewers at the back of the whole window."""
-    assert SPLICE_TARGET_DURATION == SEGMENT_S
+    assert SPLICE_TARGET_DURATION == CARD_SEGMENT_S
     run = Run()
-    text = run.apply(cut_to(run.state, 0, source(0, 3, duration=SEGMENT_S)))
-    assert tags(text)["TARGETDURATION"] == SEGMENT_S
+    text = run.apply(cut_to(run.state, 0, source(0, 3, duration=CARD_SEGMENT_S)))
+    assert tags(text)["TARGETDURATION"] == CARD_SEGMENT_S
 
 
 def test_a_receiver_that_fell_behind_is_never_more_than_a_few_seconds_late():
@@ -196,18 +196,17 @@ def test_a_receiver_that_fell_behind_is_never_more_than_a_few_seconds_late():
     assert 3 * tags(text)["TARGETDURATION"] < listed_s <= MAX_LAG_S
 
 
-def test_target_duration_is_fixed_for_the_whole_session_across_card_and_stream_segments():
+def test_a_stream_raises_the_target_duration_once_and_a_card_after_it_keeps_it():
     run = Run()
-    run.apply(cut_to(run.state, 0, source(0, 2, duration=1.0)))  # a card
-    run.apply(cut_to(run.state, 1, source(0, 2, duration=1.04)))  # a composited stream's forced keyframes
+    run.apply(cut_to(run.state, 0, source(0, 2)))  # a card
+    run.apply(cut_to(run.state, 1, source(0, 2, duration=2.04)))  # a composited stream's forced keyframes
     for n in range(3, 10):
-        run.apply(advance(run.state, source(0, n, duration=1.04)))
-    run.apply(cut_to(run.state, 2, source(0, 2, duration=1.16)))  # back to a card (HEVC tail rounds to 1)
-    targets = {tags(t)["TARGETDURATION"] for t in run.renders}
-    assert targets == {SPLICE_TARGET_DURATION}
+        run.apply(advance(run.state, source(0, n, duration=2.04)))
+    run.apply(cut_to(run.state, 2, source(0, 3)))  # back to a card
+    assert [tags(t)["TARGETDURATION"] for t in run.renders] == [SPLICE_TARGET_DURATION] + [2] * (len(run.renders) - 1)
     for text in run.renders:
         durs = [float(d) for d in re.findall(r"#EXTINF:([0-9.]+),", text)]
-        assert all(round(d) <= SPLICE_TARGET_DURATION for d in durs)
+        assert all(round(d) <= tags(text)["TARGETDURATION"] for d in durs)
 
 
 def test_a_segment_longer_than_the_ceiling_is_never_under_declared():

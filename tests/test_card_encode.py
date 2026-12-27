@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from director.config import SizeConfig
-from director.remuxer import SEGMENT_S, card_argv
+from director.remuxer import CARD_SEGMENT_S, card_argv
 from director.splice_model import parse_source_playlist
 
 SIDE, FPS, SHOWN_S = 64, 15, 5
@@ -20,4 +20,4 @@ async def test_a_sudden_change_of_picture_does_not_stretch_a_segment(tmp_path):
     dark, light = (bytes([level]) * (SIDE * SIDE * 3) for level in (10, 240))
     await proc.communicate(dark * CUT_AT + light * (SHOWN_S * FPS - CUT_AT))
     playlist = parse_source_playlist((tmp_path / "index.m3u8").read_text())
-    assert [s.duration for s in playlist.segments] == [pytest.approx(SEGMENT_S)] * SHOWN_S
+    assert [s.duration for s in playlist.segments] == [pytest.approx(CARD_SEGMENT_S)] * SHOWN_S

@@ -8,11 +8,11 @@ import pytest
 from director.config import CropConfig, SizeConfig
 from director.remuxer import (
     CAMERA_FPS,
+    CARD_READY_SEGMENTS,
     CameraIn,
     CardParams,
     CompositeParams,
     HoldParams,
-    READY_SEGMENTS,
     UrlIn,
     composite_argv,
     Remuxer,
@@ -45,7 +45,7 @@ async def started(tmp_path, clock, spawn, params=PARAMS, **kw):
     rmx = remuxer(tmp_path, clock, spawn, **kw)
     task = asyncio.create_task(rmx.start(params))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     return rmx, await task
 
@@ -56,21 +56,21 @@ async def test_argv_matches_spec_command_exactly(tmp_path, clock):
     assert list(spawn.last.argv) == [
         "ffmpeg", "-nostdin", "-loglevel", "warning", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-i", SRC,
         "-map", "0:v:0", "-an", "-c:v", "copy", "-tag:v", "hvc1",
-        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "1", "-hls_list_size", "6",
+        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
         "-hls_flags", "delete_segments", "index.m3u8",
     ]
     assert spawn.kwargs[-1]["cwd"] == str(tmp_path)
     await rmx.stop()
 
 
-async def test_start_resolves_only_after_the_ready_segments(tmp_path, clock):
+async def test_start_resolves_only_after_two_segments(tmp_path, clock):
     spawn = FakeSpawn()
     rmx = remuxer(tmp_path, clock, spawn)
     task = asyncio.create_task(rmx.start(PARAMS))
     await settle()
     await clock.advance(5)
     assert not task.done()
-    spawn.last.write_segments(READY_SEGMENTS - 1)
+    spawn.last.write_segments(1)
     await clock.advance(1)
     assert not task.done()
     spawn.last.write_segments(1)
@@ -151,7 +151,7 @@ async def test_restart_never_serves_stale_segments(tmp_path, clock):
     await settle()
     assert len(spawn.processes) == 2
     assert list(tmp_path.iterdir()) == []  # nothing old before ffmpeg writes
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     await task
     assert not rmx.failed.done()  # a fresh failure signal for the new run
@@ -166,7 +166,7 @@ def test_copy_argv_unchanged_without_crop():
     assert ffmpeg_argv(SRC) == [
         "ffmpeg", "-nostdin", "-loglevel", "warning", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-i", SRC,
         "-map", "0:v:0", "-an", "-c:v", "copy", "-tag:v", "hvc1",
-        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "1", "-hls_list_size", "6",
+        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
         "-hls_flags", "delete_segments", "index.m3u8",
     ]
 
@@ -180,8 +180,8 @@ async def test_crop_argv_is_the_spec_re_encode(tmp_path, clock):
         "-map", "0:v:0",
         "-vf", "crop=2160:2160:1680:0,scale=1088:1088",
         "-c:v", "libx264", "-preset", "veryfast", "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M",
-        "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*1)", "-pix_fmt", "yuv420p", "-an",
-        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "1", "-hls_list_size", "6",
+        "-g", "60", "-pix_fmt", "yuv420p", "-an",
+        "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
         "-hls_flags", "delete_segments", "index.m3u8",
     ]
     await rmx.stop()
@@ -217,7 +217,7 @@ async def test_each_start_builds_its_argv_from_the_params_it_is_given(tmp_path, 
     assert first[first.index("-c:v") + 1] == "copy"
     task = asyncio.create_task(rmx.start(StreamParams("rtsp://cam.lan/x", CropConfig(x=2, y=4, w=600, h=600))))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     await task
     argv = spawn.last.argv
@@ -312,7 +312,7 @@ async def card_started(tmp_path, clock, spawn, feed, **kw):
     rmx, feeds = card_remuxer(tmp_path, clock, spawn, feed, **kw)
     task = asyncio.create_task(rmx.start(CardParams("delivery")))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(CARD_READY_SEGMENTS)
     await clock.advance(1)
     return rmx, await task, feeds
 
@@ -422,7 +422,7 @@ async def test_a_stream_after_a_card_spawns_without_stdin(tmp_path, clock):
     rmx, _, _ = await card_started(tmp_path, clock, spawn, feed)
     task = asyncio.create_task(rmx.start(PARAMS))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     await task
     assert feed.stopped == 1
@@ -437,7 +437,7 @@ async def test_the_playlist_url_follows_a_base_url_callable(tmp_path, clock):
     base["url"] = "http://198.51.100.7:8765/"
     task = asyncio.create_task(rmx.start(PARAMS))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     assert await task == "http://198.51.100.7:8765/index.m3u8"
     await rmx.stop()
@@ -447,9 +447,9 @@ async def test_the_playlist_url_follows_a_base_url_callable(tmp_path, clock):
 
 COMPOSITE_OUT = [
     "-map", "[out]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2",
-    "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*1)",
+    "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
     "-pix_fmt", "yuv420p",
-    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "1", "-hls_list_size", "6",
+    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2", "-hls_list_size", "6",
     "-hls_flags", "delete_segments", "index.m3u8",
 ]
 HEAD = ["ffmpeg", "-nostdin", "-loglevel", "warning", "-filter_complex_threads", "2"]
@@ -649,7 +649,7 @@ async def composite_started(tmp_path, clock, spawn, params=CAMERA, **kw):
     await settle()
     proc = spawn.last
     proc.reader = PipeReader(next(iter(proc.fds.values()))) if proc.fds else None
-    proc.write_segments(READY_SEGMENTS)
+    proc.write_segments(2)
     await clock.advance(1)
     return rmx, await task
 
@@ -848,7 +848,7 @@ async def test_a_hold_start_renders_the_hold_card_through_card_argv(tmp_path, cl
     rmx = remuxer(tmp_path, clock, spawn, hold_feeds=hold_feeds, card_size=CARD, card_fps=2)
     task = asyncio.create_task(rmx.start(HoldParams("Harbor camera")))
     await settle()
-    spawn.last.write_segments(READY_SEGMENTS)
+    spawn.last.write_segments(2)
     await clock.advance(1)
     assert await task == f"{BASE}/index.m3u8"
     assert labels == ["Harbor camera"] and feed.started == 1

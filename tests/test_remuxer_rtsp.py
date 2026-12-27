@@ -16,7 +16,7 @@ from director.card.panel_render import OVERLAY_SIZE
 from director.remuxer import COMPOSITE_SIDE, CompositeParams, Remuxer, listed_segments
 from tests.rtsp_fixture import MARKER_ROWS, SOURCE_FPS, BurstyRtspServer, encode_rtp, read_frames, snapshot_hls
 
-# ~10 s of real ffmpeg on an M4 Pro (encode, RTSP probe, three segments, a few seconds more, decode); more under load.
+# ~10 s of real ffmpeg on an M4 Pro (encode, RTSP probe, two segments, a few seconds more, decode); more under load.
 RTSP_BUDGET_S = 60
 pytestmark = [
     pytest.mark.slow,
@@ -24,13 +24,13 @@ pytestmark = [
     pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs a real ffmpeg"),
 ]
 
-STREAM_S = 14  # past the probe, the ready segments and the frames read after them
+STREAM_S = 14  # past the probe, two ready segments and the frames read after them
 BURST_S = (0.1, 0.3)  # RTSP over TCP from a camera arrives in clumps this far apart
 B_FRAMES = 3  # cameras send B-frames: decode order differs from display order
 MARK_AFTER_S = 0.5  # the overlay's marker is painted this long after the stream is ready
-# The output is read once it lists this many segments (6 s, all ffmpeg lists): past the marker by more than OVERLAY_SYNC_S however
+# The output is read once it lists this many segments (8 s): past the marker by more than OVERLAY_SYNC_S however
 # far a loaded host's encoder trails, since the wait is in output time, not wall time.
-CAPTURE_SEGMENTS = 6
+CAPTURE_SEGMENTS = 4
 CAPTURE_TIMEOUT_S = 30
 # The output rate is clip(source_fps,2,30) = the source's 30 fps, so a correct timeline shows every camera frame once.
 # A frame may stand for up to 3 output frames (100 ms) when a burst arrives late; the reported judder held ~9.

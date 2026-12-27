@@ -43,7 +43,8 @@ from director.redact import redact_urls
 _LOGGER = logging.getLogger(__name__)
 
 PLAYLIST = "index.m3u8"
-READY_SEGMENTS = 3  # what a receiver starts with: about three seconds in hand
+READY_SEGMENTS = 2
+CARD_READY_SEGMENTS = 3  # a card's are shorter. Not a hold card's: it is wanted before the receiver runs dry
 READY_TIMEOUT_S = 30.0
 STALL_TIMEOUT_S = 20.0
 POLL_S = 0.5
@@ -124,13 +125,14 @@ CardFeeds = Callable[[str], CardFeedLike]
 CameraStreams = Callable[[str], AbstractAsyncContextManager[AsyncIterator[bytes]]]
 
 
-SEGMENT_S = 1  # every source cuts a segment this often; the splicer's fixed TARGETDURATION is this too. Players stay
-# three of these behind live, so it sets how soon a change is seen
-_KEY_FRAMES = ("-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT_S})")
-_HLS_OUT = [
-    "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", str(SEGMENT_S), "-hls_list_size", "6",
-    "-hls_flags", "delete_segments", PLAYLIST,
-]
+SEGMENT_S = 2  # a camera or stream cuts a segment this often. One can arrive in bursts, so it needs the longer playlist
+# A card is drawn at a steady rate. Players stay three segments behind live, so this sets how soon a change is seen.
+CARD_SEGMENT_S = 1  # the splicer's TARGETDURATION until a camera or stream comes in
+
+
+def _hls_out(segment_s: int) -> list[str]:
+    return ["-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", str(segment_s), "-hls_list_size", "6",
+            "-hls_flags", "delete_segments", PLAYLIST]
 
 
 def ffmpeg_argv(
@@ -149,7 +151,7 @@ def ffmpeg_argv(
     head = ["ffmpeg", "-nostdin", "-loglevel", "warning", *ffmpeg_input_args(source_url),
             *in_threads, "-i", source_url, "-map", "0:v:0"]
     if crop is None:
-        return [*head, "-an", "-c:v", "copy", "-tag:v", "hvc1", *_HLS_OUT]
+        return [*head, "-an", "-c:v", "copy", "-tag:v", "hvc1", *_hls_out(SEGMENT_S)]
     if output_size is None:
         raise ValueError("output_size is required with crop")
     video_filter = f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={output_size.w}:{output_size.h}"
@@ -157,8 +159,8 @@ def ffmpeg_argv(
     return [
         *head, "-vf", video_filter,
         "-c:v", "libx264", "-preset", "veryfast", *out_threads, "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M",
-        "-g", "60", *_KEY_FRAMES, "-pix_fmt", "yuv420p", "-an",
-        *_HLS_OUT,
+        "-g", "60", "-pix_fmt", "yuv420p", "-an",
+        *_hls_out(SEGMENT_S),
     ]
 
 
@@ -178,9 +180,9 @@ def card_argv(size: SizeConfig, fps: int, threads: int | None = None) -> list[st
         "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{size.w}x{size.h}", "-framerate", str(fps),
         "-i", "pipe:0", "-map", "0:v:0", "-an",
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage,zerolatency", *out_threads,
-        "-b:v", "3M", "-maxrate", "4M", "-bufsize", "4M", "-g", str(SEGMENT_S * fps), "-sc_threshold", "0",
+        "-b:v", "3M", "-maxrate", "4M", "-bufsize", "4M", "-g", str(CARD_SEGMENT_S * fps), "-sc_threshold", "0",
         "-pix_fmt", "yuv420p",
-        *_HLS_OUT,
+        *_hls_out(CARD_SEGMENT_S),
     ]
 
 
@@ -223,7 +225,7 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     with dark bars), under the overlay read from `overlay_fd` (the shared header, and a frosted panel
     when the source has one).
 
-    `-force_key_frames` keeps segments short at any rate (`-g 60` alone gives 12 s at 5 fps, past the
+    `-force_key_frames` keeps 2 s segments at any rate (`-g 60` alone gives 12 s at 5 fps, past the
     stall rule). `-fpsprobesize 0`: the overlay's rate is given, so ffmpeg needn't estimate it.
     `-filter_complex_threads` caps the graph (`-filter_threads` only covers simple filtergraphs).
 
@@ -263,8 +265,8 @@ def composite_argv(video: UrlIn | CameraIn, crop: CropConfig | None, overlay_fd:
     return [
         "ffmpeg", "-nostdin", "-loglevel", "warning", *cap, *inputs, "-filter_complex", graph,
         "-map", "[out]", "-an", "-c:v", "libx264", "-preset", "veryfast", *out_threads,
-        "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", *_KEY_FRAMES,
-        "-pix_fmt", "yuv420p", *_HLS_OUT,
+        "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "60", "-force_key_frames", "expr:gte(t,n_forced*2)",
+        "-pix_fmt", "yuv420p", *_hls_out(SEGMENT_S),
     ]
 
 
@@ -353,6 +355,7 @@ class Remuxer:
         self._spawn = spawn
         self._clock = clock or SystemClock()
         self._ready_segments = ready_segments
+        self._needed = ready_segments  # for the source being started
         self._ready_timeout_s = ready_timeout_s
         self._stall_timeout_s = stall_timeout_s
         self._poll_s = poll_s
@@ -368,6 +371,7 @@ class Remuxer:
     async def start(self, params: RemuxParams) -> str:
         """Start ffmpeg on `params`' source; return the playlist URL once enough segments exist."""
         await self.stop()
+        self._needed = CARD_READY_SEGMENTS if isinstance(params, CardParams) else self._ready_segments
         if isinstance(params, CompositeParams):
             return await self._start_composite(params)
         if isinstance(params, (CardParams, HoldParams)):
@@ -568,7 +572,7 @@ class Remuxer:
         while True:
             if self._proc.returncode is not None:
                 raise RemuxStartFailed(f"ffmpeg exited {self._proc.returncode} before the stream was ready")
-            if len(listed_segments(self._out_dir)) >= self._ready_segments:
+            if len(listed_segments(self._out_dir)) >= self._needed:
                 return
             if self._clock.monotonic() >= deadline:
                 raise RemuxStartFailed(f"timed out after {self._ready_timeout_s:.0f} s waiting for segments")
