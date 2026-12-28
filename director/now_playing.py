@@ -2,11 +2,13 @@
 
 Each device gets a task that connects (rescanning its address), listens for push updates and
 polls `metadata.playing()` every POLL_S. On MRP that poll reads pyatv's own cached state, so it
-recovers a push callback that errored but can't detect an Apple TV that stops sending state over
-a link that stays up (plan risk 1, still open: a rule's max minutes bounds such a show). A failed connect or a lost link retries with backoff from 1 s,
-doubling to 60 s, reset after each successful connect; while it is down the state is
-`unknown`. Rejected credentials mark the device "needs re-pair" and stop its retries until
-`reconcile()` (after a re-pair or any library change).
+recovers a push callback that errored but says nothing about an Apple TV that stopped sending
+state over a link that stays up (plan risk 1). So a playing, seeking or loading device with no push
+for STALE_CHECK_S is checked over a second, fresh link, which replaces the old one once it has an
+answer; until then the old link and its state stay. A failed connect or a lost link retries with
+backoff from 1 s, doubling to 60 s, reset after each successful connect; while it is down the
+state is `unknown`. Rejected credentials mark the device "needs re-pair" and stop its retries
+until `reconcile()` (after a re-pair or any library change).
 
 State changes go through the pure reducer (director.now_playing_state). A play-state, app or
 status change wakes the runner (`on_change`); any change the card shows tells the listeners
@@ -52,6 +54,11 @@ _LOGGER = logging.getLogger(__name__)
 
 POLL_S = 15.0
 POLL_TIMEOUT_S = 10.0  # a poll that hangs this long counts as a lost link
+STALE_CHECK_S = 300.0  # a kept state with no push for this long is verified over a fresh link
+SETTLE_S = 6.0  # how long a fresh link gets to hear the state before "idle" is believed
+SETTLE_POLL_S = 1.0
+CHECK_TIMEOUT_S = 30.0  # the whole check: scan, connect and settle
+KEPT_STATES = frozenset({"playing", "seeking", "loading"})  # these keep a rule matching
 BACKOFF_START_S = 1.0
 BACKOFF_MAX_S = 60.0
 MAX_ARTWORK_BYTES = 2 * 1024 * 1024
@@ -106,6 +113,29 @@ class _Device:
     art_inflight: set[str] = field(default_factory=set)
 
 
+@dataclass(eq=False)
+class _Feed:
+    """One started link and what it has reported. Mutable and private to the service."""
+
+    link: LinkLike
+    lost: asyncio.Future
+    heard_at: float  # the last push, or when the link was taken into use
+    pushed: asyncio.Event = field(default_factory=asyncio.Event)
+    latest: Sample | None = None  # the last pushed sample
+
+
+def _definite(sample: Sample | None, app_id: str | None) -> bool:
+    """Whether a fresh link's reading can be believed before SETTLE_S is over.
+
+    Before pyatv has heard anything it reads "idle", exactly like an idle Apple TV, so "idle" only
+    counts once the settle time has passed. Any other state was reported by the device. Where an
+    app was shown, wait for the app too, so it doesn't blink out and back.
+    """
+    if sample is None or sample.play_state in ("idle", "unknown"):
+        return False
+    return app_id is None or sample.app_id is not None
+
+
 def decode_artwork(data: bytes) -> Image.Image | None:
     """Untrusted bytes to an RGB image no larger than the card, or None. Never raises."""
     if not data or len(data) > MAX_ARTWORK_BYTES:
@@ -125,6 +155,10 @@ def _card_artwork(image: Image.Image) -> Image.Image:
     rgb = image.convert("RGB")
     rgb.thumbnail((ARTWORK_SIDE, ARTWORK_SIDE), Image.LANCZOS)
     return rgb
+
+
+def _ending(error: LinkError) -> str:
+    return "repair" if isinstance(error, NeedsRepair) else "lost"
 
 
 class _ArtworkCache:
@@ -311,37 +345,122 @@ class NowPlayingService:
 
     async def _session(self, device_id: str, dev: _Device, device: AppleTv, link: LinkLike) -> str:
         """Push updates plus polls until the link is lost ("lost") or its credentials fail ("repair")."""
-        lost: asyncio.Future[LinkError] = asyncio.get_running_loop().create_future()
-
-        def on_lost(error: LinkError) -> None:
-            if not lost.done():
-                lost.set_result(error)
-
-        def on_sample(sample: Sample) -> None:
-            self._apply(device_id, dev, Push(sample, self._clock.now()))
-
         dev.link = link
         try:
             self._apply(device_id, dev, Connected())
-            link.start(on_sample, on_lost)
+            feed = self._listen(device_id, dev, link)
             if device.paired.companion and dev.apps is None:
                 self._spawn(self._load_apps_quietly(device_id, dev))
             while True:
                 try:
-                    sample = await self._bounded(link.poll(), lost)
+                    sample = await self._bounded(feed.link.poll(), feed.lost)
                 except NeedsRepair:
                     return "repair"
                 except (LinkError, TimeoutError):
                     return "lost"
                 if sample is None:  # the link was lost meanwhile
-                    return "repair" if isinstance(lost.result(), NeedsRepair) else "lost"
+                    return _ending(feed.lost.result())
                 self._apply(device_id, dev, Poll(sample, self._clock.now()))
-                await self._first(self._clock.sleep(self._poll_s), lost)
-                if lost.done():
-                    return "repair" if isinstance(lost.result(), NeedsRepair) else "lost"
+                await self._first(self._clock.sleep(self._poll_s), feed.lost)
+                if feed.lost.done():
+                    return _ending(feed.lost.result())
+                if self._is_stale(device_id, feed):
+                    checked = await self._check(device_id, dev, device, feed)
+                    if isinstance(checked, str):
+                        return checked
+                    feed = checked
         finally:
-            dev.link = None
+            current, dev.link = dev.link, None
+            if current is not None:
+                current.close()
+
+    def _listen(self, device_id: str, dev: _Device, link: LinkLike) -> _Feed:
+        """Start `link`. Its pushes are applied only while it is the device's link."""
+        feed = _Feed(link, asyncio.get_running_loop().create_future(), self._clock.monotonic())
+
+        def on_lost(error: LinkError) -> None:
+            if not feed.lost.done():
+                feed.lost.set_result(error)
+
+        def on_sample(sample: Sample) -> None:
+            feed.latest = sample
+            feed.heard_at = self._clock.monotonic()
+            feed.pushed.set()
+            if dev.link is link:
+                self._apply(device_id, dev, Push(sample, self._clock.now()))
+
+        link.start(on_sample, on_lost)
+        return feed
+
+    # ---- a silent link ----------------------------------------------------------------------------
+
+    def _is_stale(self, device_id: str, feed: _Feed) -> bool:
+        state = self._states.get(device_id, NpState())
+        return state.play_state in KEPT_STATES and self._clock.monotonic() - feed.heard_at >= STALE_CHECK_S
+
+    async def _check(self, device_id: str, dev: _Device, device: AppleTv, old: _Feed) -> _Feed | str:
+        """Verify a silent link over a fresh one, make-before-break.
+
+        Returns the feed to carry on with: the fresh one, now the device's link, or `old` if it
+        pushed meanwhile. Else how the session ends. A connect that is refused or times out ends it
+        as lost, like unreachable: the state can't be confirmed, and the retry path keeps trying.
+        """
+        old.pushed.clear()
+        fresh = asyncio.ensure_future(self._open_fresh(device_id, dev, device))
+        adopted = False
+        try:
+            await self._first(fresh, old.lost, old.pushed.wait(), self._clock.sleep(CHECK_TIMEOUT_S))
+            if old.lost.done():
+                return _ending(old.lost.result())
+            if old.pushed.is_set():
+                return old
+            if not fresh.done():
+                _LOGGER.info("checking a silent Apple TV link timed out")
+                return "lost"
+            try:
+                feed, sample = fresh.result()
+            except LinkError as exc:
+                return _ending(exc)
+            adopted = True
+            dev.link = feed.link  # first, so nothing the old link still says is applied
+            old.link.close()
+            feed.heard_at = self._clock.monotonic()
+            self._apply(device_id, dev, Poll(sample, self._clock.now()))
+            return feed
+        finally:
+            if not adopted:
+                fresh.cancel()
+                result, = await asyncio.gather(fresh, return_exceptions=True)
+                if isinstance(result, tuple):
+                    result[0].link.close()
+
+    async def _open_fresh(self, device_id: str, dev: _Device, device: AppleTv) -> tuple[_Feed, Sample]:
+        """A second link and its first believable reading. Closes the link unless it returns it."""
+        creds = self._store.creds(device_id)
+        if creds is None:
+            raise NeedsRepair()
+        link = await self._boundary.connect(device, creds)
+        try:
+            feed = self._listen(device_id, dev, link)
+            return feed, await self._settled(feed, self._states.get(device_id, NpState()).app_id)
+        except BaseException:
             link.close()
+            raise
+
+    async def _settled(self, feed: _Feed, app_id: str | None) -> Sample:
+        """The first definite push or poll, else whatever it reads once SETTLE_S has passed."""
+        deadline = self._clock.monotonic() + SETTLE_S
+        while True:
+            if feed.lost.done():
+                raise feed.lost.result()
+            feed.pushed.clear()
+            sample = feed.latest
+            if not _definite(sample, app_id):
+                sample = await feed.link.poll()
+            left = deadline - self._clock.monotonic()
+            if _definite(sample, app_id) or left <= 0:
+                return sample
+            await self._first(self._clock.sleep(min(SETTLE_POLL_S, left)), feed.pushed.wait(), feed.lost)
 
     async def _bounded(self, poll: Awaitable[Sample], lost: asyncio.Future) -> Sample | None:
         """The poll's result; None if the link is lost first; TimeoutError past POLL_TIMEOUT_S."""

@@ -27,6 +27,9 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- An Apple TV that was turned off no longer stays "playing" for hours, holding its rule on. After five minutes
+  without an update from a playing Apple TV, HomeStage opens a second connection to check, and switches to it
+  without interrupting a show that is still playing.
 - A HomeView that pauses in the middle of a show no longer leaves the picture frozen. After 30 seconds paused,
   HomeStage sends play again, and if that doesn't work it starts a new session for the same show. This also
   resumes a show you paused yourself; use Stop to end it.
