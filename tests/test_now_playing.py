@@ -13,7 +13,17 @@ from pyatv import exceptions as pyatv_exc
 from director.apple_tv_pyatv import PyatvAppleTvs, Unreachable
 from director.apple_tv_store import AppleTv, AppleTvCreds, AppleTvStore
 from director.config import Credentials
-from director.now_playing import MAX_ARTWORK_BYTES, NotPaired, NowPlayingService, decode_artwork
+from director.now_playing import (
+    CHECK_FAILURES_MAX,
+    CHECK_TIMEOUT_S,
+    MAX_ARTWORK_BYTES,
+    POLL_S,
+    SETTLE_S,
+    STALE_CHECK_S,
+    NotPaired,
+    NowPlayingService,
+    decode_artwork,
+)
 from tests.fakes import FakeAtvConfig, FakeClock, FakePlaying, FakePyatv, settle
 
 START = datetime(2026, 12, 7, 21, tzinfo=timezone.utc)
@@ -341,3 +351,239 @@ def test_artwork_in_a_format_outside_the_web_allowlist_is_refused(fmt):
 def test_artwork_over_pillows_bomb_threshold_is_refused_before_decoding(monkeypatch):
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
     assert decode_artwork(png((40, 30))) is None
+
+
+# ---- a link that stays up but stops reporting ------------------------------------------------------
+
+
+def cached(link, playing=TV) -> None:
+    """The link keeps answering polls from what it heard last, whatever the Apple TV does now."""
+
+    async def answer():
+        return playing
+
+    link.metadata.playing = answer
+
+
+async def playing_then_silent(rig) -> object:
+    """TV is pushed once, then the first link never pushes again."""
+    link = rig.fake.link
+    link.push(TV)
+    cached(link)
+    await settle()
+    return link
+
+
+async def test_a_silent_playing_link_is_replaced_and_a_turned_off_apple_tv_reads_idle(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        rig.fake.playing = FakePlaying("Idle")
+        wakes = rig.wakes
+        await rig.clock.advance(STALE_CHECK_S - 1)
+        assert len(rig.connect_times) == 1
+        await rig.clock.advance(2)
+        # still settling: an early "idle" is not an answer
+        assert rig.state().play_state == "playing" and not old.closed
+        await rig.clock.advance(SETTLE_S)
+        assert (rig.state().status, rig.state().play_state) == ("connected", "idle")
+        assert rig.wakes == wakes + 1 and old.closed and not rig.fake.link.closed
+        await rig.clock.advance(3 * STALE_CHECK_S)
+        assert len(rig.connect_times) == 2  # idle devices are left alone
+
+
+async def test_a_show_still_playing_moves_to_the_fresh_link_unnoticed(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        wakes, seen = rig.wakes, []
+        rig.service.add_listener(lambda _: seen.append((rig.state().status, rig.state().play_state, rig.state().title)))
+        await rig.clock.advance(STALE_CHECK_S + SETTLE_S)
+        fresh = rig.fake.link
+        assert fresh is not old and old.closed and not fresh.closed
+        assert rig.wakes == wakes and set(seen) <= {("connected", "playing", TV.title)}
+        old.push_updater.listener.playstatus_update(None, FakePlaying("Paused", title="Late"))
+        old.listener.connection_lost(ConnectionResetError("late"))
+        await settle()
+        assert rig.state().play_state == "playing" and rig.state().status == "connected"
+        fresh.push(FakePlaying("Paused", title="Heard"))
+        assert rig.state().title == "Heard"
+
+
+async def test_the_check_repeats_after_another_quiet_spell(tmp_path):
+    async with Rig(tmp_path) as rig:
+        await playing_then_silent(rig)
+        await rig.clock.advance(2 * (STALE_CHECK_S + POLL_S + SETTLE_S))
+        assert len(rig.connect_times) == 3
+
+
+async def test_an_idle_reading_that_turns_into_playing_while_settling_is_never_shown(tmp_path):
+    async with Rig(tmp_path) as rig:
+        await playing_then_silent(rig)
+        rig.fake.playing = FakePlaying("Idle")
+        wakes = rig.wakes
+        await rig.clock.advance(STALE_CHECK_S + 1)
+        rig.fake.link.push(TV)
+        await rig.clock.advance(SETTLE_S)
+        assert rig.state().play_state == "playing" and rig.wakes == wakes
+
+
+async def test_pushes_keep_the_check_from_running(tmp_path):
+    async with Rig(tmp_path) as rig:
+        for _ in range(4):
+            rig.fake.link.push(TV)
+            await rig.clock.advance(STALE_CHECK_S - POLL_S)
+        assert len(rig.connect_times) == 1
+
+
+async def test_a_push_on_the_old_link_abandons_the_check(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        rig.fake.playing = FakePlaying("Idle")
+        await rig.clock.advance(STALE_CHECK_S + 1)
+        old.push(TV)
+        await settle()
+        assert rig.fake.links[1].closed and not old.closed and rig.state().play_state == "playing"
+
+
+@pytest.mark.parametrize("state", ["Paused", "Idle", "Stopped"])
+async def test_a_device_that_keeps_no_rule_matching_is_never_checked(tmp_path, state):
+    async with Rig(tmp_path) as rig:
+        rig.fake.link.push(FakePlaying(state))
+        await rig.clock.advance(3 * STALE_CHECK_S)
+        assert len(rig.connect_times) == 1
+
+
+FAILURES = [OSError(113, "No route"), RuntimeError("refused"), pyatv_exc.AuthenticationError("expired")]
+
+
+@pytest.mark.parametrize("error", FAILURES, ids=["unreachable", "refused", "rejected"])
+async def test_one_failed_check_leaves_a_show_alone_and_is_retried(tmp_path, error):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        rig.fake.connect_script = [error]
+        wakes = rig.wakes
+        await rig.clock.advance(STALE_CHECK_S)
+        assert (rig.state().status, rig.state().play_state) == ("connected", "playing")
+        assert rig.wakes == wakes and not old.closed
+        await rig.clock.advance(POLL_S + SETTLE_S)
+        assert len(rig.connect_times) == 3 and old.closed and rig.wakes == wakes
+
+
+@pytest.mark.parametrize("error", FAILURES, ids=["unreachable", "refused", "rejected"])
+async def test_repeated_failed_checks_drop_the_link_and_reconnect(tmp_path, error):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        rig.fake.connect_script = [error] * CHECK_FAILURES_MAX
+        await rig.clock.advance(STALE_CHECK_S + (CHECK_FAILURES_MAX - 1) * POLL_S)
+        assert (rig.state().status, rig.state().play_state) == ("connecting", "unknown") and old.closed
+        await rig.clock.advance(1)
+        assert rig.state().status == "connected"  # the normal reconnect decides what is wrong
+
+
+async def test_a_push_resets_the_count_of_failed_checks(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        for _ in range(2):
+            rig.fake.connect_script = [OSError(113, "No route")] * (CHECK_FAILURES_MAX - 1)
+            await rig.clock.advance(STALE_CHECK_S + (CHECK_FAILURES_MAX - 2) * POLL_S)
+            old.push(TV)
+        assert rig.state().status == "connected" and not old.closed
+        assert len(rig.connect_times) == 1 + 2 * (CHECK_FAILURES_MAX - 1)
+
+
+def held_connects(rig) -> tuple[asyncio.Event, list]:
+    """Connects from now on wait for the returned event; the list counts them."""
+    gate, calls, real = asyncio.Event(), [], rig.service._boundary.connect
+
+    async def connect(device, creds):
+        calls.append(device.id)
+        await gate.wait()
+        return await real(device, creds)
+
+    rig.service._boundary.connect = connect
+    return gate, calls
+
+
+async def test_a_hung_check_is_bounded_and_never_piles_up_connects(tmp_path):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        _, calls = held_connects(rig)
+        await rig.clock.advance(STALE_CHECK_S + CHECK_TIMEOUT_S)
+        assert rig.state().status == "connected" and not old.closed
+        await rig.clock.advance(CHECK_FAILURES_MAX * POLL_S)
+        assert old.closed and len(calls) == 2  # the one check, then the ordinary reconnect
+
+
+@pytest.mark.parametrize("why", ["push", "timeout", "stop"])
+async def test_a_connect_nobody_waits_for_any_more_finishes_and_is_closed(tmp_path, why):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        gate, _ = held_connects(rig)
+        await rig.clock.advance(STALE_CHECK_S + 1)
+        if why == "push":
+            old.push(TV)
+        elif why == "timeout":
+            await rig.clock.advance(CHECK_TIMEOUT_S)
+        else:
+            rig.store.remove("living-room")
+            rig.service.reconcile()
+        await settle()
+        gate.set()
+        await settle()
+        assert len(rig.fake.links) == 2 and rig.fake.links[1].closed
+
+
+async def test_closing_the_service_cancels_a_connect_in_flight(tmp_path):
+    async with Rig(tmp_path) as rig:
+        await playing_then_silent(rig)
+        held_connects(rig)
+        await rig.clock.advance(STALE_CHECK_S + 1)
+    assert [t for t in asyncio.all_tasks() if t is not asyncio.current_task()] == []
+
+
+async def settling_from(rig, early: FakePlaying) -> list:
+    """A check whose fresh link reads `early` first, then TV. Returns what was shown meanwhile."""
+    await playing_then_silent(rig)
+    seen: list = []
+    rig.service.add_listener(lambda _: seen.append((rig.state().play_state, rig.state().title,
+                                                    rig.state().artwork_hash)))
+    rig.fake.playing = early
+    await rig.clock.advance(STALE_CHECK_S + 2)
+    rig.fake.link.push(TV)
+    await rig.clock.advance(SETTLE_S)
+    return seen
+
+
+@pytest.mark.parametrize("early", [
+    FakePlaying("Paused", title=TV.title, position=1394, total_time=2462, hash="art-1"),
+    FakePlaying("Playing"),
+    FakePlaying("Playing", hash="art-1"),
+    FakePlaying("Playing", title=TV.title),
+], ids=["paused-first", "state-before-metadata", "no-title", "no-artwork"])
+async def test_a_half_heard_reading_is_never_shown(tmp_path, early):
+    async with Rig(tmp_path) as rig:
+        wakes = rig.wakes + 1  # the first TV push
+        seen = await settling_from(rig, early)
+        assert rig.wakes == wakes and set(seen) <= {("playing", TV.title, "art-1")}
+        assert rig.fake.links[0].closed
+
+
+@pytest.mark.parametrize("stop", ["close", "restart", "remove", "lost"])
+async def test_stopping_during_a_check_closes_both_links(tmp_path, stop):
+    async with Rig(tmp_path) as rig:
+        old = await playing_then_silent(rig)
+        rig.fake.playing = FakePlaying("Idle")
+        await rig.clock.advance(STALE_CHECK_S + 1)
+        fresh = rig.fake.link
+        assert fresh is not old and not fresh.closed
+        if stop == "close":
+            await rig.service.close()
+        elif stop == "restart":
+            rig.service.reconcile(restart=frozenset({"living-room"}))
+        elif stop == "remove":
+            rig.store.remove("living-room")
+            rig.service.reconcile()
+        else:
+            old.lose()
+        await settle()
+        assert old.closed and fresh.closed
+    assert [t for t in asyncio.all_tasks() if t is not asyncio.current_task()] == []
