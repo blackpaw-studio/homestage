@@ -5,7 +5,8 @@ polls `metadata.playing()` every POLL_S. On MRP that poll reads pyatv's own cach
 recovers a push callback that errored but says nothing about an Apple TV that stopped sending
 state over a link that stays up (plan risk 1). So a playing, seeking or loading device with no push
 for STALE_CHECK_S is checked over a second, fresh link, which replaces the old one once it has an
-answer; until then the old link and its state stay. A failed connect or a lost link retries with
+answer; until then the old link and its state stay, and only CHECK_FAILURES_MAX failed checks in
+a row end them. A failed connect or a lost link retries with
 backoff from 1 s, doubling to 60 s, reset after each successful connect; while it is down the
 state is `unknown`. Rejected credentials mark the device "needs re-pair" and stop its retries
 until `reconcile()` (after a re-pair or any library change).
@@ -31,7 +32,7 @@ from typing import Any, Protocol
 
 from PIL import Image
 
-from director.apple_tv_pyatv import LinkError, NeedsRepair, Unreachable
+from director.apple_tv_pyatv import LinkError, NeedsRepair, Refused, Unreachable, link_error
 from director.apple_tv_store import AppleTv, AppleTvCreds, Library
 from director.clock import Clock
 from director.ha_image import open_untrusted
@@ -49,6 +50,7 @@ from director.now_playing_state import (
     Sample,
     reduce,
 )
+from director.np_metadata import normalise
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +60,7 @@ STALE_CHECK_S = 300.0  # a kept state with no push for this long is verified ove
 SETTLE_S = 6.0  # how long a fresh link gets to hear the state before "idle" is believed
 SETTLE_POLL_S = 1.0
 CHECK_TIMEOUT_S = 30.0  # the whole check: scan, connect and settle
+CHECK_FAILURES_MAX = 3  # failed checks in a row before the old link is given up
 KEPT_STATES = frozenset({"playing", "seeking", "loading"})  # these keep a rule matching
 BACKOFF_START_S = 1.0
 BACKOFF_MAX_S = 60.0
@@ -111,6 +114,7 @@ class _Device:
     apps: list[tuple[str, str]] | None = None
     apps_inflight: asyncio.Future | None = None
     art_inflight: set[str] = field(default_factory=set)
+    check_connect: asyncio.Task | None = None  # may outlive the check that started it
 
 
 @dataclass(eq=False)
@@ -122,18 +126,21 @@ class _Feed:
     heard_at: float  # the last push, or when the link was taken into use
     pushed: asyncio.Event = field(default_factory=asyncio.Event)
     latest: Sample | None = None  # the last pushed sample
+    failed_checks: int = 0  # in a row
 
 
-def _definite(sample: Sample | None, app_id: str | None) -> bool:
+def _definite(sample: Sample | None, shown: NpState) -> bool:
     """Whether a fresh link's reading can be believed before SETTLE_S is over.
 
-    Before pyatv has heard anything it reads "idle", exactly like an idle Apple TV, so "idle" only
-    counts once the settle time has passed. Any other state was reported by the device. Where an
-    app was shown, wait for the app too, so it doesn't blink out and back.
+    Before pyatv has heard anything it reads "idle", exactly like an idle Apple TV, and state can
+    arrive before metadata. So only a kept state counts early, and only with the app, title and
+    artwork wherever the shown state has them.
     """
-    if sample is None or sample.play_state in ("idle", "unknown"):
+    if sample is None or sample.play_state not in KEPT_STATES:
         return False
-    return app_id is None or sample.app_id is not None
+    read = normalise(sample)
+    return all(had is None or has is not None for had, has in (
+        (shown.app_id, read.app_id), (shown.title, read.title), (shown.artwork_hash, read.artwork_id)))
 
 
 def decode_artwork(data: bytes) -> Image.Image | None:
@@ -385,6 +392,7 @@ class NowPlayingService:
         def on_sample(sample: Sample) -> None:
             feed.latest = sample
             feed.heard_at = self._clock.monotonic()
+            feed.failed_checks = 0
             feed.pushed.set()
             if dev.link is link:
                 self._apply(device_id, dev, Push(sample, self._clock.now()))
@@ -402,8 +410,8 @@ class NowPlayingService:
         """Verify a silent link over a fresh one, make-before-break.
 
         Returns the feed to carry on with: the fresh one, now the device's link, or `old` if it
-        pushed meanwhile. Else how the session ends. A connect that is refused or times out ends it
-        as lost, like unreachable: the state can't be confirmed, and the retry path keeps trying.
+        pushed meanwhile or the check failed (tried again after the next poll). Else how the
+        session ends.
         """
         old.pushed.clear()
         fresh = asyncio.ensure_future(self._open_fresh(device_id, dev, device))
@@ -415,12 +423,11 @@ class NowPlayingService:
             if old.pushed.is_set():
                 return old
             if not fresh.done():
-                _LOGGER.info("checking a silent Apple TV link timed out")
-                return "lost"
+                return self._check_failed(old, "timed out")
             try:
                 feed, sample = fresh.result()
             except LinkError as exc:
-                return _ending(exc)
+                return self._check_failed(old, exc.kind)
             adopted = True
             dev.link = feed.link  # first, so nothing the old link still says is applied
             old.link.close()
@@ -434,20 +441,55 @@ class NowPlayingService:
                 if isinstance(result, tuple):
                     result[0].link.close()
 
+    @staticmethod
+    def _check_failed(old: _Feed, why: str) -> _Feed | str:
+        """One failure says little about a show; several in a row end the session as lost, and
+        the ordinary reconnect finds out what is wrong (re-pair included)."""
+        old.failed_checks += 1
+        _LOGGER.info("checking a silent Apple TV link failed (%d of %d): %s",
+                     old.failed_checks, CHECK_FAILURES_MAX, why)
+        return "lost" if old.failed_checks >= CHECK_FAILURES_MAX else old
+
     async def _open_fresh(self, device_id: str, dev: _Device, device: AppleTv) -> tuple[_Feed, Sample]:
         """A second link and its first believable reading. Closes the link unless it returns it."""
-        creds = self._store.creds(device_id)
-        if creds is None:
-            raise NeedsRepair()
-        link = await self._boundary.connect(device, creds)
+        link = await self._connect_apart(dev, device)
         try:
             feed = self._listen(device_id, dev, link)
-            return feed, await self._settled(feed, self._states.get(device_id, NpState()).app_id)
+            return feed, await self._settled(feed, self._states.get(device_id, NpState()))
         except BaseException:
             link.close()
             raise
 
-    async def _settled(self, feed: _Feed, app_id: str | None) -> Sample:
+    async def _connect_apart(self, dev: _Device, device: AppleTv) -> LinkLike:
+        """Connect in a task of its own. Cancelling this abandons the connect, never cancels it:
+        a cancelled pyatv connect leaks its session. A late link is closed instead."""
+        creds = self._store.creds(device.id)
+        if creds is None:
+            raise NeedsRepair()
+        if dev.check_connect is not None and not dev.check_connect.done():
+            raise Refused()  # an abandoned connect is still running: don't pile up another
+        wanted: asyncio.Future[LinkLike] = asyncio.get_running_loop().create_future()
+        dev.check_connect = self._spawn(self._hand_over(device, creds, wanted))
+        try:
+            return await asyncio.shield(wanted)
+        except asyncio.CancelledError:
+            if not wanted.cancel() and wanted.exception() is None:
+                wanted.result().close()  # it arrived just as the check was abandoned
+            raise
+
+    async def _hand_over(self, device: AppleTv, creds: AppleTvCreds, wanted: asyncio.Future) -> None:
+        try:
+            link = await self._boundary.connect(device, creds)
+        except Exception as exc:  # noqa: BLE001 - mapped, for whoever still waits
+            if not wanted.done():
+                wanted.set_exception(link_error(exc))
+            return
+        if wanted.done():
+            link.close()
+        else:
+            wanted.set_result(link)
+
+    async def _settled(self, feed: _Feed, shown: NpState) -> Sample:
         """The first definite push or poll, else whatever it reads once SETTLE_S has passed."""
         deadline = self._clock.monotonic() + SETTLE_S
         while True:
@@ -455,10 +497,10 @@ class NowPlayingService:
                 raise feed.lost.result()
             feed.pushed.clear()
             sample = feed.latest
-            if not _definite(sample, app_id):
+            if not _definite(sample, shown):
                 sample = await feed.link.poll()
             left = deadline - self._clock.monotonic()
-            if _definite(sample, app_id) or left <= 0:
+            if _definite(sample, shown) or left <= 0:
                 return sample
             await self._first(self._clock.sleep(min(SETTLE_POLL_S, left)), feed.pushed.wait(), feed.lost)
 
@@ -579,10 +621,11 @@ class NowPlayingService:
         except LinkError as exc:
             _LOGGER.info("the app list did not load: %s", exc.kind)
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
+    def _spawn(self, coro: Awaitable[None]) -> asyncio.Task:
         task = asyncio.ensure_future(coro)
         self._background.add(task)
         task.add_done_callback(self._background_done)
+        return task
 
     def _background_done(self, task: asyncio.Task) -> None:
         self._background.discard(task)
