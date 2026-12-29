@@ -158,6 +158,21 @@ async def test_push_updates_arrive_as_samples_and_a_lost_link_is_reported_once()
     assert fake.link.closed and len(lost) == 1  # our own close is not a lost link
 
 
+async def test_a_link_that_dropped_while_connecting_is_reported_lost():
+    fake = FakePyatv([LIVING])
+    link = await boundary(fake).connect(library_entry(), creds())
+
+    def blocked(initial_delay: int = 0) -> None:
+        raise pyatv_exc.BlockedStateError("push_updater is blocked")
+
+    fake.link.push_updater.start = blocked  # what pyatv does once it has closed itself
+    lost = []
+    link.start(lambda _sample: None, lost.append)
+    assert [e.kind for e in lost] == ["refused"]
+    link.close()
+    assert len(lost) == 1
+
+
 async def test_artwork_and_app_list_come_back_as_plain_values():
     fake = FakePyatv([LIVING])
     fake.artwork_bytes = b"\x89PNG..."

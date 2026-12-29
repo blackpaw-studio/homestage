@@ -156,6 +156,7 @@ class AppleTvLink:
         self._closing = False
         self._lost_reported = False
         self._on_lost: Callable[[LinkError], None] | None = None
+        self._listener: object | None = None
 
     def start(self, on_sample: Callable[[Sample], None], on_lost: Callable[[LinkError], None]) -> None:
         """Deliver push updates to `on_sample`; report a lost connection once to `on_lost`."""
@@ -176,9 +177,13 @@ class AppleTvLink:
                 link._lost(None)
 
         listener = _Listener()
-        atv.listener = listener
-        atv.push_updater.listener = listener
-        atv.push_updater.start()
+        self._listener = listener  # pyatv keeps only a weak reference: without this nothing is ever reported
+        try:
+            atv.listener = listener
+            atv.push_updater.listener = listener
+            atv.push_updater.start()
+        except Exception as exc:  # noqa: BLE001 - it dropped while connecting: pyatv then blocks every call
+            self._lost(exc)
 
     def _lost(self, exc: BaseException | None) -> None:
         if self._closing or self._lost_reported or self._on_lost is None:

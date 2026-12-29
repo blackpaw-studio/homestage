@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from pyatv.protocols.raop.protocols.observer import PLAYBACK_OBSERVER
+from pyatv.support.state_producer import StateProducer
 
 SETTLE_ROUNDS = 50  # event-loop turns that let woken tasks run to their next await
 
@@ -523,9 +524,9 @@ class FakePlaying:
         self.hash = hash
 
 
-class _FakePushUpdater:
+class _FakePushUpdater(StateProducer):
     def __init__(self) -> None:
-        self.listener = None
+        super().__init__()  # pyatv holds its listener by weak reference only
         self.started = 0
         self.stopped = 0
 
@@ -577,15 +578,15 @@ class _FakeApps:
         return [SimpleNamespace(identifier=i, name=n) for i, n in self._owner.app_list]
 
 
-class FakeAppleTv:
+class FakeAppleTv(StateProducer):
     """pyatv's AppleTV for one connect: push_updater, metadata, apps, listener and close()."""
 
     def __init__(self, owner: FakePyatv, config) -> None:
+        super().__init__()  # as in pyatv, the listener is held by weak reference only
         self.config = config
         self.push_updater = _FakePushUpdater()
         self.metadata = _FakeMetadata(owner)
         self.apps = _FakeApps(owner)
-        self.listener = None
         self.closed = False
         self._owner = owner
 
