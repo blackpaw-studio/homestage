@@ -27,6 +27,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- HomeStage now hears an Apple TV's updates and dropped connections as they happen. It was discarding both, so a
+  dropped connection left Now Playing stuck on the last show, or stopped it from coming on for a new one.
 - An Apple TV that was turned off no longer stays "playing" for hours, holding its rule on. After five minutes
   without an update from a playing Apple TV, HomeStage opens a second connection to check, and switches to it
   without interrupting a show that is still playing.
