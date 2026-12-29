@@ -22,8 +22,10 @@ class EndReason(str, Enum):
     # Not classified from receiver signals: the director ended the show itself.
     WINDOW_CLOSED = "window_closed"
     STOPPED = "stopped"
-    # Not classified either: the sender ends a session whose pause did not recover.
+    # Not classified either: the sender ends a session whose pause did not recover, or one that was
+    # paused behind something else, such as a call, once the HomeView is free again.
     STUCK_PAUSED = "stuck_paused"
+    RELEASED = "released"
 
 
 OUR_BUNDLE_ID = "studio.blackpaw.leo"
