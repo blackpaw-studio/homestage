@@ -32,9 +32,13 @@ All notable changes to HomeStage are listed here. The format follows
 - An Apple TV that was turned off no longer stays "playing" for hours, holding its rule on. After five minutes
   without an update from a playing Apple TV, HomeStage opens a second connection to check, and switches to it
   without interrupting a show that is still playing.
-- A HomeView that pauses in the middle of a show no longer leaves the picture frozen. After 30 seconds paused,
-  HomeStage sends play again, and if that doesn't work it starts a new session for the same show. This also
-  resumes a show you paused yourself; use Stop to end it.
+- A FaceTime call, or anything else that takes the HomeView from a show, is left alone. HomeStage keeps the show
+  waiting, checks every 5 seconds whether the HomeView is free, and starts whatever is due within seconds of the call
+  ending. Rule changes, pop-ups and rotation wait too; Play now takes the screen right away. The dashboard shows
+  **Waiting**, and `GET /api/status` has a new `state`, `waiting`.
+- A HomeView that pauses in the middle of a show no longer leaves the picture frozen. After 15 seconds paused,
+  HomeStage sends play again, and if the HomeView hasn't answered 40 seconds into the pause it starts a new session
+  for the same show. This also resumes a show you paused yourself; use Stop to end it.
 - Shows start more reliably. HomeStage now waits half a second between registering with the HomeView and setting
   up playback; without the wait, the HomeView often accepted the show and stayed paused. `AIRPLAY_MR_SETTLE_S`
   changes the wait. If you installed from source, run `./setup.sh` again to apply the updated pyatv patch.
