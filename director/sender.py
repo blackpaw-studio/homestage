@@ -353,10 +353,10 @@ class Session:
             return
         _LOGGER.info("not Playing after %.0f s; re-sent setRate -> %s", waited_s, code)
 
-    async def _ask_to_play(self) -> bool:
-        """Send play to a paused session. Did the command succeed?"""
+    async def _ask_to_play(self) -> int | None:
+        """Send play to a paused session. The reply code, or None without a setRate hook."""
         set_rate = self._observer.rate_control
-        return set_rate is not None and 200 <= await set_rate(1.0) < 300
+        return None if set_rate is None else await set_rate(1.0)
 
     def watch_hold(self, on_change: Callable[[bool], None]) -> None:
         """Call `on_change(True)` when the session is held: paused, with the HomeView in use by something else.

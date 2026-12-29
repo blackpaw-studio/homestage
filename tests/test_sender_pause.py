@@ -150,7 +150,8 @@ async def test_a_report_without_a_state_neither_starts_nor_resolves_nor_restarts
 
 
 @pytest.mark.parametrize("code", [404, 500])
-async def test_a_refused_command_is_no_sign_of_release(code):
+async def test_a_refused_command_is_no_sign_of_release_and_its_code_is_logged(code, caplog):
+    caplog.set_level(logging.INFO)
     session, stream, clock = await playing_session()
     stream.answers, stream.rate_code = LETS_GO, code
     report(stream, "Paused")
@@ -158,6 +159,7 @@ async def test_a_refused_command_is_no_sign_of_release(code):
     assert not session.ended.done()
     await clock.advance(1)
     assert session.ended.result() == EndReason.STUCK_PAUSED
+    assert f"probe inconclusive (reply {code}), 0 s into the hold" in caplog.text
     await session.stop()
 
 

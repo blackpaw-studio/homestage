@@ -46,16 +46,16 @@ class Receiver:
     def next_answer(self):
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
-    async def send(self) -> bool:
+    async def send(self) -> int | None:
         self.sent.append(self.clock.monotonic())
         answer = self.next_answer()
         if isinstance(answer, Exception):
             raise answer
-        if answer is False:
-            return False
+        if answer is None or isinstance(answer, int):
+            return answer
         for state in answer:
             self.recovery.on_receiver_state(state)
-        return True
+        return 200
 
     async def pause(self, then: float = 0) -> None:
         self.recovery.on_paused()
@@ -112,7 +112,7 @@ async def test_two_released_probes_in_a_row_end_the_hold_once(make):
     assert r.ended == [EndReason.RELEASED] and len(r.sent) == 4
 
 
-@pytest.mark.parametrize("between", [REFUSED, SILENT, False, ConnectionResetError("reset")])
+@pytest.mark.parametrize("between", [REFUSED, SILENT, 500, None, ConnectionResetError("reset")])
 async def test_anything_after_one_released_probe_starts_the_count_again(make, between):
     r = make(RELEASED, between, RELEASED, REFUSED)
     await r.pause(then=2 * 60)
@@ -182,7 +182,7 @@ async def test_a_new_pause_straight_after_playing_waits_the_full_15_s(make):
 # ---- giving up ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("answer", [SILENT, False, ConnectionResetError("reset")])
+@pytest.mark.parametrize("answer", [SILENT, 500, None, ConnectionResetError("reset")])
 async def test_a_receiver_that_never_answers_is_given_up_40_s_after_the_pause(make, answer):
     r = make(answer)
     await r.pause(then=39)
@@ -222,10 +222,10 @@ class SlowReceiver(Receiver):
         self.reply = asyncio.get_running_loop().create_future()
         self.replied: list[bool] = []
 
-    async def send(self) -> bool:
+    async def send(self) -> int | None:
         self.sent.append(self.clock.monotonic())
         self.replied.append(await self.reply)
-        return True
+        return 200
 
 
 async def test_no_second_probe_is_sent_while_one_is_unanswered(make):
@@ -259,7 +259,7 @@ async def test_a_probe_cancelled_from_below_does_not_end_the_hold(make):
     """pyatv may cancel its own request as a connection goes; the hold must not die with it."""
     r = make(SILENT)
 
-    async def cancelled() -> bool:
+    async def cancelled() -> int | None:
         r.sent.append(r.clock.monotonic())
         raise asyncio.CancelledError
 
@@ -302,6 +302,46 @@ async def test_the_log_has_the_start_each_change_of_answer_and_the_end(make, cap
         "probe refused, 0 s into the hold",
         "probe released, 40 s into the hold",
         "hold over after 47 s: the HomeView is free",
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer, why",
+    [
+        (500, " (reply 500)"),
+        (ConnectionResetError("reset by 192.0.2.7"), " (ConnectionResetError)"),  # its text may name the home
+        (None, " (no way to send play)"),
+        (SILENT, ""),
+    ],
+)
+async def test_the_log_says_why_a_probe_was_inconclusive(make, caplog, answer, why):
+    caplog.set_level(logging.INFO, logger="director.pause_recovery")
+    r = make(answer)
+    await r.pause(then=35)
+    assert [x.getMessage() for x in caplog.records if x.getMessage().startswith("probe")] == [
+        f"probe inconclusive{why}, 0 s into the hold"]
+
+
+async def test_the_log_shows_a_command_that_starts_to_fail(make, caplog):
+    caplog.set_level(logging.INFO, logger="director.pause_recovery")
+    r = make(SILENT, SILENT, ConnectionResetError("reset"), 503)
+    await r.pause(then=39)
+    assert [x.getMessage() for x in caplog.records if x.getMessage().startswith("probe")] == [
+        "probe inconclusive, 0 s into the hold",
+        "probe inconclusive (ConnectionResetError), 10 s into the hold",
+        "probe inconclusive (reply 503), 15 s into the hold",
+    ]
+
+
+async def test_the_log_says_when_a_probe_got_no_reply(make, caplog):
+    caplog.set_level(logging.INFO, logger="director.pause_recovery")
+    r = make(kind=SlowReceiver)
+    await r.pause(then=30)
+    r.reply.set_exception(TimeoutError("no response"))
+    await r.clock.advance(9)
+    assert [x.getMessage() for x in caplog.records if x.getMessage().startswith("probe")] == [
+        "probe inconclusive (no reply yet), 0 s into the hold",
+        "probe inconclusive (TimeoutError), 20 s into the hold",
     ]
 
 
