@@ -740,6 +740,16 @@ def rotation_suppressions(d: Desired, i: Inputs, now: datetime) -> tuple[Suppres
     return tuple(r for r in records if r is not None)
 
 
+def screen_suppressions(d: Desired, i: Inputs, now: datetime) -> tuple[Suppression, ...]:
+    """Dismissing everything that could take the screen now: `d`'s activation and every eligible rule's, each for
+    its normal span. `d` may be out of date, so its rule can be here twice: that activation and a newer one."""
+    now = _utc(now)
+    shown = [d, *(Desired(rule.id, rule.source_id, start, until) for rule, start, until in _eligible_rules(now, i))]
+    activations = {(x.rule_id, _utc(x.start)): x for x in shown}
+    records = (suppression_for(x, i, now) for x in activations.values())
+    return tuple(r for r in records if r is not None)
+
+
 def _timed_next(rule: Rule, now: datetime, floor: datetime, i: Inputs) -> tuple[datetime, Window] | None:
     trigger = rule.trigger
     assert not isinstance(trigger, UNTIMED)

@@ -161,6 +161,115 @@ async def test_stop_while_waiting_ends_the_session_and_dismisses_the_show(tmp_pa
         h.assert_closed()
 
 
+async def stop(h) -> None:
+    await h.stop()
+
+
+async def receiver_closes(h) -> None:
+    h.sender.sessions[-1].end(EndReason.RECEIVER_STOPPED)
+    await settle()
+
+
+async def taken_over(h) -> None:
+    h.sender.sessions[-1].end(EndReason.TAKEN_OVER)
+    await settle()
+
+
+async def nothing(h) -> None:
+    pass
+
+
+async def sensor_again(h) -> None:
+    """The held rule stops matching, its hold passes, and it matches afresh: a new activation."""
+    h.ha.set(NOISE, "off")
+    await h.clock.advance(120)
+    await sensor(h)
+
+
+ENDS = pytest.mark.parametrize("end", [stop, receiver_closes, taken_over])
+
+
+async def assert_stays_off(h, calls: int = 1) -> None:
+    await h.clock.advance(3600)
+    assert h.state == "idle" and h.sender.calls == calls
+    h.assert_closed()
+
+
+@ENDS
+@pytest.mark.parametrize(
+    "rules, change, dismissed",
+    [
+        ([plain("a", "camera"), plain("b", "sky")], nothing, {"a", "b"}),
+        ([ALARM, plain("a", "camera")], sensor, {"alarm", "a"}),
+        ([plain("a", "camera")], change_rules, {"b"}),  # a is no longer a rule
+        ([bell(show_for_s=600), plain("a", "camera")], doorbell, {"bell", "a"}),
+        ([plain("a", "camera"), rot("b", "sky"), rot("c", "camera")], nothing, {"a", "b", "c"}),
+    ],
+)
+async def test_someone_ending_the_show_while_waiting_brings_nothing_else_up(tmp_path, end, rules, change, dismissed):
+    """The call is still on: the next rule in line must not take the screen from it."""
+    async with SeamlessHarness(tmp_path, *rules) as h:
+        assert h.playing == ("a", "camera")
+        await hold(h)
+        await change(h)
+        await end(h)
+        assert h.state == "idle" and h.suppressed() == dismissed
+        await assert_stays_off(h)
+
+
+@ENDS
+async def test_a_new_activation_of_the_held_rule_is_dismissed_too(tmp_path, end):
+    async with SeamlessHarness(tmp_path, ALARM) as h:
+        await sensor(h)
+        await hold(h)
+        await sensor_again(h)
+        await end(h)
+        await assert_stays_off(h)
+
+
+@ENDS
+async def test_a_rule_that_matched_in_the_same_turn_is_dismissed_too(tmp_path, end):
+    async with SeamlessHarness(tmp_path, ALARM, plain("a", "camera")) as h:
+        await hold(h)
+        h.ha.set(NOISE, "on")  # not evaluated yet when the show is ended
+        await end(h)
+        assert h.suppressed() == {"alarm", "a"}
+        await assert_stays_off(h)
+
+
+async def test_stopping_a_held_play_now_brings_no_rule_up(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await h.play_now("sky")
+        await hold(h)
+        await h.stop()
+        assert h.suppressed() == {"a"}
+        await assert_stays_off(h)
+
+
+async def test_stopping_a_held_pop_up_brings_no_play_now_up(tmp_path):
+    async with SeamlessHarness(tmp_path, bell(show_for_s=600)) as h:
+        await h.play_now("sky")
+        await h.ring()
+        assert h.playing == ("bell", "sky")
+        await hold(h)
+        await h.stop()
+        await assert_stays_off(h)
+
+
+@ENDS
+async def test_after_that_play_now_works_and_rules_due_later_start_on_time(tmp_path, end):
+    later = rule("later", {"type": "schedule", "days": ["fri"], "start": "14:00", "end": "15:00"}, source_id="sky")
+    async with SeamlessHarness(tmp_path, plain("a", "camera"), later) as h:
+        await hold(h)
+        await end(h)
+        await h.play_now("sky", 5)
+        assert h.playing == ("manual", "sky")
+        await h.clock.advance(5 * 60)
+        assert h.state == "idle"
+        await h.clock.advance_to(at(FRI, 14))
+        assert h.playing == ("later", "sky")
+
+
 async def test_play_now_while_waiting_starts_at_once_in_a_new_session(tmp_path):
     async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
         await hold(h)

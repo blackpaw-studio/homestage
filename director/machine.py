@@ -231,6 +231,14 @@ class Suppress:
 
 
 @dataclass(frozen=True)
+class ClearScreen:
+    """Dismiss `desired`'s activation and every rule eligible now, whatever its mode: someone ended our show while
+    something else has the HomeView, so nothing of ours may come up over it. Rules that become due later play."""
+
+    desired: Desired
+
+
+@dataclass(frozen=True)
 class ClearManual:
     """End Play now (it is never suppressed)."""
 
@@ -245,8 +253,8 @@ class ReportError:
     message: str
 
 
-Action = Union[StartSession, StopSession, SwitchSource, HoldSource, ScheduleRetry, Suppress, ClearManual, SetSkip,
-               ReportError]
+Action = Union[StartSession, StopSession, SwitchSource, HoldSource, ScheduleRetry, Suppress, ClearScreen, ClearManual,
+               SetSkip, ReportError]
 
 
 @dataclass(frozen=True)
@@ -280,6 +288,12 @@ def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
     """Idle after dismissing `desired`; `taken_over` (a cast-over, receiver stop, busy start or HomeStage's own Stop) also
     dismisses the rest of a rotation."""
     return Idle(), (StopSession(), _dismissal(desired, taken_over))
+
+
+def _clear_screen(state: Waiting) -> Transition:
+    """Idle after someone ended the show while something else has the HomeView. A dismissal of the held show alone
+    would let the next rule in line, or the one that replaced it meanwhile, start over what is on screen."""
+    return Idle(), (StopSession(), ClearManual(), ClearScreen(state.desired))
 
 
 def _steady_reset(state: Starting | Playing | Retrying | Waiting, ctx: Context,
@@ -412,7 +426,7 @@ def _on_waiting(state: Waiting, event: Event, ctx: Context) -> Transition:
         case TakeScreen() | SessionEnded(reason=EndReason.RELEASED):
             return replace(state, released=True), (StopSession(),)
         case SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
-            return _dismiss(state.desired, taken_over=True)
+            return _clear_screen(state)
         case SessionEnded(reason=reason):
             return _retry_or_dismiss(state, ctx, reason)
         case SourceReady():
@@ -470,6 +484,8 @@ def transition(state: State, event: Event, ctx: Context) -> Transition:
             return Idle(), (StopSession(), SetSkip())
         case SkipToday():
             return Idle(), (SetSkip(),)
+        case Stop() if isinstance(state, Waiting):
+            return _clear_screen(state)
         case Stop() if isinstance(state, ACTIVE):
             return _dismiss(state.desired, taken_over=True)
     if isinstance(state, Held):

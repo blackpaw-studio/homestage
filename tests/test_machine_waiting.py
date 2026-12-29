@@ -10,6 +10,7 @@ from director.evaluator import MANUAL, Desired
 from director.machine import (
     STEADY_PLAY,
     ClearManual,
+    ClearScreen,
     Context,
     DesiredChanged,
     Idle,
@@ -27,7 +28,6 @@ from director.machine import (
     Starting,
     Stop,
     StopSession,
-    Suppress,
     Suspend,
     Suspended,
     SwitchSource,
@@ -128,20 +128,16 @@ def test_taking_the_screen_changes_nothing_unless_waiting(state):
 # ---- other ends --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("reason", [EndReason.RECEIVER_STOPPED, EndReason.TAKEN_OVER])
-def test_the_receiver_closing_while_waiting_dismisses_the_show(reason):
-    assert run(Waiting(D, 0), SessionEnded(reason)) == (Idle(), (StopSession(), Suppress(D)))
+@pytest.mark.parametrize("event", [Stop(), SessionEnded(EndReason.RECEIVER_STOPPED), SessionEnded(EndReason.TAKEN_OVER)])
+@pytest.mark.parametrize("held", [D, D_MANUAL])
+def test_someone_ending_the_show_while_waiting_dismisses_everything_that_could_come_up(event, held):
+    assert run(Waiting(held, 0), event) == (Idle(), (StopSession(), ClearManual(), ClearScreen(held)))
 
 
 @pytest.mark.parametrize("reason", [EndReason.STUCK_PAUSED, EndReason.CONNECTION_LOST, EndReason.ERROR])
 def test_a_failed_session_while_waiting_retries_with_the_usual_delay(reason):
     assert run(Waiting(D, 1), SessionEnded(reason)) == (
         Retrying(D, 2, NOW + timedelta(seconds=60)), (StopSession(), ScheduleRetry(60)))
-
-
-def test_stop_ends_the_session_and_dismisses_the_show():
-    assert run(Waiting(D, 0), Stop()) == (Idle(), (StopSession(), Suppress(D)))
-    assert run(Waiting(D_MANUAL, 0), Stop()) == (Idle(), (StopSession(), ClearManual()))
 
 
 def test_skip_today_and_the_setup_wizard_end_the_session():

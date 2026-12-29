@@ -41,6 +41,7 @@ from director.evaluator import (
     record_fire,
     rotation_suppressions,
     rule_outlook,
+    screen_suppressions,
     suppression_for,
 )
 from director.expiry import expiry_instant
@@ -601,6 +602,10 @@ class Runner:
                 _LOGGER.info("retrying in %.0f s", delay)
             case m.Suppress(desired=want, whole_rotation=whole):
                 self._suppress(want, now, whole)
+            case m.ClearScreen(desired=want):
+                now = self._clock.now()  # closing the session took a moment, and changes may still be queued
+                self._refresh(now)
+                self._add_suppressions(screen_suppressions(want, self._inputs(), now))
             case m.ClearManual():
                 self._manual = None
             case m.SetSkip():
@@ -615,7 +620,9 @@ class Runner:
         inputs = self._inputs()
         found = (rotation_suppressions(want, inputs, now) if whole_rotation
                  else (suppression_for(want, inputs, now),))
-        records = tuple(r for r in found if r is not None)
+        self._add_suppressions(tuple(r for r in found if r is not None))
+
+    def _add_suppressions(self, records: tuple[Suppression, ...]) -> None:
         for record in records:
             _LOGGER.info("suppressed rule %s until %s", record.rule_id, record.expires_at.isoformat())
         if records:

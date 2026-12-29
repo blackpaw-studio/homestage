@@ -50,7 +50,8 @@ apply. These quick retries count towards the number of retries.
 seconds, HomeStage waits: it checks every 5 seconds whether the HomeView is free, and the dashboard shows
 **Waiting**. Nothing else starts meanwhile. A rule that starts or ends, a pop-up and the next rotation slot
 are all decided when the HomeView is free again, normally within 12 seconds of the call ending, and that
-uses up no retries. Play now takes the screen without waiting, and Stop ends the show. HomeStage starts a new
+uses up no retries. Play now takes the screen without waiting. Stop, or ending the show on the HomeView,
+dismisses every rule that matches at that moment, so nothing comes up over the call. HomeStage starts a new
 session anyway, as for a dropped connection, if the HomeView answers nothing for 40 seconds or stays busy for
 three hours. It can't tell a call from a show you paused yourself, so a paused show plays again; use Stop to
 end it.
