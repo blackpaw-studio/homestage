@@ -178,9 +178,12 @@ class AppleTvLink:
 
         listener = _Listener()
         self._listener = listener  # pyatv keeps only a weak reference: without this nothing is ever reported
-        atv.listener = listener
-        atv.push_updater.listener = listener
-        atv.push_updater.start()
+        try:
+            atv.listener = listener
+            atv.push_updater.listener = listener
+            atv.push_updater.start()
+        except Exception as exc:  # noqa: BLE001 - it dropped while connecting: pyatv then blocks every call
+            self._lost(exc)
 
     def _lost(self, exc: BaseException | None) -> None:
         if self._closing or self._lost_reported or self._on_lost is None:
