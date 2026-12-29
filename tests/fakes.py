@@ -249,8 +249,9 @@ LETS_GO = ("loading",)
 
 
 def receiver_state_body(state: str) -> bytes:
-    """An event-channel request body reporting the player's state."""
-    data = plistlib.dumps({"type": "playbackState", "name": state}, fmt=plistlib.FMT_BINARY)
+    """An event-channel request body reporting the player's state, as a HomeView sends `loading` and `paused`: a type
+    and a name in that order, with no params and so no rate."""
+    data = plistlib.dumps({"type": "playbackState", "name": state}, fmt=plistlib.FMT_BINARY, sort_keys=False)
     return plistlib.dumps({"params": {"data": data}}, fmt=plistlib.FMT_BINARY)
 
 
