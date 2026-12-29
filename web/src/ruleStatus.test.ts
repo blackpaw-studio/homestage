@@ -24,6 +24,11 @@ describe('ruleStatusLine', () => {
     expect(line(SUN, { state: 'playing', current } as Partial<Status>)).toEqual({ text: 'Playing until 4:43 PM', tone: 'live' });
   });
 
+  it('waiting for the HomeView, whatever would end it', () => {
+    const current = { rule_id: 'golden-hour', until: '2026-12-05T21:43:00Z', until_kind: 'window' };
+    expect(line(SUN, { state: 'waiting', current } as Partial<Status>)).toEqual({ text: 'Waiting for the HomeView', tone: '' });
+  });
+
   it('waits for setup while no receiver is set up or the wizard has it', () => {
     expect(line(SUN, { state: 'unconfigured' })).toEqual({ text: 'Waiting for setup', tone: 'off' });
     expect(line(HA, { state: 'setup' })).toEqual({ text: 'Waiting for setup', tone: 'off' });

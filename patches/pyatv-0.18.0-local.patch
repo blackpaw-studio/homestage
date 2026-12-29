@@ -397,7 +397,7 @@
 -            body=plistlib.dumps(
 -                body, fmt=plistlib.FMT_BINARY  # pylint: disable=no-member
 -            ),
-+    async def _send_command(self, command: dict):
++    async def _send_command(self, command: dict, log_level: int = logging.WARNING):
 +        """POST one play-queue command on the URL control stream (local patch)."""
 +        from pyatv.support.rtsp import HTTP_PROTOCOL
 +
@@ -415,7 +415,7 @@
 +                command, fmt=plistlib.FMT_BINARY, sort_keys=False)}},
              allow_error=True,
          )
-+        _LOGGER.warning("command %s -> %s", command["type"], resp.code)
++        _LOGGER.log(log_level, "command %s -> %s", command["type"], resp.code)
 +        return resp
  
 -        # Various commands, most of which are probably not needed for pyatv. Doing them
@@ -425,8 +425,8 @@
 -        await self.rtsp.exchange(
 -            "PUT", uri="/setProperty?isInterestedInDateRange", body={"value": True}
 +    async def set_rate(self, rate: float) -> int:
-+        """Re-send setRate on the current play queue; returns the status code."""
-+        return (await self._send_command({"type": "setRate", "rate": rate})).code
++        """Re-send setRate on the current play queue; returns the status code. The caller logs it."""
++        return (await self._send_command({"type": "setRate", "rate": rate}, logging.DEBUG)).code
 +
 +    async def _register_media_remote(self, url: str, receiver_info: dict) -> None:
 +        """MediaRemote now-playing registration (AIRPLAY_MR_REGISTER, local patch)."""

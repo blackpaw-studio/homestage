@@ -1,5 +1,6 @@
-"""A session ended for a stuck pause, as the runner sees it: the same show in a new session,
-on the usual backoff, and nothing recorded as someone stopping it. Fake clock, no sleeps."""
+"""A session ended for a stuck pause (the receiver stopped answering), as the runner sees it: the same show in
+a new session, on the usual backoff, and nothing recorded as someone stopping it. A pause the receiver does
+answer is in test_runner_waiting. Fake clock, no sleeps."""
 
 from dataclasses import dataclass
 from datetime import timedelta
@@ -136,15 +137,16 @@ def pause(stream: FakeStream) -> None:
     stream.observer.on_now_playing("com.apple.TVAirPlay", "Paused")
 
 
-async def test_a_paused_session_is_replaced_by_a_new_one_for_the_same_show(tmp_path):
+async def test_a_paused_session_that_answers_nothing_is_replaced_by_a_new_one_for_the_same_show(tmp_path):
     real = RealSender.on(lambda: h.clock)
     h = Harness(tmp_path, sender=real.sender)
     async with h:
         await h.clock.advance_to(GOLDEN_START)
         pause(real.streams[0])
-        await h.clock.advance(40)
-        assert real.streams[0].rate_calls == [1.0] and real.streams[0].cancelled
-        assert h.state == "retrying"
+        await h.clock.advance(39)
+        assert h.state == "waiting" and not real.streams[0].cancelled
+        await h.clock.advance(1)
+        assert h.state == "retrying" and real.streams[0].cancelled
         await h.clock.advance(15)
         assert h.playing == ("golden-hour", "camera") and len(real.streams) == 2
         assert h.status()["last_show"]["reason"] == "stuck_paused"

@@ -6,6 +6,7 @@ import asyncio
 import heapq
 import itertools
 import os
+import plistlib
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -165,6 +166,7 @@ class FakeSession:
         self.ended: asyncio.Future = asyncio.get_running_loop().create_future()
         self.stops = 0
         self.cancel_on_stop = True
+        self._on_hold = lambda _held: None
 
     @property
     def open(self) -> bool:
@@ -172,6 +174,13 @@ class FakeSession:
 
     def end(self, reason) -> None:
         self.ended.set_result(reason)
+
+    def watch_hold(self, on_change) -> None:
+        self._on_hold = on_change
+
+    def hold(self, held: bool = True) -> None:
+        """Something else takes the HomeView (or, with False, gives it back and we play on)."""
+        self._on_hold(held)
 
     def report_source_failure(self, detail: str, terminal: bool = True) -> None:
         from director.end_reason import EndReason
@@ -233,6 +242,19 @@ class FakeRemuxer:
             self.failed.cancel()
 
 
+# How a HomeView takes a play sent to a paused session, as recorded during a real call: while something else
+# has the screen, and once it is free again.
+REFUSES = ("loading", "paused")
+LETS_GO = ("loading",)
+
+
+def receiver_state_body(state: str) -> bytes:
+    """An event-channel request body reporting the player's state, as a HomeView sends `loading` and `paused`: a type
+    and a name in that order, with no params and so no rate."""
+    data = plistlib.dumps({"type": "playbackState", "name": state}, fmt=plistlib.FMT_BINARY, sort_keys=False)
+    return plistlib.dumps({"params": {"data": data}}, fmt=plistlib.FMT_BINARY)
+
+
 class FakeStream:
     """Stands in for atv.stream.play_url running the patched player."""
 
@@ -244,6 +266,8 @@ class FakeStream:
         self.confirm = confirm  # receiver reports state=Playing right after setRate
         self.confirm_on_resend = confirm_on_resend  # ... or only after a re-sent setRate
         self.confirm_early = confirm_early  # ... or before on_playing (setRate response gap)
+        self.answers: tuple[str, ...] = ()  # the states the receiver reports after each re-sent setRate
+        self.rate_code = 200
         self.rate_calls: list[float] = []
         self.observer = None
         self.cancelled = False
@@ -254,9 +278,11 @@ class FakeStream:
 
     async def set_rate(self, rate: float) -> int:
         self.rate_calls.append(rate)
+        for state in self.answers:
+            self.observer.on_event_body(receiver_state_body(state))
         if self.confirm_on_resend:
             self.report_playing()
-        return 200
+        return self.rate_code
 
     async def play_url(self, url: str) -> None:
         self.observer = PLAYBACK_OBSERVER.get()

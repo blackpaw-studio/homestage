@@ -1,4 +1,5 @@
-"""A receiver that pauses mid-session: send play again once, then end the session. Fake clock."""
+"""A receiver that pauses mid-session: hold the session and keep asking for the screen, then end it with the
+reason it was held for. The hold's own rules are in test_pause_recovery. Fake clock."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import logging
 import pytest
 
 from director.end_reason import OUR_BUNDLE_ID, EndReason
-from tests.fakes import FakeAtv, FakeStream, settle
+from tests.fakes import LETS_GO, REFUSES, FakeAtv, FakeStream, settle
 from tests.test_sender import URL, GateSleep, connect_returning, sender, start_watched
 
 TV = "com.apple.TVAirPlay"
@@ -27,57 +28,62 @@ def report(stream: FakeStream, state: str | None, bundle: str | None = TV) -> No
     stream.observer.on_now_playing(bundle, state)
 
 
-async def test_a_pause_that_never_resumes_gets_one_resend_then_ends_the_session(caplog):
+def watched(session) -> list[bool]:
+    held: list[bool] = []
+    session.watch_hold(held.append)
+    return held
+
+
+async def test_a_refused_session_is_held_and_ends_as_released_once_the_receiver_lets_go(caplog):
     caplog.set_level(logging.INFO)
     session, stream, clock = await playing_session()
-    report(stream, None)  # the receiver sends one right after Playing
+    held = watched(session)
+    stream.answers = REFUSES
     report(stream, "Paused")
-    await clock.advance(29)
-    assert stream.rate_calls == []
-    await clock.advance(1)
-    assert stream.rate_calls == [1.0] and not session.ended.done()
-    await clock.advance(9)
+    report(stream, None)  # the receiver sends one right after
+    await clock.advance(14)
+    assert stream.rate_calls == [] and held == []
+    await clock.advance(60)
+    assert held == [True] and stream.rate_calls == [1.0] * 12 and not session.ended.done()
+    stream.answers = LETS_GO
+    await clock.advance(8)
+    assert session.ended.result() == EndReason.RELEASED and held == [True]
+    assert "session ended: released" in caplog.text
+    await session.stop()
+
+
+async def test_a_receiver_that_answers_nothing_ends_the_session_as_stuck_after_40_s():
+    session, stream, clock = await playing_session()
+    report(stream, "Paused")
+    await clock.advance(39)
     assert not session.ended.done()
     await clock.advance(1)
     assert session.ended.result() == EndReason.STUCK_PAUSED
-    assert "paused for 30 s" in caplog.text
-    assert "not Playing after 30 s; re-sent setRate -> 200" in caplog.text
-    assert "still not playing 40 s after the pause" in caplog.text
     await session.stop()
 
 
 async def test_playing_again_before_the_time_is_up_sends_nothing():
     session, stream, clock = await playing_session()
+    held = watched(session)
     report(stream, "Paused")
-    await clock.advance(29)
+    await clock.advance(14)
     report(stream, "Playing")
     await clock.advance(100)
-    assert stream.rate_calls == [] and not session.ended.done()
+    assert stream.rate_calls == [] and held == [] and not session.ended.done()
     await session.stop()
 
 
-async def test_playing_after_the_resend_keeps_the_session(caplog):
-    caplog.set_level(logging.INFO)
+async def test_playing_after_a_probe_keeps_the_session():
     session, stream, clock = await playing_session()
+    held = watched(session)
     stream.confirm_on_resend = True
     report(stream, "Paused")
     await clock.advance(100)
-    assert stream.rate_calls == [1.0] and not session.ended.done()
-    assert "playing again 30 s after the pause" in caplog.text
+    assert stream.rate_calls == [1.0] and held == [True, False] and not session.ended.done()
     await session.stop()
 
 
-async def test_playing_late_in_the_wait_after_the_resend_keeps_the_session():
-    session, stream, clock = await playing_session()
-    report(stream, "Paused")
-    await clock.advance(39)
-    report(stream, "Playing")
-    await clock.advance(100)
-    assert stream.rate_calls == [1.0] and not session.ended.done()
-    await session.stop()
-
-
-async def test_playing_while_the_resend_is_in_flight_keeps_the_session_and_the_request():
+async def test_playing_while_a_probe_is_in_flight_keeps_the_session_and_the_request():
     session, stream, clock = await playing_session()
     reply = asyncio.get_running_loop().create_future()
     answered = []
@@ -88,7 +94,7 @@ async def test_playing_while_the_resend_is_in_flight_keeps_the_session_and_the_r
 
     stream.observer.on_rate_control(slow_set_rate)
     report(stream, "Paused")
-    await clock.advance(30)
+    await clock.advance(15)
     report(stream, "Playing")
     await clock.advance(1)
     reply.set_result("ok")
@@ -97,12 +103,31 @@ async def test_playing_while_the_resend_is_in_flight_keeps_the_session_and_the_r
     await session.stop()
 
 
+async def test_stopping_while_a_probe_is_in_flight_leaves_the_request_to_finish():
+    """Teardown uses the same connection: a dropped request would leave its late reply to the next one."""
+    session, stream, clock = await playing_session()
+    reply = asyncio.get_running_loop().create_future()
+    answered = []
+
+    async def slow_set_rate(rate):
+        answered.append(await reply)
+        return 200
+
+    stream.observer.on_rate_control(slow_set_rate)
+    report(stream, "Paused")
+    await clock.advance(15)
+    await session.stop()
+    reply.set_result("ok")
+    await clock.advance(100)
+    assert answered == ["ok"] and session.ended.cancelled()
+
+
 async def test_a_repeated_pause_report_does_not_restart_the_wait():
     session, stream, clock = await playing_session()
     report(stream, "Paused")
-    await clock.advance(20)
-    report(stream, "Paused")
     await clock.advance(10)
+    report(stream, "Paused")
+    await clock.advance(5)
     assert stream.rate_calls == [1.0]
     await session.stop()
 
@@ -113,31 +138,32 @@ async def test_a_report_without_a_state_neither_starts_nor_resolves_nor_restarts
     await clock.advance(60)
     assert stream.rate_calls == []
     report(stream, "Paused")
-    await clock.advance(20)
-    report(stream, None)
     await clock.advance(10)
-    assert stream.rate_calls == [1.0]
+    report(stream, None)
     await clock.advance(5)
+    assert stream.rate_calls == [1.0]
+    await clock.advance(20)
     report(stream, None)
     await clock.advance(5)
     assert session.ended.result() == EndReason.STUCK_PAUSED
     await session.stop()
 
 
-async def test_a_new_pause_straight_after_playing_gets_the_full_wait():
+@pytest.mark.parametrize("code", [404, 500])
+async def test_a_refused_command_is_no_sign_of_release_and_its_code_is_logged(code, caplog):
+    caplog.set_level(logging.INFO)
     session, stream, clock = await playing_session()
+    stream.answers, stream.rate_code = LETS_GO, code
     report(stream, "Paused")
-    await clock.advance(20)
-    report(stream, "Playing")
-    report(stream, "Paused")
-    await clock.advance(29)
-    assert stream.rate_calls == []
+    await clock.advance(39)
+    assert not session.ended.done()
     await clock.advance(1)
-    assert stream.rate_calls == [1.0]
+    assert session.ended.result() == EndReason.STUCK_PAUSED
+    assert f"probe inconclusive (reply {code}), 0 s into the hold" in caplog.text
     await session.stop()
 
 
-async def test_a_resend_that_fails_still_ends_the_session():
+async def test_a_command_that_fails_still_ends_the_session():
     session, stream, clock = await playing_session()
 
     async def failing_set_rate(rate):
@@ -206,9 +232,9 @@ def stream_reporting(*reports: tuple[str | None, str | None]) -> FakeStream:
 
 async def test_a_pause_that_lands_before_start_returns_is_still_recovered():
     session, stream, clock = await playing_session(stream_reporting((TV, "Playing"), (TV, "Paused"), (TV, None)))
-    await clock.advance(30)
+    await clock.advance(15)
     assert stream.rate_calls == [1.0]
-    await clock.advance(10)
+    await clock.advance(25)
     assert session.ended.result() == EndReason.STUCK_PAUSED
     await session.stop()
 
@@ -223,15 +249,17 @@ async def test_a_pause_already_over_when_start_returns_starts_nothing():
 # ---- a session that ends or stops is never sent play --------------------------
 
 
-@pytest.mark.parametrize("after", [10, 35])
+@pytest.mark.parametrize("after", [10, 36, 38])
 async def test_stop_during_recovery_sends_nothing_more(after):
     session, stream, clock = await playing_session()
+    held = watched(session)
+    stream.answers = REFUSES
     report(stream, "Paused")
     await clock.advance(after)
     sent = list(stream.rate_calls)
     await session.stop()
     await clock.advance(100)
-    assert stream.rate_calls == sent and session.ended.cancelled()
+    assert stream.rate_calls == sent and session.ended.cancelled() and False not in held
 
 
 async def test_stop_as_the_wait_expires_sends_nothing():
@@ -263,24 +291,39 @@ async def test_an_end_during_the_wait_keeps_its_reason_and_sends_nothing(end, re
     await session.stop()
 
 
-async def test_a_receiver_close_just_before_the_resend_is_due_sends_nothing():
+async def test_a_receiver_close_just_before_the_first_probe_is_due_sends_nothing():
     session, stream, clock = await playing_session()
     report(stream, "Paused")
-    await clock.advance(29)
-    stream.observer.on_channel_lost("control", None)  # its 3 s grace crosses the 30 s mark
+    await clock.advance(14)
+    stream.observer.on_channel_lost("control", None)  # its 3 s grace crosses the 15 s mark
     report(stream, "Paused")
     await clock.advance(100)
     assert stream.rate_calls == [] and session.ended.result() == EndReason.RECEIVER_STOPPED
     await session.stop()
 
 
-async def test_a_receiver_close_during_the_wait_after_the_resend_keeps_its_reason():
+@pytest.mark.parametrize("answers", [REFUSES, LETS_GO, ()])
+async def test_a_receiver_close_while_held_keeps_its_reason_and_ends_the_probes(answers):
     session, stream, clock = await playing_session()
+    held = watched(session)
+    stream.answers = answers
     report(stream, "Paused")
-    await clock.advance(39)
-    stream.observer.on_channel_lost("event", None)  # its grace outlasts the 40 s give-up
+    await clock.advance(21)  # inside the second probe's window, which would end a released hold
+    stream.observer.on_channel_lost("event", None)
     await clock.advance(100)
-    assert stream.rate_calls == [1.0] and session.ended.result() == EndReason.RECEIVER_STOPPED
+    assert len(stream.rate_calls) == 2 and session.ended.result() == EndReason.RECEIVER_STOPPED
+    assert held == [True]
+    await session.stop()
+
+
+async def test_a_take_over_while_held_keeps_its_reason():
+    session, stream, clock = await playing_session()
+    stream.answers = REFUSES
+    report(stream, "Paused")
+    await clock.advance(21)
+    report(stream, "Playing", "com.google.ios.youtube")
+    await clock.advance(100)
+    assert len(stream.rate_calls) == 2 and session.ended.result() == EndReason.TAKEN_OVER
     await session.stop()
 
 
@@ -320,7 +363,7 @@ async def test_the_client_that_reported_playing_last_is_the_one_that_can_pause()
     await clock.advance(100)
     assert stream.rate_calls == []
     report(stream, "Paused", OUR_BUNDLE_ID)
-    await clock.advance(30)
+    await clock.advance(15)
     assert stream.rate_calls == [1.0]
     await session.stop()
 
@@ -329,7 +372,7 @@ async def test_after_an_unnamed_playing_the_airplay_clients_pause_is_ours():
     stream = stream_reporting((None, "Playing"))
     session, stream, clock = await playing_session(stream)
     report(stream, "Paused")
-    await clock.advance(30)
+    await clock.advance(15)
     assert stream.rate_calls == [1.0]
     await session.stop()
 

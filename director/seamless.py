@@ -6,8 +6,8 @@ a new pipeline in its own dir while the live one keeps feeding, then cut the spl
 the old one; `StopSession` closes everything.
 
 Two generations keep late events out. The session generation bumps only when the session opens
-or closes: receiver events (SessionStarted, SessionEnded, StartFailed) carry only it, so a
-cast-over during a switch still counts. The source generation bumps on every switch, hold and
+or closes: receiver events (SessionStarted, SessionHeld, SessionEnded, StartFailed) carry only it, so
+a cast-over during a switch still counts. The source generation bumps on every switch, hold and
 close: source events (SourceReady, SourceFailed) carry both, so a superseded switch or a retired
 pipeline can never move the machine.
 """
@@ -24,8 +24,10 @@ from typing import TYPE_CHECKING, Any
 
 from director import machine as m
 from director.end_reason import EndReason
+from director.pause_recovery import PAUSE_HOLD_S
 from director.redact import redact_urls
 from director.clock import Clock
+from director.release_limit import Releases
 from director.remuxer import HoldParams, RemuxParams, describe_params
 from director.rules import Source
 from director.settings import EffectiveSettings
@@ -74,6 +76,8 @@ class SeamlessDriver:
         # The live pipeline failed and nothing has been cut in since: the receiver may starve, and
         # its close then is ours, not a dismissal (see _on_ended).
         self._live_failed = False
+        self._session_held = False  # something else, such as a call, has the HomeView
+        self._releases = Releases()  # outlives sessions and shows: it is about the receiver
 
     def is_current(self, generation: int | None, source_generation: int | None) -> bool:
         return ((generation is None or generation == self._session_gen)
@@ -91,11 +95,17 @@ class SeamlessDriver:
             case m.HoldSource(desired=want):
                 await self._switch(want, hold=True)
 
+    def forget_releases(self) -> None:
+        """A person asked for the screen (Play now or Resume): restarts after a release are free again."""
+        self._releases = self._releases.forgotten()
+
     async def close(self) -> None:
         """Close the session: afterwards no AirPlay session, no pipeline and an empty playlist dir."""
         self._session_gen += 1
         self._source_gen += 1
         self._live_failed = False
+        self._session_held = False
+        self._releases = self._releases.stopped_playing(self._clock.monotonic())
         start_task, self._start_task = self._start_task, None
         if start_task is not None or self._session is not None:
             self._closed_at = self._clock.monotonic()
@@ -151,7 +161,9 @@ class SeamlessDriver:
             self._enqueue(self._start_failure_event(exc), gen, None)
             return
         self._session = session
+        self._releases = self._releases.opened(self._clock.monotonic())
         session.ended.add_done_callback(lambda fut: self._on_ended(fut, gen))
+        session.watch_hold(lambda held: self._on_hold(held, gen))
         self._watch(pipe, gen, src_gen)
         _LOGGER.info("session started")
         self._enqueue(m.SessionStarted(), gen, None)
@@ -161,22 +173,37 @@ class SeamlessDriver:
             return "none"
         return f"{round(self._clock.monotonic() - self._closed_at)}s"
 
+    def _on_hold(self, held: bool, gen: int) -> None:
+        if gen != self._session_gen:
+            return
+        self._session_held = held
+        now = self._clock.monotonic()
+        self._releases = (self._releases.stopped_playing(now - PAUSE_HOLD_S) if held  # that long into the pause
+                          else self._releases.resumed(now))
+        self._enqueue(m.SessionHeld() if held else m.SessionResumed(), gen, None)
+
     def _on_ended(self, fut: asyncio.Future, gen: int) -> None:
         """A receiver-side end. While our live source is dead the receiver starves and closes on its
         own, possibly long after the sender's grace: that is our failure (connection_lost, retry),
-        never a receiver_stopped dismissal. A cast-over (taken_over) is a positive signal and stands."""
+        never a receiver_stopped dismissal. A cast-over (taken_over) is a positive signal and stands.
+        A release too many in a row is no call: a stuck pause, which spends a retry."""
         if fut.cancelled():
             return
         reason = fut.result()
         if reason is EndReason.RECEIVER_STOPPED and self._live_failed and gen == self._session_gen:
             _LOGGER.info("receiver closed while our source was down: connection_lost, not receiver_stopped")
             reason = EndReason.CONNECTION_LOST
+        if reason is EndReason.RELEASED and gen == self._session_gen:
+            self._releases = self._releases.released()
+            if self._releases.exceeded:
+                _LOGGER.warning("released %d times in a row without steady play: stuck_paused, not released",
+                                self._releases.short)
+                reason = EndReason.STUCK_PAUSED
         self._enqueue(m.SessionEnded(reason), gen, None)
 
     def _watch(self, pipe: _Pipe, gen: int, src_gen: int) -> None:
         """A live pipeline's failure: reported to the session as non-terminal (so a receiver close
-        just after it still counts as ours), then a SourceFailed. A dead hold card has nothing to
-        fall back to, so it ends the session as connection_lost (a fresh session retry)."""
+        just after it still counts as ours), then a source failure (see _source_failure)."""
         session = self._session
 
         def on_failed(fut: asyncio.Future) -> None:
@@ -187,10 +214,16 @@ class SeamlessDriver:
                 self._live_failed = True  # kept even when a pending switch makes the event below stale
             if session is not None:
                 session.report_source_failure(detail, terminal=False)
-            event = m.SessionEnded(EndReason.CONNECTION_LOST) if pipe.hold else m.SourceFailed(detail)
-            self._enqueue(event, gen, src_gen)
+            self._enqueue(self._source_failure(pipe, detail), gen, src_gen)
 
         pipe.remuxer.failed.add_done_callback(on_failed)
+
+    def _source_failure(self, pipe: _Pipe, detail: str) -> Any:
+        """A dead hold card has nothing to fall back to, so it ends the session as connection_lost (a fresh
+        session retry), unless the session is held: a fresh one would take the screen from what is using it."""
+        if pipe.hold and not self._session_held:
+            return m.SessionEnded(EndReason.CONNECTION_LOST)
+        return m.SourceFailed(detail)
 
     # ---- switching -------------------------------------------------------------------------
 
@@ -218,8 +251,7 @@ class SeamlessDriver:
             _LOGGER.warning("%s start failed: %s", "hold card" if pipe.hold else "source", redact_urls(str(exc)))
             self._clear_pending(pipe)
             await _stop(pipe)
-            event = m.SessionEnded(EndReason.CONNECTION_LOST) if pipe.hold else m.SourceFailed(str(exc))
-            self._enqueue(event, gen, src_gen)
+            self._enqueue(self._source_failure(pipe, str(exc)), gen, src_gen)
             return
         # Cut over: from here nothing may cancel this task, and the new pipe is live.
         self._clear_pending(pipe)

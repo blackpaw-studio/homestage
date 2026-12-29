@@ -23,6 +23,7 @@ function weatherWaiting(trigger: WeatherTrigger, weather: WeatherStatus): Status
 
 export function ruleStatusLine(rule: Rule, s: Status, now: Date, tz: string): StatusLine {
   const cur = s.current;
+  if (cur && cur.rule_id === rule.id && s.state === 'waiting') return { text: 'Waiting for the HomeView', tone: '' };
   if (cur && cur.rule_id === rule.id && s.state !== 'idle') {
     if (cur.until_kind === 'rotation' && cur.rotation) {
       return { text: `Rotating · ${cur.rotation.index} of ${cur.rotation.count}`, tone: 'live' };

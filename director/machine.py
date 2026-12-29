@@ -52,6 +52,18 @@ class Retrying:
 
 
 @dataclass(frozen=True)
+class Waiting:
+    """The session is paused because something else, such as a call, has the HomeView. Nothing new starts until
+    it is released. Unlike Held, which is about our hold card, this is about the screen."""
+
+    desired: Desired
+    attempt: int
+    quick: int = 0
+    source_ready: bool = True  # False: the session has no live source to carry on with
+    released: bool = False  # Transient: the session is over, and the runner always follows with DesiredChanged
+
+
+@dataclass(frozen=True)
 class Held:
     """Transient: the session is up showing the hold card, and the source that
     failed was dismissed. The runner always follows with DesiredChanged, which switches to what is
@@ -75,8 +87,8 @@ class Suspended:
     back: Union[Idle, Halted, Unconfigured]
 
 
-State = Union[Idle, Starting, Playing, Retrying, Held, Halted, Unconfigured, Suspended]
-ACTIVE = (Starting, Playing, Retrying)
+State = Union[Idle, Starting, Playing, Retrying, Waiting, Held, Halted, Unconfigured, Suspended]
+ACTIVE = (Starting, Playing, Retrying, Waiting)
 
 # ---- events -----------------------------------------------------------------
 
@@ -109,6 +121,21 @@ class StartFailed:
 @dataclass(frozen=True)
 class SessionEnded:
     reason: EndReason
+
+
+@dataclass(frozen=True)
+class SessionHeld:
+    """The receiver keeps the session paused: something else has the screen."""
+
+
+@dataclass(frozen=True)
+class SessionResumed:
+    """A held session plays again."""
+
+
+@dataclass(frozen=True)
+class TakeScreen:
+    """A person asked for a show (Play now): stop waiting for the screen."""
 
 
 @dataclass(frozen=True)
@@ -159,8 +186,8 @@ class SourceFailed:
     detail: str
 
 
-Event = Union[DesiredChanged, SessionStarted, StartFailed, SessionEnded, RetryDue, Stop, SkipToday,
-              CredentialsRejected, Suspend, ResumeReceiver, SourceReady, SourceFailed]
+Event = Union[DesiredChanged, SessionStarted, StartFailed, SessionEnded, SessionHeld, SessionResumed, TakeScreen,
+              RetryDue, Stop, SkipToday, CredentialsRejected, Suspend, ResumeReceiver, SourceReady, SourceFailed]
 
 # ---- actions ----------------------------------------------------------------
 
@@ -204,6 +231,14 @@ class Suppress:
 
 
 @dataclass(frozen=True)
+class ClearScreen:
+    """Dismiss `desired`'s activation and every rule eligible now, whatever its mode: someone ended our show while
+    something else has the HomeView, so nothing of ours may come up over it. Rules that become due later play."""
+
+    desired: Desired
+
+
+@dataclass(frozen=True)
 class ClearManual:
     """End Play now (it is never suppressed)."""
 
@@ -218,8 +253,8 @@ class ReportError:
     message: str
 
 
-Action = Union[StartSession, StopSession, SwitchSource, HoldSource, ScheduleRetry, Suppress, ClearManual, SetSkip,
-               ReportError]
+Action = Union[StartSession, StopSession, SwitchSource, HoldSource, ScheduleRetry, Suppress, ClearScreen, ClearManual,
+               SetSkip, ReportError]
 
 
 @dataclass(frozen=True)
@@ -255,13 +290,20 @@ def _dismiss(desired: Desired, taken_over: bool = False) -> Transition:
     return Idle(), (StopSession(), _dismissal(desired, taken_over))
 
 
-def _steady_reset(state: Starting | Playing, ctx: Context) -> Starting | Playing:
+def _clear_screen(state: Waiting) -> Transition:
+    """Idle after someone ended the show while something else has the HomeView. A dismissal of the held show alone
+    would let the next rule in line, or the one that replaced it meanwhile, start over what is on screen."""
+    return Idle(), (StopSession(), ClearManual(), ClearScreen(state.desired))
+
+
+def _steady_reset(state: Starting | Playing | Retrying | Waiting, ctx: Context,
+                  ) -> Starting | Playing | Retrying | Waiting:
     if isinstance(state, Playing) and state.since is not None and ctx.now - state.since >= STEADY_PLAY:
         return replace(state, attempt=0, quick=0)
     return state
 
 
-def _retry(state: Starting | Playing, ctx: Context, quickly: bool = False, session_open: bool = False,
+def _retry(state: Starting | Playing | Waiting, ctx: Context, quickly: bool = False, session_open: bool = False,
            ) -> tuple[Retrying, ScheduleRetry]:
     """The next retry: a quick one if asked for and any are left, else the next of retry.delays_s."""
     quickly = quickly and state.quick < len(QUICK_RETRY_DELAYS_S)
@@ -270,7 +312,7 @@ def _retry(state: Starting | Playing, ctx: Context, quickly: bool = False, sessi
     return Retrying(state.desired, state.attempt + 1, due, session_open, state.quick + quickly), ScheduleRetry(delay)
 
 
-def _retry_or_dismiss(state: Starting | Playing, ctx: Context, reason: EndReason | None = None,
+def _retry_or_dismiss(state: Starting | Playing | Waiting, ctx: Context, reason: EndReason | None = None,
                       quickly: bool = False) -> Transition:
     state = _steady_reset(state, ctx)
     # A stuck pause is our session's failure to resume, so it gets one new session even with no retries.
@@ -310,7 +352,19 @@ def _reconcile_open(state: State, desired: Desired | None) -> Transition:
     return Starting(desired, 0, True), (SwitchSource(desired),)
 
 
+def _reconcile_waiting(state: Waiting, desired: Desired | None) -> Transition:
+    if not state.released:
+        return state, ()  # whatever changed is decided at the release
+    if desired is None:
+        return Idle(), ()
+    same = desired.key == state.desired.key or continues(state.desired, desired)
+    attempt, quick = (state.attempt, state.quick) if same else (0, 0)
+    return Starting(desired, attempt, quick=quick), (StartSession(desired),)
+
+
 def _reconcile(state: State, desired: Desired | None, ctx: Context) -> Transition:
+    if isinstance(state, Waiting):
+        return _reconcile_waiting(state, desired)
     if session_open(state):
         return _reconcile_open(state, desired)
     if not isinstance(state, ACTIVE):
@@ -342,6 +396,9 @@ def _on_active(state: Starting | Playing | Retrying, event: Event, ctx: Context)
 def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -> Transition | None:
     """Transitions of an open session; None falls through to the shared ones."""
     match state, event:
+        case _, SessionHeld():
+            rested = _steady_reset(state, ctx)
+            return Waiting(state.desired, rested.attempt, rested.quick, isinstance(state, Playing)), ()
         case Starting(), SourceReady():
             return Playing(state.desired, state.attempt, ctx.now, state.quick), ()
         case (Starting() | Playing()), SourceFailed():
@@ -356,6 +413,27 @@ def _on_open(state: Starting | Playing | Retrying, event: Event, ctx: Context) -
         case Retrying(), SessionEnded():
             return replace(state, session_open=False), (StopSession(),)
     return None
+
+
+def _on_waiting(state: Waiting, event: Event, ctx: Context) -> Transition:
+    """A source that fails while waiting is not retried or covered by the hold card: nobody sees the session,
+    and running out of retries would end it and start another over whatever has the screen."""
+    match event:
+        case SessionResumed() if state.source_ready:
+            return Playing(state.desired, state.attempt, ctx.now, state.quick), ()
+        case SessionResumed():
+            return Starting(state.desired, state.attempt, True, state.quick), (SwitchSource(state.desired),)
+        case TakeScreen() | SessionEnded(reason=EndReason.RELEASED):
+            return replace(state, released=True), (StopSession(),)
+        case SessionEnded(reason=reason) if reason in _DISMISS_REASONS:
+            return _clear_screen(state)
+        case SessionEnded(reason=reason):
+            return _retry_or_dismiss(state, ctx, reason)
+        case SourceReady():
+            return replace(state, source_ready=True), ()
+        case SourceFailed():
+            return replace(state, source_ready=False), ()
+    return state, ()
 
 
 def _on_held(event: Event) -> Transition:
@@ -406,10 +484,14 @@ def transition(state: State, event: Event, ctx: Context) -> Transition:
             return Idle(), (StopSession(), SetSkip())
         case SkipToday():
             return Idle(), (SetSkip(),)
+        case Stop() if isinstance(state, Waiting):
+            return _clear_screen(state)
         case Stop() if isinstance(state, ACTIVE):
             return _dismiss(state.desired, taken_over=True)
     if isinstance(state, Held):
         return _on_held(event)
+    if isinstance(state, Waiting):
+        return _on_waiting(state, event, ctx)
     if isinstance(state, ACTIVE):
         if session_open(state):
             opened = _on_open(state, event, ctx)
@@ -447,6 +529,8 @@ def show_end_reason(state: State, event: Event) -> EndReason | None:
         case DesiredChanged(desired=desired) if isinstance(state, (Starting, Playing)):
             if desired is None or not (desired.key == state.desired.key or continues(state.desired, desired)):
                 return EndReason.WINDOW_CLOSED
+        case TakeScreen() if isinstance(state, Waiting):
+            return EndReason.WINDOW_CLOSED
         case Stop() if isinstance(state, ACTIVE):
             return EndReason.STOPPED
     return None

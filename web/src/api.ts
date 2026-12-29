@@ -5,8 +5,9 @@ export interface CropSquare { readonly x: number; readonly y: number; readonly s
 
 export interface WindowSpan { start: string; end: string }
 
+/** waiting: something else, such as a call, is using the HomeView; the show comes back when it's free. */
 export type DirectorState =
-  | 'idle' | 'starting' | 'playing' | 'retrying' | 'backoff_today' | 'halted' | 'unconfigured' | 'setup';
+  | 'idle' | 'starting' | 'playing' | 'retrying' | 'waiting' | 'backoff_today' | 'halted' | 'unconfigured' | 'setup';
 
 /** unconfigured: no receiver yet; setup: the wizard has it; halted: it rejected the pairing. */
 export type ReceiverStatus = 'unconfigured' | 'setup' | 'ready' | 'halted';

@@ -496,6 +496,22 @@ async def test_observer_gets_rate_control_after_play_queue_and_it_resends_set_ra
     assert rtsp.sent.count("setRate") == 2
 
 
+async def test_a_re_sent_set_rate_is_not_logged_as_a_warning(monkeypatch, caplog):
+    """A held session sends one every 5 s, for hours; the sender logs what matters."""
+    monkeypatch.delenv("AIRPLAY_MR_REGISTER", raising=False)
+    monkeypatch.delenv("AIRPLAY_DRY_RUN", raising=False)
+    observer = RecordingObserver()
+    controls = []
+    observer.on_rate_control = controls.append
+    ctx = contextvars.copy_context()
+    ctx.run(PLAYBACK_OBSERVER.set, observer)
+    await asyncio.create_task(_airplayv2(FakeRtsp()).play_url(0, URL), context=ctx)
+    assert "command setRate -> 200" in caplog.text  # the start's own commands still are
+    caplog.clear()
+    await controls[0](1.0)
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+
+
 async def test_no_rate_control_when_play_queue_is_refused(monkeypatch):
     monkeypatch.delenv("AIRPLAY_MR_REGISTER", raising=False)
     monkeypatch.delenv("AIRPLAY_DRY_RUN", raising=False)

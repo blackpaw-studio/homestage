@@ -41,6 +41,7 @@ from director.evaluator import (
     record_fire,
     rotation_suppressions,
     rule_outlook,
+    screen_suppressions,
     suppression_for,
 )
 from director.expiry import expiry_instant
@@ -75,7 +76,7 @@ __all__ = ["NoSource", "Runner", "UnknownSource"]
 
 _STATE_NAMES = {
     m.Idle: "idle", m.Starting: "starting", m.Playing: "playing", m.Retrying: "retrying", m.Halted: "halted",
-    m.Unconfigured: "unconfigured", m.Suspended: "setup", m.Held: "starting",
+    m.Unconfigured: "unconfigured", m.Suspended: "setup", m.Held: "starting", m.Waiting: "waiting",
 }
 # Commands that need a receiver; while none is set up (or the wizard has it) they raise ReceiverNotReady.
 _NOT_READY = (m.Unconfigured, m.Suspended)
@@ -85,6 +86,8 @@ class SessionLike(Protocol):
     ended: asyncio.Future
 
     def report_source_failure(self, detail: str, terminal: bool = True) -> None: ...
+
+    def watch_hold(self, on_change: Callable[[bool], None]) -> None: ...
 
     async def stop(self) -> None: ...
 
@@ -471,8 +474,10 @@ class Runner:
         state = self._state
         if isinstance(state, (m.Halted, *_NOT_READY)):
             return None
+        if isinstance(state, m.Waiting) and not state.released:
+            return None  # something else has the screen: what to show is decided when it lets go
         want = desired(now, self._inputs())
-        if want != self._playing() or isinstance(state, m.Held):  # Held is always left at once
+        if want != self._playing() or isinstance(state, (m.Held, m.Waiting)):  # these are always left at once
             return m.DesiredChanged(want)
         if isinstance(state, m.Retrying) and now >= state.due:
             return m.RetryDue()
@@ -514,8 +519,11 @@ class Runner:
                 return
             if isinstance(item.event, m.ResumeReceiver) and item.event.reconfigured:
                 self._error = self._error_at = None
+            if isinstance(item.event, (_PlayNow, _Resume)):
+                self._driver.forget_releases()
             if isinstance(item.event, _PlayNow):
                 self._set_manual(item.event.source_id, item.event.duration)
+                await self._apply(m.TakeScreen())
             elif isinstance(item.event, _Resume):
                 self._clear_pauses()
             else:
@@ -596,6 +604,10 @@ class Runner:
                 _LOGGER.info("retrying in %.0f s", delay)
             case m.Suppress(desired=want, whole_rotation=whole):
                 self._suppress(want, now, whole)
+            case m.ClearScreen(desired=want):
+                now = self._clock.now()  # closing the session took a moment, and changes may still be queued
+                self._refresh(now)
+                self._add_suppressions(screen_suppressions(want, self._inputs(), now))
             case m.ClearManual():
                 self._manual = None
             case m.SetSkip():
@@ -610,7 +622,9 @@ class Runner:
         inputs = self._inputs()
         found = (rotation_suppressions(want, inputs, now) if whole_rotation
                  else (suppression_for(want, inputs, now),))
-        records = tuple(r for r in found if r is not None)
+        self._add_suppressions(tuple(r for r in found if r is not None))
+
+    def _add_suppressions(self, records: tuple[Suppression, ...]) -> None:
         for record in records:
             _LOGGER.info("suppressed rule %s until %s", record.rule_id, record.expires_at.isoformat())
         if records:
