@@ -277,6 +277,23 @@ describe('other states', () => {
     expect(v.details.last).toMatchObject({ what: 'Source stream dropped', code: 'connection_lost' });
   });
 
+  it('waiting: says something else is using the HomeView, with Stop and Play now', () => {
+    const v = derive({ state: 'waiting', current: GOLDEN_NOW }, at('20:50'));
+    expect(v.pill).toEqual({ text: 'Waiting', tone: 'busy' });
+    expect(v.headline.kind === 'route' && routeText(v.headline.route)).toBe('Golden hour → Camera');
+    expect(v.until?.text).toBe('Something else is using the HomeView');
+    expect(v.meta).toBe('HomeStage is waiting for it to finish, such as a call, then shows whatever is due. Play now takes the screen right away.');
+    expect(v.hero).toMatchObject({ live: false, sub: 'Something else is using the HomeView' });
+    expect(v.controls).toEqual({ play: true, playBlockedReason: null, playPrimary: false, stop: true, stopPrimary: false, skip: false });
+    expect(v.notice).toBeNull();
+    expect(v.upNext[0]).toMatchObject({ when: 'Waiting', whenSub: 'HomeView in use', tone: 'wait' });
+  });
+
+  it('a show that made way for something else ended without an error code', () => {
+    const v = derive({ last_show: { ended_at: at('20:47'), reason: 'released', rule_id: 'golden-hour', source_id: 'camera' } }, at('20:50'));
+    expect(v.details.last).toMatchObject({ what: 'Waited while something else used the HomeView', code: null });
+  });
+
   it('skipped: rows dim, no Skip', () => {
     const v = derive({ state: 'backoff_today', backoff_cause: 'skipped', skip_until: at('05:00', '06') });
     expect(v.pill).toEqual({ text: 'Off for today', tone: 'neutral' });

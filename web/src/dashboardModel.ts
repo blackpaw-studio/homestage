@@ -51,9 +51,11 @@ const LAST_SHOW_TEXT: Readonly<Record<string, string>> = {
   taken_over: 'Another device took over',
   connection_lost: 'Source stream dropped',
   stuck_paused: 'Stayed paused',
+  released: 'Waited while something else used the HomeView',
   error: 'Something went wrong',
 };
-const QUIET_CODES = new Set(['window_closed', 'stopped']);
+const QUIET_CODES = new Set(['window_closed', 'stopped', 'released']);
+const HOMEVIEW_IN_USE = 'Something else is using the HomeView';
 
 const PILL = {
   idle: { text: 'Idle', tone: 'neutral' },
@@ -281,6 +283,11 @@ function activeBody(s: Status, cur: CurrentShow, c: DashContext): Body {
     return { ...base, pill: { text: 'Starting', tone: 'busy' }, until: { text: `Connecting to ${c.deviceName}…`, small: null },
       meta: 'Warming up the stream; this usually takes 10–20 seconds.', heroSub: `Connecting to ${c.deviceName}…` };
   }
+  if (s.state === 'waiting') {
+    return { ...base, pill: { text: 'Waiting', tone: 'busy' }, until: { text: HOMEVIEW_IN_USE, small: null },
+      meta: 'HomeStage is waiting for it to finish, such as a call, then shows whatever is due. Play now takes the screen right away.',
+      heroSub: HOMEVIEW_IN_USE };
+  }
   if (s.state === 'retrying') {
     const at = s.retry_at ? fmtTime(s.retry_at, c.tz) : null;
     const drop = s.last_show?.reason === 'connection_lost' ? ` dropped at ${fmtTime(s.last_show.ended_at, c.tz)}` : ' dropped';
@@ -388,7 +395,7 @@ function body(s: Status, c: DashContext): Body {
       heroSub: 'Setting up the HomeView', heroSource: null };
   }
   const cur = s.current;
-  if (cur && (s.state === 'starting' || s.state === 'playing' || s.state === 'retrying')) return activeBody(s, cur, c);
+  if (cur && ACTIVE.has(s.state)) return activeBody(s, cur, c);
   if (!s.enabled) {
     return { pill: { text: 'Rules off', tone: 'neutral' }, headline: text('No rules running'), until: null, line: null,
       meta: 'Rules won’t start until they’re back on in Settings. Play now still works.', metaLinksToSettings: true,
@@ -407,6 +414,9 @@ const untilText = (iso: string, c: DashContext): string =>
 
 /** The halt reason when setup ended and the old receiver couldn't be put back (receiver_setup.py). */
 export const RESTORE_FAILED = 'receiver_restore_failed';
+
+/** States with a show on, on its way or coming back. */
+const ACTIVE: ReadonlySet<Status['state']> = new Set(['starting', 'playing', 'retrying', 'waiting']);
 
 /** States where nothing can play: the receiver is missing, being set up, or refused us. */
 const WAITING: ReadonlySet<Status['state']> = new Set(['halted', 'unconfigured', 'setup']);
@@ -427,7 +437,7 @@ export function deriveDashboard(s: Status, c: DashContext): DashboardView {
   const b = body(s, c);
   const live = s.state === 'playing';
   const manual = s.current?.rule_id === MANUAL;
-  const active = s.state === 'starting' || s.state === 'playing' || s.state === 'retrying';
+  const active = ACTIVE.has(s.state);
   const busyPlaying = s.state === 'starting' || (s.state === 'playing' && !manual);
   const waiting = WAITING.has(s.state);
   const idle = !active && !waiting;
@@ -450,7 +460,7 @@ export function deriveDashboard(s: Status, c: DashContext): DashboardView {
     controls: {
       play: !waiting && !busyPlaying,
       playBlockedReason: s.state === 'unconfigured' || s.state === 'setup' ? PLAY_NEEDS_SETUP : null,
-      playPrimary: !(s.state === 'starting' || s.state === 'playing'),
+      playPrimary: !(s.state === 'starting' || s.state === 'playing' || s.state === 'waiting'),
       stop: active,
       stopPrimary: s.state === 'starting' || s.state === 'playing',
       skip: idle && s.enabled && !s.skip_until && s.state !== 'backoff_today' && startsToday && !dismissedToday(s, c),
