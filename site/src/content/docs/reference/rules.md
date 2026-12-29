@@ -52,8 +52,8 @@ seconds, HomeStage waits: it checks every 5 seconds whether the HomeView is free
 are all decided when the HomeView is free again, normally within 12 seconds of the call ending, and that
 uses up no retries. Play now takes the screen without waiting. Stop, or ending the show on the HomeView,
 dismisses every rule that matches at that moment, so nothing comes up over the call. HomeStage starts a new
-session anyway, as for a dropped connection, if the HomeView answers nothing for 40 seconds or stays busy for
-three hours. It can't tell a call from a show you paused yourself, so a paused show plays again; use Stop to
+session anyway, as for a dropped connection, if the HomeView answers nothing for 40 seconds, stays busy for
+three hours, or keeps pausing shows within their first minute (after three in a row). It can't tell a call from a show you paused yourself, so a paused show plays again; use Stop to
 end it.
 
 **Take over or rotate.** A rule's mode decides what happens when several rules match at once.

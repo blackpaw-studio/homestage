@@ -24,8 +24,10 @@ from typing import TYPE_CHECKING, Any
 
 from director import machine as m
 from director.end_reason import EndReason
+from director.pause_recovery import PAUSE_HOLD_S
 from director.redact import redact_urls
 from director.clock import Clock
+from director.release_limit import Releases
 from director.remuxer import HoldParams, RemuxParams, describe_params
 from director.rules import Source
 from director.settings import EffectiveSettings
@@ -75,6 +77,7 @@ class SeamlessDriver:
         # its close then is ours, not a dismissal (see _on_ended).
         self._live_failed = False
         self._session_held = False  # something else, such as a call, has the HomeView
+        self._releases = Releases()  # outlives sessions and shows: it is about the receiver
 
     def is_current(self, generation: int | None, source_generation: int | None) -> bool:
         return ((generation is None or generation == self._session_gen)
@@ -92,12 +95,17 @@ class SeamlessDriver:
             case m.HoldSource(desired=want):
                 await self._switch(want, hold=True)
 
+    def forget_releases(self) -> None:
+        """A person asked for the screen (Play now or Resume): restarts after a release are free again."""
+        self._releases = self._releases.forgotten()
+
     async def close(self) -> None:
         """Close the session: afterwards no AirPlay session, no pipeline and an empty playlist dir."""
         self._session_gen += 1
         self._source_gen += 1
         self._live_failed = False
         self._session_held = False
+        self._releases = self._releases.stopped_playing(self._clock.monotonic())
         start_task, self._start_task = self._start_task, None
         if start_task is not None or self._session is not None:
             self._closed_at = self._clock.monotonic()
@@ -153,6 +161,7 @@ class SeamlessDriver:
             self._enqueue(self._start_failure_event(exc), gen, None)
             return
         self._session = session
+        self._releases = self._releases.opened(self._clock.monotonic())
         session.ended.add_done_callback(lambda fut: self._on_ended(fut, gen))
         session.watch_hold(lambda held: self._on_hold(held, gen))
         self._watch(pipe, gen, src_gen)
@@ -168,18 +177,28 @@ class SeamlessDriver:
         if gen != self._session_gen:
             return
         self._session_held = held
+        now = self._clock.monotonic()
+        self._releases = (self._releases.stopped_playing(now - PAUSE_HOLD_S) if held  # that long into the pause
+                          else self._releases.resumed(now))
         self._enqueue(m.SessionHeld() if held else m.SessionResumed(), gen, None)
 
     def _on_ended(self, fut: asyncio.Future, gen: int) -> None:
         """A receiver-side end. While our live source is dead the receiver starves and closes on its
         own, possibly long after the sender's grace: that is our failure (connection_lost, retry),
-        never a receiver_stopped dismissal. A cast-over (taken_over) is a positive signal and stands."""
+        never a receiver_stopped dismissal. A cast-over (taken_over) is a positive signal and stands.
+        A release too many in a row is no call: a stuck pause, which spends a retry."""
         if fut.cancelled():
             return
         reason = fut.result()
         if reason is EndReason.RECEIVER_STOPPED and self._live_failed and gen == self._session_gen:
             _LOGGER.info("receiver closed while our source was down: connection_lost, not receiver_stopped")
             reason = EndReason.CONNECTION_LOST
+        if reason is EndReason.RELEASED and gen == self._session_gen:
+            self._releases = self._releases.released()
+            if self._releases.exceeded:
+                _LOGGER.warning("released %d times in a row without steady play: stuck_paused, not released",
+                                self._releases.short)
+                reason = EndReason.STUCK_PAUSED
         self._enqueue(m.SessionEnded(reason), gen, None)
 
     def _watch(self, pipe: _Pipe, gen: int, src_gen: int) -> None:

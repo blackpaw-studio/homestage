@@ -519,6 +519,8 @@ class Runner:
                 return
             if isinstance(item.event, m.ResumeReceiver) and item.event.reconfigured:
                 self._error = self._error_at = None
+            if isinstance(item.event, (_PlayNow, _Resume)):
+                self._driver.forget_releases()
             if isinstance(item.event, _PlayNow):
                 self._set_manual(item.event.source_id, item.event.duration)
                 await self._apply(m.TakeScreen())

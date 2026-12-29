@@ -1,6 +1,8 @@
 """Waiting out a call: while the receiver keeps our session paused nothing new starts, and once it lets go a
 new session starts at once for whatever is wanted then. Fake clock, no sleeps."""
 
+from dataclasses import replace
+
 import pytest
 
 from director.end_reason import EndReason
@@ -365,6 +367,83 @@ async def test_a_switch_under_way_when_the_hold_starts_may_finish_quietly(tmp_pa
         h.sender.sessions[0].hold(False)
         await settle()
         assert h.playing == ("b", "sky") and h.sender.calls == 1 and h.splicer.cuts == [0, 1]
+
+
+# ---- a freeze that looks like a call, again and again ----------------------------------------------
+
+
+HELD_AFTER_S = 15  # the session is held this long into a pause (see pause_recovery)
+
+
+async def play_then_release(h, played: float) -> None:
+    """The session plays for `played` seconds, pauses, and is held and released."""
+    await h.clock.advance(played + HELD_AFTER_S)
+    await hold(h)
+    await h.clock.advance(7)
+    await release(h)
+
+
+async def three_short_releases(h) -> None:
+    for calls in (2, 3, 4):
+        await play_then_release(h, 10)
+        assert h.state == "playing" and h.sender.calls == calls and h.status()["retry_attempt"] == 0
+
+
+async def test_the_fourth_short_release_in_a_row_spends_a_retry(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await three_short_releases(h)
+        await play_then_release(h, 59)
+        assert h.state == "retrying" and h.status()["retry_attempt"] == 1
+        assert h.status()["last_show"]["reason"] == "stuck_paused"
+        await h.clock.advance(15)
+        assert h.playing == ("a", "camera") and h.sender.calls == 5
+
+
+async def test_a_show_that_keeps_being_released_is_given_up(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await three_short_releases(h)
+        for delay in (15, 60, 180):
+            await play_then_release(h, 10)
+            await h.clock.advance(delay)
+        await play_then_release(h, 10)
+        await h.clock.advance(3600)
+        assert h.state == "idle" and h.suppressed() == {"a"} and h.sender.calls == 7
+
+
+async def test_changing_shows_does_not_start_the_count_again(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await three_short_releases(h)
+        await change_rules(h)
+        assert h.playing == ("b", "sky")
+        await play_then_release(h, 10)
+        assert h.state == "retrying"
+
+
+async def test_a_minute_of_play_starts_the_count_again(tmp_path):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await three_short_releases(h)
+        await play_then_release(h, 60)
+        assert h.playing == ("a", "camera") and h.sender.calls == 5
+        await play_then_release(h, 10)
+        assert h.playing == ("a", "camera") and h.sender.calls == 6
+
+
+async def test_quick_rotation_slots_in_one_steady_session_are_steady_play(tmp_path):
+    rules = settings_of(rot("a", "camera"), rot("b", "sky"))
+    async with SeamlessHarness(tmp_path, *rules.rules) as h:
+        h.settings.value = replace(rules, rotate_interval_s=15)
+        for _ in range(5):
+            await play_then_release(h, 60)
+            assert h.state == "playing"
+
+
+@pytest.mark.parametrize("ask", ["play_now", "resume"])
+async def test_a_person_asking_for_the_screen_starts_the_count_again(tmp_path, ask):
+    async with SeamlessHarness(tmp_path, plain("a", "camera")) as h:
+        await three_short_releases(h)
+        await (h.play_now("sky") if ask == "play_now" else h.runner.resume())
+        await play_then_release(h, 10)
+        assert h.state == "playing" and h.status()["retry_attempt"] == 0
 
 
 # ---- races -----------------------------------------------------------------------------------
