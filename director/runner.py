@@ -75,7 +75,7 @@ __all__ = ["NoSource", "Runner", "UnknownSource"]
 
 _STATE_NAMES = {
     m.Idle: "idle", m.Starting: "starting", m.Playing: "playing", m.Retrying: "retrying", m.Halted: "halted",
-    m.Unconfigured: "unconfigured", m.Suspended: "setup", m.Held: "starting",
+    m.Unconfigured: "unconfigured", m.Suspended: "setup", m.Held: "starting", m.Waiting: "waiting",
 }
 # Commands that need a receiver; while none is set up (or the wizard has it) they raise ReceiverNotReady.
 _NOT_READY = (m.Unconfigured, m.Suspended)
@@ -85,6 +85,8 @@ class SessionLike(Protocol):
     ended: asyncio.Future
 
     def report_source_failure(self, detail: str, terminal: bool = True) -> None: ...
+
+    def watch_hold(self, on_change: Callable[[bool], None]) -> None: ...
 
     async def stop(self) -> None: ...
 
@@ -471,8 +473,10 @@ class Runner:
         state = self._state
         if isinstance(state, (m.Halted, *_NOT_READY)):
             return None
+        if isinstance(state, m.Waiting) and not state.released:
+            return None  # something else has the screen: what to show is decided when it lets go
         want = desired(now, self._inputs())
-        if want != self._playing() or isinstance(state, m.Held):  # Held is always left at once
+        if want != self._playing() or isinstance(state, (m.Held, m.Waiting)):  # these are always left at once
             return m.DesiredChanged(want)
         if isinstance(state, m.Retrying) and now >= state.due:
             return m.RetryDue()
@@ -516,6 +520,7 @@ class Runner:
                 self._error = self._error_at = None
             if isinstance(item.event, _PlayNow):
                 self._set_manual(item.event.source_id, item.event.duration)
+                await self._apply(m.TakeScreen())
             elif isinstance(item.event, _Resume):
                 self._clear_pauses()
             else:

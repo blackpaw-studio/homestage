@@ -27,6 +27,7 @@ from director.end_reason import (
     EndReason,
     SourceFailed,
     MrNowPlaying,
+    ReceiverState,
     Signal,
     TransportLost,
     Unknown,
@@ -52,7 +53,6 @@ BUSY_SETTLE_S = 1.5  # wait this long for the receiver's now-playing state
 # early: a new session is what works. Both count from setRate, never from the start of the source.
 PLAY_RESEND_S = 4.0  # not Playing by now: send setRate once more
 PLAY_FAIL_S = 8.0  # still not Playing: NotPlaying
-PAUSE_CONFIRM_S = 10.0  # mid-session pause recovery: wait this long for Playing after its resend
 SCAN_TIMEOUT_S = 5
 _MAX_DETAIL = 200
 
@@ -268,7 +268,8 @@ class Session:
         self._source_grace_s = source_grace_s
         self._grace_task: asyncio.Task | None = None
         self._observer = _Observer(self._on_signal, monotonic, busy_settle_s)
-        self._recovery = PauseRecovery(sleep, monotonic, self._resend_rate, self._give_up, PAUSE_CONFIRM_S)
+        self._recovery = PauseRecovery(sleep, monotonic, self._ask_to_play, self._report_hold, self._end_paused)
+        self._on_hold: Callable[[bool], None] | None = None
         self._task: asyncio.Task | None = None
         self._resend_task: asyncio.Task | None = None  # the start's setRate resend
         self._started = False
@@ -352,6 +353,20 @@ class Session:
             return
         _LOGGER.info("not Playing after %.0f s; re-sent setRate -> %s", waited_s, code)
 
+    async def _ask_to_play(self) -> bool:
+        """Send play to a paused session. Did the command succeed?"""
+        set_rate = self._observer.rate_control
+        return set_rate is not None and 200 <= await set_rate(1.0) < 300
+
+    def watch_hold(self, on_change: Callable[[bool], None]) -> None:
+        """Call `on_change(True)` when the session is held: paused, with the HomeView in use by something else.
+        `on_change(False)` follows if it plays again; otherwise the hold lasts until the session ends."""
+        self._on_hold = on_change
+
+    def _report_hold(self, held: bool) -> None:
+        if self._on_hold is not None:
+            self._on_hold(held)
+
     def report_source_failure(self, detail: str, terminal: bool = True) -> None:
         """Our remuxer failed. Wins over a receiver-side close within the grace. With
         `terminal=False` the session stays open (the director splices in a hold card)."""
@@ -364,6 +379,8 @@ class Session:
             # A receiver-side close is pending and our source failed inside its grace: ours.
             self._end(EndReason.CONNECTION_LOST)
             return
+        if isinstance(signal, ReceiverState):
+            self._recovery.on_receiver_state(signal.state)
         if is_play_confirmation(signal):
             self._recovery.on_playing()
         elif self._confirmed and is_pause_report(signal, self._observer.signals):
@@ -405,10 +422,10 @@ class Session:
         self._cancel_grace()
         self._recovery.cancel()
 
-    def _give_up(self) -> None:
-        """A pause outlasted the resend: end, so the director starts a new session."""
+    def _end_paused(self, reason: EndReason) -> None:
+        """The HomeView is free again, or the pause won't end: end, so the director starts a new session."""
         if not (self._stopping or self.ended.done()):
-            self._end(EndReason.STUCK_PAUSED)
+            self._end(reason)
 
     def _cancel_grace(self) -> None:
         task, self._grace_task = self._grace_task, None
