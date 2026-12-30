@@ -355,3 +355,21 @@ async def test_pairing_and_setup_still_take_a_unicast_record_without_airplay(ser
     assert (await boundary(fake).scan_ip("192.0.2.40")).name == "Living Room"
     await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.Companion)
     assert [s["hosts"] for s in fake.scans] == [["192.0.2.40"]] * 2
+
+
+ELSEWHERE = FakeAtvConfig("Living Room", "192.0.2.50", identifier="ATV-LIVING")  # the same one, again
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        ([LIVING.with_services("raop"), ELSEWHERE], "192.0.2.50"),  # AirPlay before the stored address
+        ([ELSEWHERE, LIVING], "192.0.2.40"),  # then the stored address
+        ([ELSEWHERE.with_services("raop"), LIVING], "192.0.2.40"),
+    ],
+)
+async def test_connecting_picks_the_best_of_two_records_for_one_apple_tv(answers, expected):
+    fake = FakePyatv(answers)
+    fake.unicast_devices = []
+    await boundary(fake).connect(library_entry(), creds())
+    assert str(fake.connects[-1]["config"].address) == expected

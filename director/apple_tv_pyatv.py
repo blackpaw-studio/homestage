@@ -297,8 +297,8 @@ class PyatvAppleTvs:
         found = [f for f in map(_found, await self._locate(ip)) if f is not None and f.ip == ip]
         return found[0] if found else None
 
-    async def _config(self, address: str, identifiers: Iterable[str],
-                      usable: Callable[[Any], bool] = lambda _config: True) -> Any:
+    async def _configs(self, address: str, identifiers: Iterable[str],
+                       usable: Callable[[Any], bool] = lambda _config: True) -> list[Any]:
         try:
             configs = await self._locate(address, identifiers, usable)
         except Exception as exc:  # noqa: BLE001
@@ -306,20 +306,22 @@ class PyatvAppleTvs:
             raise link_error(exc) from None
         if not configs:
             raise Unreachable()
-        return configs[0]
+        return configs
 
     async def open_pairing(self, address: str, identifiers: Iterable[str], protocol: Any) -> PairingHandle:
         """A PIN pairing for `protocol` with the Apple TV at `address` (raises Unreachable if it's gone)."""
         import pyatv
 
-        config = await self._config(address, identifiers)
+        config = (await self._configs(address, identifiers))[0]
         name = self._environ.get(CLIENT_NAME_ENV) or DEFAULT_CLIENT_NAME
         return open_pairing(self._pair or pyatv.pair, lambda: config, protocol, name=name)
 
     async def connect(self, device: AppleTv, creds: AppleTvCreds) -> AppleTvLink:
         import pyatv
 
-        config = await self._config(device.address, device.identifiers, _offers_airplay)
+        # one Apple TV can answer from two addresses: prefer a record with AirPlay, then the stored address
+        config = min(await self._configs(device.address, device.identifiers, _offers_airplay),
+                     key=lambda c: (not _offers_airplay(c), str(c.address) != device.address))
         protocol = _protocols()
         lacking = [p.name for p in (protocol.AirPlay, protocol.Companion) if config.get_service(p) is None]
         if lacking:
