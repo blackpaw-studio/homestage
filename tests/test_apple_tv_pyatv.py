@@ -311,3 +311,21 @@ async def test_unreachable_when_unicast_and_multicast_both_find_nothing(caplog):
     with caplog.at_level(logging.WARNING), pytest.raises(Unreachable):
         await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.AirPlay)
     assert any("192.0.2.40" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+
+
+async def test_the_gate_accepts_a_real_pyatv_metadata_facade_serving_mrp():
+    """Guards the one thing the gate asks pyatv: were it renamed, every connect would be refused."""
+    from pyatv.core.facade import FacadeMetadata
+
+    fake = FakePyatv([LIVING])
+    facade = FacadeMetadata()
+    facade.register(object(), Protocol.MRP)
+    facade.register(object(), Protocol.RAOP)
+
+    async def connect(config, loop, **kwargs):
+        atv = await fake.connect(config, loop, **kwargs)
+        atv.metadata = facade
+        return atv
+
+    await PyatvAppleTvs(scan=fake.scan, connect=connect, environ={}, timeout=1).connect(library_entry(), creds())
+    assert not fake.link.closed
