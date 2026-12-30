@@ -403,6 +403,7 @@ class FakePyatv:
                  unicast_blind: bool = False) -> None:
         self.devices = list(devices or [])
         self.unicast_blind = unicast_blind  # off-subnet devices: only multicast (a reflector) finds them
+        self.unicast_devices: list | None = None  # what unicast answers, where that differs from multicast
         self.pin = pin
         self.credentials = credentials
         self.environ = {} if environ is None else environ
@@ -426,7 +427,8 @@ class FakePyatv:
 
     async def scan(self, loop, timeout=5, hosts=None, protocol=None, identifier=None, **kw):
         self.scans.append({"hosts": hosts, "timeout": timeout, "protocol": protocol, "identifier": identifier})
-        found = list(self.devices) if hosts is None else [d for d in self.devices if str(d.address) in hosts]
+        unicast = self.devices if self.unicast_devices is None else self.unicast_devices
+        found = list(self.devices) if hosts is None else [d for d in unicast if str(d.address) in hosts]
         if hosts is not None and self.unicast_blind:
             found = []
         if identifier is not None:

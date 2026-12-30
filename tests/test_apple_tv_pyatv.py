@@ -329,3 +329,29 @@ async def test_the_gate_accepts_a_real_pyatv_metadata_facade_serving_mrp():
 
     await PyatvAppleTvs(scan=fake.scan, connect=connect, environ={}, timeout=1).connect(library_entry(), creds())
     assert not fake.link.closed
+
+
+@pytest.mark.parametrize("services", [("raop",), ("companion", "raop")])
+async def test_connecting_goes_on_to_multicast_when_the_unicast_record_has_no_airplay(services):
+    fake = FakePyatv([LIVING])
+    fake.unicast_devices = [LIVING.with_services(*services)]
+    await boundary(fake).connect(library_entry(), creds())
+    assert [s["hosts"] for s in fake.scans] == [["192.0.2.40"], None]
+    assert fake.connects[-1]["config"].get_service(Protocol.AirPlay) is not None
+
+
+async def test_a_partial_unicast_record_is_still_reported_when_multicast_finds_nothing(caplog):
+    fake = FakePyatv([])
+    fake.unicast_devices = [LIVING.with_services("raop")]
+    with caplog.at_level(logging.INFO), pytest.raises(Unreachable):
+        await boundary(fake).connect(library_entry(), creds())
+    assert "found: RAOP" in caplog.text
+
+
+@pytest.mark.parametrize("services", [("raop",), ("companion",)])
+async def test_pairing_and_setup_still_take_a_unicast_record_without_airplay(services):
+    fake = FakePyatv([])
+    fake.unicast_devices = [LIVING.with_services(*services)]
+    assert (await boundary(fake).scan_ip("192.0.2.40")).name == "Living Room"
+    await boundary(fake).open_pairing("192.0.2.40", ("ATV-LIVING",), Protocol.Companion)
+    assert [s["hosts"] for s in fake.scans] == [["192.0.2.40"]] * 2

@@ -110,6 +110,10 @@ def _found(config: Any) -> FoundAppleTv | None:
     return FoundAppleTv(str(config.name), str(model) if model else None, str(config.address), ids, companion)
 
 
+def _offers_airplay(config: Any) -> bool:
+    return config.get_service(_protocols().AirPlay) is not None
+
+
 def _services(config: Any) -> str:
     return ", ".join(sorted(s.protocol.name for s in config.services)) or "none"
 
@@ -260,39 +264,43 @@ class PyatvAppleTvs:
         found = [f for f in map(_found, await self._scan_fn()) if f is not None]
         return sorted(found, key=lambda f: (f.name.lower(), f.ip))
 
-    async def _locate(self, address: str, identifiers: Iterable[str] | None = None) -> list[Any]:
+    async def _locate(self, address: str, identifiers: Iterable[str] | None = None,
+                      usable: Callable[[Any], bool] = lambda _config: True) -> list[Any]:
         """tvOS scan records for one Apple TV: by unicast to `address`, else by multicast.
 
         Unicast mDNS gets no answer from an Apple TV on another subnet, but a multicast scan
         reaches it through the LAN's mDNS reflector, so an empty unicast result falls back to
         multicast, filtered here by any identifier (or by address when there is none). pyatv
         must not get the identifiers for that scan: it would stop at the first matching answer,
-        leaving services out of the record.
+        leaving services out of the record. A unicast answer with no `usable` record goes on to
+        multicast too, and is still returned if that finds nothing.
         """
         wanted = set(identifiers or ())
         extra = {"identifier": wanted} if wanted else {}
-        configs = [c for c in await self._scan_fn(hosts=[address], **extra) if _is_tvos(c)]
-        if configs:
-            return configs
+        unicast = [c for c in await self._scan_fn(hosts=[address], **extra) if _is_tvos(c)]
+        if any(map(usable, unicast)):
+            return unicast
         configs = [c for c in await self._scan_fn() if _is_tvos(c)]
         if wanted:
             configs = [c for c in configs if not wanted.isdisjoint(map(str, c.all_identifiers))]
         else:
             configs = [c for c in configs if str(c.address) == address]
         if configs:
-            _LOGGER.info("Apple TV at %s did not answer a unicast scan; found it by multicast", address)
-        else:
+            why = "gave an incomplete answer to" if unicast else "did not answer"
+            _LOGGER.info("Apple TV at %s %s a unicast scan; found it by multicast", address, why)
+        elif not unicast:
             _LOGGER.warning("Apple TV at %s was not found by unicast or multicast scan", address)
-        return configs
+        return configs or unicast
 
     async def scan_ip(self, ip: str) -> FoundAppleTv | None:
         """The Apple TV at one address (unicast mDNS, else multicast across subnets), or None."""
         found = [f for f in map(_found, await self._locate(ip)) if f is not None and f.ip == ip]
         return found[0] if found else None
 
-    async def _config(self, address: str, identifiers: Iterable[str]) -> Any:
+    async def _config(self, address: str, identifiers: Iterable[str],
+                      usable: Callable[[Any], bool] = lambda _config: True) -> Any:
         try:
-            configs = await self._locate(address, identifiers)
+            configs = await self._locate(address, identifiers, usable)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Apple TV scan at %s failed: %s", address, type(exc).__name__)
             raise link_error(exc) from None
@@ -311,7 +319,7 @@ class PyatvAppleTvs:
     async def connect(self, device: AppleTv, creds: AppleTvCreds) -> AppleTvLink:
         import pyatv
 
-        config = await self._config(device.address, device.identifiers)
+        config = await self._config(device.address, device.identifiers, _offers_airplay)
         protocol = _protocols()
         lacking = [p.name for p in (protocol.AirPlay, protocol.Companion) if config.get_service(p) is None]
         if lacking:
