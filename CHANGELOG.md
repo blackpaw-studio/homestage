@@ -27,6 +27,9 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- HomeStage no longer accepts a connection to an Apple TV that can never report anything, which showed it as
+  connected and idle for hours while something was playing. That happened when a network scan returned only some of
+  the Apple TV's services. The scan now collects them all, and a connection without what's needed is retried.
 - HomeStage now hears an Apple TV's updates and dropped connections as they happen. It was discarding both, so a
   dropped connection left Now Playing stuck on the last show, or stopped it from coming on for a new one.
 - An Apple TV that was turned off no longer stays "playing" for hours, holding its rule on. After five minutes

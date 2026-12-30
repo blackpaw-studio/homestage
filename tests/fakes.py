@@ -432,6 +432,10 @@ class FakePyatv:
         if identifier is not None:
             wanted = {identifier} if isinstance(identifier, str) else set(identifier)
             found = [d for d in found if wanted & set(getattr(d, "all_identifiers", ()))]
+        # pyatv stops a multicast scan for an identifier at the first matching answer, so the record
+        # may lack services: seen in the field as audio streaming (RAOP) only
+        if hosts is None and identifier is not None:
+            found = [d.with_services("raop") if hasattr(d, "with_services") else d for d in found]
         # pyatv returns fresh config objects on every scan, so credentials never leak between connects
         return [d.clone() if hasattr(d, "clone") else d for d in found]
 
@@ -468,16 +472,20 @@ class FakeService:
 
 
 class FakeAtvConfig:
-    """What pyatv.scan returns for an Apple TV: tvOS device info, AirPlay, MRP and Companion services."""
+    """What pyatv.scan returns for an Apple TV: tvOS device info and its AirPlay, Companion and RAOP
+    services. `services` narrows them to a partial record. With `tunnel`, connecting over AirPlay sets up
+    the MRP remote control tunnel that metadata comes from."""
 
     def __init__(self, name: str, ip: str, identifier: str = "ATV-ID-1", os: str = "tvos",
-                 model: str = "Apple TV 4K (gen 2)", companion: bool = True) -> None:
+                 model: str = "Apple TV 4K (gen 2)", companion: bool = True,
+                 services: tuple[str, ...] | None = None, tunnel: bool = True) -> None:
         from ipaddress import ip_address
         from types import SimpleNamespace
 
         from pyatv.const import OperatingSystem, Protocol
 
         self._args = (name, ip, identifier, os, model, companion)
+        self.tunnel = tunnel
         self.name = name
         self.address = ip_address(ip)
         self.identifier = identifier
@@ -485,12 +493,18 @@ class FakeAtvConfig:
         system = {"tvos": OperatingSystem.TvOS, "macos": OperatingSystem.MacOS,
                   "audioos": OperatingSystem.Unknown}[os]
         self.device_info = SimpleNamespace(operating_system=system, model_str=model, raw_model="AppleTV11,1")
-        protocols = [Protocol.AirPlay, Protocol.MRP] + ([Protocol.Companion] if companion else [])
+        names = services if services is not None else ("airplay", "raop", *(("companion",) if companion else ()))
+        by_name = {"airplay": Protocol.AirPlay, "companion": Protocol.Companion, "raop": Protocol.RAOP}
+        protocols = [by_name[n] for n in names]
+        self._names = names
         self._services = {p: FakeService(p, identifier) for p in protocols}
         self.credentials: dict = {}
 
     def clone(self) -> "FakeAtvConfig":
-        return FakeAtvConfig(*self._args)
+        return FakeAtvConfig(*self._args, services=self._names, tunnel=self.tunnel)
+
+    def with_services(self, *names: str, tunnel: bool | None = None) -> "FakeAtvConfig":
+        return FakeAtvConfig(*self._args, services=names, tunnel=self.tunnel if tunnel is None else tunnel)
 
     @property
     def services(self):
@@ -538,10 +552,23 @@ class _FakePushUpdater(StateProducer):
 
 
 class _FakeMetadata:
-    def __init__(self, owner: FakePyatv) -> None:
+    """pyatv's metadata facade. Without the MRP tunnel, RAOP serves it and always reads idle."""
+
+    def __init__(self, owner: FakePyatv, config) -> None:
+        from pyatv.const import Protocol
+
         self._owner = owner
+        offered = {s.protocol for s in getattr(config, "services", ())}
+        if Protocol.AirPlay in offered and config.tunnel:
+            self.main_protocol = Protocol.MRP
+        else:
+            self.main_protocol = Protocol.RAOP if Protocol.RAOP in offered else None
 
     async def playing(self):
+        from pyatv.const import Protocol
+
+        if self.main_protocol != Protocol.MRP:
+            return FakePlaying()
         if self._owner.poll_error is not None:
             raise self._owner.poll_error
         return self._owner.playing
@@ -585,7 +612,7 @@ class FakeAppleTv(StateProducer):
         super().__init__()  # as in pyatv, the listener is held by weak reference only
         self.config = config
         self.push_updater = _FakePushUpdater()
-        self.metadata = _FakeMetadata(owner)
+        self.metadata = _FakeMetadata(owner, config)
         self.apps = _FakeApps(owner)
         self.closed = False
         self._owner = owner

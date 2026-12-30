@@ -3,7 +3,8 @@
 pyatv's `scan`, `pair` and `connect` are injected so tests fake them. Pairing and connecting
 rescan the device's stored address by unicast (plan N3), falling back to a multicast scan when
 unicast finds nothing (an Apple TV on another subnet), for fresh AirPlay and Companion service
-records. Errors become `NeedsRepair` (credentials rejected), `Unreachable` or `Refused`,
+records. A link is only handed out if its metadata comes from MRP (over AirPlay): from a partial
+record pyatv can "connect" without a socket, read idle forever and never report a loss. Errors become `NeedsRepair` (credentials rejected), `Unreachable` or `Refused`,
 carrying no pyatv text. Nothing here writes AIRPLAY_CLIENT_NAME (plan W3): pairing reads the name the receiver set.
 """
 
@@ -107,6 +108,18 @@ def _found(config: Any) -> FoundAppleTv | None:
     model = getattr(config.device_info, "model_str", None)
     companion = config.get_service(_protocols().Companion) is not None
     return FoundAppleTv(str(config.name), str(model) if model else None, str(config.address), ids, companion)
+
+
+def _services(config: Any) -> str:
+    return ", ".join(sorted(s.protocol.name for s in config.services)) or "none"
+
+
+def _serves_mrp(atv: Any) -> bool:
+    """Whether MRP answers metadata. Without its tunnel pyatv lets another protocol (RAOP) answer."""
+    try:
+        return atv.metadata.main_protocol == _protocols().MRP
+    except Exception:  # noqa: BLE001 - pyatv blocks a device that already closed itself
+        return False
 
 
 def _text(value: Any) -> str | None:
@@ -252,15 +265,19 @@ class PyatvAppleTvs:
 
         Unicast mDNS gets no answer from an Apple TV on another subnet, but a multicast scan
         reaches it through the LAN's mDNS reflector, so an empty unicast result falls back to
-        multicast, narrowed by identifier (or by address when there is none).
+        multicast, filtered here by any identifier (or by address when there is none). pyatv
+        must not get the identifiers for that scan: it would stop at the first matching answer,
+        leaving services out of the record.
         """
         wanted = set(identifiers or ())
         extra = {"identifier": wanted} if wanted else {}
         configs = [c for c in await self._scan_fn(hosts=[address], **extra) if _is_tvos(c)]
         if configs:
             return configs
-        configs = [c for c in await self._scan_fn(**extra) if _is_tvos(c)]
-        if not wanted:
+        configs = [c for c in await self._scan_fn() if _is_tvos(c)]
+        if wanted:
+            configs = [c for c in configs if not wanted.isdisjoint(map(str, c.all_identifiers))]
+        else:
             configs = [c for c in configs if str(c.address) == address]
         if configs:
             _LOGGER.info("Apple TV at %s did not answer a unicast scan; found it by multicast", address)
@@ -296,6 +313,12 @@ class PyatvAppleTvs:
 
         config = await self._config(device.address, device.identifiers)
         protocol = _protocols()
+        lacking = [p.name for p in (protocol.AirPlay, protocol.Companion) if config.get_service(p) is None]
+        if lacking:
+            _LOGGER.info("Apple TV %s: scan record lacks %s; found: %s",
+                         device.id, ", ".join(lacking), _services(config))
+        if protocol.AirPlay.name in lacking:
+            raise Unreachable()
         config.set_credentials(protocol.AirPlay, creds.airplay.reveal())
         if creds.companion is not None and device.paired.companion:
             config.set_credentials(protocol.Companion, creds.companion.reveal())
@@ -305,4 +328,9 @@ class PyatvAppleTvs:
             error = link_error(exc)
             _LOGGER.info("Apple TV %s did not connect: %s (%s)", device.id, error.kind, type(exc).__name__)
             raise error from None
-        return AppleTvLink(atv)
+        link = AppleTvLink(atv)
+        if not _serves_mrp(atv):
+            _LOGGER.info("Apple TV %s connected without MRP metadata; found: %s", device.id, _services(config))
+            link.close()
+            raise Unreachable()
+        return link

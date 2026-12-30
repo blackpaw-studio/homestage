@@ -207,6 +207,98 @@ async def test_connect_falls_back_to_multicast_by_identifier():
     assert link is not None and fake.connects[-1]["config"].identifier == "ATV-LIVING"
 
 
+@pytest.mark.parametrize("identifier", ["ATV-LIVING", "ATV-LIVING-MRP"])
+async def test_the_multicast_fallback_filters_the_devices_itself_by_any_identifier(identifier):
+    fake = FakePyatv([BEDROOM, LIVING], unicast_blind=True)
+    device = library_entry().model_copy(update={"identifiers": (identifier,)})
+    await boundary(fake).connect(device, creds())
+    assert fake.scans[-1]["hosts"] is None and fake.scans[-1]["identifier"] is None
+    assert fake.connects[-1]["config"].name == "Living Room"
+    assert fake.connects[-1]["config"].get_service(Protocol.AirPlay) is not None
+
+
+async def test_the_multicast_fallback_does_not_return_another_apple_tv():
+    fake = FakePyatv([BEDROOM], unicast_blind=True)
+    with pytest.raises(Unreachable):
+        await boundary(fake).connect(library_entry(), creds())
+    assert not fake.connects
+
+
+@pytest.mark.parametrize("services", [("raop",), ("companion",), ("companion", "raop")])
+async def test_a_record_without_airplay_is_unreachable_and_never_connected(services, caplog):
+    fake = FakePyatv([LIVING.with_services(*services)])
+    with caplog.at_level(logging.INFO), pytest.raises(Unreachable):
+        await boundary(fake).connect(library_entry(), creds())
+    assert not fake.connects and not fake.links
+    found = ", ".join(sorted({"raop": "RAOP", "companion": "Companion"}[s] for s in services))
+    assert f"found: {found}" in caplog.text and SENTINEL_AIR not in caplog.text
+
+
+async def test_a_link_whose_metadata_is_not_mrp_is_closed_and_unreachable(caplog):
+    fake = FakePyatv([LIVING.with_services("airplay", "companion", "raop", tunnel=False)])
+    with caplog.at_level(logging.INFO), pytest.raises(Unreachable):
+        await boundary(fake).connect(library_entry(), creds())
+    assert fake.link.closed
+    assert "found: AirPlay, Companion, RAOP" in caplog.text and SENTINEL_AIR not in caplog.text
+
+
+async def test_a_link_that_closed_itself_before_it_could_be_checked_is_unreachable():
+    fake = FakePyatv([LIVING])
+    real = fake.connect
+
+    async def connect(config, loop, **kwargs):
+        atv = await real(config, loop, **kwargs)
+        del atv.metadata  # stands in for pyatv's BlockedStateError on a closed device
+        return atv
+
+    with pytest.raises(Unreachable):
+        await PyatvAppleTvs(scan=fake.scan, connect=connect, environ={}, timeout=1).connect(library_entry(), creds())
+    assert fake.link.closed
+
+
+async def test_a_record_without_companion_still_connects_and_says_so(caplog):
+    fake = FakePyatv([LIVING.with_services("airplay", "raop")])
+    fake.playing = TV
+    with caplog.at_level(logging.INFO):
+        link = await boundary(fake).connect(library_entry(), creds())
+    assert (await link.poll()).play_state == "playing"
+    assert "found: AirPlay, RAOP" in caplog.text
+
+
+async def test_the_gate_reads_the_real_pyatv_facade_and_refuses_a_raop_only_metadata():
+    """Real pyatv.connect on a record whose AirPlay service offers no remote control tunnel: it
+    "connects" without any socket and RAOP serves the metadata. Nothing touches the network."""
+    from ipaddress import IPv4Address
+
+    import pyatv
+    from pyatv import conf
+    from pyatv.const import OperatingSystem
+    from pyatv.interface import DeviceInfo
+
+    tvos = DeviceInfo({DeviceInfo.OPERATING_SYSTEM: OperatingSystem.TvOS})
+    config = conf.AppleTV(IPv4Address("192.0.2.40"), "Living Room", device_info=tvos)
+    # no model or features in the properties: pyatv sets up no MRP tunnel
+    config.add_service(conf.ManualService("ATV-LIVING", Protocol.AirPlay, 7000, {}))
+    config.add_service(conf.ManualService("ATV-LIVING-MRP", Protocol.RAOP, 7000, {}))
+    connected = []
+
+    async def scan(loop, **kwargs):
+        return [config]
+
+    async def connect(cfg, loop):
+        atv = await pyatv.connect(cfg, loop)
+        connected.append(atv)
+        return atv
+
+    credentials = AppleTvCreds(Credentials("aa:bb:cc:dd"), None)
+    real = PyatvAppleTvs(scan=scan, connect=connect, environ={}, timeout=1)
+    with pytest.raises(Unreachable):
+        await real.connect(library_entry(companion=False), credentials)
+    (atv,) = connected
+    with pytest.raises(pyatv_exc.BlockedStateError):
+        atv.metadata  # noqa: B018 - closed
+
+
 async def test_scan_ip_falls_back_to_multicast_filtered_by_address():
     fake = FakePyatv([LIVING, BEDROOM], unicast_blind=True)
     found = await boundary(fake).scan_ip("192.0.2.40")
