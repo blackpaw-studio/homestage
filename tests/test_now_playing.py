@@ -587,3 +587,85 @@ async def test_stopping_during_a_check_closes_both_links(tmp_path, stop):
         await settle()
         assert old.closed and fresh.closed
     assert [t for t in asyncio.all_tasks() if t is not asyncio.current_task()] == []
+
+
+# ---- partial scan records ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("partial", [LIVING.with_services("raop"), LIVING.with_services("companion"),
+                                     LIVING.with_services("airplay", "raop", tunnel=False)])
+async def test_a_stale_check_that_gets_a_partial_record_keeps_the_link_and_playing(tmp_path, partial):
+    async with Rig(tmp_path) as rig:
+        rig.fake.playing = TV
+        await rig.clock.advance(POLL_S)
+        old, scans = rig.fake.link, len(rig.fake.scans)
+        rig.fake.devices = [partial]
+        await rig.clock.advance(STALE_CHECK_S + SETTLE_S)
+        assert len(rig.fake.scans) > scans  # it did check
+        assert not old.closed and all(link.closed for link in rig.fake.links if link is not old)
+        assert (rig.state().status, rig.state().play_state) == ("connected", "playing")
+
+
+async def test_a_first_connect_on_a_partial_record_retries_until_it_is_whole(tmp_path):
+    rig = Rig(tmp_path, devices=(LIVING.with_services("raop"),))
+    rig.fake.playing = TV
+    async with rig:
+        assert rig.state().status == "connecting" and not rig.fake.links
+        rig.fake.devices = [LIVING]
+        await rig.clock.advance(1)
+        assert (rig.state().status, rig.state().play_state) == ("connected", "playing")
+
+
+# ---- an unexpected error in a device's task -------------------------------------------------------
+
+
+async def test_an_unexpected_error_drops_the_link_and_reconnects(tmp_path, caplog):
+    async with Rig(tmp_path) as rig:
+        rig.fake.playing = TV
+        await rig.clock.advance(POLL_S)
+        first = rig.fake.link
+
+        async def broken():
+            return object()  # nothing sample_of can read
+
+        first.metadata.playing = broken
+        await rig.clock.advance(POLL_S)
+        assert first.closed
+        assert (rig.state().status, rig.state().play_state) == ("connecting", "unknown")
+        assert rig.service.retry_in("living-room") == 1
+        assert "AttributeError" in caplog.text
+        await rig.clock.advance(1)
+        assert rig.fake.link is not first
+        assert (rig.state().status, rig.state().play_state) == ("connected", "playing")
+
+
+async def test_an_error_that_keeps_coming_back_is_retried_ever_more_slowly(tmp_path):
+    rig = Rig(tmp_path)
+    rig.fake.playing = object()
+    async with rig:
+        await rig.clock.advance(200)
+        assert rig.connect_times == [0, 1, 3, 7, 15, 31, 63, 123, 183]
+        assert all(link.closed for link in rig.fake.links)
+        rig.fake.playing = TV
+        await rig.clock.advance(60)
+        assert rig.state().play_state == "playing"
+        rig.fake.link.lose()  # an ordinary loss afterwards is back to the short delay
+        await settle()
+        assert rig.service.retry_in("living-room") == 1
+
+
+async def test_a_failing_change_callback_does_not_end_the_device_task(tmp_path):
+    rig = Rig(tmp_path)
+    broken = [True]
+
+    def on_change() -> None:
+        if broken:
+            raise RuntimeError("runner")
+
+    rig.service._on_change = on_change
+    async with rig:
+        await rig.clock.advance(5)
+        broken.clear()
+        rig.fake.playing = TV
+        await rig.clock.advance(120)
+        assert (rig.state().status, rig.state().play_state) == ("connected", "playing")

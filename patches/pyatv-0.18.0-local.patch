@@ -1,3 +1,38 @@
+--- a/pyatv/__init__.py
++++ b/pyatv/__init__.py
+@@ -153,8 +153,13 @@
+                 atv.add_protocol(setup_data)
+ 
+         await atv.connect()
+-    except Exception:
+-        await session_manager.close()
++    except BaseException:
++        # Also on cancellation: protocols that did connect hold sockets and tasks
++        try:
++            await asyncio.gather(*atv.close(), return_exceptions=True)
++        except Exception:  # must not replace the failure being raised
++            _LOGGER.debug("Error closing after a failed connect", exc_info=True)
++            await session_manager.close()
+         raise
+     return atv
+ 
+--- a/pyatv/core/facade.py
++++ b/pyatv/core/facade.py
+@@ -761,7 +761,13 @@
+                 continue
+ 
+             _LOGGER.debug("Connecting to protocol: %s", setup_data.protocol)
+-            if await setup_data.connect():
++            try:
++                connected = await setup_data.connect()
++            except BaseException:
++                # So that close() also releases whatever it managed to open
++                self._protocol_handlers[setup_data.protocol] = setup_data
++                raise
++            if connected:
+                 _LOGGER.debug("Connected to protocol: %s", setup_data.protocol)
+                 self._protocol_handlers[setup_data.protocol] = setup_data
+ 
 --- a/pyatv/protocols/airplay/auth/hap.py
 +++ b/pyatv/protocols/airplay/auth/hap.py
 @@ -2,6 +2,7 @@

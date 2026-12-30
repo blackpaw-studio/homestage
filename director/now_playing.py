@@ -8,7 +8,8 @@ for STALE_CHECK_S is checked over a second, fresh link, which replaces the old o
 answer; until then the old link and its state stay, and only CHECK_FAILURES_MAX failed checks in
 a row end them. A failed connect or a lost link retries with
 backoff from 1 s, doubling to 60 s, reset after each successful connect; while it is down the
-state is `unknown`. Rejected credentials mark the device "needs re-pair" and stop its retries
+state is `unknown`. A task that hits an unexpected error drops its link and starts over, with a
+backoff that keeps doubling until a poll succeeds again. Rejected credentials mark the device "needs re-pair" and stop its retries
 until `reconcile()` (after a re-pair or any library change).
 
 State changes go through the pure reducer (director.now_playing_state). A play-state, app or
@@ -115,6 +116,7 @@ class _Device:
     apps_inflight: asyncio.Future | None = None
     art_inflight: set[str] = field(default_factory=set)
     check_connect: asyncio.Task | None = None  # may outlive the check that started it
+    restart_s: float = BACKOFF_START_S  # the wait after the next unexpected error
 
 
 @dataclass(eq=False)
@@ -316,6 +318,25 @@ class NowPlayingService:
     # ---- one device -----------------------------------------------------------------------------
 
     async def _run_device(self, device_id: str, dev: _Device) -> None:
+        """Keep the device linked, starting over after an unexpected error."""
+        while True:
+            try:
+                await self._keep_linked(device_id, dev)
+                return
+            except Exception as exc:  # noqa: BLE001 - a dead task would stay "connected" forever
+                state = self._states.get(device_id, NpState())
+                if self._devices.get(device_id) is not dev or state.status == "needs_repair":
+                    return
+                _LOGGER.error("now playing for %s failed, restarting: %s", device_id, type(exc).__name__)
+            try:
+                self._apply(device_id, dev, Lost())  # _session has closed the link
+            except Exception as exc:  # noqa: BLE001 - reporting may be what failed
+                _LOGGER.error("reporting the loss failed: %s", type(exc).__name__)
+            await self._wait_retry(dev, dev.restart_s)
+            dev.restart_s = min(dev.restart_s * 2, BACKOFF_MAX_S)
+
+    async def _keep_linked(self, device_id: str, dev: _Device) -> None:
+        """Connect, hold the link, and reconnect, until the device is gone or needs a re-pair."""
         delay = BACKOFF_START_S
         while True:
             device = self._store.library.get(device_id)
@@ -368,6 +389,7 @@ class NowPlayingService:
                 if sample is None:  # the link was lost meanwhile
                     return _ending(feed.lost.result())
                 self._apply(device_id, dev, Poll(sample, self._clock.now()))
+                dev.restart_s = BACKOFF_START_S
                 await self._first(self._clock.sleep(self._poll_s), feed.lost)
                 if feed.lost.done():
                     return _ending(feed.lost.result())
