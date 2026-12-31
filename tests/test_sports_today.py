@@ -218,6 +218,36 @@ async def test_with_no_dated_data_the_undated_boards_games_today_are_listed_once
     assert rig.games() == ["Hares at Owls"]
 
 
+async def test_no_game_today_by_date_beats_an_undated_board_that_still_lists_one(rig_for) -> None:
+    rig = await rig_for(Dated(), undated=TONIGHT)
+
+    assert rig.live.entity(TEAM).state == "PRE" and rig.today.entity(TEAM).state == "NOT_FOUND"
+    assert rig.games() == []
+
+
+async def test_last_nights_game_still_live_does_not_hide_todays(rig_for) -> None:
+    london = ZoneInfo("Europe/London")
+    dated = Dated({("nba", JAN19): board(game("late", OWLS, FOXES, at(23, day=19, zone=london), "in")),
+                   ("nba", JAN20): board(game("next", OWLS, MOLES, at(19, zone=london)))})
+
+    rig = await rig_for(dated, start=at(0, 30, zone=london), zone=london)
+
+    assert rig.games() == ["Moles at Owls"]
+
+
+async def test_the_briefing_hears_new_games_fetched_by_date() -> None:
+    rig = Rig(Dated({("nba", JAN20): TONIGHT}), TEAM)
+    heard: list = []
+    rig.day.add_listener(lambda: heard.append(rig.games()))
+
+    await rig.start(rig.today)
+
+    assert heard == [["Hares at Owls"]]
+    for task in rig.tasks:
+        task.cancel()
+    await asyncio.gather(*rig.tasks, return_exceptions=True)
+
+
 async def test_a_failure_keeps_the_last_games_until_they_are_stale(rig_for) -> None:
     dated = Dated({("nba", JAN20): TONIGHT})
     rig = await rig_for(dated)
