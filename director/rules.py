@@ -50,6 +50,8 @@ MAX_EVENT_NAME = 24
 MAX_EVENT_AGE = 120
 MAX_EVENT_MESSAGES = 40
 MAX_EVENT_MESSAGE = 100
+DEFAULT_PLAYBACK_DELAY_S = 5  # how far behind the wall clock a card is seen
+MAX_PLAYBACK_DELAY_S = 30
 MAX_BRIEFING_ITEMS = 3
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})  # controls, lone surrogates, line and paragraph breaks
 IMAGE_DOMAINS = ("image", "camera")
@@ -467,20 +469,27 @@ def _message(value: str) -> str:
 
 
 class EventCard(_Model):
-    """The event layout's config: what is being celebrated, for whom, which player's song to show, and the messages
-    that take turns in small print."""
+    """The event layout's config: what is being celebrated. A birthday says for whom, which player's song to show and
+    the messages that take turns in small print. New Year takes only the entity that says to celebrate, and how long
+    the picture takes to be seen."""
 
-    type: Literal["birthday"]
-    name: StrictStr
+    type: Literal["birthday", "new_year"]
+    name: StrictStr = Field(default="", validate_default=True)  # a birthday needs one
     age: int | None = None
     player: EventPlayer | None = None
     messages: tuple[Annotated[StrictStr, AfterValidator(_message)], ...] = Field(default=(),
                                                                                 max_length=MAX_EVENT_MESSAGES)
+    entity: EntityId | None = None
+    playback_delay_s: int | float = DEFAULT_PLAYBACK_DELAY_S
 
     @field_validator("name")
     @classmethod
-    def _short_printable_name(cls, value: str) -> str:
+    def _short_printable_name(cls, value: str, info: ValidationInfo) -> str:
         name = value.strip()
+        if info.data.get("type") == "new_year":
+            if name:
+                raise ValueError("New Year takes no name")
+            return name
         if not name:
             raise ValueError("type a name")
         if len(name) > MAX_EVENT_NAME:
@@ -494,6 +503,27 @@ class EventCard(_Model):
     def _whole_age(cls, value: object) -> object:
         if value is not None and (type(value) is not int or not 1 <= value <= MAX_EVENT_AGE):
             raise ValueError(f"age must be a whole number from 1 to {MAX_EVENT_AGE}, or left empty")
+        return value
+
+    @field_validator("playback_delay_s", mode="before")
+    @classmethod
+    def _delay_in_range(cls, value: object) -> object:
+        if type(value) not in (int, float) or not 0 <= value <= MAX_PLAYBACK_DELAY_S:  # NaN is in no range
+            raise ValueError(f"the delay must be from 0 to {MAX_PLAYBACK_DELAY_S} seconds")
+        return value
+
+    @field_validator("age", "player", "messages")
+    @classmethod
+    def _for_a_birthday(cls, value: object, info: ValidationInfo) -> object:
+        if info.data.get("type") == "new_year" and value not in (None, ()):
+            raise ValueError("only a birthday takes this")
+        return value
+
+    @field_validator("entity", "playback_delay_s")
+    @classmethod
+    def _for_new_year(cls, value: object, info: ValidationInfo) -> object:
+        if info.data.get("type") == "birthday" and value not in (None, DEFAULT_PLAYBACK_DELAY_S):
+            raise ValueError("only New Year takes this")
         return value
 
 
@@ -738,7 +768,10 @@ def rule_to_dict(rule: Rule) -> dict:
 
 
 def _event_to_dict(event: EventCard) -> dict:
-    """Unset `age`, `player` and `messages` are left out, and the player is written with only the key that is set."""
+    """Unset `age`, `player` and `messages` are left out, and the player is written with only the key that is set.
+    New Year has settings of its own and none of a birthday's."""
+    if event.type == "new_year":
+        return {"type": event.type, "entity": event.entity, "playback_delay_s": event.playback_delay_s}
     age = {} if event.age is None else {"age": event.age}
     player = {} if event.player is None else {"player": event.player.key_dict()}
     messages = {"messages": list(event.messages)} if event.messages else {}

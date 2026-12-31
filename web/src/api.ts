@@ -171,17 +171,22 @@ export interface ProgressRoles {
   readonly details: readonly number[];
 }
 
-export type EventType = 'birthday';
+export type EventType = 'birthday' | 'new_year';
 
-/** What an event card celebrates. An unset `age` or `player` is absent. */
+/** What an event card celebrates. An unset `age` or `player` is absent. A saved card holds only its own type's keys
+ *  (`new_year`: `entity` and `playback_delay_s`); a draft keeps both while the type is switched. */
 export interface EventCard {
   readonly type: EventType;
-  readonly name: string;
+  readonly name?: string;
   readonly age?: number | null;
   /** The player whose song the card shows. */
   readonly player?: PlayerKey | null;
   /** The fine print, shown in turn. Absent for none; a draft keeps blank lines as typed. */
   readonly messages?: readonly string[];
+  /** New Year also celebrates while this entity is on; null for none. */
+  readonly entity?: string | null;
+  /** Seconds (0 to 30) between drawing a frame and seeing it; a draft holds null while the field is empty. */
+  readonly playback_delay_s?: number | null;
 }
 
 export type TemperatureUnit = 'fahrenheit' | 'celsius';

@@ -159,8 +159,9 @@ class EffectiveSettings:
 def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
     """Every entity a card reads: its fields, its image and its map tracker. An overlay card's image is
     ignored (the video is its picture), so it is left out with `with_image=False`."""
-    if card.layout == "event":
-        return ()  # it reads only its player, which `ha_players` tracks
+    if card.layout == "event":  # its player is tracked by `ha_players`; New Year reads an entity too
+        entity = None if card.event is None else card.event.entity
+        return () if entity is None else (entity,)
     if card.layout == "agenda":
         return (AGENDA_TODAY,)  # it reads the day, whatever fields, picture or map the card also carries
     if card.layout == "briefing":

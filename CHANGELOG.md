@@ -17,6 +17,10 @@ All notable changes to HomeStage are listed here. The format follows
   and the song playing on an Apple TV or Home Assistant media player. Only weather alerts show in its header.
   Older versions can't read saved settings that contain an event card, so back up the settings file before
   saving one if you might roll back.
+- A **New Year** event card: a countdown to local midnight, the last ten seconds one number at a time, then
+  fireworks and the new year's number. It can follow a Home Assistant entity (on celebrates, off calms) and takes a
+  playback delay, so the picture reaches midnight when the clock does. Older versions can't read saved settings that
+  contain a New Year card, so back up the settings file before saving one if you might roll back.
 - An event card can show **Fine print**: up to 40 short messages that take turns in small text at the bottom of
   the card. Older versions can't read saved settings that contain messages either.
 

@@ -30,6 +30,7 @@ from director.card.header.renderer import HeaderedRenderer, InnerRenderer, LiveR
 from director.card.header.source import ActivityHeader, ClockHeader
 from director.card.event.feed import EventFeed
 from director.card.event.model import EventKit
+from director.card.event.new_year.timeline import year_for
 from director.card.event.still import current_song, render_still
 from director.card.event_spec import event_spec
 from director.card.feed import Camera, CardFeed, FeedDeps, Images, ListenableHa, Renderer, Tiles
@@ -181,9 +182,19 @@ class CardKit:
         if source.card.layout == "event":  # its own feed: it animates, and adds its own header
             if self.event is None:
                 raise LookupError("event cards are not wired")
-            return EventFeed(source.id, event_spec(source.card), self.event, self.clock, self.pool)
+            spec = event_spec(source.card)
+            extra = {}
+            if spec.kind == "new_year":  # read as it is saved, so it can be corrected during the countdown
+                extra["delay"] = partial(self._playback_delay, source.id, spec.playback_delay_s)
+            return EventFeed(source.id, spec, self.event, self.clock, self.pool, **extra)
         renderer = headed(self._feed_renderer(source.card.layout), source)
         return CardFeed(source, replace(self._deps(current), renderer=renderer))
+
+    def _playback_delay(self, source_id: str, fallback: float) -> float:
+        """The saved card's delay now; `fallback` once it is no longer a New Year card."""
+        source = self.settings().source(source_id)
+        event = source.card.event if isinstance(source, CardSource) else None
+        return fallback if event is None or event.type != "new_year" else event.playback_delay_s
 
     def overlay_feed(self, source_id: str) -> CardFeed | HeaderFeed:
         """A fresh overlay feed for one activation of a saved stream: its progress panel (the card's
@@ -278,6 +289,9 @@ class CardKit:
     async def _event_preview(self, source: CardSource, event: EventKit) -> Image.Image:
         """The event card's still with the song playing now; its header (alerts only) is empty in a preview."""
         spec = event_spec(source.card)
+        if spec.kind == "new_year":
+            year = year_for(self.clock.now().astimezone(event.zone()))
+            return (await self._preview_render(partial(render_still, spec, None, event.size, year))).image
         song = current_song(event.live, spec.player)
         return (await self._preview_render(partial(render_still, spec, song, event.size))).image
 

@@ -116,7 +116,12 @@ class CardRenderer:
             from director.card.event.still import render_still  # here: the event package imports this module
             from director.card.event_spec import event_spec
 
-            return render_still(event_spec(card), None, self._size)
+            spec = event_spec(card)
+            if spec.kind == "new_year":
+                from director.card.event.new_year.timeline import year_for
+
+                return render_still(spec, None, self._size, year_for(now.astimezone(self._tz)))
+            return render_still(spec, None, self._size)
         if card.layout == "agenda":  # the day is served in-process: it needs no Home Assistant connection
             from director.card.agenda_state import agenda_content
 

@@ -1,6 +1,9 @@
 """Measure an event card on the machine it runs on: the real feed, remuxer and encoder, in a temporary directory.
 
     python -m director.card.event.bench --seconds 60 --age 100 --song
+    python -m director.card.event.bench --new-year --from -15
+
+New Year starts the given number of seconds from midnight, on a clock of its own, with no entity.
 
 It prints one JSON line. `phases` groups the frames by what the show was doing; `late` is how many looks found the
 next frame still being drawn. Nothing is published and no setting is read. It lives in the package because the
@@ -19,7 +22,7 @@ import tempfile
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -28,6 +31,8 @@ from director.card import CARD_SIZE_DEFAULT
 from director.card.event.choreography import GATHER_FIRST_S, gather_at, is_travelling
 from director.card.event.feed import EventFeed, FrameTime
 from director.card.event.model import EventKit, EventSessions, EventSpec
+from director.card.event.new_year.lettering import FUSE_S
+from director.card.event.new_year.timeline import FIREWORKS_S
 from director.card.render_pool import RenderPool
 from director.card.service import with_header
 from director.clock import SystemClock
@@ -71,6 +76,26 @@ class _Player:
         return lambda: None
 
 
+class _FromMidnight(SystemClock):
+    """The system clock, moved so that a picture drawn when it is made is seen `seconds` from a New Year's midnight."""
+
+    def __init__(self, seconds: float, delay_s: float) -> None:
+        midnight = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        self._start = midnight + timedelta(seconds=seconds - delay_s)
+        self._began = self.monotonic()
+
+    def now(self) -> datetime:
+        return self._start + timedelta(seconds=self.monotonic() - self._began)
+
+
+def new_year_phase(t: float) -> str:
+    if t < -FUSE_S:
+        return "countdown"
+    if t < 0:
+        return "last_ten"
+    return "celebration" if t < FIREWORKS_S else "calm"
+
+
 def phase(t: float, age: int | None) -> str:
     """What the show is doing at `t`."""
     if t < GATHER_FIRST_S:
@@ -104,8 +129,10 @@ def _cpu_s(who: int) -> float:
     return used.ru_utime + used.ru_stime
 
 
-async def measure(spec: EventSpec, seconds: float) -> dict[str, Any]:
-    clock, idle_rss = SystemClock(), _peak_rss_mb()
+async def measure(spec: EventSpec, seconds: float, from_s: float = 0.0) -> dict[str, Any]:
+    """`from_s` is where New Year starts, in seconds from midnight."""
+    idle_rss, new_year = _peak_rss_mb(), spec.kind == "new_year"
+    clock = _FromMidnight(from_s, spec.playback_delay_s) if new_year else SystemClock()
     shared = RenderPool(ThreadPoolExecutor(max_workers=2, thread_name_prefix="render"))
     kit = EventKit(live=_Player(), headed=lambda inner: with_header(inner, timezone.utc, clock=clock).with_clock(False),
                    sessions=EventSessions(), frame_pool=lambda: RenderPool(ThreadPoolExecutor(max_workers=1)),
@@ -127,8 +154,9 @@ async def measure(spec: EventSpec, seconds: float) -> dict[str, Any]:
     ran, stats = time.perf_counter() - began, feed.stats()
     phases: dict[str, list[FrameTime]] = {}
     for frame in stats.times:
-        phases.setdefault(phase(frame.t, spec.age), []).append(frame)
-    return {"seconds": round(ran, 1), "age": spec.age, "messages": len(spec.messages),
+        phases.setdefault(new_year_phase(frame.t) if new_year else phase(frame.t, spec.age), []).append(frame)
+    return {"seconds": round(ran, 1), "kind": spec.kind, "age": spec.age, "messages": len(spec.messages),
+            "first_t": round(stats.times[0].t, 1) if stats.times else None,
             "frames": stats.frames, "late": stats.late,
             "late_pct": round(100 * stats.late / max(1, stats.frames + stats.late), 2), "failed": failed,
             "start_s": round(feed.start_s, 2), "ready_s": round(ready_s, 2), "all": summary(stats.times),
@@ -145,11 +173,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--age", type=int)
     parser.add_argument("--song", action="store_true", help=f"play a song, and another every {SONG_EVERY_S:.0f} s")
     parser.add_argument("--messages", type=int, default=0, metavar="N", help="show N messages in turn")
+    parser.add_argument("--new-year", action="store_true", help="measure the New Year card")
+    parser.add_argument("--from", dest="from_s", type=float, default=-15.0, metavar="S",
+                        help="where New Year starts, in seconds from midnight (default -15)")
     args = parser.parse_args(argv)
     messages = tuple(f"Message {i + 1} of {args.messages}: the lanterns are out, and the cake is on its way."
                      for i in range(args.messages))
-    spec = EventSpec(args.name, args.age, PLAYER if args.song else None, messages=messages)
-    print(json.dumps(asyncio.run(measure(spec, args.seconds))))
+    spec = (EventSpec("", kind="new_year") if args.new_year
+            else EventSpec(args.name, args.age, PLAYER if args.song else None, messages=messages))
+    print(json.dumps(asyncio.run(measure(spec, args.seconds, args.from_s))))
     return 0
 
 

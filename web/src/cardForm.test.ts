@@ -22,7 +22,7 @@ import {
   toCardPayload,
   validateCard,
 } from './cardForm';
-import { messageCount, messagesError, messagesText, setEventMessages } from './eventForm';
+import { messageCount, messagesError, messagesText, setEventDelay, setEventEntity, setEventMessages, setEventType } from './eventForm';
 
 const field = (label: string, entity_id = `sensor.${label.toLowerCase()}`) => ({ label, entity_id, attribute: null });
 
@@ -569,6 +569,58 @@ describe('event cards', () => {
     expect(cardSummary(card)).toBe('Event · Robin’s birthday');
     expect(cardEntityIds(card)).toEqual(['media_player.den']);
     expect(cardEntityIds(event({ name: 'Robin', player: { device_id: 'den' } }))).toEqual([]);
+  });
+});
+
+describe('New Year event cards', () => {
+  const SAVED: Card = {
+    title: 'New Year', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'event',
+    event: { type: 'new_year', entity: 'input_boolean.party', playback_delay_s: 7.5 },
+  };
+  const newYear = (patch: Partial<EventCard> = {}): Card => ({ ...SAVED, event: { ...SAVED.event!, ...patch } });
+  const birthday: Card = {
+    ...setLayout(CARD, 'event'),
+    event: { type: 'birthday', name: 'Robin', age: 7, player: { device_id: 'den' }, messages: ['Cake.'] },
+  };
+
+  it('starts with no entity and a 5 second delay, and nothing from a birthday is sent', () => {
+    const switched = { ...birthday, event: setEventType(birthday.event!, 'new_year') };
+    expect(toCardPayload(switched)).toEqual({ ...SAVED, event: { type: 'new_year', entity: null, playback_delay_s: 5 } });
+  });
+
+  it('sends nothing from New Year after switching back to a birthday, which keeps what was typed', () => {
+    const there = setEventType(setEventDelay(setEventEntity(setEventType(birthday.event!, 'new_year'), 'switch.a'), 9), 'birthday');
+    expect(toCardPayload({ ...birthday, event: there })).toEqual(toCardPayload(birthday));
+  });
+
+  it('switches a saved New Year card to a birthday that asks for a name', () => {
+    const card = { ...SAVED, event: setEventType(SAVED.event!, 'birthday') };
+    expect(Object.keys(validateCard(card))).toEqual(['card.event.name']);
+  });
+
+  it('saves a loaded card exactly as it was', () => {
+    expect(toCardPayload(SAVED)).toEqual(SAVED);
+    expect(toCardPayload(newYear({ entity: null, playback_delay_s: 0 }))).toEqual(newYear({ entity: null, playback_delay_s: 0 }));
+    expect(validateCard(SAVED)).toEqual({});
+  });
+
+  it.each([0, 30])('allows a delay of %s seconds', (playback_delay_s) => {
+    expect(validateCard(newYear({ playback_delay_s }))).toEqual({});
+  });
+
+  it.each([-1, 30.5, Number.NaN, null])('refuses a delay of %s', (playback_delay_s) => {
+    expect(Object.keys(validateCard(newYear({ playback_delay_s })))).toEqual(['card.event.playback_delay_s']);
+  });
+
+  it('refuses a bad entity ID', () => {
+    expect(Object.keys(validateCard(newYear({ entity: 'party time' })))).toEqual(['card.event.entity']);
+  });
+
+  it('summarises the card and reads only its entity', () => {
+    expect(cardSummary(SAVED)).toBe('Event · New Year');
+    expect(cardEntityIds(SAVED)).toEqual(['input_boolean.party']);
+    expect(cardEntityIds(newYear({ entity: null }))).toEqual([]);
+    expect(cardEntityIds({ ...SAVED, event: setEventType(birthday.event!, 'new_year') })).toEqual([]);
   });
 });
 

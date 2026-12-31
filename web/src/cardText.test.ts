@@ -125,6 +125,13 @@ describe('previewReadout for an event card', () => {
     const text = previewReadout(card({ type: 'birthday', name: 'Robin' }), ctx);
     expect(text).not.toMatch(/turns|song/);
   });
+
+  it('says what a New Year card does, with and without an entity', () => {
+    const base = 'Drawn at 12:30 AM. Counts down to midnight, then shows fireworks.';
+    expect(previewReadout(card({ type: 'new_year', entity: null, playback_delay_s: 5 }), ctx)).toBe(base);
+    expect(previewReadout(card({ type: 'new_year', entity: 'input_boolean.party', playback_delay_s: 5 }), ctx))
+      .toBe(`${base} Also celebrates while input_boolean.party is on.`);
+  });
 });
 
 describe('previewReadout for a briefing card', () => {

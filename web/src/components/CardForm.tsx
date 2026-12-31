@@ -63,7 +63,7 @@ const LAYOUT_FOOT: Readonly<Record<CardLayout, string>> = {
   info: 'Info shows the fields, largest first.',
   delivery: 'Delivery follows the order through its phases: the countdown, the map, then the PIN at the door.',
   agenda: 'Agenda lists what is left on your calendars today, the next event first. Pick the calendars in Settings.',
-  event: 'Event is a full-screen celebration, with the song that’s playing.',
+  event: 'Event is a full-screen celebration: a birthday or New Year’s Eve.',
   briefing: 'Briefing is a full-screen morning summary: the weather, the next three days and today’s events. Pick the calendars in Settings.',
   progress: 'Progress is for a timer: when it ends, a bar for how far along it is and the time left. A washer, an oven, a print job.',
 };
