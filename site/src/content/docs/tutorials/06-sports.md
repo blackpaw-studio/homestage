@@ -69,7 +69,7 @@ A built-in team can only be used with this trigger. A **Sensor** rule on `sports
 
 ## What you should see
 
-While your team's game is live, the score shows beside the clock: each team's crest and its score, with a live dot between them. When the team has no game, the header is just the clock.
+While your team's game is live, the score shows beside the clock: each team's crest and its score, with a live dot between them. The away team is on the left and the home team on the right. When the team has no game, the header is just the clock.
 
 ![The clock, then the scorebug with two crests, the scores 3 and 2 and a live dot, then a small pill with a garage-door icon reading Open](../../../assets/cards/scorebug.png)
 

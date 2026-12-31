@@ -1,4 +1,5 @@
-"""The score template: a Team Tracker sensor as a mirrored scorebug, `[crest] 3 · ● P2 / 12:41 · 2 [crest]`.
+"""The score template: a Team Tracker sensor as a mirrored scorebug, `[crest] 3 · ● P2 / 12:41 · 2 [crest]`, the away
+team on the left and the home team on the right (the followed team on the left when that isn't known).
 
 Each end of the island takes a wash of its team's colour. The scores are the largest thing in it (84 px, 700,
 tabular). With the clock on the island has no room for abbreviations, so the crests carry the teams; with the clock
@@ -85,6 +86,12 @@ def team(attrs: Mapping[str, Any], prefix: str) -> Team:
                 team_colour(attrs.get(f"{prefix}_colors")), logo if isinstance(logo, str) and logo else None)
 
 
+def sides(attrs: Mapping[str, Any]) -> tuple[Team, Team]:
+    """(away, home), left to right; the followed team (`team_*`) goes first unless it is known to be at home."""
+    followed, opponent = team(attrs, "team"), team(attrs, "opponent")
+    return (opponent, followed) if attrs.get("team_homeaway") == "home" else (followed, opponent)
+
+
 def _mark(t: Team, cx: float, cy: float, logos: Logos, size: float = CREST) -> list[Prim]:
     """The team's logo when it has arrived (in the crest's footprint), else a crest in the team's colour."""
     logo = None if t.logo is None else logos.get(t.logo)
@@ -153,7 +160,7 @@ def content(activity: Activity, entity: EntityData, geo: Geometry, now: datetime
     template = activity.template
     assert isinstance(template, ScoreTemplate)
     attrs = entity.attributes
-    away, home = team(attrs, "team"), team(attrs, "opponent")
+    away, home = sides(attrs)
     wide = not geo.beside_clock
     status = _status_of(entity, True)
     cy, mid = geo.cy, (geo.x0 + geo.x1) / 2
@@ -182,7 +189,7 @@ def pair(activity: Activity, entity: EntityData, now: datetime, tz: tzinfo, logo
     """The scorebug at its smallest numerals. Essentials: the crests, the scores and the live dot; the period
     (`● P2`) shows only from what the row has to spare, and the game clock never does."""
     assert isinstance(activity.template, ScoreTemplate)
-    away, home = team(entity.attributes, "team"), team(entity.attributes, "opponent")
+    away, home = sides(entity.attributes)
     status = _status_of(entity, False)
     side = CREST_W + SIDE_GAP + max(numeric_w(t.score, PAIR_HERO, BOLD) for t in (away, home))
     need = 2 * (P_EDGE + side + SCORE_CLEAR) + LIVE_DOT
@@ -232,5 +239,5 @@ def compact(activity: Activity, entity: EntityData, _now: datetime, _tz: tzinfo,
             logos: Logos) -> tuple[CompactTier, ...]:
     """crest–score–crest, then the score alone: a score has no glyph-only form."""
     assert isinstance(activity.template, ScoreTemplate)
-    away, home = team(entity.attributes, "team"), team(entity.attributes, "opponent")
+    away, home = sides(entity.attributes)
     return _compact_tier(away, home, True, logos), _compact_tier(away, home, False, logos)

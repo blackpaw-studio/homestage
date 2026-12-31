@@ -17,12 +17,14 @@ Entity = Callable[[str], EntityData | None]
 
 
 def _title(game: Mapping[str, Any]) -> str:
-    joiner = "at" if game["team_homeaway"] == "away" else "vs"
-    return f"{game['team_name']} {joiner} {game['opponent_name']}"
+    team, opponent = game["team_name"], game["opponent_name"]
+    if game["team_homeaway"] == "home":
+        return f"{opponent} at {team}"
+    return f"{team} {'at' if game['team_homeaway'] == 'away' else 'vs'} {opponent}"
 
 
 def games_today(settings: EffectiveSettings, sports: Entity, now: datetime, zone: tzinfo) -> tuple[Game, ...]:
-    """Soonest first; a game between two followed teams appears once, told from the first one's side."""
+    """Soonest first; a game between two followed teams appears once."""
     teams = (a.entity for a in settings.activities
              if a.enabled and a.template.type == "score" and parse_sports_id(a.entity) is not None)
     today = now.astimezone(zone).date()
