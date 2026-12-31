@@ -8,7 +8,7 @@ numbers the card shows, so the line and the numbers never disagree.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, tzinfo
 from typing import Literal, NamedTuple
 
 from director.card.format import short_time
@@ -20,7 +20,6 @@ Unit = Literal["fahrenheit", "celsius"]
 AIR_UNHEALTHY = 150  # US index: above this
 WET_PCT = 50
 UV_STRONG = 8
-HOUR = timedelta(hours=1)
 FREEZING_C = 0.0
 FREE_DAY = "nothing planned"
 
