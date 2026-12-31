@@ -269,3 +269,16 @@ async def test_closing_the_native_calendars_closes_tomorrows_workers_too():
     for worker in workers:
         with pytest.raises(Exception, match="unreachable"):
             await worker(FEED, START, START + timedelta(days=1), NY)
+
+
+async def test_after_a_good_read_a_failing_tomorrow_retries_at_its_poll_interval(running):
+    ha = Ha(FakeClock(START))
+    poller = tomorrow_poller(settings(), ha)
+    await running(poller)
+    ha.tomorrow = "fail"
+
+    for _ in range(int(2 * POLL_S / 60)):  # a minute at a time: the retry a calendar with nothing to show would get
+        await ha.clock.advance(60)
+
+    assert [(at - START).total_seconds() for at, _, _ in ha.calls] == [0, POLL_S, 2 * POLL_S]
+    assert [e.summary for e in poller.day_events().events] == ["On 22"]
