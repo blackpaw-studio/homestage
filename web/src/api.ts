@@ -147,7 +147,7 @@ export interface CardField {
 
 export interface CardMap { readonly tracker_entity: string }
 
-export type CardLayout = 'info' | 'delivery' | 'progress' | 'agenda' | 'event';
+export type CardLayout = 'info' | 'delivery' | 'progress' | 'agenda' | 'event' | 'briefing';
 export type DeliveryPhase = 'preparing' | 'picking_up' | 'on_the_way' | 'nearby' | 'at_door';
 export type DeliveryRole = 'status' | 'eta' | 'origin' | 'pin';
 
@@ -184,6 +184,20 @@ export interface EventCard {
   readonly messages?: readonly string[];
 }
 
+export type TemperatureUnit = 'fahrenheit' | 'celsius';
+
+/** A Home Assistant entity the briefing card lists. With no label its value shows alone. */
+export interface BriefingItem {
+  readonly entity_id: string;
+  readonly label: string | null;
+}
+
+export interface BriefingCard {
+  readonly temperature_unit: TemperatureUnit;
+  /** At most three, never repeating an entity. */
+  readonly items: readonly BriefingItem[];
+}
+
 export interface Card {
   readonly title: string;
   readonly fields: readonly CardField[];
@@ -198,6 +212,7 @@ export interface Card {
   readonly delivery?: DeliveryCard | null;
   readonly progress?: ProgressRoles | null;
   readonly event?: EventCard | null;
+  readonly briefing?: BriefingCard | null;
 }
 
 /** Drawn by the director from Home Assistant; no URL and no crop. */

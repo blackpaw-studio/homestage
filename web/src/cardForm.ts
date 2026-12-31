@@ -1,6 +1,7 @@
 // Pure card-form logic: the draft card, field list edits that keep the highlight and delivery roles on their fields,
 // validation mirrored from director/rules.py (Card, CardField, CardMap), and the save payload.
-import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles, ProgressRoles } from './api';
+import type { Card, CardField, CardLayout, DeliveryRole, DeliveryRoles, ProgressRoles, TemperatureUnit } from './api';
+import { briefingErrors, briefingPayload, emptyBriefing } from './briefingForm';
 import { cropFieldErrors } from './crop/math';
 import { emptyEvent, eventErrors, eventPayload, eventPlayerId, eventTitle } from './eventForm';
 import type { FieldErrors } from './formRules';
@@ -67,7 +68,8 @@ export function removeField(card: Card, index: number): Card {
 /** Switch the layout. Delivery cards have no highlight tile or picture, and progress cards no highlight tile or map
  *  (a progress card's picture or camera is its backdrop, so it is kept); a new one starts with no roles. Switching away keeps the other layouts' blocks on the draft (never saved for
  *  another layout, see toCardPayload), so switching back restores their roles. */
-export function setLayout(card: Card, layout: CardLayout): Card {
+export function setLayout(card: Card, layout: CardLayout, unit: TemperatureUnit = 'fahrenheit'): Card {
+  if (layout === 'briefing') return { ...card, layout, briefing: card.briefing ?? emptyBriefing(unit) };
   if (layout === 'info' || layout === 'agenda') return { ...card, layout };
   if (layout === 'event') return { ...card, layout, event: card.event ?? emptyEvent() };
   if (layout === 'delivery') {
@@ -165,6 +167,7 @@ export function validateCard(card: Card): FieldErrors {
   if (!title) out['card.title'] = 'Give the card a title.';
   else if (title.length > MAX_CARD_TITLE) out['card.title'] = `Keep the title to ${MAX_CARD_TITLE} characters.`;
   if (card.layout === 'agenda') return out; // it reads the calendars in the settings, not fields of its own
+  if (card.layout === 'briefing') return { ...out, ...briefingErrors(card.briefing ?? emptyBriefing()) };
   if (card.fields.length > MAX_CARD_FIELDS) out['card.fields'] = `Up to ${MAX_CARD_FIELDS} fields.`;
   card.fields.forEach((f, i) => Object.assign(out, fieldErrors(f, i)));
   const h = card.highlight_field;
@@ -231,12 +234,18 @@ export function toCardPayload(card: Card): Card {
     return { title: card.title.trim(), fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' };
   }
   if (card.layout === 'event') return eventPayload(card.event ?? emptyEvent());
+  if (card.layout === 'briefing') {
+    return {
+      title: card.title.trim(), fields: [], highlight_field: null, image_entity: null, map: null, layout: 'briefing',
+      briefing: briefingPayload(card.briefing ?? emptyBriefing()),
+    };
+  }
   const kept = card.fields.map((f, i) => ({ f, i })).filter(({ f }) => !isBlankField(f));
   const repointed = remapIndices(card, (old) => {
     const at = kept.findIndex(({ i }) => i === old);
     return at < 0 ? null : at;
   });
-  const { layout: _layout, delivery: _delivery, progress: _progress, event: _event, image_crop: _crop, ...base } = card;
+  const { layout: _layout, briefing: _briefing, delivery: _delivery, progress: _progress, event: _event, image_crop: _crop, ...base } = card;
   const layoutBlock =
     card.layout === 'delivery' ? { layout: 'delivery' as const, delivery: repointed.delivery ?? null }
       : card.layout === 'progress' ? { layout: 'progress' as const, progress: repointed.progress ?? null }
@@ -254,6 +263,7 @@ export function toCardPayload(card: Card): Card {
 /** The Sources list line for a card, e.g. "Card · 3 fields · picture · map". */
 export function cardSummary(card: Card): string {
   if (card.layout === 'agenda') return 'Agenda';
+  if (card.layout === 'briefing') return 'Morning briefing';
   if (card.layout === 'event') return card.event ? `Event · ${eventTitle(card.event)}` : 'Event';
   const n = card.fields.length;
   const parts = ['Card', n === 1 ? '1 field' : String(n) + ' fields'];
@@ -265,6 +275,9 @@ export function cardSummary(card: Card): string {
 /** Every entity the card reads (fields, picture, map), each once, in form order. */
 export function cardEntityIds(card: Card): string[] {
   if (card.layout === 'agenda') return [];
+  if (card.layout === 'briefing') {
+    return [...new Set((card.briefing?.items ?? []).map((i) => i.entity_id.trim()).filter((id) => ENTITY_ID.test(id)))];
+  }
   if (card.layout === 'event') {
     const player = card.event ? eventPlayerId(card.event) : '';
     return validPlayerId(player) ? [player] : [];

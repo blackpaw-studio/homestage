@@ -1,6 +1,6 @@
 // The Card kind of the source editor: title, layout, fields,
 // the highlighted field (info), the delivery or progress roles, an image.* or camera.* picture (info and progress) and the entity the map follows (not progress).
-// The event layout has its own fields instead (EventFields).
+// The event and briefing layouts have their own fields instead (EventFields, BriefingFields).
 import type { JSX } from 'preact';
 import type { Api, AppleTv, Card, CardLayout, DeliveryRole, HaEntity } from '../api';
 import {
@@ -16,10 +16,12 @@ import {
   setProgressRole,
   setRole,
 } from '../cardForm';
+import { emptyBriefing, unitForLocale } from '../briefingForm';
 import type { ProgressRole } from '../cardForm';
 import { emptyEvent } from '../eventForm';
 import type { FieldErrors } from '../formRules';
 import { GroupFoot } from '../pages/common';
+import { BriefingFields } from './BriefingFields';
 import { ImageCropGroup } from './ImageCropGroup';
 import { CardFields } from './CardFields';
 import { EntityPicker } from './EntityPicker';
@@ -62,6 +64,7 @@ const LAYOUT_FOOT: Readonly<Record<CardLayout, string>> = {
   delivery: 'Delivery follows the order through its phases: the countdown, the map, then the PIN at the door.',
   agenda: 'Agenda lists what is left on your calendars today, the next event first. Pick the calendars in Settings.',
   event: 'Event is a full-screen celebration, with the song that’s playing.',
+  briefing: 'Briefing is a full-screen morning summary: the weather, the next three days and today’s events. Pick the calendars in Settings.',
   progress: 'Progress is for a timer: when it ends, a bar for how far along it is and the time left. A washer, an oven, a print job.',
 };
 
@@ -79,6 +82,8 @@ export function CardForm(props: CardFormProps) {
   const event = layout === 'event';
   const details = card.progress?.details ?? [];
   const usedDetails = new Set(details);
+  // These layouts have no fields, highlight, picture or map of their own.
+  const ownForm = event || layout === 'briefing';
   return (
     <>
       <section class="group" aria-labelledby="g-card">
@@ -93,12 +98,13 @@ export function CardForm(props: CardFormProps) {
           {props.panel ? null : <li>
             <label class="k" for="card-layout">Layout</label>
             <select class="select" id="card-layout" value={layout}
-              onChange={(e) => onChange(setLayout(card, e.currentTarget.value as CardLayout))}>
+              onChange={(e) => onChange(setLayout(card, e.currentTarget.value as CardLayout, unitForLocale(navigator.language)))}>
               <option value="info">Info</option>
               <option value="delivery">Delivery</option>
               <option value="progress">Progress</option>
               <option value="agenda">Agenda</option>
               <option value="event">Event</option>
+              <option value="briefing">Briefing</option>
             </select>
           </li>}
         </ul>
@@ -108,7 +114,9 @@ export function CardForm(props: CardFormProps) {
 
       {event ? <EventFields api={api} event={card.event ?? emptyEvent()} errors={errors} entities={entities}
         appleTvs={props.appleTvs ?? null} onChange={(next) => set({ event: next })} onPicked={onPicked} />
-        : layout === 'agenda' ? null : <CardFields {...props} />}
+        : layout === 'briefing' ? <BriefingFields api={api} briefing={card.briefing ?? emptyBriefing()} errors={errors} entities={entities}
+          onChange={(briefing) => set({ briefing })} onPicked={onPicked} />
+          : layout === 'agenda' ? null : <CardFields {...props} />}
 
       {delivery ? (
         <section class="group" aria-labelledby="g-roles">
@@ -187,7 +195,7 @@ export function CardForm(props: CardFormProps) {
         </section>
       ) : null}
 
-      {delivery || progress || event ? null : <section class="group" aria-labelledby="g-large">
+      {delivery || progress || ownForm ? null : <section class="group" aria-labelledby="g-large">
         <h2 class="group__label" id="g-large">Highlight</h2>
         <ul class="list surface">
           <li>
@@ -203,7 +211,7 @@ export function CardForm(props: CardFormProps) {
         <GroupFoot error={errors['card.highlight_field'] ?? null}>One field gets a big slot that reads from across the room, like a PIN or a code.</GroupFoot>
       </section>}
 
-      {delivery || event || props.panel ? null : <section class="group" aria-labelledby="g-pic">
+      {delivery || ownForm || props.panel ? null : <section class="group" aria-labelledby="g-pic">
         <h2 class="group__label" id="g-pic">Picture</h2>
         <ul class="list surface">
           <li class="stack">
@@ -227,7 +235,7 @@ export function CardForm(props: CardFormProps) {
       {progress && image && !props.panel ? <ImageCropGroup api={api} card={card} entityId={image} errors={errors} tz={props.tz} now={props.now}
         onChange={(crop) => set({ image_crop: crop })} /> : null}
 
-      {progress || event ? null : <section class="group" aria-labelledby="g-map">
+      {progress || ownForm ? null : <section class="group" aria-labelledby="g-map">
         <h2 class="group__label" id="g-map">Map</h2>
         <ul class="list surface">
           <li class="stack">

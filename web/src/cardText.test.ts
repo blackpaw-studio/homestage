@@ -126,3 +126,14 @@ describe('previewReadout for an event card', () => {
     expect(text).not.toMatch(/turns|song/);
   });
 });
+
+describe('previewReadout for a briefing card', () => {
+  it('says the director drew it, and counts the picked items', () => {
+    const card: Card = {
+      title: 'Morning', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'briefing',
+      briefing: { temperature_unit: 'celsius', items: [{ entity_id: 'sensor.a', label: null }] },
+    };
+    expect(previewReadout(card, { at: NOW, tz: TZ, mapKeyMissing: false }))
+      .toBe('Drawn at 7:30 PM. The weather, the next three days, today’s events and 1 Home Assistant item.');
+  });
+});
