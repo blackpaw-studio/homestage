@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Card, EventCard } from './api';
-import { fieldShows, fmtInstant, humanizeCode, momentLabel, previewReadout } from './cardText';
+import { cardSourceFoot, fieldShows, fmtInstant, humanizeCode, momentLabel, previewReadout } from './cardText';
 
 const TZ = 'America/New_York';
 const NOW = new Date('2026-12-07T00:30:00Z'); // 7:30 PM in New York
@@ -135,5 +135,15 @@ describe('previewReadout for a briefing card', () => {
     };
     expect(previewReadout(card, { at: NOW, tz: TZ, mapKeyMissing: false }))
       .toBe('Drawn at 7:30 PM. The weather, the next three days, today’s events and 1 Home Assistant item.');
+  });
+});
+
+describe('cardSourceFoot', () => {
+  it.each(['info', 'delivery', 'progress', undefined] as const)('says a %s card is drawn from Home Assistant', (layout) => {
+    expect(cardSourceFoot(layout)).toBe('A card is drawn by the director from Home Assistant. It has no stream URL and no crop.');
+  });
+
+  it.each(['agenda', 'briefing'] as const)('does not tie a %s card to Home Assistant', (layout) => {
+    expect(cardSourceFoot(layout)).toBe('A card is drawn by the director. It has no stream URL and no crop.');
   });
 });

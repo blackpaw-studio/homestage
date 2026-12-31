@@ -1,6 +1,6 @@
 // What the card editor says about a field or the preview, worded like the renderer
 // (director/card/format.py): "7:42 PM · in 12 min", "Hidden now: the state is unavailable".
-import type { Card, EventCard, HaEntity, Moment } from './api';
+import type { Card, CardLayout, EventCard, HaEntity, Moment } from './api';
 import { dayOffset, fmtDay, fmtRange, fmtTime } from './format';
 
 const HIDDEN = new Set(['unknown', 'unavailable']);
@@ -102,4 +102,10 @@ export function momentLabel(moment: Moment, tz: string): string {
     : dayOffset(end, new Date(start), tz) === 0 ? [day, '·', fmtRange(start, end, tz)].join(' ')
       : [day, fmtTime(start, tz), '–', dayLabel(end, tz), fmtTime(end, tz)].join(' ');
   return `${span} · ${moment.rule_name}`;
+}
+
+/** The note under a card source's kind. An agenda or briefing card doesn't need Home Assistant. */
+export function cardSourceFoot(layout: CardLayout | undefined): string {
+  const from = layout === 'agenda' || layout === 'briefing' ? '' : ' from Home Assistant';
+  return `A card is drawn by the director${from}. It has no stream URL and no crop.`;
 }
