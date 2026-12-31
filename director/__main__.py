@@ -84,7 +84,7 @@ from director.agenda.fetch import calendar_fetch
 from director.agenda.poller import AgendaPoller, Fetch as CalendarFetch
 from director.agenda.view import WithVirtualStates
 from director.briefing.day import BriefingDay
-from director.briefing.wanted import wants_briefing
+from director.briefing.wanted import briefing_sports, wants_briefing
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -92,10 +92,12 @@ from director.nws.seed import seed_weather_alerts
 from director.now_playing_ids import NOW_PLAYING_DOMAIN
 from director.sports.ids import SPORTS_DOMAIN
 from director.sports.fetch import (
-    SCOREBOARD_MAX_BYTES, TEAMS_MAX_BYTES, ScoreboardFetch, TeamsFetch, scoreboard_fetch, sports_get, teams_fetch as espn_teams,
+    SCOREBOARD_MAX_BYTES, TEAMS_MAX_BYTES, DayFetch, ScoreboardFetch, TeamsFetch,
+    day_scoreboard_fetch, scoreboard_fetch, sports_get, teams_fetch as espn_teams,
 )
 from director.sports.poller import SportsScores, wanted_sports
 from director.sports.teams import TeamsDirectory
+from director.sports.today import DatedFirst, TodayScores
 from director.weather.check import pirate_key_checker
 from director.weather.fetch import (
     OpenMeteoFetch, air_fetch, forecast_fetch, open_meteo_fetch, pirate_fetch, weather_get,
@@ -210,6 +212,7 @@ class Services:
     air: PolledReport | None = None
     tomorrow: AgendaPoller | None = None
     briefing_day: BriefingDay | None = None
+    today_games: TodayScores | None = None
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -428,6 +431,7 @@ def build_services(
     sports_fetch: ScoreboardFetch | None = None, teams_fetch: TeamsFetch | None = None,
     pool: RenderPool | None = None, user_http: UserHttp | None = None, record: Record | None = None,
     forecast_reply: OpenMeteoFetch | None = None, air_reply: OpenMeteoFetch | None = None,
+    sports_day_fetch: DayFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -474,7 +478,11 @@ def build_services(
                      lambda: wants_briefing(settings.current()))
     tomorrow = build_tomorrow(settings.current, agenda_fetch or calendar_fetch(ha), ha.entity, clock,
                               lambda: location().zone, native.tomorrow_factories())
-    briefing_day = BriefingDay(agenda, tomorrow, sports, settings.current, clock, lambda: location().zone)
+    today_games = TodayScores(
+        sports_day_fetch or day_scoreboard_fetch(sports_get(http, version, SCOREBOARD_MAX_BYTES)), clock,
+        lambda: location().zone, lambda: briefing_sports(settings.current()))
+    briefing_day = BriefingDay(agenda, tomorrow, DatedFirst(today_games, sports), settings.current, clock,
+                               lambda: location().zone)
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
                          pictures.camera,
                          virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
@@ -524,6 +532,7 @@ def build_services(
     location.add_listener(forecast.location_changed)
     location.add_listener(air.location_changed)
     ha.add_listener(tomorrow.ha_changed)
+    location.add_listener(today_games.wake)  # a new zone can be a new day
 
     def after_save() -> None:
         location.refresh()  # first: the alerts and the zone are already the new place's when the rest looks
@@ -536,6 +545,7 @@ def build_services(
         forecast.wake()  # and the briefing card's reads: it may have been added or removed
         air.wake()
         tomorrow.wake()
+        today_games.wake()
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
@@ -551,7 +561,7 @@ def build_services(
 
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
                     gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed, native, calendar_check,
-                    forecast, air, tomorrow, briefing_day)
+                    forecast, air, tomorrow, briefing_day, today_games)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -588,6 +598,7 @@ async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version
         "weather-alerts": services.alerts.run,
         "rain": services.rain.run,
         "sports": services.sports.run,
+        "sports-today": services.today_games.run,
         "agenda": services.agenda.run,
         "agenda-tomorrow": services.tomorrow.run,
         "forecast": services.forecast.run,

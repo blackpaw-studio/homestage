@@ -23,13 +23,17 @@ def _title(game: Mapping[str, Any]) -> str:
     return f"{team} {'at' if game['team_homeaway'] == 'away' else 'vs'} {opponent}"
 
 
+def followed_teams(settings: EffectiveSettings) -> tuple[str, ...]:
+    """The built-in teams of enabled score activities: there is no separate team list."""
+    return tuple(a.entity for a in settings.activities
+                 if a.enabled and a.template.type == "score" and parse_sports_id(a.entity) is not None)
+
+
 def games_today(settings: EffectiveSettings, sports: Entity, now: datetime, zone: tzinfo) -> tuple[Game, ...]:
     """Soonest first; a game between two followed teams appears once."""
-    teams = (a.entity for a in settings.activities
-             if a.enabled and a.template.type == "score" and parse_sports_id(a.entity) is not None)
     today = now.astimezone(zone).date()
     found: dict[tuple, Game] = {}
-    for team in teams:
+    for team in followed_teams(settings):
         entity = sports(team)
         if entity is None or entity.state != UPCOMING:
             continue

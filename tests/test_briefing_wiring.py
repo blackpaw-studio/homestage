@@ -18,7 +18,8 @@ from tests.fakes import FakeClock, settle
 from tests.test_agenda_tomorrow import native_calendars
 from tests.test_api_calendars import LINK_PATCH
 from tests.test_main import (
-    BRIEFING_SOURCE, OWN_HOST, FakeSites, _boot, _cfg, _NwsScript, _OpenMeteoScript, _put_settings,
+    BRIEFING_SOURCE, KNICKS_ACTIVITY, OWN_HOST, FakeSites, _boot, _cfg, _NwsScript, _OpenMeteoScript, _put_settings,
+    _SportsScript,
 )
 
 HOME = ZoneInfo("America/Los_Angeles")  # the config's zone
@@ -113,11 +114,17 @@ async def test_a_calendar_change_in_ha_refetches_tomorrow(built, monkeypatch):
 
 async def test_the_running_director_reads_both_days_for_a_saved_briefing_card(built, tmp_path, monkeypatch):
     monkeypatch.setattr(NullHa, "entity", lambda _self, _id: EntityData("off", {}))
-    await built(Calendars(), calendars=[CALENDAR])  # saves the settings the served director starts from
+    await built(Calendars(), calendars=[CALENDAR], activities=[KNICKS_ACTIVITY])  # saves the settings the served director starts from
     calendars, real_build, served = Calendars(), main.build_services, []
+    asked: list[str] = []
+
+    async def dated(league, day):
+        asked.append(league)
+        return b'{"events": []}'
 
     def build_with_fakes(*args, **kwargs):
         served.append(real_build(*args, **kwargs, environ={}, start_site=FakeSites(), agenda_fetch=calendars,
+                                 sports_fetch=_SportsScript(), sports_day_fetch=dated,
                                  nws_fetch=_NwsScript(), forecast_reply=_OpenMeteoScript("forecast"),
                                  air_reply=_OpenMeteoScript("air_quality")))
         return served[0]
@@ -132,6 +139,7 @@ async def test_the_running_director_reads_both_days_for_a_saved_briefing_card(bu
         await settle()
 
         assert set(calendars.days) == {21, 22}
+        assert set(asked) == {"nba"}
     finally:
         await served[0].runner.shutdown()  # the way a signal stops it: cancelling would strand its queue read
         await serving

@@ -1,4 +1,5 @@
-"""Outbound HTTP for the built-in scores: ESPN's public scoreboard and teams endpoints, one request per league.
+"""Outbound HTTP for the built-in scores: ESPN's public scoreboard and teams endpoints, one request per league (and
+date).
 
 A GET with a total timeout, no redirects and a body cap. A non-200 status, a transport error, a timeout or an oversize
 body raises SportsFetchFailed; its message is a status or an exception type, never a URL or a body. The requests
@@ -8,6 +9,8 @@ carry the project's User-Agent and nothing about whoever runs it.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import date
+from functools import partial
 
 import aiohttp
 
@@ -24,14 +27,17 @@ TEAMS_PAGE_LIMIT = 100  # ESPN's biggest league has 32 teams
 
 BodyFetch = Callable[[str], Awaitable[bytes]]  # (league) -> the 200 body
 ScoreboardFetch = TeamsFetch = BodyFetch
+DayFetch = Callable[[str, date], Awaitable[bytes]]  # (league, US Eastern date) -> the 200 body
 
 
 class SportsFetchFailed(Exception):
     """The request did not produce a 200. The message never holds the body or a URL."""
 
 
-def scoreboard_url(league: str) -> str:
-    return f"{ESPN}/{LEAGUE_PATHS[league]}/scoreboard"
+def scoreboard_url(league: str, day: date | None = None) -> str:
+    """Undated, ESPN picks the day: it stays on last night until later in the day."""
+    query = "" if day is None else f"?dates={day:%Y%m%d}"
+    return f"{ESPN}/{LEAGUE_PATHS[league]}/scoreboard{query}"
 
 
 def teams_url(league: str) -> str:
@@ -61,6 +67,13 @@ def _fetch(get: Get, url_for: Callable[[str], str]) -> BodyFetch:
 
 def scoreboard_fetch(get: Get) -> ScoreboardFetch:
     return _fetch(get, scoreboard_url)
+
+
+def day_scoreboard_fetch(get: Get) -> DayFetch:
+    async def fetch(league: str, day: date) -> bytes:
+        return await _fetch(get, partial(scoreboard_url, day=day))(league)
+
+    return fetch
 
 
 def teams_fetch(get: Get) -> TeamsFetch:
