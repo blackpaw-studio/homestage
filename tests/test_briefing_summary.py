@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -21,16 +22,18 @@ def celsius(fahrenheit: float) -> float:
 
 
 def forecast(code=CLEAR, high_c=15.0, low_c=6.0, uv=3.0, wet=None, wet_code=RAIN, temps=None, today=TODAY,
-             tz=NY) -> Forecast:
-    """Two days of hours from `today`'s midnight; `wet` maps an hour (24 and up: tomorrow) to its chance of rain."""
-    wet, temps = wet or {}, temps or {}
+             tz=NY, codes=None, sunset=None) -> Forecast:
+    """Two days of hours from `today`'s midnight; `wet` maps an hour (24 and up: tomorrow) to its chance of rain, and
+    `codes` an hour to its weather code where that isn't `wet_code`."""
+    wet, temps, codes = wet or {}, temps or {}, codes or {}
     midnight = datetime(today.year, today.month, today.day, tzinfo=tz)
 
     def hour(h: int) -> Hour:
         chance = wet.get(h, 0)
-        return Hour(midnight + timedelta(hours=h), temps.get(h, 10.0), chance, wet_code if chance else CLOUDY)
+        return Hour(midnight + timedelta(hours=h), temps.get(h, 10.0), chance,
+                    codes.get(h, wet_code if chance else CLOUDY))
 
-    days = tuple(Day(today + timedelta(days=i), CLEAR, high_c, low_c, uv, None, None) for i in range(4))
+    days = tuple(Day(today + timedelta(days=i), CLEAR, high_c, low_c, uv, None, sunset) for i in range(4))
     return Forecast(10.0, code, True, tuple(hour(h) for h in range(48)), days)
 
 
@@ -72,7 +75,62 @@ def test_rain_that_is_falling_says_when_it_stops():
     wet = {h: 80 for h in range(6, 11)}
 
     assert said(forecast(RAIN, wet=wet)) == "Rain until 11 AM"
-    assert said(forecast(SNOW, wet=wet)) == "Snow until 11 AM"
+    assert said(forecast(SNOW, wet=wet, wet_code=SNOW)) == "Snow until 11 AM"
+
+
+def wet_hours(*spans: tuple[int, int]) -> dict[int, int]:
+    return {h: 80 for start, end in spans for h in range(start, end)}
+
+
+def wordings(report: Forecast) -> tuple[str, ...]:
+    return summary(report, 40, False, "celsius", NOW, NY)
+
+
+def test_rain_that_stops_and_comes_back_says_both():
+    assert wordings(forecast(RAIN, wet=wet_hours((6, 8), (15, 18)))) == (
+        "Rain until 8 AM, again from 3 PM", "Rain until 8 AM, again at 3 PM", "Rain on and off, bring an umbrella",
+        "Rain on and off today")
+    assert wordings(forecast(SNOW, wet=wet_hours((6, 8), (15, 18)), wet_code=SNOW)) == (
+        "Snow until 8 AM, again from 3 PM", "Snow until 8 AM, again at 3 PM", "Snow on and off today")
+
+
+@pytest.mark.parametrize("back", ({15: 49}, {27: 90}), ids=("unlikely", "tomorrow"))
+def test_rain_that_does_not_come_back_today_just_stops(back):
+    assert wordings(forecast(RAIN, wet={**wet_hours((6, 8)), **back})) == ("Rain until 8 AM",)
+
+
+def test_something_else_that_falls_after_a_dry_spell_is_named():
+    report = forecast(SNOW, wet=wet_hours((6, 9), (15, 18)), codes={7: SNOW, 8: SNOW, 15: RAIN})
+
+    assert wordings(report) == ("Snow until 9 AM, rain from 3 PM", "Snow until 9 AM, rain at 3 PM",
+                                "Snow now, rain later")
+
+
+@pytest.mark.parametrize("now_code, next_code, text", ((SNOW, RAIN, "Snow until 9 AM, then rain"),
+                                                       (RAIN, SNOW, "Rain until 9 AM, then snow"),
+                                                       (RAIN, STORM, "Rain until 9 AM, then storms")))
+def test_a_change_in_what_falls_ends_the_span(now_code, next_code, text):
+    codes = {h: now_code if h < 9 else next_code for h in range(6, 15)}
+
+    assert said(forecast(now_code, wet=wet_hours((6, 15)), codes=codes)) == text
+
+
+def test_a_likely_hour_with_a_dry_code_carries_on_what_is_falling():
+    assert said(forecast(SNOW, wet=wet_hours((6, 11)), wet_code=CLOUDY, temps={8: 1.0})) == "Snow until 11 AM"
+
+
+@pytest.mark.parametrize("kind", (RAIN, SNOW, STORM))
+def test_the_shortest_wording_always_fits_the_card(kind):
+    from director.card.agenda_layout import ROW, WIDTH
+    from director.card.render import measure
+
+    half_past = datetime(2027, 3, 10, 7, 45, tzinfo=NY)
+    for other in (RAIN, SNOW, STORM):
+        for spans in (((6, 12), (22, 24)), ((6, 24),)):
+            report = forecast(kind, wet=wet_hours(*spans), codes={h: kind if h < 12 else other for h in range(24)})
+            shifted = replace(report, hours=tuple(replace(h, start=h.start + timedelta(minutes=30))
+                                                  for h in report.hours))
+            assert measure(summary(shifted, 40, False, "celsius", half_past, NY)[-1], ROW, 600) <= WIDTH
 
 
 def test_rain_with_no_dry_hour_left_today():
@@ -108,6 +166,25 @@ def test_the_feel_follows_todays_high(high_c, feel):
 @pytest.mark.parametrize("code, text", ((FOG, "Foggy and mild"), (None, "Mild")))
 def test_conditions_that_do_not_read_as_they_are(code, text):
     assert said(forecast(code)) == text
+
+
+# ---- after sunset -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("warned, high_c, uv", (("Strong sun, wear sunscreen", 20.0, 9.0),
+                                                ("Hot today, high of 97°", 36.0, 3.0)))
+def test_heat_and_sun_are_yesterdays_news_after_sunset(warned, high_c, uv):
+    sunset = datetime(2027, 3, 10, 17, 57, tzinfo=NY)
+    report = forecast(high_c=high_c, uv=uv, sunset=sunset)
+
+    assert said(report, now=sunset - timedelta(minutes=1)) == warned
+    assert said(report, now=sunset).startswith("Clear and ")
+    assert said(replace(report, days=tuple(replace(d, sunset=None) for d in report.days)), now=sunset) == warned
+
+
+def test_a_very_cold_day_is_still_very_cold_after_sunset():
+    sunset = datetime(2027, 3, 10, 17, 57, tzinfo=NY)
+
+    assert said(forecast(high_c=-9.0, low_c=-20.0, sunset=sunset), now=sunset) == "Very cold, low of -4°"
 
 
 # ---- a free day ---------------------------------------------------------------------------------------------

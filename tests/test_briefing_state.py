@@ -116,6 +116,14 @@ def test_uv_shows_only_when_strong(uv, reading):
     assert said.uv == reading and said.air is None
 
 
+def test_uv_is_gone_after_sunset_and_stays_when_sunset_is_unknown():
+    report = forecast(uv=9.0, sunset=at(17, 57))
+
+    assert content(report, now=at(17, 56)).uv is not None
+    assert content(report, now=at(17, 57)).uv is None
+    assert content(forecast(uv=9.0), now=at(20)).uv is not None
+
+
 def test_the_chart_places_hours_and_the_sun_by_the_local_clock():
     report = forecast(wet={15: 80}, temps={15: 20.0})
     sunny = replace(report, days=tuple(replace(d, sunrise=at(6, 15), sunset=at(17, 57)) for d in report.days))
@@ -155,6 +163,31 @@ def test_home_items_carry_their_label_unit_and_only_the_time_of_a_moment():
                 "sensor.laundry": ent("2027-03-10T14:30:00+00:00", device_class="timestamp")}
 
     assert content(items=ITEMS, entities=entities).home == ("Trash tonight", "2 packages", "Laundry 9:30 AM")
+
+
+@pytest.mark.parametrize("moment, text", (
+    ("2027-03-10T04:59:00+00:00", "Mar 9"), ("2027-03-10T05:00:00+00:00", "12:00 AM"),
+    ("2027-03-11T04:59:00+00:00", "11:59 PM"), ("2027-03-11T05:00:00+00:00", "Thu 12:00 AM"),
+    ("2027-03-15T10:30:00+00:00", "Mon 6:30 AM"), ("2027-03-17T03:59:00+00:00", "Tue 11:59 PM"),
+    ("2027-03-17T04:00:00+00:00", "Mar 17"), ("2028-01-12T15:00:00+00:00", "Jan 12")),
+    ids=("last night", "midnight", "tonight", "tomorrow", "after the clock change", "last minute of six days",
+         "a week", "next year"))
+@pytest.mark.parametrize("now", (at(0), NOW, at(23, 59)), ids=("midnight", "morning", "last minute"))
+def test_a_moment_says_its_day_unless_it_is_today(moment, text, now):
+    entities = {"sensor.trash": ent(moment, device_class="timestamp")}
+
+    assert content(items=ITEMS[:1], entities=entities, now=now).home == (f"Trash {text}",)
+
+
+@pytest.mark.parametrize("state, text", (("2027-03-10", "today"), ("2027-03-11", "Thu"), ("2027-03-16", "Tue"),
+                                         ("2027-03-17", "Mar 17"), ("2027-03-09", "Mar 9"),
+                                         ("2027-13-45", "2027-13-45"), ("20270311", "20270311")))
+def test_a_date_is_said_the_same_way_without_a_time(state, text):
+    assert content(items=ITEMS[:1], entities={"sensor.trash": ent(state)}).home == (f"Trash {text}",)
+
+
+def test_a_date_alone_starts_with_a_capital():
+    assert content(items=ITEMS[1:2], entities={"sensor.packages": ent("2027-03-10")}).home == ("Today",)
 
 
 def test_unavailable_unknown_and_missing_items_are_left_out():

@@ -7,18 +7,19 @@ layout decides how much of it fits.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, time, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 
 from director.activities.model import BRIEFING_DAY, WEATHER_AIR, WEATHER_FORECAST
 from director.agenda.events import Event, in_progress, unended
 from director.briefing.model import DayBriefing
 from director.card.briefing_chart import FIRST_HOUR, LAST_HOUR
 from director.card.briefing_summary import (
-    UV_STRONG, Unit, day_of, degrees, falling_kind, hours_of_today, in_unit, summary, whole,
+    UV_STRONG, Unit, day_of, degrees, falling_kind, has_set, hours_of_today, in_unit, summary, whole,
 )
-from director.card.format import clock_time, field_value, instant
+from director.card.format import clock_time, field_value, instant, raw_text
 from director.card.render import HaView
 from director.ha import EntityData
 from director.rules import BriefingItem, Card
@@ -32,6 +33,8 @@ AIR_WORDS = ((150, "Poor"), (200, "Unhealthy"), (300, "Very unhealthy"))  # up t
 AIR_WORST = "Hazardous"
 UV_EXTREME = 11
 DAYS_AHEAD = 3
+WEEK = 7  # days: from here on a weekday's name would be ambiguous
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MIN_CHART_POINTS = 2
 ALL_DAY = "All day"
 
@@ -106,7 +109,7 @@ def briefing_content(card: Card, ha: HaView, now: datetime, tz: tzinfo) -> Brief
         date=f"{local:%A, %B} {local.day}",
         now=None if today is None else _weather_now(forecast, today, unit, now, tz),
         air=None if aqi is None or aqi <= AIR_SHOWN else Reading(str(aqi), _air_word(aqi)),
-        uv=None if today is None else _strong_uv(today),
+        uv=None if today is None or has_set(today, now) else _strong_uv(today),
         summary=summary(forecast, aqi, is_free, unit, now, tz),
         events=_event_rows(left, now, tz),
         days=() if forecast is None else _next_days(forecast, local.date(), unit),
@@ -182,8 +185,39 @@ def _tomorrow_row(event: Event, tz: tzinfo) -> Row:
 
 
 def _home_text(item: BriefingItem, ha: HaView, now: datetime, tz: tzinfo) -> str | None:
-    """"Trash tonight", or the value alone without a label. A moment shows only its time of day."""
+    """"Trash tonight", or the value alone without a label."""
     entity = ha.entity(item.entity_id)
-    moment = instant(entity, None)
-    value = field_value(entity, None, now, tz) if moment is None else clock_time(moment, tz)
+    today, moment, day = now.astimezone(tz).date(), instant(entity, None), _date(raw_text(entity, None))
+    if moment is not None:
+        value = _moment_text(moment, today, tz)
+    elif day is not None:
+        value = _day_name(day, today) or ("today" if item.label else "Today")
+    else:
+        value = field_value(entity, None, now, tz)
     return None if value is None else f"{item.label} {value}" if item.label else value
+
+
+def _date(text: str | None) -> date | None:
+    """A date with no time, as Home Assistant writes it."""
+    if text is None or ISO_DATE.fullmatch(text) is None:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _moment_text(moment: datetime, today: date, tz: tzinfo) -> str:
+    """"6:30 AM" today, "Mon 6:30 AM" within the week ahead, else "Jan 12"."""
+    day, clock = moment.astimezone(tz).date(), clock_time(moment, tz)
+    if day == today:
+        return clock
+    name = _day_name(day, today)
+    return f"{name} {clock}" if today < day < today + timedelta(days=WEEK) else name
+
+
+def _day_name(day: date, today: date) -> str:
+    """"Mon" within the week ahead, "Jan 12" for any other day, and nothing for today."""
+    if day == today:
+        return ""
+    return f"{day:%a}" if 0 < (day - today).days < WEEK else f"{day:%b} {day.day}"
