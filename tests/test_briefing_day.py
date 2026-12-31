@@ -95,7 +95,7 @@ def all_day(summary: str, day: int = 21, days: int = 1) -> Event:
 # ---- tonight's games ------------------------------------------------------------------------------
 
 
-def test_followed_teams_games_later_today_are_listed_soonest_first_and_titled_from_their_side():
+def test_followed_teams_games_later_today_are_listed_soonest_first_and_titled_away_at_home():
     sports = Sports(match("a", OWLS, FOXES, at(20)), match("b", MOLES, HARES, at(19)))
 
     got = games(settings(follow("sports.nba_1"), follow("sports.nba_3")), sports)
