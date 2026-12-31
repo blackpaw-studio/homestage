@@ -590,3 +590,82 @@ describe('the agenda and next-up recipes', () => {
     });
   });
 });
+
+describe('the morning briefing recipes', () => {
+  const EVERY_DAY = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const HA_DOWN = { players: [], haConnected: false };
+  const AGENDA_SOURCE: Source = { id: 'agenda', name: 'Agenda', kind: 'card', card: { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' } };
+  const AGENDA_RULE: Rule = {
+    id: 'agenda', name: 'Agenda', enabled: true, source_id: 'agenda', active_hours: { start: '07:00', end: '10:00' }, mode: 'rotate',
+    trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+  };
+  const WITH_AGENDA: RulesSettings = { ...BASE, sources: [...BASE.sources, AGENDA_SOURCE], rules: [AGENDA_RULE] };
+  const home = (...ids: string[]): GalleryInputs['entities'] =>
+    Object.fromEntries(ids.map((entity_id, i) => ['home' + (i + 1), { entity_id, name: 'Item ' + (i + 1) }]));
+  const inputs: GalleryInputs = { ...INPUTS, start: '07:00', end: '10:00', entities: {} };
+  const briefingOf = (s: RulesSettings) => {
+    const source = s.sources.find((x) => x.kind === 'card' && x.card.layout === 'briefing');
+    return source?.kind === 'card' ? source.card.briefing : undefined;
+  };
+
+  it('adds a briefing card and a rule that rotates it in every day of the week', () => {
+    const out = built('morning-briefing', BASE, inputs);
+    expect(out.sources.slice(-1)[0]).toEqual({
+      id: null, name: 'Morning briefing', kind: 'card',
+      card: { title: 'Morning briefing', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'briefing', briefing: { temperature_unit: 'fahrenheit', items: [] } },
+    });
+    expect(out.rules).toEqual([{
+      id: null, name: 'Morning briefing', enabled: true, source_id: 'morning-briefing', mode: 'rotate', active_hours: null,
+      trigger: { type: 'schedule', days: EVERY_DAY, start: '07:00', end: '10:00' },
+    }]);
+  });
+
+  it('needs no calendar, Home Assistant or item', () => {
+    expect(blockedReason(BASE, recipe('morning-briefing'), HA_DOWN)).toBeNull();
+  });
+
+  it('carries the unit and the picked items, each labeled with its name', () => {
+    const out = built('morning-briefing', BASE, { ...inputs, unit: 'celsius', entities: home('sensor.packages', 'lock.back_door') });
+    expect(briefingOf(out)).toEqual({ temperature_unit: 'celsius', items: [{ entity_id: 'sensor.packages', label: 'Item 1' }, { entity_id: 'lock.back_door', label: 'Item 2' }] });
+  });
+
+  it('refuses the same item twice', () => {
+    expect(recipe('morning-briefing').build(BASE, { ...inputs, entities: home('sensor.a', 'sensor.a') }))
+      .toEqual({ blocked: 'Each item needs a different entity.' });
+  });
+
+  it('refuses a time window that is empty', () => {
+    expect(recipe('morning-briefing').build(BASE, { ...inputs, end: '07:00' })).toEqual({ blocked: 'Start and end must differ.' });
+  });
+
+  it('is added once there is a briefing card', () => {
+    const once = built('morning-briefing', BASE, inputs);
+    expect(recipe('morning-briefing').added(BASE)).toBe(false);
+    expect(recipe('morning-briefing').added(once)).toBe(true);
+  });
+
+  it('turning off the agenda rule disables it and keeps the card and rule', () => {
+    const out = built('agenda-rule-off', WITH_AGENDA, inputs);
+    expect(out.sources).toEqual(WITH_AGENDA.sources);
+    expect(out.rules).toEqual([{ ...AGENDA_RULE, enabled: false }]);
+  });
+
+  it('leaves rules that don\u2019t play an agenda card alone', () => {
+    const other = rule('Camera', { type: 'schedule', days: ['mon'], start: '07:00', end: '08:00' });
+    expect(built('agenda-rule-off', { ...WITH_AGENDA, rules: [other, AGENDA_RULE] }, inputs).rules[0]).toEqual(other);
+  });
+
+  it('has nothing to turn off without an enabled agenda rule, or once a briefing card exists', () => {
+    const done = (s: RulesSettings) => recipe('agenda-rule-off').done(s, inputs, HA_DOWN);
+    expect(done(WITH_AGENDA)).toBe(false);
+    expect(done(BASE)).toBe(true);
+    expect(done({ ...WITH_AGENDA, rules: [{ ...AGENDA_RULE, enabled: false }] })).toBe(true);
+    expect(done(built('morning-briefing', WITH_AGENDA, inputs))).toBe(true);
+  });
+
+  it('still applies after the briefing card was added, or the rule was turned off elsewhere', () => {
+    const added = built('morning-briefing', WITH_AGENDA, inputs);
+    expect(built('agenda-rule-off', added, inputs).rules.find((r) => r.id === 'agenda')?.enabled).toBe(false);
+    expect(built('agenda-rule-off', BASE, inputs)).toEqual(BASE);
+  });
+});

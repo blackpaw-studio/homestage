@@ -1,8 +1,9 @@
 // One gallery topic's page: its sentence, only the pickers it needs with defaults filled in, and one Add. Styling and
 // wiring, so a TDD exception; the logic is in gallery.ts and galleryTopics.ts.
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import type { Api, PlayerKey, RulesSettings } from '../api';
+import type { Api, PlayerKey, RulesSettings, TemperatureUnit } from '../api';
 import { MAX_LEAD_MIN, MIN_LEAD_MIN, SPORTS_LEAGUES, type SportsLeague } from '../activitiesForm';
+import { unitForLocale } from '../briefingForm';
 import { defaultSource, initialInputs, recipeStates, type EntityInput, type EntityPick, type GalleryContext, type GalleryInputs, type TeamPick } from '../gallery';
 import { applyPrefill, findSiblings, prefixOf, withoutPrefill } from '../galleryPrefill';
 import { ValueList } from './ValueList';
@@ -14,6 +15,7 @@ import { Icon } from './ui';
 /** Where a topic's items are edited, for the "already added" note; Activities otherwise. */
 const DONE_PAGE: Readonly<Record<string, string>> = {
   'golden-hour': 'Rules', mornings: 'Rules', 'now-playing': 'Rules', delivery: 'Sources', progress: 'Sources',
+  'morning-briefing': 'Sources',
 };
 
 export interface PlayerOption {
@@ -54,7 +56,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   }, []);
 
   const sources = settings.sources.flatMap((s) => (s.id === null ? [] : [{ id: s.id, name: s.name }]));
-  const base = topicInputs(topic, initialInputs(settings, players.map((p) => p.key)));
+  const base = topicInputs(topic, initialInputs(settings, players.map((p) => p.key), unitForLocale(navigator.language)));
   const inputs: GalleryInputs = {
     ...base,
     ...choice,
@@ -133,6 +135,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
   const asksPlayer = plan.inputs.includes('player');
   const asksWindow = plan.inputs.includes('window');
   const asksLead = plan.inputs.includes('lead');
+  const asksUnit = plan.inputs.includes('unit');
   // The camera is the topic's own subject on a rule-only topic; it sits with the switch when the switch offers it.
   const sourceInMain = plan.inputs.includes('source') && plan.toggle === null;
   const sourceInSwitch = plan.inputs.includes('source') && plan.toggle !== null;
@@ -158,7 +161,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
       </li>
     );
   };
-  const mainRows = asksTeam || asksPlayer || asksWindow || asksLead || sourceInMain || asksEntity;
+  const mainRows = asksTeam || asksPlayer || asksWindow || asksLead || asksUnit || sourceInMain || asksEntity;
 
   return (
     <div class="topic" ref={page} tabIndex={-1}>
@@ -204,6 +207,17 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
               </li>
             </>
           ) : null}
+          {asksUnit ? (
+            <li>
+              <label class="k" for={`${uid}-unit`}>Temperature</label>
+              <span>
+                <select class="select" id={`${uid}-unit`} value={inputs.unit} onChange={(e) => set({ unit: e.currentTarget.value as TemperatureUnit })}>
+                  <option value="fahrenheit">°F</option>
+                  <option value="celsius">°C</option>
+                </select>
+              </span>
+            </li>
+          ) : null}
           {asksLead ? (
             <li>
               <label class="k" for={`${uid}-lead`}>Show it</label>
@@ -233,7 +247,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
               </span>
             </li>
           ) : null}
-          {plan.toggle?.on ? sourceRow : null}
+          {plan.toggle?.on && sourceInSwitch ? sourceRow : null}
         </ul>
       ) : null}
       {note ? <p class="topic__why" role="note">{Icon.alert()}<span>{note}</span></p> : null}

@@ -15,7 +15,14 @@ const FIXTURE = new URL('../../tests/fixtures/gallery/recipes.json', import.meta
 const APPLE_TV_IDS = ['living-room', 'bedroom'];
 /** The recipes that read the saved calendars need one. */
 const CALENDARS: RulesSettings = { ...BASE, calendars: ['calendar.family'] };
-const baseFor = (recipe: string): RulesSettings => (recipe === 'agenda-today' || recipe === 'next-up' ? CALENDARS : BASE);
+/** Turning off the agenda rule needs one to turn off. */
+const AGENDA_ON: RulesSettings = {
+  ...BASE,
+  sources: [...BASE.sources, { id: 'agenda', name: 'Agenda', kind: 'card', card: { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' } }],
+  rules: [{ id: 'agenda', name: 'Agenda', enabled: true, source_id: 'agenda', active_hours: null, mode: 'rotate', trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null } }],
+};
+const baseFor = (recipe: string): RulesSettings =>
+  (recipe === 'agenda-rule-off' ? AGENDA_ON : recipe === 'agenda-today' || recipe === 'next-up' ? CALENDARS : BASE);
 const TAKEN: RulesSettings = { ...BASE, sources: [...BASE.sources, NOW_PLAYING_SOURCE] };
 
 const CTX: GalleryContext = { players: [{ device_id: 'living-room' }, { device_id: 'bedroom' }, KITCHEN_SPEAKER], haConnected: true };
@@ -54,6 +61,9 @@ const topicCases: readonly TopicCase[] = [
   { name: 'topic someone-at-camera', topic: 'someone-at-camera', camera: false, base: BASE, inputs: INPUTS },
   { name: 'topic delivery', topic: 'delivery', camera: false, base: BASE, inputs: DELIVERY_INPUTS },
   { name: 'topic progress', topic: 'progress', camera: false, base: BASE, inputs: PROGRESS_INPUTS },
+  { name: 'topic morning-briefing', topic: 'morning-briefing', camera: false, base: BASE, inputs: { ...INPUTS, start: '07:00', end: '10:00', entities: {} } },
+  { name: 'topic morning-briefing, items and agenda rule off', topic: 'morning-briefing', camera: true, base: AGENDA_ON,
+    inputs: { ...INPUTS, unit: 'celsius', entities: { home1: { entity_id: 'sensor.packages', name: 'Packages' }, home2: { entity_id: 'lock.back_door', name: 'lock.back_door' } } } },
   { name: 'topic agenda', topic: 'agenda', camera: false, base: CALENDARS, inputs: { ...INPUTS, start: '06:30', end: '10:00' } },
   { name: 'topic agenda, rule goes after a pop-up', topic: 'agenda', camera: false, base: { ...CALENDARS, rules: [BELL_RULE, GOLDEN_RULE] }, inputs: { ...INPUTS, start: '07:00', end: '10:00' } },
   { name: 'topic next-up', topic: 'next-up', camera: false, base: CALENDARS, inputs: { ...INPUTS, lead_min: 45 } },
