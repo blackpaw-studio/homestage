@@ -32,17 +32,20 @@ on the rule.
 
 ## What it shows
 
-- **Today**: the date, the temperature now, the conditions, today's high and low, and the chance of
-  rain when it is 30% or more for the rest of the day.
+- **Today**: the date, the temperature now, the conditions, today's high and low, and the highest
+  chance of rain in the rest of the day, when it is 30% or more. It reads "% snow" when that is what is
+  expected.
 - **Air and UV**, only when bad: the US air quality index when it is over 100, and today's peak UV
-  index when it is 8 or more.
+  index when it is 8 or more. UV goes away after sunset.
 - **One line about the day** (see [below](#the-summary-line)).
 - **Today's events** that haven't ended: all-day first, then by start time. An event in progress reads
   **Now**.
 - **The next three days**: conditions, high and low.
 - **A chart** of today from 6 AM to 10 PM: temperature, chance of rain and a dot for the time now.
 - **Home items**: up to 3, each as its label and value, or the value alone if you leave the label
-  empty. An item whose value is unknown or unavailable is left out. A timestamp shows its time of day.
+  empty. An item whose value is unknown or unavailable is left out. A timestamp shows its time today, its
+  weekday and time in the next six days ("Mon 6:30 AM"), and its date otherwise ("Jan 12"). A date
+  without a time reads "today", "Mon" or "Jan 12".
 - **Games** that start later today, for teams an enabled score activity already follows. There is no
   separate team list. See [Sports scores](/homestage/tutorials/06-sports/).
 - **Tomorrow's first event**: the first timed one, else the first all-day one.
@@ -64,7 +67,8 @@ The layout depends on how many events are left today.
 With bad air or strong UV and 1 to 3 events, those readings take the small chart's place.
 
 Long titles are cut at a word. On a line of games and home items, whole items are dropped until it
-fits, games first. On a crowded day, several games read as a count and the first start time.
+fits, games first. On a crowded day, several games, or one with a long name, read as a count and
+the first start time.
 
 ## The summary line
 
@@ -73,10 +77,14 @@ Fixed rules, with no AI. The first that applies is used.
 | When | The line, for example |
 | --- | --- |
 | Air quality index over 150 | Unhealthy air, limit time outside |
-| Rain, snow or storms now, or a 50% chance later today | Rain until 11 AM; Rain from 3 PM, bring an umbrella |
-| High of 90 °F (32 °C) or more, or low of 20 °F (-7 °C) or less | Hot today, high of 94° |
+| Rain, snow or storms now | Rain until 11 AM; Rain until 8 AM, again from 3 PM; Snow until 9 AM, then rain |
+| A 50% chance or more in an hour later today | Rain from 3 PM, bring an umbrella |
+| High of 90 °F (32 °C) or more, or low of 20 °F (-7 °C) or less | Hot today, high of 94°; Very cold, low of 12° |
 | UV index of 8 or more | Strong sun, wear sunscreen |
 | Otherwise | Clear and mild |
+
+A line that is too long for the card uses shorter words, for example "Rain on and off, bring an
+umbrella". The heat and sunscreen lines are not used after sunset.
 
 The last one adds "nothing planned" when no events are left and every calendar loaded. A weather alert
 stays in the header and is not repeated here.
