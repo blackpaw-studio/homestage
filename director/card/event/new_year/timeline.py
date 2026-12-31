@@ -61,6 +61,16 @@ def _current(show: State, seen: datetime, since: float) -> State:
     return replace(show, began=seen) if seen < show.began else show
 
 
+def _unheard(show: Show, seen: datetime, since: float) -> State:
+    """A running show that has had no word for too long goes back to the clock. After midnight it stops firing
+    rather than vanishing, so what is in the air burns out."""
+    if (seen - show.heard).total_seconds() <= HOLD_S:
+        return show
+    if show.began is None and since >= 0:
+        return replace(show, until=max(since, FIREWORKS_S))
+    return None
+
+
 def _follow(show: State, seen: datetime, midnight: datetime, entity: str | None) -> State:
     since = (seen - midnight).total_seconds()
     show = _current(show, seen, since)
@@ -70,7 +80,7 @@ def _follow(show: State, seen: datetime, midnight: datetime, entity: str | None)
     if not running:
         return show
     if entity != "off":
-        return None if (seen - show.heard).total_seconds() > HOLD_S else show
+        return _unheard(show, seen, since)
     if show.began is None:
         return None if since < 0 else replace(show, until=since)  # before midnight: the countdown goes on
     return replace(show, until=(seen - show.began).total_seconds(), ends=midnight if seen < midnight else None)

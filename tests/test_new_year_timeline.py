@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -102,11 +103,31 @@ def test_losing_the_entity_mid_show_does_not_stop_it(doubt: str | None) -> None:
     assert even(times) and run.until == math.inf
 
 
-def test_an_entity_lost_for_good_hands_the_show_back_to_the_clock() -> None:
+def test_an_entity_lost_for_good_ends_the_show_by_letting_the_shells_burn_out() -> None:
     run = Run()
     run.play(0, 10, ON)
-    run.look(10 + HOLD_S + 1)
+    lost = 10 + HOLD_S + 1
+    run.look(lost)
+    assert run.until == pytest.approx(lost + DELAY, abs=TICK)  # nothing new is fired; what is in the air stays
+    run.look(lost + 2)
+    assert run.until == pytest.approx(lost + DELAY, abs=TICK)
+    run.look(lost + 3, ON)
+    assert run.until == math.inf  # heard again: the show resumes where the clock is
+    assert run.t == pytest.approx(lost + 3 + DELAY, abs=TICK)
+
+
+def test_an_entity_lost_within_the_first_minute_still_leaves_the_clock_its_minute() -> None:
+    run = Run()
+    run.look(-10, ON)
+    run.show = replace(run.show, heard=run.show.heard - timedelta(seconds=HOLD_S))
+    run.look(5)
     assert run.until == FIREWORKS_S
+
+
+def test_a_preview_left_without_word_goes_back_to_the_countdown() -> None:
+    run = Run()
+    run.look(-3600, ON)
+    assert run.look(-3600 + HOLD_S + 1) == pytest.approx(-3600 + HOLD_S + 1 + DELAY, abs=TICK)
 
 
 def test_the_entity_turned_on_early_previews_from_the_start() -> None:
