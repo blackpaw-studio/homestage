@@ -3,7 +3,9 @@
 A source is kept while the configuration it was built from is unchanged, so it (and the poller's last good events
 for it) survives a settings save that touched something else. ICS links and CalDAV calendars are built by the
 factories in ``NativeFactories``; a kind without one has no sources. ``NativeCalendars`` holds what those sources
-share, and is closed on shutdown, after the poller.
+share, and is closed on shutdown, after the pollers.
+
+The briefing card's tomorrow has its own poller, sources and expansion workers, so it can never hold up today.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from director.agenda.ics_source import ExpansionWorker, IcsCalendar
 from director.agenda.poller import AgendaPoller, CalendarState, Fetch
 from director.agenda.source import CalendarSource
 from director.agenda.wanted import wants_agenda
+from director.briefing.wanted import wants_briefing
 from director.clock import Clock
 from director.settings import EffectiveSettings
 from director.user_http import UserHttp
@@ -38,32 +41,43 @@ class NativeFactories:
 
 @dataclass(frozen=True)
 class NativeCalendars:
-    """One HTTP client for user-typed URLs, and a capped expansion worker for each native kind."""
+    """One HTTP client for user-typed URLs, and a capped expansion worker for each native kind and day."""
 
     http: UserHttp
     ics_worker: ExpansionWorker
     caldav_worker: ExpansionWorker
+    tomorrow_ics_worker: ExpansionWorker
+    tomorrow_caldav_worker: ExpansionWorker
 
     def factories(self) -> NativeFactories:
+        return self._factories(self.ics_worker, self.caldav_worker)
+
+    def tomorrow_factories(self) -> NativeFactories:
+        """A worker runs one job at a time, so tomorrow's don't queue ahead of today's."""
+        return self._factories(self.tomorrow_ics_worker, self.tomorrow_caldav_worker)
+
+    def _factories(self, ics_worker: ExpansionWorker, caldav_worker: ExpansionWorker) -> NativeFactories:
         def ics(link: IcsLink) -> CalendarSource:
-            return IcsCalendar(link.id, link.url, self.http, self.ics_worker)
+            return IcsCalendar(link.id, link.url, self.http, ics_worker)
 
         def caldav(source_id: str, account: CalDavAccount, calendar: PickedCalendar) -> CalendarSource:
             return CalDavCalendar(self.http, id=source_id, server=account.server, username=account.username,
-                                  password=account.password, url=calendar.url, offload=self.caldav_worker)
+                                  password=account.password, url=calendar.url, offload=caldav_worker)
 
         return NativeFactories(ics, caldav)
 
     async def close(self) -> None:
-        self.ics_worker.close()
-        self.caldav_worker.close()
+        for worker in (self.ics_worker, self.caldav_worker, self.tomorrow_ics_worker, self.tomorrow_caldav_worker):
+            worker.close()
         await self.http.close()
 
 
 def native_calendars(clock: Clock, http: UserHttp | None = None) -> NativeCalendars:
     """The workers start their processes on the first use."""
-    return NativeCalendars(http or UserHttp(), ExpansionWorker(clock=clock),
-                           ExpansionWorker(clock=clock, expand=events_in_report))
+    def pair() -> tuple[ExpansionWorker, ExpansionWorker]:
+        return ExpansionWorker(clock=clock), ExpansionWorker(clock=clock, expand=events_in_report)
+
+    return NativeCalendars(http or UserHttp(), *pair(), *pair())
 
 
 class CalendarSources:
@@ -104,3 +118,11 @@ def build_agenda(settings: Settings, ha_fetch: Fetch, calendar_state: CalendarSt
                  zone: Callable[[], tzinfo], native: NativeFactories = NativeFactories()) -> AgendaPoller:
     sources = CalendarSources(settings, ha_fetch, calendar_state, native)
     return AgendaPoller(sources, clock, zone, lambda: wants_agenda(settings()))
+
+
+def build_tomorrow(settings: Settings, ha_fetch: Fetch, calendar_state: CalendarState, clock: Clock,
+                   zone: Callable[[], tzinfo], native: NativeFactories = NativeFactories()) -> AgendaPoller:
+    """Tomorrow's poller, for the briefing card. Without one it lists no calendars, so not even a new link is tried."""
+    sources = CalendarSources(settings, ha_fetch, calendar_state, native)
+    return AgendaPoller(lambda: sources() if wants_briefing(settings()) else (), clock, zone,
+                        lambda: wants_briefing(settings()), days_ahead=1)

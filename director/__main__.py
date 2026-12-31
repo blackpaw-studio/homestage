@@ -21,7 +21,9 @@ from aiohttp import web
 
 from director.api import build_api_app
 from director.activities.board import ActivityBoard, ListenableHa
-from director.activities.model import AGENDA_TODAY, NWS_ALERTS, WEATHER_RAIN
+from director.activities.model import (
+    AGENDA_TODAY, BRIEFING_DAY, NWS_ALERTS, WEATHER_AIR, WEATHER_FORECAST, WEATHER_RAIN,
+)
 from director.activities.router import EntityRouter, RoutedHa
 from director.activities.alert_rotation import AlertRotation
 from director.activities.rotation import CompactRotation
@@ -77,10 +79,12 @@ from director.apple_tv_store import AppleTvStore
 from director.now_playing import NowPlayingService
 from director.geocode import GeocodeFetch, http_geocode_fetch
 from director.location import LiveLocation, LocationSource
-from director.agenda.build import NativeCalendars, build_agenda, native_calendars
+from director.agenda.build import NativeCalendars, build_agenda, build_tomorrow, native_calendars
 from director.agenda.fetch import calendar_fetch
 from director.agenda.poller import AgendaPoller, Fetch as CalendarFetch
 from director.agenda.view import WithVirtualStates
+from director.briefing.day import BriefingDay
+from director.briefing.wanted import wants_briefing
 from director.nws.fetch import NwsFetch, points_url
 from director.nws.fetch import nws_fetch as http_nws_fetch
 from director.nws.poller import NwsAlerts
@@ -93,8 +97,11 @@ from director.sports.fetch import (
 from director.sports.poller import SportsScores, wanted_sports
 from director.sports.teams import TeamsDirectory
 from director.weather.check import pirate_key_checker
-from director.weather.fetch import OpenMeteoFetch, open_meteo_fetch, pirate_fetch, weather_get
+from director.weather.fetch import (
+    OpenMeteoFetch, air_fetch, forecast_fetch, open_meteo_fetch, pirate_fetch, weather_get,
+)
 from director.weather.poller import RainNowcast
+from director.weather.report import PolledReport, air_report, forecast_report
 from director.weather.seed import seed_rain
 from director.pairing_gate import PairingGate
 from director.receiver_pyatv import PyatvReceivers
@@ -197,8 +204,12 @@ class Services:
     sports: SportsScores | None = None
     agenda: AgendaPoller | None = None
     seed: Callable[[], Awaitable[None]] | None = None  # offers the default Weather alerts activity, once
-    native: NativeCalendars | None = None  # close after the agenda poller has stopped
+    native: NativeCalendars | None = None  # close after the agenda pollers have stopped
     calendar_check: CalendarCheck | None = None  # its check in flight uses native.http
+    forecast: PolledReport | None = None  # the briefing card's, like the three below
+    air: PolledReport | None = None
+    tomorrow: AgendaPoller | None = None
+    briefing_day: BriefingDay | None = None
 
     async def close(self) -> None:
         """End both setup sessions, drop the Apple TV links, stop serving HLS and close the network
@@ -416,6 +427,7 @@ def build_services(
     geocode_fetch: GeocodeFetch | None = None, rain_fetch: OpenMeteoFetch | None = None,
     sports_fetch: ScoreboardFetch | None = None, teams_fetch: TeamsFetch | None = None,
     pool: RenderPool | None = None, user_http: UserHttp | None = None, record: Record | None = None,
+    forecast_reply: OpenMeteoFetch | None = None, air_reply: OpenMeteoFetch | None = None,
 ) -> Services:
     """Wire everything with its dependencies. Needs a running loop (the Remuxer creates futures).
 
@@ -456,8 +468,17 @@ def build_services(
     native = native_calendars(clock, user_http)
     agenda = build_agenda(settings.current, agenda_fetch or calendar_fetch(ha), ha.entity, clock,
                           lambda: location().zone, native.factories())
+    forecast = forecast_report(forecast_reply or forecast_fetch(weather_http), clock, location,
+                               lambda: wants_briefing(settings.current()), AstralSun(location))
+    air = air_report(air_reply or air_fetch(weather_http), clock, location,
+                     lambda: wants_briefing(settings.current()))
+    tomorrow = build_tomorrow(settings.current, agenda_fetch or calendar_fetch(ha), ha.entity, clock,
+                              lambda: location().zone, native.tomorrow_factories())
+    briefing_day = BriefingDay(agenda, tomorrow, sports, settings.current, clock, lambda: location().zone)
     kit = build_card_kit(cfg, ha, clock, settings, env, http, version, slot, hub, icons.icon_for, pictures.images,
-                         pictures.camera, virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
+                         pictures.camera,
+                         virtual={"nws": alerts, WEATHER_RAIN: rain, SPORTS_DOMAIN: sports, AGENDA_TODAY: agenda,
+                                  WEATHER_FORECAST: forecast, WEATHER_AIR: air, BRIEFING_DAY: briefing_day,
                                   NOW_PLAYING_DOMAIN: NowPlayingEntities(hub, icons.icon_for)},
                          location=location, pool=pool, record=record)
     remux_kwargs = dict(clock=clock, output_size=cfg.output_size, threads=cfg.ffmpeg_threads,
@@ -500,6 +521,9 @@ def build_services(
     sports.add_listener(runner.sports_changed)  # a wanted team going live (or not) starts or ends a rule at once
     location.add_listener(alerts.location_changed)
     location.add_listener(rain.location_changed)
+    location.add_listener(forecast.location_changed)
+    location.add_listener(air.location_changed)
+    ha.add_listener(tomorrow.ha_changed)
 
     def after_save() -> None:
         location.refresh()  # first: the alerts and the zone are already the new place's when the rest looks
@@ -509,6 +533,9 @@ def build_services(
         rain.settings_changed()  # likewise the rain, whose provider or key may have changed too
         sports.wake()  # and the built-in scores: a team may now be wanted, or not
         agenda.wake()  # and the calendars: listed, unlisted or wanted by a new rule
+        forecast.wake()  # and the briefing card's reads: it may have been added or removed
+        air.wake()
+        tomorrow.wake()
         if kit.board is not None:
             kit.board.edited()  # running feeds look at the activities again
 
@@ -523,7 +550,8 @@ def build_services(
         seed_rain(settings, after_save)  # after the alerts: a Weather alerts activity added later still goes first
 
     return Services(runner, hls_app, api_app, ha, connector, kit, http, slot, setup, hls, now_playing, apple_tv_setup,
-                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed, native, calendar_check)
+                    gate, icons, icon_tasks, ha_now_playing, alerts, rain, sports, agenda, seed, native, calendar_check,
+                    forecast, air, tomorrow, briefing_day)
 
 
 async def serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None = None,
@@ -561,6 +589,9 @@ async def _serve(cfg: Config, boot: ReceiverBoot, web_root: Path | None, version
         "rain": services.rain.run,
         "sports": services.sports.run,
         "agenda": services.agenda.run,
+        "agenda-tomorrow": services.tomorrow.run,
+        "forecast": services.forecast.run,
+        "air-quality": services.air.run,
         "seed": services.seed,  # returns once the default activities have been offered
         "render-monitor": monitor.run,
     }
