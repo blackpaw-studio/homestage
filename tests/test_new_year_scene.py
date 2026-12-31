@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageStat
 
-from director.card.event.new_year.fireworks import LONGEST_S, shells_at
+from director.card.event.new_year import scene as scene_module
+from director.card.event.new_year.fireworks import LONGEST_S, MAKES, bake, shells_at
 from director.card.event.new_year.lettering import clock_words, count_text, gilt
-from director.card.event.new_year.scene import Scene
+from director.card.event.new_year.scene import STILL_T, Scene
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cards"
 SIDE = 1088
@@ -38,7 +39,17 @@ def test_every_length_of_countdown_fits_the_card(text: str) -> None:
     assert words.xy[0] + left >= 0 and words.xy[0] + right <= SIDE
 
 
-def test_two_scenes_draw_the_same_picture(scene: Scene) -> None:
+def test_a_kind_of_shell_is_drawn_the_same_every_time() -> None:
+    def pixels() -> list[bytes]:
+        return [cel.heat.tobytes() + cel.small.tobytes() for cel in bake(MAKES["small"])]
+
+    assert pixels() == pixels()
+
+
+def test_two_scenes_draw_the_same_picture(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    # drawing the shells takes seconds and is checked above, so the second scene borrows the first's
+    monkeypatch.setattr(scene_module, "bake",
+                        lambda make: scene._cels[next(name for name, m in MAKES.items() if m == make)])
     other = Scene(2027)
     for t, until in LOOKS.values():
         assert other.frame(t, until).tobytes() == scene.frame(t, until).tobytes(), t
@@ -72,6 +83,10 @@ def test_no_shell_is_fired_after_the_show_is_told_to_stop() -> None:
 @pytest.mark.parametrize("t", [-31_000_000.0, -86_400.0, -0.0, 0.0, 3600.0, 1_000_000.0])
 def test_any_moment_can_be_drawn(scene: Scene, t: float) -> None:
     assert scene.frame(t).size == (SIDE, SIDE)
+
+
+def test_the_still_is_the_sky_at_its_fullest(scene: Scene) -> None:
+    assert scene.still().tobytes() == scene.frame(STILL_T).tobytes()
 
 
 @pytest.mark.parametrize("name", LOOKS)
