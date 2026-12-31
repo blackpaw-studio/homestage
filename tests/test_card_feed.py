@@ -417,6 +417,41 @@ async def test_an_image_card_never_polls(env):
     assert images.requests == [("image.courier", "t1")]
 
 
+@pytest.mark.parametrize("changed", ("briefing.forecast", "briefing.air_quality", "briefing.day"))
+async def test_a_briefing_card_rerenders_when_any_of_its_reports_changes_and_every_minute(changed):
+    from director.activities.router import RoutedHa
+
+    class Report:
+        def __init__(self) -> None:
+            self.value = ent("1")
+            self.listeners = []
+
+        def entity(self, entity_id):
+            return self.value
+
+        def add_listener(self, listener):
+            self.listeners.append(listener)
+            return lambda: self.listeners.remove(listener)
+
+    reports = {name: Report() for name in ("briefing.forecast", "briefing.air_quality", "briefing.day")}
+    clock, renderer = FakeClock(T0), FakeRenderer()
+    card = Card(title="Morning", layout="briefing", briefing={"temperature_unit": "celsius"})
+    deps = FeedDeps(renderer=renderer, ha=RoutedHa(FakeHa(), reports), images=FakeImages(), tiles=FakeTiles(),
+                    clock=clock, map_tiles=MapTiles(TEMPLATE, "a"), api_key=None)
+    feed = CardFeed(CardSource(id="morning", name="Morning", kind="card", card=card), deps)
+    try:
+        await feed.start()
+        reports[changed].value = ent("2")
+        for listener in list(reports[changed].listeners):
+            listener()
+        await clock.advance(MIN_RENDER_INTERVAL_S + 1)
+        assert len(renderer.calls) == 2
+        await clock.advance(60)
+        assert len(renderer.calls) > 2  # the minute turned
+    finally:
+        await feed.stop()
+
+
 async def test_an_agenda_card_rerenders_when_agenda_today_changes_and_every_minute():
     from director.activities.router import RoutedHa
 
