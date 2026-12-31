@@ -1087,3 +1087,55 @@ def test_an_info_cards_saved_shape_has_no_event_key():
 @pytest.mark.parametrize("name", ["Robin\u00a0Lee", "Robin \U0001f469\u200d\U0001f680"])
 def test_an_event_name_may_hold_a_non_breaking_space_or_a_joined_emoji(name):
     assert SOURCE_PATCH.validate_python(event_source(name=name)).card.event.name == name
+
+
+# ---- the briefing layout ----
+
+BRIEFING = {"temperature_unit": "fahrenheit",
+            "items": [{"entity_id": "sensor.parcels", "label": "Parcels"},
+                      {"entity_id": "sensor.bins", "label": None}]}
+
+
+def briefing_source(**card_overrides) -> dict:
+    card = {"title": "Morning", "fields": [], "highlight_field": None, "image_entity": None, "map": None,
+            "layout": "briefing", "briefing": BRIEFING, **card_overrides}
+    return {"id": "morning", "name": "Morning", "kind": "card", "card": card}
+
+
+def test_a_briefing_card_round_trips():
+    saved = source_to_dict(SOURCE.validate_python(briefing_source()))
+
+    assert saved["card"] == briefing_source()["card"]
+    assert source_to_dict(SOURCE.validate_python(saved)) == saved
+
+
+def test_a_briefing_card_needs_no_items():
+    src = SOURCE.validate_python(briefing_source(briefing={"temperature_unit": "celsius"}))
+
+    assert src.card.briefing.items == ()
+
+
+@pytest.mark.parametrize("overrides", [
+    {"briefing": None},
+    {"layout": "info"},
+    {"layout": "agenda"},
+    {"briefing": {"items": []}},
+    {"briefing": {"temperature_unit": "kelvin"}},
+    {"briefing": {**BRIEFING, "items": [{"entity_id": f"sensor.s{i}"} for i in range(4)]}},
+    {"briefing": {**BRIEFING, "items": [{"entity_id": "sensor.bins"}, {"entity_id": "sensor.bins", "label": "B"}]}},
+    {"briefing": {**BRIEFING, "items": [{"entity_id": "sensor.bins", "label": " "}]}},
+])
+def test_an_invalid_briefing_card_is_rejected(overrides):
+    with pytest.raises(ValidationError):
+        SOURCE.validate_python(briefing_source(**overrides))
+
+
+@pytest.mark.parametrize("card", [
+    CARD,
+    {**CARD, "layout": "agenda"},
+    delivery_source()["card"],
+    progress_source()["card"],
+    {**CARD, "layout": "event", "event": {"type": "birthday", "name": "Sam"}},
+])
+def test_other_layouts_serialize_without_a_briefing_key(card):
+    assert "briefing" not in card_to_dict(Card.model_validate(card))

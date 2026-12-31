@@ -50,6 +50,7 @@ MAX_EVENT_NAME = 24
 MAX_EVENT_AGE = 120
 MAX_EVENT_MESSAGES = 40
 MAX_EVENT_MESSAGE = 100
+MAX_BRIEFING_ITEMS = 3
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})  # controls, lone surrogates, line and paragraph breaks
 IMAGE_DOMAINS = ("image", "camera")
 CAMERA_DOMAIN = "camera"
@@ -496,6 +497,27 @@ class EventCard(_Model):
         return value
 
 
+class BriefingItem(_Model):
+    """A Home Assistant entity the briefing card lists. With no label its value shows alone."""
+
+    entity_id: EntityId
+    label: CardLabel | None = None
+
+
+class BriefingCard(_Model):
+    """The briefing layout's config: the unit temperatures show in, and the picked Home Assistant items."""
+
+    temperature_unit: Literal["fahrenheit", "celsius"]
+    items: tuple[BriefingItem, ...] = Field(default=(), max_length=MAX_BRIEFING_ITEMS)
+
+    @field_validator("items")
+    @classmethod
+    def _each_entity_once(cls, value: tuple[BriefingItem, ...]) -> tuple[BriefingItem, ...]:
+        if len({item.entity_id for item in value}) != len(value):
+            raise ValueError("list each entity once")
+        return value
+
+
 class Card(_Model):
     title: CardTitle
     fields: tuple[CardField, ...] = Field(default=(), max_length=MAX_CARD_FIELDS)
@@ -505,10 +527,11 @@ class Card(_Model):
     # None: the centred cover crop.
     image_crop: CropPatch | None = None
     map: CardMap | None = None
-    layout: Literal["info", "delivery", "progress", "agenda", "event"] = "info"
+    layout: Literal["info", "delivery", "progress", "agenda", "event", "briefing"] = "info"
     event: EventCard | None = None
     delivery: DeliveryCard | None = None
     progress: ProgressRoles | None = None
+    briefing: BriefingCard | None = None
 
     @model_validator(mode="after")
     def _roles_match_layout(self) -> "Card":
@@ -516,6 +539,10 @@ class Card(_Model):
             raise ValueError("an event card needs its event details")
         if self.layout != "event" and self.event is not None:
             raise ValueError("only an event card takes event details")
+        if self.layout == "briefing" and self.briefing is None:
+            raise ValueError("a briefing card needs its briefing settings")
+        if self.layout != "briefing" and self.briefing is not None:
+            raise ValueError("only a briefing card takes briefing settings")
         for layout, roles in (("delivery", self.delivery), ("progress", self.progress)):
             if self.layout == layout and roles is None:
                 raise ValueError(f"a {layout} card needs its {layout} roles")
@@ -726,7 +753,7 @@ def card_to_dict(card: Card) -> dict:
         del data["image_crop"]  # cards saved before crops existed keep their shape
     if card.layout == "info":
         del data["layout"]
-    for layout in ("delivery", "progress", "event"):
+    for layout in ("delivery", "progress", "event", "briefing"):
         if card.layout != layout:
             del data[layout]
     if card.event is not None:

@@ -44,7 +44,11 @@ WEATHER_RAIN = "weather.rain"
 # Today's calendar events: reserved by exact id, because Home Assistant has no `agenda` domain to collide with but
 # the id is the one thing a rule or activity names.
 AGENDA_TODAY = "agenda.today"
-VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN, AGENDA_TODAY})
+# The briefing card's forecast, air quality and day: reserved by exact id, clear of HA's own `weather.*` entities.
+WEATHER_FORECAST = "briefing.forecast"
+WEATHER_AIR = "briefing.air_quality"
+BRIEFING_DAY = "briefing.day"
+VIRTUAL_ENTITIES = frozenset({WEATHER_RAIN, AGENDA_TODAY, WEATHER_FORECAST, WEATHER_AIR, BRIEFING_DAY})
 Severity = Literal["Extreme", "Severe", "Moderate", "Minor", "Unknown"]
 SEVERITY_ORDER = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")  # most severe first
 _HOLD_ERROR = "an activity is active while the condition holds: hold_after_min, max_min and expires are not supported"

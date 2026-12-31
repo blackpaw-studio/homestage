@@ -7,7 +7,7 @@ import pytest
 
 from director.config import Config, CropConfig
 from director.map_tiles import DEFAULT_ATTRIBUTION, DEFAULT_URL_TEMPLATE
-from director.settings import SettingsInvalid
+from director.settings import SettingsInvalid, card_entities
 from tests.test_config import VALID
 
 OUT = {"w": 1088, "h": 1088}
@@ -1418,3 +1418,14 @@ def test_an_event_card_cannot_name_an_unknown_apple_tv():
     with pytest.raises(SettingsInvalid) as caught:
         validate(patch, make_cfg(), {}, None, apple_tv_ids=frozenset({"den"}))
     assert "sources.1.card.event.player.device_id" in caught.value.fields
+
+
+def test_ha_entities_include_a_briefing_cards_home_items_and_none_of_its_virtual_ids():
+    briefing = {"title": "Morning", "layout": "briefing",
+                "briefing": {"temperature_unit": "celsius", "items": [{"entity_id": "sensor.parcels"}]}}
+
+    s = check(raw(sources=[source("camera", crop=dict(CROP)), card_source(card=briefing)]))
+
+    assert s.ha_entities() == frozenset({"sensor.parcels"})
+    assert card_entities(s.source("delivery").card) == (
+        "briefing.forecast", "briefing.air_quality", "briefing.day", "sensor.parcels")

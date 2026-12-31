@@ -17,7 +17,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError, field_validator
 
 from director.activities.model import (
-    AGENDA_TODAY, TEMPLATE_TYPES, Activity, ActivityPatch, activity_player, activity_to_dict, is_virtual,
+    AGENDA_TODAY, BRIEFING_DAY, TEMPLATE_TYPES, WEATHER_AIR, WEATHER_FORECAST, Activity, ActivityPatch, activity_player,
+    activity_to_dict, is_virtual,
 )
 from director.agenda.config import (
     CALENDAR_TAGS, LIMIT_HELP, MAX_CALENDARS, CalendarSourceConfig, CalendarSourcePatch, check_calendar_sources,
@@ -121,7 +122,7 @@ class EffectiveSettings:
 
         Cards count whether or not they are playing, so the editor's preview has live data.
         The listed calendars count too, so the agenda poller can tell when one changes.
-        Virtual entities (nws, weather.rain, agenda.today) are served in-process, so HA is never asked for them.
+        Virtual entities (nws, weather.rain, agenda.today, briefing.*) are served in-process, never asked of HA.
         """
         rules = (r.trigger.entity_id for r in self.rules if isinstance(r.trigger, (HaStateTrigger, HaEventTrigger)))
         expiries = (r.trigger.expires.entity for r in self.rules
@@ -162,6 +163,8 @@ def card_entities(card: Card, with_image: bool = True) -> tuple[str, ...]:
         return ()  # it reads only its player, which `ha_players` tracks
     if card.layout == "agenda":
         return (AGENDA_TODAY,)  # it reads the day, whatever fields, picture or map the card also carries
+    if card.layout == "briefing":
+        return (WEATHER_FORECAST, WEATHER_AIR, BRIEFING_DAY, *(item.entity_id for item in card.briefing.items))
     image = (card.image_entity,) if card.image_entity and with_image else ()
     tracker = (card.map.tracker_entity,) if card.map else ()
     return (*(f.entity_id for f in card.fields), *image, *tracker)
