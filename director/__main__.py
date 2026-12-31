@@ -338,8 +338,12 @@ def build_card_kit(cfg: Config, ha: HaStates, clock: Clock, settings: SettingsSt
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="event")
         return RenderPool(executor) if record is None else RenderPool(executor, record=record)
 
+    def entity_state(entity_id: str) -> str | None:
+        data = ha.entity(entity_id)
+        return None if data is None else data.state
+
     events = EventKit(live=now_playing, headed=event_header, sessions=EventSessions(), frame_pool=frame_pool,
-                      size=size)
+                      size=size, state=entity_state, zone=zone)
 
     renderer = LiveRenderer(plain_for, where)  # previews and one-off frames; each feed gets its own
 
