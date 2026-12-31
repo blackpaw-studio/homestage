@@ -1,6 +1,6 @@
 ---
 title: Gallery cards
-description: Add a Delivery or Progress card from Home Assistant entities, and the rule that plays it.
+description: Add a Delivery, Progress or Morning briefing card, and the rule that plays it.
 sidebar:
   order: 5
 ---
@@ -12,9 +12,11 @@ The setup gallery adds a card and the rule that plays it in one step. This tutor
 Home Assistant card topics: **Delivery**, which tracks a food order from "preparing" to "at the
 door", and **Progress**, which counts down a 3D print or an appliance cycle. You pick the entities,
 HomeStage builds the card source and an `ha_state` rule, and you check the result on the HomeView
-preview.
+preview. The [Morning briefing](#add-a-morning-briefing) topic needs no Home Assistant.
 
 ## You'll need
+
+For Delivery and Progress:
 
 - HomeStage [connected to Home Assistant](/homestage/reference/home-assistant/) (`ha.url` and a token). The gallery's pickers search Home Assistant, so without it there is nothing to pick.
 - For **Delivery**:
@@ -165,6 +167,20 @@ group maps **End**, **Start** and **Percent**, followed by up to three **Details
 - When the end passes, the bar fills and the time left reads **Done**.
 - If **End** has no usable value (a time with no offset, minutes in another unit), the card falls back to the plain **Info** layout.
 - A **Backdrop** camera or image sits behind the card. A camera's snapshot is refreshed from Home Assistant every few seconds, and the card shows when it was taken.
+
+## Add a Morning briefing
+
+The card shows today's weather, the next three days and today's events. It needs no Home Assistant.
+
+1. Open the gallery and tap **Morning briefing**.
+2. Set **From** and **Until** (07:00 to 10:00 by default) and **Temperature**.
+3. With Home Assistant connected, you can pick up to three **Home item** entities.
+4. If an enabled rule plays an agenda card, you can switch on **Turn off the agenda rule**. The agenda
+   card and its rule are kept.
+5. Tap **Add**.
+
+This creates a card source with the **Briefing** layout and a rotating **Schedule** rule for every
+day. See [Morning briefing](/homestage/reference/morning-briefing/) for what the card shows.
 
 ## What you should see
 

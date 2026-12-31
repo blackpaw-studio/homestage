@@ -93,9 +93,11 @@ MIT. See [LICENSE](LICENSE).
 - [Inter](https://github.com/rsms/inter) (SIL OFL 1.1), bundled for card rendering.
 - [DM Serif Display](https://github.com/googlefonts/dm-fonts) (SIL OFL 1.1), bundled for the event card.
 - Map tiles come from the provider you configure. HomeStage ships no tile data.
-- Rain data by [Open-Meteo.com](https://open-meteo.com/), licensed
+- [Weather data by Open-Meteo.com](https://open-meteo.com/) (rain and the morning briefing), licensed
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pirate Weather, if you add a key, is
   [pirateweather.net](https://pirateweather.net/).
+- Air quality data from the Copernicus Atmosphere Monitoring Service (CAMS) ENSEMBLE data provider,
+  through Open-Meteo.
 
 Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
