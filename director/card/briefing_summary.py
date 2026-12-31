@@ -60,6 +60,11 @@ def hours_of_today(forecast: Forecast, now: datetime, tz: tzinfo) -> tuple[Hour,
     return tuple(h for h in forecast.hours if h.start.astimezone(tz).date() == today)
 
 
+def has_set(today: Day | None, now: datetime) -> bool:
+    """Whether today's sun is known to be down for the night, which makes heat and UV old news."""
+    return today is not None and today.sunset is not None and now.timestamp() >= today.sunset.timestamp()
+
+
 def summary(forecast: Forecast | None, aqi: int | None, free_day: bool, unit: Unit, now: datetime,
             tz: tzinfo) -> tuple[str, ...]:
     """`free_day`: no events are left and every calendar loaded. Empty when there is nothing to say."""
@@ -68,7 +73,8 @@ def summary(forecast: Forecast | None, aqi: int | None, free_day: bool, unit: Un
     if forecast is None:
         return (FREE_DAY.capitalize(),) if free_day else ()
     today = day_of(forecast, now, tz)
-    return (_falling(forecast, now, tz) or _extreme(today, unit) or _strong_sun(today)
+    sun_is_up = not has_set(today, now)
+    return (_falling(forecast, now, tz) or _extreme(today, unit, sun_is_up) or (_strong_sun(today) if sun_is_up else ())
             or _ordinary(forecast, today, free_day))
 
 
@@ -77,9 +83,7 @@ def _falling(forecast: Forecast, now: datetime, tz: tzinfo) -> tuple[str, ...]:
                   and h.rain_pct is not None)
     current = condition(forecast.code).wet
     if current is not None:
-        dry = next((h for h in ahead if h.rain_pct < WET_PCT), None)
-        until = f"until {short_time(dry.start, tz)}" if dry is not None else "for the rest of the day"
-        return (f"{FALLING[current]} {until}",)
+        return _falling_now(current, ahead, tz)
     first = next((h for h in ahead if h.rain_pct >= WET_PCT), None)
     if first is None:
         return ()
@@ -88,17 +92,39 @@ def _falling(forecast: Forecast, now: datetime, tz: tzinfo) -> tuple[str, ...]:
     return (text,) if kind == SNOW else (f"{text}, bring an umbrella", text)
 
 
+def _falling_now(current: str, ahead: tuple[Hour, ...], tz: tzinfo) -> tuple[str, ...]:
+    """When it stops or turns into something else, and whether more comes after a dry spell."""
+    name = FALLING[current]
+    # A likely hour whose code is dry carries on with what is falling.
+    end = next((i for i, h in enumerate(ahead)
+                if h.rain_pct < WET_PCT or (condition(h.code).wet or current) != current), None)
+    if end is None:
+        return (f"{name} for the rest of the day",)
+    until = f"{name} until {short_time(ahead[end].start, tz)}"
+    if ahead[end].rain_pct >= WET_PCT:
+        return (f"{until}, then {FALLING[falling_kind(ahead[end])].lower()}",)
+    back = next((h for h in ahead[end:] if h.rain_pct >= WET_PCT), None)
+    if back is None:
+        return (until,)
+    kind, when = falling_kind(back), short_time(back.start, tz)
+    if kind != current:
+        after = FALLING[kind].lower()
+        return f"{until}, {after} from {when}", f"{until}, {after} at {when}", f"{name} now, {after} later"
+    umbrella = () if kind == SNOW else (f"{name} on and off, bring an umbrella",)
+    return f"{until}, again from {when}", f"{until}, again at {when}", *umbrella, f"{name} on and off today"
+
+
 def falling_kind(hour: Hour) -> str:
     """What a likely wet hour brings. The chance and the code come from different models, so the code can be dry."""
     freezing = hour.temp_c is not None and hour.temp_c <= FREEZING_C
     return condition(hour.code).wet or (SNOW if freezing else RAIN)
 
 
-def _extreme(today: Day | None, unit: Unit) -> tuple[str, ...]:
+def _extreme(today: Day | None, unit: Unit, sun_is_up: bool) -> tuple[str, ...]:
     if today is None:
         return ()
     high, low = degrees(today.high_c, unit), degrees(today.low_c, unit)
-    if high >= EXTREMES[unit].hot:
+    if sun_is_up and high >= EXTREMES[unit].hot:
         return (f"Hot today, high of {high}°",)
     return (f"Very cold, low of {low}°",) if low <= EXTREMES[unit].cold else ()
 

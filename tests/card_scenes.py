@@ -289,6 +289,7 @@ class BriefingDayPlan:
     home: tuple[tuple[str, str], ...] = ()
     uv: float = 3.0
     aqi: int = 40
+    wet_code: int = 61  # what the likely hours bring
 
 
 def _celsius(fahrenheit: float) -> float:
@@ -299,7 +300,7 @@ def briefing_entities(plan: BriefingDayPlan) -> dict[str, EntityData]:
     def at(hours: float, days: int = 0) -> datetime:
         return plan.day + timedelta(days=days, minutes=round(hours * 60))
 
-    hours = tuple(Hour(at(6 + i), _celsius(temp), chance, 61 if chance else 3)
+    hours = tuple(Hour(at(6 + i), _celsius(temp), chance, plan.wet_code if chance else 3)
                   for i, (temp, chance) in enumerate(zip(plan.temps, plan.chances, strict=True)))
     days = tuple(Day(at(0, i).date(), code, _celsius(high), _celsius(low), plan.uv, *(at(h, i) for h in plan.sun))
                  for i, (code, high, low) in enumerate(plan.days))
