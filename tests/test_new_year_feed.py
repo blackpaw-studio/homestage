@@ -31,7 +31,7 @@ from tests.test_ha_now_playing import StubHa
 from tests.test_header_alert import wire
 from tests.test_settings import make_cfg, raw
 
-ENTITY = "input_boolean.new_year_celebration"
+ENTITY = "input_boolean.new_year"
 SIZE = 272
 TICK = 1 / 15
 ALERTS = {"id": None, "name": "Alerts", "enabled": True, "entity": "nws.alerts",

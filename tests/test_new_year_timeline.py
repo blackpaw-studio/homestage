@@ -11,7 +11,7 @@ import pytest
 
 from director.card.event.new_year.timeline import FIREWORKS_S, HOLD_S, State, step, year_for
 
-TZ = ZoneInfo("America/Chicago")
+TZ = ZoneInfo("America/Denver")
 MIDNIGHT = datetime(2027, 1, 1, 0, 0, tzinfo=TZ).astimezone(timezone.utc)
 TICK = 1 / 15
 DELAY = 5.0
@@ -182,14 +182,14 @@ def test_the_year_is_the_coming_one_and_in_january_the_current_one(seen: datetim
 
 
 def test_midnight_is_the_homes_midnight() -> None:
-    east = Run(tz=ZoneInfo("America/New_York"))
+    east = Run(tz=ZoneInfo("America/Chicago"))
     assert east.look(-3600 - 30) == pytest.approx(-25)
 
 
 def test_a_change_of_time_zone_is_followed_at_once() -> None:
     run = Run()
     run.look(-30)
-    run.tz = ZoneInfo("America/New_York")
+    run.tz = ZoneInfo("America/Chicago")
     assert run.look(-30 + TICK) == pytest.approx(3600 - 25, abs=TICK)
 
 

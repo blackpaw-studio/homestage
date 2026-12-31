@@ -9,7 +9,7 @@ from director.rules import Card, card_to_dict
 from director.settings import SettingsInvalid
 from tests.test_settings import card_source, check, raw, source
 
-ENTITY = "input_boolean.new_year_celebration"
+ENTITY = "input_boolean.new_year"
 
 
 def new_year(**event) -> dict:
