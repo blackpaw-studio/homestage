@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timezone, tzinfo
 from typing import Any, Literal
 
 from PIL import Image
@@ -11,17 +12,20 @@ from PIL import Image
 from director.card.header.renderer import InnerRenderer
 from director.card.np_feed import NowPlayingLive
 from director.card.render_pool import RenderPool
+from director.rules import DEFAULT_PLAYBACK_DELAY_S
 
 RESUME_S = 120.0  # a card back on screen this soon carries on instead of replaying its entrance
 
 
 @dataclass(frozen=True)
 class EventSpec:
-    name: str
+    name: str  # empty for New Year
     age: int | None = None  # 1-120
     player: str | None = None  # the player's key: an Apple TV slug or a Home Assistant entity
-    kind: Literal["birthday"] = "birthday"
+    kind: Literal["birthday", "new_year"] = "birthday"
     messages: tuple[str, ...] = ()  # the fine print, in the order it is shown
+    entity: str | None = None  # New Year: on says celebrate
+    playback_delay_s: float = DEFAULT_PLAYBACK_DELAY_S  # New Year: how long a frame takes to be seen
 
 
 @dataclass(frozen=True)
@@ -59,3 +63,6 @@ class EventKit:
     sessions: EventSessions
     frame_pool: Callable[[], RenderPool]  # a new one-thread pool per feed; the feed shuts it down
     size: int
+    # New Year: an entity's state as it is now (None: not known), and the home's time zone.
+    state: Callable[[str], str | None] = lambda entity_id: None
+    zone: Callable[[], tzinfo] = lambda: timezone.utc
