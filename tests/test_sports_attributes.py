@@ -144,7 +144,7 @@ def test_the_built_in_scorebug_draws_the_same_as_a_home_assistant_one_for_the_sa
     assert island_texts(built, clock) == island_texts(ha_shaped, clock)
 
 
-def test_the_tracked_team_draws_on_the_left_and_its_opponent_on_the_right() -> None:
+def test_the_away_team_draws_on_the_left_and_the_home_team_on_the_right() -> None:
     xs = {s: x for s, x in island_texts(live(), clock=False)}
     assert xs["NY"] < xs["HOU"] and xs["6"] < xs["5"]  # abbreviations and the leading digit of each score
 

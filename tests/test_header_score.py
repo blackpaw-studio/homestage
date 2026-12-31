@@ -343,3 +343,42 @@ def test_a_live_game_reads_its_sports_period_over_the_bare_game_clock(attrs, wan
     ha = Ha(sensor__game=game(**attrs))  # `clock` is the entity's attribute here, not the header's clock switch
     p = header(score_activity(), ha=ha, clock=True).pose(TIMES["9:14"], None)
     assert [text for text, _ in rows(p)] == want
+
+
+# ---- away on the left, home on the right -------------------------------------------------------------------------
+
+def _sides(prims) -> tuple[list[str], list[str]]:
+    """(abbreviations, scores) left to right, from a form's text prims."""
+    found = sorted((p for p in prims if isinstance(p, T)), key=lambda t: t.x)
+    return [t.s for t in found if t.s in ("HAR", "SUM")], [t.s for t in found if t.s in ("3", "2") and t.px != FOOTNOTE]
+
+
+def _form(form: str, **attrs):
+    """One form's content, drawn from a followed team (HAR, teal, 3) and its opponent (SUM, red, 2)."""
+    if form == "full":
+        return pose(clock=False, **attrs).island.content
+    entity = game(**attrs)
+    if form == "pair":
+        primary = TEMPLATES["score"].pair(score_activity(), entity, AT, NY, NO_LOGOS)
+        return primary.draw(Geometry(300.0, 300.0 + primary.need))
+    tier = TEMPLATES["score"].compact(score_activity(), entity, AT, NY, NO_LOGOS)[0]
+    return tier.draw(Geometry(700.0, 700.0 + tier.w))
+
+
+@pytest.mark.parametrize("form", ["full", "pair", "compact"])
+@pytest.mark.parametrize("homeaway, followed_is_left", [
+    ("home", False), ("away", True), (None, True), ("neutral", True),
+])
+def test_the_away_team_is_on_the_left_and_the_home_team_on_the_right(form, homeaway, followed_is_left) -> None:
+    other = {"home": "away", "away": "home"}.get(homeaway)
+    attrs = {} if homeaway is None else {"team_homeaway": homeaway, "opponent_homeaway": other}
+    content = _form(form, **attrs)
+
+    ordered = lambda followed, opponent: [followed, opponent] if followed_is_left else [opponent, followed]  # noqa: E731
+    abbrs, scores = _sides(content.prims)
+    assert scores == ordered("3", "2")
+    assert abbrs == (ordered("HAR", "SUM") if form == "full" else [])  # only the full scorebug has them
+    assert [w.color for w in content.washes] == ordered(TEAL, RED)
+    assert [w.end for w in content.washes] == ["left", "right"]
+    crests = sorted((p for p in content.prims if isinstance(p, P) and p.color in (TEAL, RED)), key=lambda p: p.pts[0][0])
+    assert list(dict.fromkeys(p.color for p in crests)) == ordered(TEAL, RED)

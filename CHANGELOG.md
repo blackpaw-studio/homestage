@@ -32,6 +32,8 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- Sports scores and tonight's games now put the away team first and the home team last. They put the followed
+  team first, which was the wrong order for a home game.
 - HomeStage no longer accepts a connection to an Apple TV that can never report anything, which showed it as
   connected and idle for hours while something was playing. That happened when a network scan returned only some of
   the Apple TV's services. The scan now collects them all, and a connection without what's needed is retried.

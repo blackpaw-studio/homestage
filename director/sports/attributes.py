@@ -1,8 +1,8 @@
 """One team's `EntityData` from a league's scoreboard, in Team Tracker's shape, so the scorebug cannot tell the
 built-in source from the Home Assistant integration.
 
-The tracked team is always `team_*` and the other `opponent_*`; the renderer draws `team_*` left and `opponent_*`
-right whatever the home/away, so the two are never swapped by it. `quarter` is the status period and `clock` the status
+The tracked team is always `team_*` and the other `opponent_*`, whatever the home/away; the renderer reads
+`team_homeaway` to draw the away team left and the home team right. `quarter` is the status period and `clock` the status
 `shortDetail`, as Team Tracker sets them (vasqued2/ha-teamtracker, set_values.py).
 """
 

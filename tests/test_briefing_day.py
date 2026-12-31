@@ -12,6 +12,7 @@ from director.agenda.poller import DayEvents
 from director.briefing.day import BriefingDay
 from director.briefing.games import games_today
 from director.briefing.model import DayBriefing, Game
+from director.ha import EntityData
 from director.sports.attributes import team_tracker_entity
 from director.sports.parse import Competitor
 from director.sports.parse import Event as Match
@@ -94,12 +95,12 @@ def all_day(summary: str, day: int = 21, days: int = 1) -> Event:
 # ---- tonight's games ------------------------------------------------------------------------------
 
 
-def test_followed_teams_games_later_today_are_listed_soonest_first_and_titled_from_their_side():
+def test_followed_teams_games_later_today_are_listed_soonest_first_and_titled_away_at_home():
     sports = Sports(match("a", OWLS, FOXES, at(20)), match("b", MOLES, HARES, at(19)))
 
     got = games(settings(follow("sports.nba_1"), follow("sports.nba_3")), sports)
 
-    assert got == (Game("Hares at Moles", at(19)), Game("Owls vs Foxes", at(20)))
+    assert got == (Game("Hares at Moles", at(19)), Game("Foxes at Owls", at(20)))
 
 
 def test_a_game_between_two_followed_teams_appears_once():
@@ -149,7 +150,7 @@ def test_the_entity_carries_the_days_events_and_counts_those_left():
                       current=settings(follow("sports.nba_1"))).entity(BRIEFING_DAY)
 
     assert entity.state == "1"
-    assert entity.attributes["day"] == DayBriefing((ended, running), True, None, (Game("Owls vs Foxes", at(20)),))
+    assert entity.attributes["day"] == DayBriefing((ended, running), True, None, (Game("Foxes at Owls", at(20)),))
 
 
 def test_it_answers_only_for_its_own_id():
@@ -210,3 +211,15 @@ def test_listeners_hear_both_days_and_the_scores_until_removed():
     remove()
 
     assert len(heard) == 3 and not (today.listeners or tomorrow.listeners or sports.listeners)
+
+
+@pytest.mark.parametrize(("home_away", "title"), [
+    ("home", "Foxes at Owls"), ("away", "Owls at Foxes"), ("", "Owls vs Foxes"),
+])
+def test_a_games_title_puts_the_away_team_first_and_says_vs_only_when_unknown(home_away, title):
+    entity = team_tracker_entity("nba", (match("a", OWLS, FOXES, at(20)),), "1", ())
+    known = EntityData(entity.state, {**entity.attributes, "team_homeaway": home_away}, None)
+
+    got = games(settings(follow("sports.nba_1")), SimpleNamespace(entity=lambda _: known))
+
+    assert got == (Game(title, at(20)),)
