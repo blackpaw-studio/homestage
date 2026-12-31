@@ -1,17 +1,20 @@
-// The Card editor's event layout: the event type, name, age, the player whose song shows and the fine print.
+// The Card editor's event layout: the event type, then a birthday's name, age, song and fine print, or New Year's
+// entity and playback delay.
 // Styling and wiring, so a TDD exception; the logic is in eventForm.ts.
 import type { Api, AppleTv, EventCard, EventType, HaEntity } from '../api';
 import {
-  MAX_EVENT_AGE, MAX_EVENT_MESSAGES, MAX_EVENT_NAME, eventPlayerId, messageCount, messagesError, messagesText,
-  setEventAge, setEventMessages, setEventName, setEventPlayer,
+  MAX_EVENT_AGE, MAX_EVENT_MESSAGES, MAX_EVENT_NAME, MAX_PLAYBACK_DELAY_S, eventDelay, eventPlayerId, messageCount,
+  messagesError, messagesText, setEventAge, setEventDelay, setEventEntity, setEventMessages, setEventName, setEventPlayer,
+  setEventType,
 } from '../eventForm';
 import type { FieldErrors } from '../formRules';
 import { backendOf, emptyKey } from '../haPlayerModel';
 import { GroupFoot } from '../pages/common';
 import { BackendSeg, HaPlayerPick } from './HaPlayerFields';
+import { EntityPicker } from './EntityPicker';
 import { AppleTvPicker } from './NowPlayingSource';
 
-const EVENT_TYPES: readonly (readonly [EventType, string])[] = [['birthday', 'Birthday']];
+const EVENT_TYPES: readonly (readonly [EventType, string])[] = [['birthday', 'Birthday'], ['new_year', 'New Year']];
 
 export interface EventFieldsProps {
   readonly api: Api;
@@ -23,7 +26,64 @@ export interface EventFieldsProps {
   readonly onPicked: (entity: HaEntity) => void;
 }
 
-export function EventFields({ api, event, errors, entities, appleTvs, onChange, onPicked }: EventFieldsProps) {
+function TypeRow({ event, onChange }: Pick<EventFieldsProps, 'event' | 'onChange'>) {
+  return (
+    <li>
+      <label class="k" for="event-type">Type</label>
+      <select class="select" id="event-type" value={event.type}
+        onChange={(e) => onChange(setEventType(event, e.currentTarget.value as EventType))}>
+        {EVENT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    </li>
+  );
+}
+
+function NewYearFields({ api, event, errors, entities, onChange, onPicked }: EventFieldsProps) {
+  const picked = event.entity ?? '';
+  const entityError = errors['card.event.entity'] ?? null;
+  const delayError = errors['card.event.playback_delay_s'] ?? null;
+  return (
+    <>
+      <section class="group" aria-labelledby="g-event">
+        <h2 class="group__label" id="g-event">Event</h2>
+        <ul class="list surface" style={{ overflow: 'visible' }}>
+          <TypeRow event={event} onChange={onChange} />
+          <li class="stack">
+            <span class="k" id="event-entity-label">Entity (optional)</span>
+            <EntityPicker api={api} entityId={picked} entity={entities[picked] ?? null} invalid={entityError !== null}
+              labelledBy="event-entity-label"
+              onPick={(e) => { onPicked(e); onChange(setEventEntity(event, e.entity_id)); }} />
+          </li>
+          {picked ? (
+            <li>
+              <button class="btn btn--small" type="button" onClick={() => onChange(setEventEntity(event, null))}>{'Don’t use an entity'}</button>
+            </li>
+          ) : null}
+        </ul>
+        <GroupFoot error={entityError}>Celebrates while this is on, and at midnight on its own.</GroupFoot>
+      </section>
+
+      <section class="group" aria-labelledby="g-timing">
+        <h2 class="group__label" id="g-timing">Timing</h2>
+        <ul class="list surface">
+          <li class="name-row">
+            <label class="k" for="event-delay">Playback delay (seconds)</label>
+            <input class="text" id="event-delay" type="number" inputmode="decimal" min={0} max={MAX_PLAYBACK_DELAY_S} step="any"
+              aria-describedby="event-delay-msg" aria-invalid={delayError ? true : undefined} value={eventDelay(event) ?? ''}
+              onInput={(e) => onChange(setEventDelay(event, e.currentTarget.value === '' ? null : Number(e.currentTarget.value)))} />
+          </li>
+        </ul>
+        <GroupFoot id="event-delay-msg" error={delayError}>Seconds between drawing a frame and seeing it. Raise it if the countdown runs late.</GroupFoot>
+      </section>
+    </>
+  );
+}
+
+export function EventFields(props: EventFieldsProps) {
+  return props.event.type === 'new_year' ? <NewYearFields {...props} /> : <BirthdayFields {...props} />;
+}
+
+function BirthdayFields({ api, event, errors, entities, appleTvs, onChange, onPicked }: EventFieldsProps) {
   const backend = backendOf(event.player ?? {});
   const picked = eventPlayerId(event);
   const nameError = errors['card.event.name'] ?? null;
@@ -34,17 +94,11 @@ export function EventFields({ api, event, errors, entities, appleTvs, onChange, 
       <section class="group" aria-labelledby="g-event">
         <h2 class="group__label" id="g-event">Event</h2>
         <ul class="list surface">
-          <li>
-            <label class="k" for="event-type">Type</label>
-            <select class="select" id="event-type" value={event.type}
-              onChange={(e) => onChange({ ...event, type: e.currentTarget.value as EventType })}>
-              {EVENT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </li>
+          <TypeRow event={event} onChange={onChange} />
           <li class="name-row">
             <label class="k" for="event-name">Who it’s for</label>
             <input class="text" id="event-name" type="text" autocomplete="off" maxlength={MAX_EVENT_NAME} placeholder="Robin"
-              aria-describedby="event-msg" aria-invalid={nameError ? true : undefined} value={event.name}
+              aria-describedby="event-msg" aria-invalid={nameError ? true : undefined} value={event.name ?? ''}
               onInput={(e) => onChange(setEventName(event, e.currentTarget.value))} />
           </li>
           <li class="name-row">

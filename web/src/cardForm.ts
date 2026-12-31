@@ -279,6 +279,10 @@ export function cardEntityIds(card: Card): string[] {
     return [...new Set((card.briefing?.items ?? []).map((i) => i.entity_id.trim()).filter((id) => ENTITY_ID.test(id)))];
   }
   if (card.layout === 'event') {
+    if (card.event?.type === 'new_year') {
+      const entity = card.event.entity ?? '';
+      return ENTITY_ID.test(entity) ? [entity] : [];
+    }
     const player = card.event ? eventPlayerId(card.event) : '';
     return validPlayerId(player) ? [player] : [];
   }
