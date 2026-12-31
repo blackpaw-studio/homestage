@@ -78,6 +78,10 @@ function briefingReadout(card: Card): string {
 }
 
 function eventReadout(event: EventCard): string {
+  if (event.type === 'new_year') {
+    const entity = event.entity ? ` Also celebrates while ${event.entity} is on.` : '';
+    return `Counts down to midnight, then shows fireworks.${entity}`;
+  }
   const age = event.age != null ? ` turns ${event.age}` : '’s birthday';
   const song = event.player ? ' The song shows while the player is playing.' : '';
   return `${event.name}${age}.${song}`;
