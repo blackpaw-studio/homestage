@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from director.app_icons.fetch import FetchFailed
 from director.http_get import Reply
-from director.sports.fetch import SportsFetchFailed, scoreboard_fetch, teams_fetch
+from director.sports.fetch import SportsFetchFailed, day_scoreboard_fetch, scoreboard_fetch, teams_fetch
 from director.sports.ids import LEAGUES
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
@@ -30,6 +32,22 @@ async def test_the_scoreboard_url_is_the_leagues_plain_scoreboard(league) -> Non
     get = Get(Reply(200, b"{}"))
     assert await scoreboard_fetch(get)(league) == b"{}"
     assert get.urls == [f"{BASE}/{PATHS[league]}/scoreboard"]
+
+
+@pytest.mark.parametrize("league", LEAGUES)
+async def test_a_dated_scoreboard_asks_for_that_date(league) -> None:
+    get = Get(Reply(200, b"{}"))
+    assert await day_scoreboard_fetch(get)(league, date(2027, 1, 5)) == b"{}"
+    assert get.urls == [f"{BASE}/{PATHS[league]}/scoreboard?dates=20270105"]
+
+
+async def test_a_dated_scoreboard_refuses_an_unknown_league_and_reports_a_bad_status() -> None:
+    get = Get(Reply(400, b""))
+    with pytest.raises(ValueError):
+        await day_scoreboard_fetch(get)("soccer", date(2027, 1, 5))
+    assert get.urls == []
+    with pytest.raises(SportsFetchFailed, match="HTTP 400"):
+        await day_scoreboard_fetch(get)("nba", date(2027, 1, 5))
 
 
 @pytest.mark.parametrize("league", LEAGUES)

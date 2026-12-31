@@ -47,7 +47,8 @@ on the rule.
   weekday and time in the next six days ("Mon 6:30 AM"), and its date otherwise ("Jan 12"). A date
   without a time reads "today", "Mon" or "Jan 12".
 - **Games** that start later today, for teams an enabled score activity already follows. There is no
-  separate team list. See [Sports scores](/homestage/tutorials/06-sports/).
+  separate team list. See [Sports scores](/homestage/tutorials/06-sports/). HomeStage asks ESPN for
+  today's games by date, about every 15 minutes while you have a briefing card.
 - **Tomorrow's first event**: the first timed one, else the first all-day one.
 - **Sunrise and sunset**.
 

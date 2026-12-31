@@ -1214,3 +1214,37 @@ async def test_each_event_feed_gets_its_own_recorded_one_thread_pool(tmp_path, m
     finally:
         first.executor.shutdown()
         second.executor.shutdown()
+
+
+async def test_a_briefing_card_and_a_followed_team_fetch_todays_games_by_date(aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from datetime import datetime, timezone
+
+    from director.__main__ import build_services
+    from tests.fakes import FakeClock, settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    asked: list = []
+
+    async def dated(league, day):
+        asked.append((league, day.isoformat()))
+        return json.dumps({"events": []}).encode()
+
+    cfg, clock = _cfg(tmp_path), FakeClock(datetime(2027, 3, 1, 18, 0, tzinfo=timezone.utc))
+    services = build_services(cfg, _boot(cfg), clock, None, "1", environ={}, sports_fetch=_SportsScript(),
+                              sports_day_fetch=dated)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    poller = asyncio.create_task(services.today_games.run())
+    assert (await _put_activities(client, KNICKS_ACTIVITY)).status == 200
+    await settle()
+    assert asked == []  # no briefing card yet
+
+    sources = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert (await _put_settings(client, sources=[*sources, BRIEFING_SOURCE])).status == 200
+    await settle()
+
+    assert asked == [("nba", "2027-03-01"), ("nba", "2027-03-02")]  # a Pacific day spans two Eastern ones
+    poller.cancel()
+    await asyncio.gather(poller, return_exceptions=True)
+    await services.close()
