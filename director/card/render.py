@@ -94,6 +94,7 @@ def coords(entity: EntityData | None) -> LatLon | None:
 class CardRenderer:
     def __init__(self, size: int, tz: tzinfo) -> None:
         from director.card.agenda_render import AgendaRenderer
+        from director.card.briefing_render import BriefingRenderer
         from director.card.delivery_render import DeliveryRenderer
         from director.card.progress_render import ProgressRenderer
 
@@ -103,6 +104,7 @@ class CardRenderer:
         self._delivery = DeliveryRenderer(size, tz)
         self._progress = ProgressRenderer(size, tz)
         self._agenda = AgendaRenderer(size)
+        self._briefing = BriefingRenderer(size)
 
     def render(self, card: Card, ha: HaView, now: datetime, *, image: Image.Image | None, tile: TileLookup,
                map_tiles: MapTiles, api_key: str | None, motion: Any = None,
@@ -119,6 +121,10 @@ class CardRenderer:
             from director.card.agenda_state import agenda_content
 
             return self._agenda.render(agenda_content(ha.entity(AGENDA_TODAY), now, self._tz))
+        if card.layout == "briefing":  # as the agenda; its Home Assistant items are left out while HA is down
+            from director.card.briefing_state import briefing_content
+
+            return self._briefing.render(briefing_content(card, ha, now, self._tz))
         if card.layout == "delivery" and ha.connected:
             return self._delivery.render(card, ha, now, tile=tile, map_tiles=map_tiles, api_key=api_key,
                                          motion=motion)

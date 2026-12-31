@@ -13,7 +13,7 @@ from director.card.briefing_state import Outlook, Reading, Row, briefing_content
 from director.rules import BriefingCard, BriefingItem, Card
 from director.weather.forecast import air_data, forecast_data
 from tests.card_scenes import FakeHaView, ent
-from tests.test_briefing_summary import CLEAR, NOW, NY, RAIN, TODAY, celsius, forecast
+from tests.test_briefing_summary import CLEAR, NOW, NY, RAIN, SNOW, STORM, TODAY, celsius, forecast
 
 FREE = DayBriefing((), True, None, ())
 
@@ -90,6 +90,11 @@ def test_temperatures_follow_the_cards_unit():
                          ids=("low", "highest", "past", "tomorrow", "this hour"))
 def test_the_rain_chance_is_the_highest_left_today(wet, shown):
     assert content(forecast(wet=wet)).now.rain_pct == shown
+
+
+@pytest.mark.parametrize("code, word", ((RAIN, "rain"), (SNOW, "snow"), (STORM, "rain")))
+def test_the_chance_is_called_snow_when_that_is_what_falls(code, word):
+    assert content(forecast(wet={15: 80}, wet_code=code)).now.rain_word == word
 
 
 def test_a_clear_night_shows_the_moon():

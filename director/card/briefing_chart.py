@@ -58,9 +58,10 @@ class Plot:
 
     @property
     def box(self) -> tuple[float, float, float, float]:
-        """x, y, w, h of everything the chart may paint: the dot can sit on any edge of the line."""
+        """x, y, w, h of everything the chart may paint: the dot can sit on any edge of the line, which stays well above
+        the baseline."""
         pad = self.halo / 2
-        return self.x0 - pad, self.top - pad, self.x1 - self.x0 + 2 * pad, self.h + 2 * pad
+        return self.x0 - pad, self.top - pad, self.x1 - self.x0 + 2 * pad, pad + self.h + BASELINE_W
 
     def hour_x(self, hour: float) -> float:
         return self.x0 + (self.x1 - self.x0) * (hour - FIRST_HOUR) / (LAST_HOUR - FIRST_HOUR)

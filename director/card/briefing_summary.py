@@ -83,12 +83,12 @@ def _falling(forecast: Forecast, now: datetime, tz: tzinfo) -> tuple[str, ...]:
     first = next((h for h in ahead if h.rain_pct >= WET_PCT), None)
     if first is None:
         return ()
-    kind = _kind(first)
+    kind = falling_kind(first)
     text = f"{FALLING[kind]} from {short_time(first.start, tz)}"
     return (text,) if kind == SNOW else (f"{text}, bring an umbrella", text)
 
 
-def _kind(hour: Hour) -> str:
+def falling_kind(hour: Hour) -> str:
     """What a likely wet hour brings. The chance and the code come from different models, so the code can be dry."""
     freezing = hour.temp_c is not None and hour.temp_c <= FREEZING_C
     return condition(hour.code).wet or (SNOW if freezing else RAIN)

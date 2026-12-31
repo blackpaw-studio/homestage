@@ -16,13 +16,13 @@ from director.agenda.events import Event, in_progress, unended
 from director.briefing.model import DayBriefing
 from director.card.briefing_chart import FIRST_HOUR, LAST_HOUR
 from director.card.briefing_summary import (
-    UV_STRONG, Unit, day_of, degrees, hours_of_today, in_unit, summary, whole,
+    UV_STRONG, Unit, day_of, degrees, falling_kind, hours_of_today, in_unit, summary, whole,
 )
 from director.card.format import clock_time, field_value, instant
 from director.card.render import HaView
 from director.ha import EntityData
 from director.rules import BriefingItem, Card
-from director.weather.conditions import condition
+from director.weather.conditions import SNOW, condition
 from director.weather.forecast import Day, Forecast
 
 HOUR_S = 3600
@@ -64,6 +64,7 @@ class Now:
     high: int
     low: int
     rain_pct: int | None  # the highest chance in the rest of today, when it is worth a mention
+    rain_word: str = "rain"  # or "snow"
 
 
 @dataclass(frozen=True)
@@ -126,10 +127,12 @@ def _attribute[T](entity: EntityData | None, name: str, kind: type[T]) -> T | No
 
 def _weather_now(forecast: Forecast, today: Day, unit: Unit, now: datetime, tz: tzinfo) -> Now:
     sky = condition(forecast.code, forecast.is_day)
-    rain = max((h.rain_pct or 0 for h in hours_of_today(forecast, now, tz)
-                if h.start.timestamp() + HOUR_S > now.timestamp()), default=0)
+    ahead = (h for h in hours_of_today(forecast, now, tz)
+             if h.start.timestamp() + HOUR_S > now.timestamp() and (h.rain_pct or 0) >= RAIN_SHOWN_PCT)
+    wettest = max(ahead, key=lambda h: h.rain_pct, default=None)
     return Now(degrees(forecast.temp_c, unit), sky.word, sky.icon, degrees(today.high_c, unit),
-               degrees(today.low_c, unit), rain if rain >= RAIN_SHOWN_PCT else None)
+               degrees(today.low_c, unit), None if wettest is None else wettest.rain_pct,
+               "snow" if wettest is not None and falling_kind(wettest) == SNOW else "rain")
 
 
 def _air_word(aqi: int) -> str:
