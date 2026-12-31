@@ -1,4 +1,4 @@
-"""Outbound HTTP for the rain nowcast: Open-Meteo (keyless) and Pirate Weather (keyed).
+"""Outbound HTTP for the weather: Open-Meteo (keyless: rain, forecast, air quality) and Pirate Weather (keyed rain).
 
 A GET with a total timeout, no redirects and a small body cap; any status comes back, and transport errors, timeouts
 and oversize bodies raise WeatherFetchFailed. Pirate Weather carries its key in the URL path, so the URL is built here
@@ -19,6 +19,8 @@ from director.http_get import USER_AGENT, Get, capped_get
 ACCEPT = "application/json"
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 PIRATE_WEATHER = "https://api.pirateweather.net/forecast"
+OPEN_METEO_AIR = "https://air-quality-api.open-meteo.com/v1/air-quality"
+FORECAST_DAYS = 4  # today and the three the briefing card lists
 FETCH_TIMEOUT_S = 10.0
 MAX_BODY_BYTES = 256 * 1024  # a minutely block is a few KB
 COORDINATE_DECIMALS = 4
@@ -61,6 +63,23 @@ def pw_url(key: str, lat: float, lon: float) -> str:
             "?exclude=currently,hourly,daily,alerts&units=si")
 
 
+def forecast_url(lat: float, lon: float) -> str:
+    """`timezone=auto` makes the days the place's own, so no zone name is sent."""
+    query = urlencode({
+        "latitude": _coordinate(lat), "longitude": _coordinate(lon),
+        "current": "temperature_2m,weather_code,is_day",
+        "hourly": "temperature_2m,precipitation_probability,weather_code",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,uv_index_max",
+        "forecast_days": FORECAST_DAYS, "timeformat": "unixtime", "timezone": "auto",
+    }, safe=",")
+    return f"{OPEN_METEO}?{query}"
+
+
+def air_url(lat: float, lon: float) -> str:
+    query = urlencode({"latitude": _coordinate(lat), "longitude": _coordinate(lon), "current": "us_aqi"})
+    return f"{OPEN_METEO_AIR}?{query}"
+
+
 def weather_get(session: aiohttp.ClientSession, version: str, timeout_s: float = FETCH_TIMEOUT_S) -> Get:
     """The real GET. The User-Agent names the project, never the person running it."""
     return capped_get(session, {"User-Agent": USER_AGENT.format(version=version), "Accept": ACCEPT},
@@ -78,6 +97,20 @@ async def _reply(get: Get, url: str) -> WeatherReply:
 def open_meteo_fetch(get: Get) -> OpenMeteoFetch:
     async def fetch(lat: float, lon: float) -> WeatherReply:
         return await _reply(get, om_url(lat, lon))
+
+    return fetch
+
+
+def forecast_fetch(get: Get) -> OpenMeteoFetch:
+    async def fetch(lat: float, lon: float) -> WeatherReply:
+        return await _reply(get, forecast_url(lat, lon))
+
+    return fetch
+
+
+def air_fetch(get: Get) -> OpenMeteoFetch:
+    async def fetch(lat: float, lon: float) -> WeatherReply:
+        return await _reply(get, air_url(lat, lon))
 
     return fetch
 
