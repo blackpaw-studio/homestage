@@ -674,6 +674,85 @@ async def test_saving_calendars_and_an_agenda_rule_starts_the_poller_and_serves_
     await services.close()
 
 
+# ---- the briefing card wiring ------------------------------------------------------------
+
+BRIEFING_SOURCE = {"id": None, "name": "Morning", "kind": "card",
+                   "card": {"title": "Morning", "layout": "briefing", "briefing": {"temperature_unit": "celsius"}}}
+
+
+class _OpenMeteoScript:
+    """A fake forecast or air fetch: the recorded reply, and every point asked for."""
+
+    def __init__(self, fixture: str) -> None:
+        from pathlib import Path
+
+        self.body = (Path(__file__).parent / "fixtures" / "weather" / f"{fixture}.json").read_bytes()
+        self.calls: list[tuple[float, float]] = []
+
+    async def __call__(self, lat: float, lon: float):
+        from director.weather.fetch import WeatherReply
+
+        self.calls.append((lat, lon))
+        return WeatherReply(200, self.body)
+
+
+async def test_a_saved_briefing_card_starts_its_fetches_and_deleting_it_stops_them(
+        aiohttp_client, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from director.__main__ import build_services
+    from director.ha import EntityData, NullHa
+    from tests.fakes import FakeClock, settle
+
+    monkeypatch.setenv("AIRPLAY_MR_REGISTER", "1")
+    monkeypatch.setattr(NullHa, "entity",
+                        lambda _self, eid: EntityData("off", {}) if eid.startswith("calendar.") else None)
+    days = []
+
+    async def calendars(asked, start, end):
+        days.append(start.day)
+        return {calendar: {"events": []} for calendar in asked}
+
+    cfg, clock = _cfg(tmp_path), FakeClock(datetime(2027, 3, 1, 18, 0, tzinfo=timezone.utc))
+    forecast, air = _OpenMeteoScript("forecast"), _OpenMeteoScript("air_quality")
+    services = build_services(cfg, _boot(cfg), clock, None, "1", environ={}, agenda_fetch=calendars,
+                              forecast_reply=forecast, air_reply=air)
+    client = await aiohttp_client(services.api_app, headers=OWN_HOST)
+    pollers = [asyncio.create_task(p.run())
+               for p in (services.forecast, services.air, services.agenda, services.tomorrow)]
+    heard: list = []
+    services.card_kit.ha.add_listener(lambda: heard.append(1))
+    await settle()
+    assert (await _put_settings(client, calendars=["calendar.family"])).status == 200
+    await settle()
+    assert forecast.calls == [] and air.calls == [] and days == []
+
+    sources = (await (await client.get("/api/settings")).json())["settings"]["sources"]
+    assert (await _put_settings(client, sources=[*sources, BRIEFING_SOURCE])).status == 200
+    await settle()
+
+    assert len(forecast.calls) == 1 and len(air.calls) == 1 and sorted(days) == [1, 2]
+    view = services.card_kit.ha  # what the card feeds and previews read
+    assert view.entity("briefing.forecast") is not None and view.entity("briefing.air_quality").state == "62"
+    assert view.entity("briefing.day").attributes["day"].today == () and heard
+
+    moved = {"lat": 41.2, "lon": -122.6, "tz": "America/Denver"}
+    assert (await _put_location(client, moved)).status == 200
+    await settle()
+    assert forecast.calls[-1] == (41.2, -122.6) and air.calls[-1] == (41.2, -122.6)
+
+    assert (await _put_settings(client, sources=sources)).status == 200
+    await settle()
+    before = len(forecast.calls), len(air.calls), len(days)
+    await clock.advance(2 * 3600)
+    assert (len(forecast.calls), len(air.calls), len(days)) == before
+    for task in pollers:
+        task.cancel()
+    await asyncio.gather(*pollers, return_exceptions=True)
+    await services.close()
+
+
 # ---- the built-in sports scores wiring --------------------------------------------------
 
 KNICKS_ACTIVITY = {"id": None, "name": "Knicks", "enabled": True, "entity": "sports.nba_18",
