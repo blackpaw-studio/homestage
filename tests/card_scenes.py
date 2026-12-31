@@ -18,7 +18,11 @@ from PIL import Image, ImageDraw
 from director.ha import EntityData
 from director.map_tiles import MapTiles
 from director.agenda.events import Event, to_attr
-from director.rules import Card, CardField, CardMap, CropPatch, DeliveryCard, DeliveryRoles, ProgressRoles
+from director.briefing.model import DayBriefing, Game
+from director.rules import (
+    BriefingCard, BriefingItem, Card, CardField, CardMap, CropPatch, DeliveryCard, DeliveryRoles, ProgressRoles,
+)
+from director.weather.forecast import Day, Forecast, Hour, air_data, forecast_data
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cards"
 NOW = datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)  # 7:30 PM in New York
@@ -259,6 +263,83 @@ AGENDA_BUSY = (_agenda_all_day("Mom's birthday"), _agenda_all_day("Trash day"), 
                _agenda_event("1:1 with Jordan", 13.5, 14), _agenda_event("Dentist", 15.25, 16),
                _agenda_event("Pick up dry cleaning", 17.5, 18), _agenda_event("Dinner reservation", 19, 21))
 
+
+# ---- the briefing card (the approved mocks): 7:12 in the morning, all data invented ----------------------------
+
+BRIEFING_ITEMS = (BriefingItem(entity_id="sensor.trash", label="Trash"), BriefingItem(entity_id="sensor.packages"),
+                  BriefingItem(entity_id="sensor.air_filter", label="Air filter"))
+BRIEFING_CARD = Card(title="Morning briefing", layout="briefing",
+                     briefing=BriefingCard(temperature_unit="fahrenheit", items=BRIEFING_ITEMS))
+
+
+@dataclass(frozen=True)
+class BriefingDayPlan:
+    """One invented day, in °F and local hours."""
+
+    day: datetime  # local midnight
+    temp: float
+    code: int
+    temps: tuple[float, ...]  # hourly from 6 AM to 10 PM
+    chances: tuple[int, ...]  # of rain, for the same hours
+    sun: tuple[float, float]  # sunrise and sunset
+    days: tuple[tuple[int, float, float], ...]  # (code, high, low) for today and the next three
+    events: tuple[tuple[str, float], ...] = ()
+    tomorrow: tuple[str, float] | None = None
+    games: tuple[tuple[str, float], ...] = ()
+    home: tuple[tuple[str, str], ...] = ()
+    uv: float = 3.0
+    aqi: int = 40
+    wet_code: int = 61  # what the likely hours bring
+
+
+def _celsius(fahrenheit: float) -> float:
+    return (fahrenheit - 32) * 5 / 9
+
+
+def briefing_entities(plan: BriefingDayPlan) -> dict[str, EntityData]:
+    def at(hours: float, days: int = 0) -> datetime:
+        return plan.day + timedelta(days=days, minutes=round(hours * 60))
+
+    hours = tuple(Hour(at(6 + i), _celsius(temp), chance, plan.wet_code if chance else 3)
+                  for i, (temp, chance) in enumerate(zip(plan.temps, plan.chances, strict=True)))
+    days = tuple(Day(at(0, i).date(), code, _celsius(high), _celsius(low), plan.uv, *(at(h, i) for h in plan.sun))
+                 for i, (code, high, low) in enumerate(plan.days))
+    events = tuple(Event(title, at(start), at(start + 1), False) for title, start in plan.events)
+    first = None if plan.tomorrow is None else Event(plan.tomorrow[0], at(plan.tomorrow[1], 1),
+                                                     at(plan.tomorrow[1] + 1, 1), False)
+    games = tuple(Game(title, at(start)) for title, start in plan.games)
+    return {"briefing.forecast": forecast_data(Forecast(_celsius(plan.temp), plan.code, True, hours, days)),
+            "briefing.air_quality": air_data(plan.aqi),
+            "briefing.day": ent(str(len(events)), day=DayBriefing(events, True, first, games)),
+            **{entity_id: ent(state) for entity_id, state in plan.home}}
+
+
+def briefing_scene(plan: BriefingDayPlan) -> Scene:
+    return Scene(BRIEFING_CARD, FakeHaView(entities=briefing_entities(plan)), image=False,
+                 now=plan.day + timedelta(hours=7, minutes=12))
+
+
+BRIEFING_TYPICAL = BriefingDayPlan(
+    datetime(2027, 3, 10, tzinfo=TZ), 48, 3,
+    (47, 48, 49, 51, 53, 55, 56, 57, 57, 55, 52, 50, 48, 47, 46, 44, 43),
+    (0, 0, 5, 5, 5, 10, 10, 10, 15, 60, 75, 80, 80, 70, 55, 35, 20), (6.25, 17.95),
+    ((61, 57, 41), (61, 52, 43), (2, 55, 39), (0, 61, 42)),
+    (("Team check-in", 9.5), ("Haircut", 12.25), ("School concert", 18)), ("Vet appointment", 8.5),
+    (("Harbor at Summit", 19 + 5 / 60),), (("sensor.trash", "tonight"),))
+BRIEFING_PACKED = BriefingDayPlan(
+    datetime(2027, 7, 15, tzinfo=TZ), 81, 0,
+    (79, 81, 83, 86, 89, 91, 93, 95, 96, 96, 95, 93, 91, 88, 85, 83, 81), (0,) * 12 + (5, 10, 10, 10, 5),
+    (5 + 37 / 60, 20 + 26 / 60), ((0, 96, 77), (95, 91, 74), (2, 86, 70), (0, 84, 68)),
+    (("Quarterly planning review with the design team", 8.5), ("Interview panel for the workshop lead", 10),
+     ("Lunch and garden tour with the neighbors", 12), ("Car service drop-off and tire rotation", 13.5),
+     ("Budget walkthrough", 15), ("Swim lessons", 16.5), ("Parent committee meeting", 18), ("Book club", 20)),
+    ("School run", 8), (("Harbor vs Ridge", 19 + 5 / 60), ("Summit at Lakes", 20 + 40 / 60)),
+    (("sensor.trash", "tonight"), ("sensor.packages", "2 packages"), ("sensor.air_filter", "due")), uv=9, aqi=162)
+BRIEFING_EMPTY = BriefingDayPlan(
+    datetime(2027, 10, 17, tzinfo=TZ), 52, 0,
+    (50, 52, 54, 57, 60, 62, 64, 66, 66, 66, 64, 61, 58, 56, 54, 52, 50), (0,) * 17, (7 + 8 / 60, 18.2),
+    ((0, 66, 47), (0, 67, 48), (2, 63, 50), (61, 58, 49)), tomorrow=("Team check-in", 9.5))
+
 SCENES: dict[str, Scene] = {
     "map-highlight-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES)),
     "map-no-image": Scene(DELIVERY, FakeHaView(entities=DELIVERY_ENTITIES), image=False),
@@ -293,6 +374,9 @@ SCENES: dict[str, Scene] = {
     "agenda-day": agenda_scene(*AGENDA_DAY),
     "agenda-busy": agenda_scene(*AGENDA_BUSY),
     "agenda-single": agenda_scene(_agenda_event("Dentist", 15.25, 16)),
+    "briefing-typical": briefing_scene(BRIEFING_TYPICAL),
+    "briefing-packed": briefing_scene(BRIEFING_PACKED),
+    "briefing-empty": briefing_scene(BRIEFING_EMPTY),
     "progress-image": print_scene("image.printer_snapshot", None),
     "progress-camera": print_scene("camera.printer", NOW - timedelta(minutes=1)),
     # A bottom-anchored 400 px square of the 960x540 chamber, centred on the part: the print shows above the block.

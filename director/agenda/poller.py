@@ -11,6 +11,9 @@ it has none for today, a failed fetch is retried after RETRY_S, doubling up to t
 record is frozen and the whole mapping is swapped by reference, so a render on another thread never sees a
 half-written list.
 
+With `days_ahead` the poller reads a later day instead: the briefing card's tomorrow is a second poller, so nothing
+it does can hold up or change today's.
+
 While nothing wants the agenda there is no polling, except that a new or changed link or CalDAV calendar is
 tried once, so a mistyped one shows its error.
 """
@@ -21,7 +24,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from itertools import chain
 from types import MappingProxyType
 
@@ -64,9 +67,17 @@ class _Calendar:
     retries: int = 0  # failures in a row with nothing to show for today
 
 
+@dataclass(frozen=True)
+class DayEvents:
+    events: tuple[Event, ...]  # the whole day's, ended ones too
+    loaded: int  # calendars with a current, real read
+    listed: int
+
+
 class AgendaPoller:
     def __init__(self, sources: Callable[[], tuple[CalendarSource, ...]], clock: Clock,
-                 zone: tzinfo | Callable[[], tzinfo], wanted: Callable[[], bool]) -> None:
+                 zone: tzinfo | Callable[[], tzinfo], wanted: Callable[[], bool], days_ahead: int = 0) -> None:
+        self._days_ahead = days_ahead
         self._sources = sources
         self._clock = clock
         self._zone = zone if callable(zone) else (lambda: zone)
@@ -90,6 +101,13 @@ class AgendaPoller:
         events = self._merged(goods)
         return EntityData(str(len(unended(events, self._clock.now()))),
                           MappingProxyType({"events": [to_attr(e) for e in events]}))
+
+    def day_events(self) -> DayEvents:
+        """The day's events, and how many of the listed calendars they really come from."""
+        day, now = self._day(), self._clock.monotonic()
+        goods = [(c.source, c.good) for c in self._listed() if c.good is not None]
+        loaded = sum(good.read and self._current(source, good, day, now) for source, good in goods)
+        return DayEvents(self._merged(goods), loaded, len(self._sources()))
 
     def errors(self) -> Mapping[str, str]:
         """Why each listed calendar couldn't be loaded; empty when all are fine."""
@@ -148,6 +166,10 @@ class AgendaPoller:
     def _today(self) -> date:
         return self._clock.now().astimezone(self._local()).date()
 
+    def _day(self) -> date:
+        """The day this poller reads."""
+        return self._today() + timedelta(days=self._days_ahead)
+
     def _listed(self) -> tuple[_Calendar, ...]:
         """The records of the calendars listed now (a rebuilt source starts without one)."""
         calendars = self._calendars
@@ -155,10 +177,10 @@ class AgendaPoller:
                      if (c := calendars.get(source.id)) is not None and c.source is source)
 
     def _merged(self, goods: Sequence[tuple[CalendarSource, _Good]]) -> tuple[Event, ...]:
-        """Today's events from every list that is still for today and not yet stale."""
-        today, now = self._today(), self._clock.monotonic()
-        current = (good.events for source, good in goods if self._current(source, good, today, now))
-        return merge(chain.from_iterable(current), self._local(), today)
+        """The day's events from every list that is still for that day and not yet stale."""
+        day, now = self._day(), self._clock.monotonic()
+        current = (good.events for source, good in goods if self._current(source, good, day, now))
+        return merge(chain.from_iterable(current), self._local(), day)
 
     @staticmethod
     def _current(source: CalendarSource, good: _Good, today: date, now: float) -> bool:
@@ -231,7 +253,7 @@ class AgendaPoller:
 
     async def _fetch(self, source: CalendarSource) -> None:
         # No timeout here: each source bounds its own I/O, and may rightly wait its turn on a shared worker.
-        zone, day = self._local(), self._today()
+        zone, day = self._local(), self._day()
         start, end = day_bounds(day, zone)
         try:
             events = await source.fetch(start, end, zone)
@@ -258,7 +280,7 @@ class AgendaPoller:
             _LOGGER.warning("Calendar %s fetch failed: %s%s", source.id, failed.reason, detail)
         now = self._clock.monotonic()
         good = _Good((), day, now, read=False) if failed.drop else record.good
-        shown = good is not None and good.read and self._current(source, good, self._today(), now)
+        shown = good is not None and good.read and self._current(source, good, self._day(), now)
         retries = 0 if shown else record.retries + 1
         wait = source.poll_s if shown else min(source.poll_s, RETRY_S * 2 ** min(retries - 1, MAX_DOUBLINGS))
         self._record(source, good=good, due=now + wait, error=failed.reason, failing=True, retries=retries)

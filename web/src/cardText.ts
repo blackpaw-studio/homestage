@@ -1,6 +1,6 @@
 // What the card editor says about a field or the preview, worded like the renderer
 // (director/card/format.py): "7:42 PM · in 12 min", "Hidden now: the state is unavailable".
-import type { Card, EventCard, HaEntity, Moment } from './api';
+import type { Card, CardLayout, EventCard, HaEntity, Moment } from './api';
 import { dayOffset, fmtDay, fmtRange, fmtTime } from './format';
 
 const HIDDEN = new Set(['unknown', 'unavailable']);
@@ -57,6 +57,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** One sentence under the preview: when it was drawn and what the layout holds. */
 export function previewReadout(card: Card, ctx: ReadoutContext): string {
   if (card.layout === 'event' && card.event) return `Drawn at ${fmtTime(ctx.at.toISOString(), ctx.tz)}. ${eventReadout(card.event)}`;
+  if (card.layout === 'briefing') return `Drawn at ${fmtTime(ctx.at.toISOString(), ctx.tz)}. ${briefingReadout(card)}`;
   if (card.layout === 'progress') return `Live from Home Assistant at ${fmtTime(ctx.at.toISOString(), ctx.tz)}. ${progressReadout(card)}`;
   const parts: string[] = [];
   const keyNote = card.map && ctx.mapKeyMissing ? ' Add a map key in Settings to show maps.' : '';
@@ -67,6 +68,13 @@ export function previewReadout(card: Card, ctx: ReadoutContext): string {
   if (rest > 0) parts.push(large ? plural(rest, 'more field', 'more fields') : plural(rest, 'field', 'fields'));
   const body = parts.length ? ` ${parts.join(', ')}.` : '';
   return `Live from Home Assistant at ${fmtTime(ctx.at.toISOString(), ctx.tz)}.${body}${keyNote}`;
+}
+
+function briefingReadout(card: Card): string {
+  const n = card.briefing?.items.length ?? 0;
+  const parts = ['The weather', 'the next three days'];
+  return n ? `${parts.join(', ')}, today’s events and ${plural(n, 'Home Assistant item', 'Home Assistant items')}.`
+    : `${parts.join(', ')} and today’s events.`;
 }
 
 function eventReadout(event: EventCard): string {
@@ -94,4 +102,10 @@ export function momentLabel(moment: Moment, tz: string): string {
     : dayOffset(end, new Date(start), tz) === 0 ? [day, '·', fmtRange(start, end, tz)].join(' ')
       : [day, fmtTime(start, tz), '–', dayLabel(end, tz), fmtTime(end, tz)].join(' ');
   return `${span} · ${moment.rule_name}`;
+}
+
+/** The note under a card source's kind. An agenda or briefing card doesn't need Home Assistant. */
+export function cardSourceFoot(layout: CardLayout | undefined): string {
+  const from = layout === 'agenda' || layout === 'briefing' ? '' : ' from Home Assistant';
+  return `A card is drawn by the director${from}. It has no stream URL and no crop.`;
 }

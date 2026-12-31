@@ -5,8 +5,9 @@ sidebar:
   order: 5
 ---
 
-HomeStage can show today's events in two ways: a full-screen **agenda card** and a **Next up** chip
-beside the clock. It only reads your calendars. They can come from:
+HomeStage can show today's events in three ways: a full-screen **agenda card**, the
+[**Morning briefing**](/homestage/reference/morning-briefing/) card and a **Next up** chip beside the
+clock. It only reads your calendars. They can come from:
 
 - a **link** (ICS or webcal), such as Google's secret iCal address,
 - a **CalDAV account**, such as iCloud or Fastmail,
@@ -130,10 +131,11 @@ midnight, even within the lead time.
 
 ## Good to know
 
-- While a rule or **Next up** reads your calendars, links are refreshed every 15 minutes and CalDAV
+- While a rule, a briefing card or **Next up** reads your calendars, links are refreshed every 15 minutes and CalDAV
   calendars every 5. Home Assistant calendars are refreshed every 5 minutes and when their entity
   changes. All are fetched again after you save, at midnight and as events end. Until then, a new or
   changed link or CalDAV calendar is only tried once.
+- A briefing card also reads tomorrow, separately, so each calendar is then fetched twice as often.
 - "Today" and the times shown use your configured location's time zone.
 - An event with no title reads **Busy**. Cancelled events are left out, as are events that repeat
   every second or minute.

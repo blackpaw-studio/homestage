@@ -1,7 +1,7 @@
 // The card editor's preview aside: the saved
 // card as the director draws it, refreshed after a save, every 10 s and on demand. While the form
 // has unsaved edits it keeps showing the saved card and says "Save to update the preview". An event
-// card has no history, so it offers no replay.
+// or briefing card has no history, so it offers no replay.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Api, Card, CardLayout } from '../api';
 import { previewReadout } from '../cardText';
@@ -25,6 +25,9 @@ export interface CardPreviewProps {
   readonly mapKeyMissing: boolean;
   readonly outputSize: string;
 }
+
+/** Cards the director draws from its own data, so there is no history to replay. */
+const directorDrawn = (layout: CardLayout | undefined): boolean => layout === 'event' || layout === 'briefing';
 
 type Shot = { readonly url: string; readonly at: Date } | null;
 
@@ -66,7 +69,7 @@ export function useSnapshot(api: Api, sourceId: string | null, version: number, 
 
 export function CardPreview({ api, sourceId, card, layout, dirty, version, tz, mapKeyMissing, outputSize }: CardPreviewProps) {
   const [picked, setMode] = useState<'live' | 'replay'>('live');
-  const replayable = card?.layout !== 'event';
+  const replayable = !directorDrawn(card?.layout);
   const mode = replayable ? picked : 'live';
   const { shot, problem, refresh } = useSnapshot(api, sourceId, version, mode === 'live');
   if (!sourceId || !card) {
@@ -74,7 +77,7 @@ export function CardPreview({ api, sourceId, card, layout, dirty, version, tz, m
       <section class="card surface card-preview" aria-live="polite" aria-label="Preview">
         <div class="card-preview__empty">{Icon.photoPlain()}<b>No preview yet</b><p>Save the card and the director draws it here.</p></div>
         <div class="card-preview__head"><b>On the HomeView</b></div>
-        <p class="card-preview__meta">{outputSize} · {layout === 'event' ? 'drawn by the director' : 'drawn from Home Assistant'}</p>
+        <p class="card-preview__meta">{outputSize} · {directorDrawn(layout) ? 'drawn by the director' : 'drawn from Home Assistant'}</p>
       </section>
     );
   }

@@ -152,7 +152,7 @@ class CardKit:
                         camera=self.camera, pool=self.pool)
 
     def _feed_renderer(self, layout: str) -> Renderer:
-        factory = self.new_agenda_renderer if layout == "agenda" else None
+        factory = self.new_agenda_renderer if layout in ("agenda", "briefing") else None  # both list the events
         factory = factory or self.new_renderer
         return self.renderer if factory is None else factory()
 

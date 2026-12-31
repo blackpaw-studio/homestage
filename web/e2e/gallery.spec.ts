@@ -295,3 +295,47 @@ test('the rule editor shows the delivery rule’s states as chips and saves an e
   expect(saved().rules.find((r) => r.id === rule?.id)?.trigger.match)
     .toEqual({ any_of: ['out_for_delivery', 'arriving_soon', 'dropoff_arrived'] });
 });
+
+test('Morning briefing adds its card and daily rule, and turns off the agenda rule when asked', async ({ page, request }) => {
+  await change(request, (s) => ({
+    ...s,
+    sources: [...s.sources, {
+      id: null, name: 'Agenda', kind: 'card',
+      card: { title: 'Up Next', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'agenda' },
+    } as unknown as Settings['sources'][number]],
+  }));
+  const agenda = saved().sources.find((x) => x.card?.layout === 'agenda')?.id ?? '';
+  await change(request, (s) => ({
+    ...s,
+    rules: [...s.rules, {
+      id: null, name: 'Agenda', enabled: true, source_id: agenda, active_hours: null, mode: 'rotate',
+      trigger: { type: 'ha_state', entity_id: 'agenda.today', match: { above: 0 }, hold_after_min: 0, max_min: null },
+    } as unknown as Settings['rules'][number]],
+  }));
+
+  await page.goto('/#/gallery');
+  await tile(page, 'Morning briefing').click();
+  await expect(sheet(page).getByLabel('From')).toHaveValue('07:00');
+  await expect(sheet(page).getByLabel('Until')).toHaveValue('10:00');
+  await sheet(page).getByLabel('Temperature').selectOption('celsius');
+  await expect(sheet(page).getByRole('link', { name: 'Open-Meteo.com' })).toHaveAttribute('href', 'https://open-meteo.com/');
+  await pickEntity(page, 'Home item 1', 'food order', /Food order status/);
+  const off = sheet(page).getByRole('switch', { name: 'Turn off the agenda rule' });
+  await expect(off).not.toBeChecked();
+  await off.check();
+  await add(page).click();
+  await expect(tile(page, 'Morning briefing')).toHaveAccessibleName('Morning briefing Added');
+
+  const s = saved();
+  const source = s.sources.find((x) => x.card?.layout === 'briefing');
+  expect(source?.card?.briefing).toEqual({ temperature_unit: 'celsius', items: [{ entity_id: 'sensor.food_order_status', label: 'Food order status' }] });
+  expect(s.rules.find((r) => r.source_id === source?.id)).toMatchObject({
+    mode: 'rotate', trigger: { type: 'schedule', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], start: '07:00', end: '10:00' },
+  });
+  expect(s.rules.find((r) => r.source_id === agenda)).toMatchObject({ enabled: false });
+  expect(s.sources.some((x) => x.id === agenda)).toBe(true);
+
+  await page.goto(`/#/sources/${source?.id}`);
+  await expect(page.getByRole('region', { name: 'Weather' }).getByRole('link', { name: 'Open-Meteo.com' }))
+    .toHaveAttribute('href', 'https://open-meteo.com/');
+});

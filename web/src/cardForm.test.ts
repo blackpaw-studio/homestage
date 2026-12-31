@@ -571,3 +571,39 @@ describe('event cards', () => {
     expect(cardEntityIds(event({ name: 'Robin', player: { device_id: 'den' } }))).toEqual([]);
   });
 });
+
+describe('the briefing layout', () => {
+  const items = [{ entity_id: 'sensor.packages', label: 'Packages' }];
+  const draft = (): Card => {
+    const card = setLayout({ ...CARD, title: ' Morning ' }, 'briefing', 'celsius');
+    return { ...card, briefing: { ...card.briefing!, items } };
+  };
+
+  it('starts with the given unit and no items', () => {
+    expect(setLayout(CARD, 'briefing', 'celsius').briefing).toEqual({ temperature_unit: 'celsius', items: [] });
+  });
+
+  it('sends only the briefing block', () => {
+    expect(toCardPayload(draft())).toEqual({
+      title: 'Morning', fields: [], highlight_field: null, image_entity: null, map: null, layout: 'briefing',
+      briefing: { temperature_unit: 'celsius', items },
+    });
+    expect(toCardPayload(setLayout(draft(), 'info'))).not.toHaveProperty('briefing');
+    expect(toCardPayload(setLayout(draft(), 'progress'))).not.toHaveProperty('briefing');
+  });
+
+  it('keeps the items through another layout and back', () => {
+    expect(setLayout(setLayout(draft(), 'delivery'), 'briefing', 'fahrenheit').briefing).toEqual({ temperature_unit: 'celsius', items });
+  });
+
+  it('checks the title and items, not the fields it doesn’t use', () => {
+    expect(validateCard({ ...draft(), fields: [field('')] })).toEqual({});
+    const bad = { ...draft(), title: '', briefing: { temperature_unit: 'celsius' as const, items: [{ entity_id: 'nope', label: null }] } };
+    expect(Object.keys(validateCard(bad))).toEqual(['card.title', 'card.briefing.items.0.entity_id']);
+  });
+
+  it('reads only its items and says what it is', () => {
+    expect(cardEntityIds(draft())).toEqual(['sensor.packages']);
+    expect(cardSummary(draft())).toBe('Morning briefing');
+  });
+});

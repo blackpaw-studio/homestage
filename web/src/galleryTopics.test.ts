@@ -27,10 +27,10 @@ const npRule = (device_id: string): Rule => ({
   trigger: { type: 'now_playing', device_id, apps: [], hold_after_min: 5, max_min: null },
 });
 
-describe('the twelve topics', () => {
-  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell, Someone at the camera, Delivery, Progress, Today’s agenda and Next up, in that order', () => {
+describe('the thirteen topics', () => {
+  it('are My team, Rain, Weather alerts, Now Playing, Golden hour, Mornings, Doorbell, Someone at the camera, Delivery, Progress, Morning briefing, Today’s agenda and Next up, in that order', () => {
     expect(TOPICS.map((t) => t.title)).toEqual(['My team', 'Rain', 'Weather alerts', 'Now Playing', 'Golden hour', 'Mornings', 'Doorbell',
-      'Someone at the camera', 'Delivery', 'Progress', 'Today’s agenda', 'Next up']);
+      'Someone at the camera', 'Delivery', 'Progress', 'Morning briefing', 'Today’s agenda', 'Next up']);
   });
 });
 
@@ -315,7 +315,53 @@ describe('topicInputs', () => {
   });
 
   it('leaves every other topic on the shared inputs, Mornings at 07:00 to 09:00', () => {
-    for (const t of TOPICS.filter((x) => x.id !== 'agenda')) expect(topicInputs(t, INPUTS)).toBe(INPUTS);
+    for (const t of TOPICS.filter((x) => x.id !== 'agenda' && x.id !== 'morning-briefing')) expect(topicInputs(t, INPUTS)).toBe(INPUTS);
     expect(INPUTS).toMatchObject({ start: '07:00', end: '09:00' });
+  });
+});
+
+describe('the morning briefing topic', () => {
+  const HA: GalleryContext = { players: [], haConnected: true };
+  const built7 = built('agenda', { ...BASE, calendars: ['calendar.family'] });
+  const saved: RulesSettings = {
+    ...built7,
+    sources: built7.sources.map((s) => (s.id === null ? { ...s, id: 'today-s-agenda' } : s)),
+    rules: built7.rules.map((r) => ({ ...r, id: 'today-s-agenda' })),
+  };
+  const inputs: GalleryInputs = { ...INPUTS, entities: {} };
+  const plan = (s: RulesSettings, on = false, ctx = CTX) => planTopic(s, topic('morning-briefing'), inputs, on, ctx);
+
+  it('starts on a 07:00 to 10:00 window', () => {
+    expect(topicInputs(topic('morning-briefing'), INPUTS)).toMatchObject({ start: '07:00', end: '10:00' });
+  });
+
+  it('asks for a time and unit, and for items only while Home Assistant is connected', () => {
+    expect(plan(BASE).inputs).toEqual(['window', 'unit']);
+    expect(plan(BASE).entityInputs).toEqual([]);
+    expect(topicBlocked(BASE, plan(BASE), CTX)).toBeNull();
+    expect(plan(BASE, false, HA).entityInputs.map((e) => [e.key, e.optional])).toEqual([['home1', true], ['home2', true], ['home3', true]]);
+  });
+
+  it('offers to turn off an enabled agenda rule, off by default', () => {
+    expect(plan(saved).toggle).toEqual({ label: 'Turn off the agenda rule', on: false, locked: false });
+    expect(built('morning-briefing', saved, false, inputs).rules.find((r) => r.id === 'today-s-agenda')?.enabled).toBe(true);
+    const out = built('morning-briefing', saved, true, inputs);
+    expect(out.rules.find((r) => r.id === 'today-s-agenda')?.enabled).toBe(false);
+    expect(out.sources.map((s) => s.kind)).toEqual(['stream', 'card', 'card']);
+    expect(out.rules).toHaveLength(2);
+  });
+
+  it('has no switch without an enabled agenda rule', () => {
+    expect(plan(BASE).toggle).toBeNull();
+  });
+
+  it('counts as added even with the agenda rule left on', () => {
+    expect(plan(built('morning-briefing', saved, false, inputs)).added).toBe(true);
+  });
+
+  it('saves the planned parts when the agenda rule was turned off meanwhile', () => {
+    const off = { ...saved, rules: saved.rules.map((r) => ({ ...r, enabled: false })) };
+    const out = topicApply(topic('morning-briefing'), ['morning-briefing', 'agenda-rule-off'], inputs, CTX)(off);
+    expect(out.rules.map((r) => r.enabled).sort()).toEqual([false, true]);
   });
 });

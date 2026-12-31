@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import type { AppleTv, Rule, RulesSettings, SourceKind } from '../api';
 import { cardEntityIds } from '../cardForm';
+import { cardSourceFoot } from '../cardText';
 import { countChanges } from '../changes';
 import { CardForm } from '../components/CardForm';
 import { CardPreview } from '../components/CardPreview';
@@ -51,7 +52,6 @@ const KINDS: ReadonlyArray<readonly [SourceKind, string, () => JSX.Element]> = [
   ['stream', 'Stream', Icon.video], ['card', 'Card', Icon.card], ['now_playing', 'Now Playing', Icon.nowPlaying],
 ];
 const KIND_FOOT: Readonly<Partial<Record<SourceKind, string>>> = {
-  card: 'A card is drawn by the director from Home Assistant. It has no stream URL and no crop.',
   now_playing: 'Drawn by the director from what an Apple TV or Home Assistant media player is playing. It has no stream URL and no crop.',
 };
 const GONE_WITH: Readonly<Record<SourceKind, string>> = {
@@ -284,6 +284,7 @@ export function SourceEditor({ api, frames, now, status, loaded, onSaved, onDirt
             </ul>
             {errors.name ? <GroupFoot id="name-msg" error={errors.name} /> : null}
             {isEvent ? <p class="group__foot">An event card is drawn by the director. It has no stream URL and no crop.</p>
+              : isCard ? <p class="group__foot">{cardSourceFoot(draft.card.layout)}</p>
               : KIND_FOOT[draft.kind] ? <p class="group__foot">{KIND_FOOT[draft.kind]}</p> : null}
           </section>
 

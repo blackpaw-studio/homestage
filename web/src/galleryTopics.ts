@@ -78,6 +78,12 @@ export const TOPICS: readonly Topic[] = [
     parts: [{ recipe: 'progress-card' }],
   },
   {
+    id: 'morning-briefing', title: 'Morning briefing', repeatable: false,
+    blurb: 'Today’s weather and events for your location in Settings, on the HomeView between two times.',
+    parts: [{ recipe: 'morning-briefing' }, { recipe: 'agenda-rule-off', toggle: 'Turn off the agenda rule' }],
+    defaults: { start: '07:00', end: '10:00' },
+  },
+  {
     id: 'agenda', title: 'Today’s agenda', repeatable: false,
     blurb: 'What is left on your calendars today, on the HomeView between two times.',
     parts: [{ recipe: 'agenda-today' }],
@@ -107,7 +113,7 @@ export interface TopicPlan {
   readonly entityInputs: readonly EntityInput[];
 }
 
-const INPUT_KINDS = ['team', 'player', 'source', 'calendar', 'window', 'lead', 'entity'] as const;
+const INPUT_KINDS = ['team', 'player', 'source', 'calendar', 'window', 'unit', 'lead', 'entity'] as const;
 
 /** Required pickers first, then the optional ones, each group in declared order. */
 export const orderEntityInputs = (inputs: readonly EntityInput[]): readonly EntityInput[] =>
@@ -130,7 +136,8 @@ export function planTopic(s: RulesSettings, topic: Topic, inputs: GalleryInputs,
   const toggle = first?.toggle === undefined ? null : { label: first.toggle, on: required.length === 0 || wantOptional, locked: required.length === 0 };
   const parts = [...required, ...(toggle?.on ? optional : [])].map(recipeOf);
   const kinds = new Set(parts.flatMap((r) => r.inputs));
-  const entityInputs = orderEntityInputs(parts.flatMap((r) => r.entityInputs ?? []));
+  // A recipe that doesn't need Home Assistant offers its entity pickers only while it is connected.
+  const entityInputs = orderEntityInputs(parts.flatMap((r) => (ctx.haConnected || r.inputs.includes('entity') ? r.entityInputs ?? [] : [])));
   return { added: remaining.length === 0, parts, toggle, inputs: INPUT_KINDS.filter((k) => kinds.has(k)), entityInputs };
 }
 
@@ -145,7 +152,7 @@ export function topicBlocked(s: RulesSettings, plan: TopicPlan, ctx: GalleryCont
 /** The settings with exactly these parts added, or why they can't be. A part that is a one-off and already exists
  * blocks the whole save, so a conflict rebase never adds, or drops, a part the user did not choose. */
 function buildParts(s: RulesSettings, topic: Topic, parts: readonly Recipe[], inputs: GalleryInputs, ctx: GalleryContext): BuildResult {
-  if (parts.some((r) => r.done(s, inputs, ctx))) return { blocked: `${topic.title} is already added.` };
+  if (parts.some((r) => !r.reapplies && r.done(s, inputs, ctx))) return { blocked: `${topic.title} is already added.` };
   const kinds = new Set(parts.flatMap((r) => r.inputs));
   const blocked = blockedFor(s, { activities: sum(parts, 'activities'), sources: sum(parts, 'sources'), rules: sum(parts, 'rules') }, INPUT_KINDS.filter((k) => kinds.has(k)), ctx);
   if (blocked) return { blocked };
