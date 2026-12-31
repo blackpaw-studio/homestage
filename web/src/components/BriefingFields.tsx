@@ -7,6 +7,7 @@ import type { FieldErrors } from '../formRules';
 import { GroupFoot } from '../pages/common';
 import { EntityPicker } from './EntityPicker';
 import { Icon } from './ui';
+import { WeatherDataCredit } from './WeatherGroup';
 
 export interface BriefingFieldsProps {
   readonly api: Api;
@@ -33,7 +34,7 @@ export function BriefingFields({ api, briefing, errors, entities, onChange, onPi
             </select>
           </li>
         </ul>
-        <GroupFoot>For the location in <a href="#/settings">Settings</a>.</GroupFoot>
+        <GroupFoot>For the location in <a href="#/settings">Settings</a>. <WeatherDataCredit /></GroupFoot>
       </section>
 
       <section class="group" aria-labelledby="g-items">

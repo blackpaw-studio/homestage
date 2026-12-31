@@ -22,6 +22,11 @@ export function OpenMeteoCredit() {
   return <>Rain data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> (CC BY 4.0).</>;
 }
 
+/** The morning briefing's forecast and air quality come from Open-Meteo too. */
+export function WeatherDataCredit() {
+  return <>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a>.</>;
+}
+
 export function WeatherGroup({ draft, original, errors, keyCheck, onChange }: WeatherGroupProps) {
   const status = keyStatus(draft);
   const error = errors[KEY_FIELD] ?? null;

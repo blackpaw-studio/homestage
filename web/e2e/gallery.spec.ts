@@ -318,6 +318,7 @@ test('Morning briefing adds its card and daily rule, and turns off the agenda ru
   await expect(sheet(page).getByLabel('From')).toHaveValue('07:00');
   await expect(sheet(page).getByLabel('Until')).toHaveValue('10:00');
   await sheet(page).getByLabel('Temperature').selectOption('celsius');
+  await expect(sheet(page).getByRole('link', { name: 'Open-Meteo.com' })).toHaveAttribute('href', 'https://open-meteo.com/');
   await pickEntity(page, 'Home item 1', 'food order', /Food order status/);
   const off = sheet(page).getByRole('switch', { name: 'Turn off the agenda rule' });
   await expect(off).not.toBeChecked();
@@ -333,4 +334,8 @@ test('Morning briefing adds its card and daily rule, and turns off the agenda ru
   });
   expect(s.rules.find((r) => r.source_id === agenda)).toMatchObject({ enabled: false });
   expect(s.sources.some((x) => x.id === agenda)).toBe(true);
+
+  await page.goto(`/#/sources/${source?.id}`);
+  await expect(page.getByRole('region', { name: 'Weather' }).getByRole('link', { name: 'Open-Meteo.com' }))
+    .toHaveAttribute('href', 'https://open-meteo.com/');
 });

@@ -11,6 +11,7 @@ import { buildTopic, planTopic, topicBlocked, topicInputs, topicLede, type Topic
 import { EntityPicker } from './EntityPicker';
 import { LeagueTeamPicker } from './LeagueTeamPicker';
 import { Icon } from './ui';
+import { WeatherDataCredit } from './WeatherGroup';
 
 /** Where a topic's items are edited, for the "already added" note; Activities otherwise. */
 const DONE_PAGE: Readonly<Record<string, string>> = {
@@ -230,6 +231,7 @@ export function TopicPage({ api, topic, settings, ctx, players, locked, saving, 
           ) : null}
         </ul>
       ) : null}
+      {asksUnit ? <p class="group__foot"><WeatherDataCredit /></p> : null}
       {optionalEntities.length ? (
         <section class="group" aria-labelledby={`${uid}-optional`}>
           <h2 class="group__label" id={`${uid}-optional`}>Optional</h2>
