@@ -31,6 +31,7 @@ export const INPUTS: GalleryInputs = {
   lead_min: 30,
   entities: { camera: FRONT_DOOR_CAMERA, doorbell: FRONT_DOOR_BELL, detection: FRONT_DOOR_DETECTION },
   states: null,
+  unit: 'fahrenheit',
 };
 
 // Generic food-order and 3D-printer entities for the card topics.

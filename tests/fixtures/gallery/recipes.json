@@ -65,7 +65,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -159,7 +160,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -255,7 +257,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -339,7 +342,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -423,7 +427,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -507,7 +512,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -602,7 +608,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -685,7 +692,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -772,7 +780,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -858,7 +867,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -950,7 +960,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -976,6 +987,252 @@
             },
             "active_hours": null,
             "mode": "takeover"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "morning-briefing",
+      "recipe": "morning-briefing",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null,
+        "unit": "fahrenheit"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "kind": "card",
+            "card": {
+              "title": "Morning briefing",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "briefing",
+              "briefing": {
+                "temperature_unit": "fahrenheit",
+                "items": []
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "enabled": true,
+            "source_id": "morning-briefing",
+            "trigger": {
+              "type": "schedule",
+              "days": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "start": "07:00",
+              "end": "09:00"
+            },
+            "active_hours": null,
+            "mode": "rotate"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "agenda-rule-off",
+      "recipe": "agenda-rule-off",
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "enabled": true,
+            "source_id": "agenda",
+            "active_hours": null,
+            "mode": "rotate",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "camera": {
+            "entity_id": "camera.front_door",
+            "name": "Front door"
+          },
+          "doorbell": {
+            "entity_id": "event.front_door_doorbell",
+            "name": "Front door doorbell"
+          },
+          "detection": {
+            "entity_id": "event.front_door_smart_detection",
+            "name": "Front door Smart detection"
+          }
+        },
+        "states": null,
+        "unit": "fahrenheit"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "enabled": false,
+            "source_id": "agenda",
+            "active_hours": null,
+            "mode": "rotate",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            }
           }
         ],
         "map_tiles": {
@@ -1037,7 +1294,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1148,7 +1406,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1243,7 +1502,8 @@
             "name": "Food courier"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1411,7 +1671,8 @@
             "name": "Printer camera"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1550,7 +1811,8 @@
             "name": "Food ETA"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1694,7 +1956,8 @@
         },
         "states": [
           "out_for_delivery"
-        ]
+        ],
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -1862,7 +2125,8 @@
             "name": "Food courier"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2036,7 +2300,8 @@
             "name": "Printer end time"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2164,7 +2429,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2267,7 +2533,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2362,7 +2629,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2445,7 +2713,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2530,7 +2799,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2615,7 +2885,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2713,7 +2984,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2827,7 +3099,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -2936,7 +3209,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3040,7 +3314,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3148,7 +3423,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3256,7 +3532,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3349,7 +3626,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3458,7 +3736,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3573,7 +3852,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3667,7 +3947,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3762,7 +4043,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -3867,7 +4149,8 @@
             "name": "Food courier"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -4036,7 +4319,8 @@
             "name": "Printer camera"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -4131,6 +4415,285 @@
       }
     },
     {
+      "name": "topic morning-briefing",
+      "topic": "morning-briefing",
+      "camera": false,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          }
+        ],
+        "rules": [],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "10:00",
+        "lead_min": 30,
+        "entities": {},
+        "states": null,
+        "unit": "fahrenheit"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "kind": "card",
+            "card": {
+              "title": "Morning briefing",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "briefing",
+              "briefing": {
+                "temperature_unit": "fahrenheit",
+                "items": []
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "enabled": true,
+            "source_id": "morning-briefing",
+            "trigger": {
+              "type": "schedule",
+              "days": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "start": "07:00",
+              "end": "10:00"
+            },
+            "active_hours": null,
+            "mode": "rotate"
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
+      "name": "topic morning-briefing, items and agenda rule off",
+      "topic": "morning-briefing",
+      "camera": true,
+      "base": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "enabled": true,
+            "source_id": "agenda",
+            "active_hours": null,
+            "mode": "rotate",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      },
+      "inputs": {
+        "team": {
+          "league": "nba",
+          "id": "18",
+          "name": "New York Knicks"
+        },
+        "player": {
+          "device_id": "living-room"
+        },
+        "source": "camera",
+        "start": "07:00",
+        "end": "09:00",
+        "lead_min": 30,
+        "entities": {
+          "home1": {
+            "entity_id": "sensor.packages",
+            "name": "Packages"
+          },
+          "home2": {
+            "entity_id": "lock.back_door",
+            "name": "lock.back_door"
+          }
+        },
+        "states": null,
+        "unit": "celsius"
+      },
+      "settings": {
+        "enabled": true,
+        "retry_count": 3,
+        "sources": [
+          {
+            "id": "camera",
+            "name": "Camera",
+            "kind": "stream",
+            "url": "rtsp://198.51.100.5/stream",
+            "crop": null
+          },
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "kind": "card",
+            "card": {
+              "title": "Up Next",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "agenda"
+            }
+          },
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "kind": "card",
+            "card": {
+              "title": "Morning briefing",
+              "fields": [],
+              "highlight_field": null,
+              "image_entity": null,
+              "map": null,
+              "layout": "briefing",
+              "briefing": {
+                "temperature_unit": "celsius",
+                "items": [
+                  {
+                    "entity_id": "sensor.packages",
+                    "label": "Packages"
+                  },
+                  {
+                    "entity_id": "lock.back_door",
+                    "label": null
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "rules": [
+          {
+            "id": null,
+            "name": "Morning briefing",
+            "enabled": true,
+            "source_id": "morning-briefing",
+            "trigger": {
+              "type": "schedule",
+              "days": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "start": "07:00",
+              "end": "09:00"
+            },
+            "active_hours": null,
+            "mode": "rotate"
+          },
+          {
+            "id": "agenda",
+            "name": "Agenda",
+            "enabled": false,
+            "source_id": "agenda",
+            "active_hours": null,
+            "mode": "rotate",
+            "trigger": {
+              "type": "ha_state",
+              "entity_id": "agenda.today",
+              "match": {
+                "above": 0
+              },
+              "hold_after_min": 0,
+              "max_min": null
+            }
+          }
+        ],
+        "map_tiles": {
+          "url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png",
+          "attribution": "Example"
+        },
+        "icon_storefront": "us"
+      }
+    },
+    {
       "name": "topic agenda",
       "topic": "agenda",
       "camera": false,
@@ -4183,7 +4746,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -4322,7 +4886,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,
@@ -4460,7 +5025,8 @@
             "name": "Front door Smart detection"
           }
         },
-        "states": null
+        "states": null,
+        "unit": "fahrenheit"
       },
       "settings": {
         "enabled": true,

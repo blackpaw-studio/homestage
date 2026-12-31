@@ -1,16 +1,17 @@
 // The setup gallery's recipes: pure functions from the loaded settings and a few inputs to the settings to save.
 // There is no server-side recipe store; the result goes through the normal whole-settings PUT and its validation.
-// New items carry `id: null` and are appended, so nothing already saved is touched.
+// New items carry `id: null` and are appended. Only turning off the agenda rule changes something already saved.
+import { defaultLabel } from './briefingForm';
 import { calendarCount } from './calendarSourcesForm';
-import type { Activity, Card, Expiry, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger } from './api';
+import type { Activity, Card, Expiry, PlayerKey, Rule, RulesSettings, Source, StreamSource, SunTrigger, TemperatureUnit } from './api';
 import { AGENDA_TODAY, DEFAULT_LEAD_MIN, DEFAULT_TEMPLATES, MAX_ACTIVITIES, MAX_LEAD_MIN, MIN_LEAD_MIN, NWS_ALERTS, WEATHER_RAIN, npEntity, sportsEntity, type SportsLeague } from './activitiesForm';
 import { MAX_NAME_LENGTH } from './formRules';
 import { DEFAULT_HOLD_MIN, DEFAULT_SHOW_FOR_S, DEFAULT_TRIGGERS, MAX_RULES } from './ruleForm';
 import { MAX_SOURCES } from './sourceForm';
 import { DELIVERY_ROLES, DELIVERY_STATES, PROGRESS_ROLES, PROGRESS_STATES, cardName, deliveryCard, deliveryExpiry, progressCard, withinOptions } from './galleryCards';
 
-/** Which pickers a recipe's card shows. `calendar` has none: it only needs a calendar in the settings. `lead` is a number of minutes. */
-export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity' | 'calendar' | 'lead';
+/** Which pickers a recipe's card shows. `calendar` has none: it only needs a calendar in the settings. `lead` is a number of minutes, `unit` °F or °C. */
+export type InputKind = 'team' | 'player' | 'source' | 'window' | 'entity' | 'calendar' | 'lead' | 'unit';
 export type RecipeGroup = 'Cards' | 'Rules';
 
 export interface TeamPick { readonly league: SportsLeague; readonly id: string; readonly name: string }
@@ -24,6 +25,7 @@ export interface EntityInput {
   readonly label: string;
   /** What "Pick …" asks for: "a camera". */
   readonly noun: string;
+  /** Empty: any entity. */
   readonly domains: readonly string[];
   /** May be left empty; the page lists it under "Optional". */
   readonly optional?: true;
@@ -48,6 +50,7 @@ export interface GalleryInputs {
   readonly entities: Readonly<Record<string, EntityPick | null>>;
   /** The states a card recipe's rule plays in; null: its preset, narrowed to the anchor's options. */
   readonly states: readonly string[] | null;
+  readonly unit: TemperatureUnit;
 }
 
 export type BuildResult = { readonly settings: RulesSettings } | { readonly blocked: string };
@@ -64,6 +67,10 @@ export interface Recipe {
   readonly stateInput?: { readonly label: string; readonly preset: readonly string[] };
   /** Can be added again (another team, another window); never shown as "Added". */
   readonly repeatable: boolean;
+  /** Applying it again changes nothing, so one already applied never blocks a save. */
+  readonly reapplies?: true;
+  /** Its entity inputs may not name the same entity twice. */
+  readonly distinct?: true;
   /** How many of each list it appends to, for the capacity check. */
   readonly adds: Readonly<{ activities?: number; sources?: number; rules?: number }>;
   /** Already in the settings (for Now Playing, for the selected player). */
@@ -126,9 +133,9 @@ const hasNowPlayingRule = (s: RulesSettings, player: PlayerKey): boolean =>
 const hasNowPlayingActivity = (s: RulesSettings, player: PlayerKey): boolean => hasActivity(npEntity(player))(s);
 
 /** The first player without a Now Playing rule yet, else the first without its pill, else the first. */
-export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[]): GalleryInputs => ({
+export const initialInputs = (s: RulesSettings, players: readonly PlayerKey[], unit: TemperatureUnit = 'fahrenheit'): GalleryInputs => ({
   team: null, player: players.find((p) => !hasNowPlayingRule(s, p)) ?? players.find((p) => !hasNowPlayingActivity(s, p)) ?? players[0] ?? null, source: defaultSource(s), ...DEFAULT_WINDOW,
-  lead_min: DEFAULT_LEAD_MIN, entities: {}, states: null,
+  lead_min: DEFAULT_LEAD_MIN, entities: {}, states: null, unit,
 });
 
 const clip = (text: string, room: number): string => text.slice(0, MAX_NAME_LENGTH - room);
@@ -156,7 +163,7 @@ export const blockedReason = (s: RulesSettings, recipe: Recipe, ctx: GalleryCont
 const domainOf = (entityId: string): string => entityId.split('.')[0] ?? '';
 
 const validEntity = (input: EntityInput, pick: EntityPick | null | undefined): boolean =>
-  pick != null && input.domains.includes(domainOf(pick.entity_id));
+  pick != null && (input.domains.length === 0 || input.domains.includes(domainOf(pick.entity_id)));
 
 /** The first entity input that stops a build: a required one without a valid pick, or any pick outside its domains. */
 export const missingEntity = (wanted: readonly EntityInput[], entities: GalleryInputs['entities']): EntityInput | undefined =>
@@ -165,7 +172,7 @@ export const missingEntity = (wanted: readonly EntityInput[], entities: GalleryI
 /** What `build` can know without the player list: capacity, then each input the recipe asks for. */
 function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): string | null {
   // A one-off already there (a conflict rebase can find it was added elsewhere meanwhile) is never added twice.
-  if (!recipe.repeatable && recipe.added(s, inputs)) return `${recipe.title} is already added.`;
+  if (!recipe.repeatable && !recipe.reapplies && recipe.added(s, inputs)) return `${recipe.title} is already added.`;
   const reason = full(s, recipe.adds);
   if (reason) return reason;
   if (recipe.inputs.includes('source') && defaultSource(s) === null) return NO_SOURCE;
@@ -175,6 +182,10 @@ function missingInput(s: RulesSettings, recipe: Recipe, inputs: GalleryInputs): 
   if (recipe.inputs.includes('source') && !sourceIds(s).includes(inputs.source ?? '')) return 'Pick a source.';
   const wanted = missingEntity(recipe.entityInputs ?? [], inputs.entities);
   if (wanted) return `Pick ${wanted.noun}.`;
+  if (recipe.distinct) {
+    const picked = (recipe.entityInputs ?? []).flatMap((e) => inputs.entities[e.key]?.entity_id ?? []);
+    if (new Set(picked).size !== picked.length) return 'Each item needs a different entity.';
+  }
   if (recipe.stateInput && recipeStates(recipe, inputs).length === 0) return 'Pick at least one state.';
   if (recipe.inputs.includes('window')) {
     if (!HHMM.test(inputs.start) || !HHMM.test(inputs.end)) return 'Pick a start and end time.';
@@ -203,6 +214,28 @@ const AGENDA_CARD: Card = { title: 'Up Next', fields: [], highlight_field: null,
 /** Plays while the agenda has events left: the poller's state is the count of those, so "above 0" is the whole condition. */
 const AGENDA_TRIGGER: Rule['trigger'] = { type: 'ha_state', entity_id: AGENDA_TODAY, match: { above: 0 }, hold_after_min: 0, max_min: null };
 const isAgendaRule = (r: Rule): boolean => r.trigger.type === 'ha_state' && r.trigger.entity_id === AGENDA_TODAY;
+
+const BRIEFING_NAME = 'Morning briefing';
+const EVERY_DAY = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+const BRIEFING_ITEMS: readonly EntityInput[] = [1, 2, 3].map((n) =>
+  ({ key: `home${n}`, label: `Home item ${n}`, noun: 'an item', domains: [], optional: true }));
+
+const hasCard = (s: RulesSettings, layout: Card['layout']): boolean => s.sources.some((src) => src.kind === 'card' && src.card.layout === layout);
+
+/** An enabled rule that plays an agenda card. */
+const playsAgendaCard = (s: RulesSettings) => (r: Rule): boolean =>
+  r.enabled && s.sources.some((src) => src.id === r.source_id && src.kind === 'card' && src.card.layout === 'agenda');
+
+const briefingCard = (i: GalleryInputs): Card => ({
+  title: BRIEFING_NAME, fields: [], highlight_field: null, image_entity: null, map: null, layout: 'briefing',
+  briefing: {
+    temperature_unit: i.unit,
+    items: BRIEFING_ITEMS.flatMap(({ key }) => {
+      const pick = i.entities[key];
+      return pick ? [{ entity_id: pick.entity_id, label: defaultLabel(pick) }] : [];
+    }),
+  },
+});
 
 /** Goes right after the leading camera pop-ups, so a pop-up still outranks it and it outranks everything else. */
 function insertAfterPopUps(s: RulesSettings, rule: Rule): RulesSettings {
@@ -392,6 +425,26 @@ export const RECIPES: readonly Recipe[] = [
     blurb: 'Show a source while your team’s game is on.',
     added: () => false,
     make: (s, i) => append(s, 'rules', [newRule(`${clip(teamOf(i).name, 5)} game`, sourceOf(i), { type: 'sports', team: sportsId(teamOf(i)) })]),
+  }),
+  recipe({
+    id: 'morning-briefing', title: BRIEFING_NAME, group: 'Cards', inputs: ['window', 'unit'], repeatable: false, adds: { sources: 1, rules: 1 },
+    entityInputs: BRIEFING_ITEMS, distinct: true,
+    blurb: 'The weather, the next three days and today’s events, on the HomeView between two times.',
+    added: (s) => hasCard(s, 'briefing'),
+    make: (s, i) => {
+      const source: Source = { id: null, name: BRIEFING_NAME, kind: 'card', card: briefingCard(i) };
+      const rule = newRule(BRIEFING_NAME, predictNewId(BRIEFING_NAME, sourceIds(s)),
+        { type: 'schedule', days: [...EVERY_DAY], start: i.start, end: i.end }, 'rotate');
+      return insertAfterPopUps(append(s, 'sources', [source]), rule);
+    },
+  }),
+  recipe({
+    id: 'agenda-rule-off', title: 'Turn off the agenda rule', group: 'Rules', inputs: [], repeatable: false, reapplies: true, adds: {},
+    blurb: 'Stop playing the agenda card. The card and its rule are kept.',
+    added: (s) => !s.rules.some(playsAgendaCard(s)),
+    // A briefing card already there means the choice was made when it was added.
+    done: (s) => !s.rules.some(playsAgendaCard(s)) || hasCard(s, 'briefing'),
+    make: (s) => ({ ...s, rules: s.rules.map((r) => (playsAgendaCard(s)(r) ? { ...r, enabled: false } : r)) }),
   }),
   recipe({
     id: 'agenda-today', title: AGENDA_NAME, group: 'Cards', inputs: ['calendar', 'window'], repeatable: false, adds: { sources: 1, rules: 1 },
