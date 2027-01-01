@@ -13,12 +13,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from pyatv import exceptions as pyatv_exc
 
+from director.apple_tv_stale_pause import read_stale_pause
 from director.apple_tv_store import AppleTv, AppleTvCreds
 from director.config import DEFAULT_CLIENT_NAME
 from director.now_playing_state import Sample
@@ -141,8 +143,11 @@ def _seconds(value: Any) -> float | None:
 MEDIA_TYPES = {"Music": "music", "Video": "video", "TV": "tv"}  # pyatv MediaType names; Unknown is None
 
 
-def sample_of(playing: Any, metadata: Any) -> Sample:
-    """A Sample from pyatv's Playing and the metadata's current app and artwork id."""
+def sample_of(playing: Any, metadata: Any, now: float) -> Sample:
+    """A Sample from pyatv's Playing and the metadata's current app and artwork id.
+
+    "paused" is overridden when the player has moved on since that pause (`now` is Unix time).
+    """
     try:
         app = metadata.app
     except Exception:  # noqa: BLE001 - NotSupportedError when nothing plays
@@ -153,13 +158,16 @@ def sample_of(playing: Any, metadata: Any) -> Sample:
         artwork_id = None
     state = getattr(playing.device_state, "name", "unknown").lower()
     duration = _seconds(playing.total_time)
+    position = _seconds(playing.position)
+    if state == "paused" and (stale := read_stale_pause(metadata, now)) is not None:
+        state, position = "playing", stale
     return Sample(
         play_state=state,
         app_id=_text(getattr(app, "identifier", None)),
         app_name=_text(getattr(app, "name", None)),
         title=_text(playing.title), artist=_text(playing.artist), album=_text(playing.album),
         series=_text(playing.series_name), season=_int(playing.season_number), episode=_int(playing.episode_number),
-        position=_seconds(playing.position), duration=duration or None,
+        position=position, duration=duration or None,
         artwork_id=artwork_id or _text(getattr(playing, "hash", None)),
         media_type=MEDIA_TYPES.get(getattr(getattr(playing, "media_type", None), "name", "")),
     )
@@ -168,8 +176,9 @@ def sample_of(playing: Any, metadata: Any) -> Sample:
 class AppleTvLink:
     """One live connection: push updates, polls, artwork and the app list."""
 
-    def __init__(self, atv: Any) -> None:
+    def __init__(self, atv: Any, now: Callable[[], float] = time.time) -> None:
         self._atv = atv
+        self._now = now
         self._closing = False
         self._lost_reported = False
         self._on_lost: Callable[[LinkError], None] | None = None
@@ -182,7 +191,7 @@ class AppleTvLink:
 
         class _Listener:
             def playstatus_update(self, _updater: Any, playstatus: Any) -> None:
-                on_sample(sample_of(playstatus, atv.metadata))
+                on_sample(sample_of(playstatus, atv.metadata, link._now()))
 
             def playstatus_error(self, _updater: Any, exception: Exception) -> None:
                 _LOGGER.info("Apple TV push update failed: %s", type(exception).__name__)
@@ -214,7 +223,7 @@ class AppleTvLink:
             playing = await self._atv.metadata.playing()
         except Exception as exc:  # noqa: BLE001 - mapped; pyatv text dropped
             raise link_error(exc) from None
-        return sample_of(playing, self._atv.metadata)
+        return sample_of(playing, self._atv.metadata, self._now())
 
     async def artwork(self) -> bytes | None:
         try:

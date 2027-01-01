@@ -36,6 +36,7 @@ All notable changes to HomeStage are listed here. The format follows
 
 ### Fixed
 
+- Now Playing rules match when an Apple TV app starts playing but leaves an earlier pause in place.
 - Sports scores and tonight's games now put the away team first and the home team last. They put the followed
   team first, which was the wrong order for a home game.
 - The morning briefing now lists today's games in the morning. It read ESPN's undated scoreboard, which stays on
